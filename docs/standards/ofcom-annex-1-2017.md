@@ -1,0 +1,80 @@
+# Ofcom guidance note on flashing images and regular patterns
+
+Annex 1 to Ofcom's guidance notes for Section 2 (Harm and offence) of the Broadcasting Code, "Ofcom
+Guidance Note on Flashing Images and Regular Patterns in Television". The guidance notes are Issue
+Twelve of 18 July 2017. Annex 1 itself was first issued as an ITC guidance note in November 1994,
+revised in September 1999, revised and re-issued by the ITC in July 2001, amended editorially in
+June 2002, and re-issued as Ofcom notes on 25 July 2005.
+
+- Where to get it: free PDF from Ofcom,
+  [section-2-guidance-notes.pdf](https://www.ofcom.org.uk/siteassets/resources/documents/tv-radio-and-on-demand/broadcast-guidance/programme-guidance/broadcast-code-guidance/section-2-guidance-notes.pdf).
+  Ofcom's site blocks some automated downloads; the owner supplied the copy that was read. The 2001
+  ITC text is in an [archive
+  copy](https://web.archive.org/web/20210402125242id_/https://www.ofcom.org.uk/__data/assets/pdf_file/0021/16248/gn_flash.pdf).
+- Read in full on 2026-11-13. Quotes are short extracts from the free Ofcom text; the PDF is not in
+  this repository.
+- Harding FPA treats Ofcom and ITU-R as one mode in its HD manual 3.6.0. psecheck gives each its own
+  verdict ([ADR 0009](../adr/0009-six-rule-sets-in-version-1.md)); the texts differ in the pacing exception (frames
+  against milliseconds), HDR (none in Ofcom) and the status of the pattern numbers.
+
+## Rule 2.12 of the Broadcasting Code
+
+Flashing images and patterns can cause seizures; the guidance notes say "a warning should only be
+used in place of the guidelines if editorially justified", and point to Annex 1.
+
+## The flash rule (Annex 1, paragraphs 2 to 4)
+
+- Paragraph 3: a harmful flash is a pair of opposing changes in luminance "of 20 candelas per square
+  metre (cd.m-2) or more". It "applies only when the screen luminance of the darker image is below
+  160 cd.m-2". "Irrespective of luminance, a transition to or from a saturated red is also
+  potentially harmful."
+- Paragraph 3.1.1: isolated single, double or triple flashes are acceptable. A sequence is "not
+  permitted when both the following occur":
+  - (i) "the combined area of flashes occurring concurrently occupies more than one quarter of the
+    displayed (see note 3) screen area"; and
+  - (ii) "there are more than three flashes within any one-second period". Successive flashes whose
+    leading edges are "separated by 9 frames or more are acceptable, irrespective of their
+    brightness or screen area".
+- Paragraph 4: fast cuts are provocative if they make areas of the screen flash; the same
+  constraints apply.
+- Paragraph 2: "a sequence of flashing images lasting more than 5 seconds might constitute a risk
+  even when it complies". No limit is given.
+
+## The pattern rule (paragraphs 5 and 5.1)
+
+- Paragraph 5: a harmful regular pattern "contains clearly discernible stripes when there are more
+  than five light-dark pairs of stripes in any orientation", parallel or radial, curved or straight,
+  including rows of repeated elements such as polka dots. Patterns that "obviously flow smoothly
+  across, into, or out of the screen in one direction" are exempt.
+- Paragraph 5.1: harmful patterns are "not permitted" when
+  - (i) the stripes are stationary and the pattern occupies "more than 40% of the displayed screen
+    area"; or
+  - (ii) the stripes change direction, oscillate, flash or reverse in contrast and the pattern
+    occupies "more than twenty five per cent of screen area";
+  - and in either case (iii) "the screen luminance of the darker bars in the pattern is below 160
+    cd.m-2 and differs from the lighter bars by 20 cd.m-2 or more".
+- Unlike ITU-R, where the numbers sit in an informative attachment, Ofcom states the pattern limits
+  as rules. Unlike ISO, Ofcom has no duration condition.
+
+## Footnotes and the measurement appendix
+
+- Footnote 1: a display gamma of 2.2 may be assumed for electrical measurements.
+- Footnote 2: pictures are assumed to be shown in the BT.500 "home viewing environment" with peak
+  white at 200 cd.m-2.
+- Footnote 3: overscan "in the range 3.5% ± 1%" (EBU R95-2000).
+- Luminance measurement appendix, notes 1 and 2: a luminance voltage of 234 mV gives 20.1 cd.m-2,
+  and 631 mV gives 160 cd.m-2.
+
+## What the text leaves undefined
+
+| Gap | Where psecheck settles it |
+| --- | --- |
+| Saturated red | [ADR 0016](../adr/0016-iso-red-flash-definition-for-broadcast-standards.md) |
+| "9 frames" at frame rates other than the 25 fps the note was written for (it says European pictures refresh 50 times a second with 25 Hz interlace flicker; 9 frames at 25 fps is 360 ms, the ITU figure) | analysis model, `docs/architecture/analysis-model.md`; not discussed in the interview |
+| How a transition is measured and how concurrent areas add up | analysis model; [flash measurement details](../research/flash-measurement-details.md) |
+| HDR: the note has no HDR rule; it assumes gamma 2.2 at 200 cd.m-2 | Not discussed in the interview; the change that implements HDR must state how Ofcom applies to HDR files, under [ADR 0015](../adr/0015-four-step-procedure-for-interpretations.md) |
+| Flashing longer than 5 seconds | [ADR 0035](../adr/0035-extended-flashing-is-a-warning.md) |
+| Overscan (footnote 3) | [ADR 0036](../adr/0036-analyse-the-whole-frame.md) |
+| "Clearly discernible", regularity, pattern area measurement | Open; step 2 of the four-step procedure, see [pattern hazards](../research/pattern-hazards.md) |
+| Viewing distance for patterns | [ADR 0022](../adr/0022-pattern-viewing-distance-default.md) |
+| Rule 2.12 lets an editorially justified warning stand in for the guidelines | Not discussed in the interview. psecheck judges the pictures; whether the report should mention the warning route is open for the change that builds the report |

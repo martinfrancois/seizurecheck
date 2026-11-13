@@ -1,0 +1,125 @@
+# psecheck documentation
+
+What is in `docs/` and where to start. The glossary is [CONTEXT.md](../CONTEXT.md) at the root, and
+the specifications are under [openspec/](../openspec/).
+
+## Where to start
+
+- To learn why psecheck is built the way it is, read the [design
+  interview](design-interview-2026-11-13.md). It traces every question the owner answered on
+  2026-11-13, with his answers verbatim, and links each to its decision record.
+- To check a rule against its source, read the digest of that standard under [Standards
+  digests](#standards-digests).
+- To change how psecheck works, read [AGENTS.md](../AGENTS.md) and the pages under
+  [agents/](agents/) first.
+
+## Decision records
+
+`adr/` holds one record per decision in [MADR 4](https://adr.github.io/madr/) form, numbered in the
+order they were written. A record with `status: accepted` is in force. Each record says who decided:
+the owner, or a coding agent under a rule the owner set.
+
+Repository setup, written with the first commit:
+
+- [ADR 0001](adr/0001-record-decisions-as-madr-4.md): decisions are recorded as MADR 4
+- [ADR 0002](adr/0002-openspec-changes-with-a-decision-review-step.md): OpenSpec changes with a
+  decision review step
+- [ADR 0003](adr/0003-run-ci-checks-in-a-pinned-container-image.md): CI checks run in a pinned
+  container image
+- [ADR 0004](adr/0004-macos-and-windows-jobs-run-on-demand-while-the-repository-is-private.md):
+  macOS and Windows jobs run on demand while the repository is private
+- [ADR 0005](adr/0005-dependency-updates-wait-seven-days-and-arrive-in-weekly-bundles.md):
+  dependency updates wait seven days and arrive in weekly bundles
+- [ADR 0006](adr/0006-start-the-workspace-with-a-core-library-and-a-command-line-crate.md): the
+  Cargo workspace starts with a core library and a command-line crate
+
+What psecheck claims and checks:
+
+- [ADR 0007](adr/0007-definite-verdict-per-standard-and-version.md): a definite pass or fail per named standard and
+  version
+- [ADR 0008](adr/0008-standards-text-decides-over-harding.md): the standard's text decides where it disagrees with
+  Harding FPA
+- [ADR 0009](adr/0009-six-rule-sets-in-version-1.md): verdicts for all six rule sets in version 1, with ISO
+  provisional
+- [ADR 0010](adr/0010-current-editions-only-one-wcag-choice.md): current editions only, one WCAG choice for 2.0 to 2.2
+- [ADR 0012](adr/0012-regular-patterns-in-version-1.md): regular patterns are checked in version 1
+- [ADR 0026](adr/0026-version-1-scope-files-in-verdicts-out.md): files in, verdicts out
+
+How gaps in the standards are filled:
+
+- [ADR 0014](adr/0014-fill-gaps-with-named-interpretations.md): named, documented interpretations
+- [ADR 0015](adr/0015-four-step-procedure-for-interpretations.md): the four-step procedure that decides each one
+- [ADR 0016](adr/0016-iso-red-flash-definition-for-broadcast-standards.md): the ISO red flash definition for ITU-R,
+  Ofcom and NHK/JBA
+- [ADR 0017](adr/0017-each-rule-set-keeps-its-own-boundaries.md): each rule set keeps its own boundaries
+- [ADR 0021](adr/0021-viewing-condition-default-with-override.md): the WCAG viewing condition default and override
+- [ADR 0022](adr/0022-pattern-viewing-distance-default.md): 3.2 picture heights for pattern checks
+- [ADR 0035](adr/0035-extended-flashing-is-a-warning.md): flashing over 5 seconds is a warning until measured
+- [ADR 0036](adr/0036-analyse-the-whole-frame.md): no overscan border is trimmed
+
+The program:
+
+- [ADR 0013](adr/0013-command-line-program-with-a-library.md): a command-line program with a library inside
+- [ADR 0027](adr/0027-command-defaults-exit-codes-and-report.md): default checks, exit codes and the report
+- [ADR 0028](adr/0028-html-report-follows-the-owners-ui-standards.md): the HTML report's contrast and themes
+- [ADR 0032](adr/0032-tool-version-and-analysis-version-per-standard.md): a tool version plus an analysis version per
+  standard
+- [ADR 0033](adr/0033-no-telemetry.md): no telemetry
+- [ADR 0029](adr/0029-name-psecheck.md): the name
+
+Platform, language and decoding:
+
+- [ADR 0018](adr/0018-cpu-only-and-a-benchmark-instead-of-a-speed-target.md): processor only, with a CI benchmark
+- [ADR 0023](adr/0023-rust-for-the-core.md): Rust
+- [ADR 0024](adr/0024-ffmpeg-built-in-behind-a-small-interface.md): a pinned FFmpeg built in, behind a small interface
+- [ADR 0025](adr/0025-lgpl-obligations-for-the-built-in-ffmpeg.md): meeting FFmpeg's LGPL
+- [ADR 0030](adr/0030-ffmpeg-helper-repo-and-platform-verification.md): a public FFmpeg helper repository while
+  private
+- [ADR 0020](adr/0020-apache-2-0-licence.md): Apache-2.0
+
+Evidence and publication:
+
+- [ADR 0019](adr/0019-go-public-bar.md): the bar for making the repository public
+- [ADR 0031](adr/0031-reference-set-storage.md): where each part of the reference set lives
+- [ADR 0011](adr/0011-standards-texts-stay-out-of-the-repository.md): standards texts stay out of the repository
+- [ADR 0034](adr/0034-longevity-measures.md): measures against decay
+
+How the work is run:
+
+- [ADR 0038](adr/0038-agent-choices-under-the-owners-autonomy-rule.md): what agents may decide alone
+- [ADR 0039](adr/0039-review-loop-then-agent-merges.md): review loop, then the agent merges
+- [ADR 0037](adr/0037-build-order.md): the build order
+
+## Standards digests
+
+One page per rule set: where to get the text, the clause numbers, the exact boundary wording, and
+what the text leaves undefined with the record or open question that covers each gap. No standards
+text is stored in the repository; ISO is restated, never quoted.
+
+- [ITU-R BT.1702-3](standards/itu-r-bt-1702-3.md)
+- [Ofcom guidance notes, Section 2, Annex 1](standards/ofcom-annex-1-2017.md)
+- [WCAG Success Criterion 2.3.1](standards/wcag-2-3-1.md)
+- [ISO 9241-391, provisional](standards/iso-9241-391-provisional.md)
+- [Trace Center 2024 proposal](standards/trace-2024-proposal.md)
+- [NHK/JBA guideline, 2020 revision](standards/nhk-jba-2020.md)
+
+## Research notes
+
+Facts gathered for the design, each with the date gathered, how it was gathered, and VERIFIED or
+UNVERIFIED marks.
+
+- [Red flash definitions](research/red-flash-definitions.md): how standards and tools define a red
+  flash
+- [Flash measurement details](research/flash-measurement-details.md): what the standards leave open
+  about measuring flashes, and the published sources for each gap
+- [Pattern hazards](research/pattern-hazards.md): the science and the rules on regular patterns
+- [Language and decoding stack](research/language-and-decoding-stack.md): the language comparison
+  and FFmpeg facts
+- [Existing tools](research/existing-tools.md): Harding FPA, PEAT, IRIS and others, and how psecheck
+  differs from IRIS
+- [Sources](research/sources.md): the bibliography
+
+## Agent and contributor guidance
+
+[agents/](agents/) holds the working rules for people and coding agents: the default workflow, specs
+and records, testing, Rust style, dependencies, writing, local CI, and what must never be committed.

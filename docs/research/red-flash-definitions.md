@@ -1,0 +1,126 @@
+# Red flash definitions
+
+Gathered on 2026-11-13, during the design interview, to answer the owner's question of what other
+tools do about red flashes under the broadcast standards (Q6 in the [design
+interview](../design-interview-2026-11-13.md)). A research run read vendor manuals and data sheets,
+QC tool documentation, the UK DPP documents, the ITC and Ofcom texts, all four editions of ITU-R
+BT.1702, Japanese broadcaster papers on J-STAGE, the source of open-source tools, the W3C working
+group archive and the Trace gap-analysis paper.
+
+How to read the status column: VERIFIED means the page or PDF at the linked address was read and
+says what the row reports. UNVERIFIED means the claim rests on an abstract, a search result or a
+second-hand quote, or that nothing was found. "Pass the standard's sentence through" means a vendor
+repeats the standard's "saturated red" wording and adds no number.
+
+The decision this evidence supports is [ADR 0016](../adr/0016-iso-red-flash-definition-for-broadcast-standards.md).
+
+## Summary
+
+No tool or authority found publishes the red-flash definition it uses for ITU-R BT.1702, Ofcom or
+the Japanese guideline. The only public numbers come from the WCAG lineage, plus one TV Tokyo paper
+for Japan.
+
+## 1. Harding FPA and Cambridge Research Systems (CRS)
+
+| Source | What it says | Standard | Status |
+|---|---|---|---|
+| [HD User's Manual 3.6.0](https://www.hardingfpa.com/assets/Resources/Downloads/HardingFPA%20HD%20User's%20Manual.pdf) | "# Valid Analysis Standards / # Ofcom (ITU), Japan NAB 2006" | Ofcom and ITU are one mode | VERIFIED |
+| [HardingFPA-X manual 4.0](https://www.hardingfpa.com/assets/Software-releases/Manuals/HardingFPA-X-Users-Manual-4.0.pdf) | "number of transitions to or from a saturated red", and for Japan "80% of the image has seen a significant luminance transition of 20 IRE units". No red threshold anywhere. | all modes | VERIFIED |
+| [hardingtest.com FAQ](https://www.hardingtest.com/) | Three modes: "Ofcom/ITC", "Japan/NAB 2006 (Japan Only)", "ITU-R BT.1702-3 (Netflix, Amazon Prime, HDR10, HLG & non-UK)" | all three | VERIFIED |
+| Hodgetts (CRS), IBC 2014, [doi 10.1049/ib.2014.0021](https://doi.org/10.1049/ib.2014.0021), as cited by [Jordan and Vanderheiden 2024](https://pmc.ncbi.nlm.nih.gov/articles/PMC11872230/) section 6.5.4 | CRS reports R/(R+G+B) ≥ 0.8 as its own definition "in the absence of a specific definition", and its red analysis excludes colours "which may be perceived as orange or purple" | Harding analysis | Quoted second-hand from the 2024 paper. The IBC paper itself (paywalled, HTTP 403) is UNVERIFIED |
+| Harding and Harding 2010; Binnie et al. 2002 | Only abstracts and metadata were reachable | n/a | UNVERIFIED |
+
+The 2024 paper contradicts itself on Harding's red analysis: its text says Harding excludes colours
+"which may be perceived as orange or purple", while its Table 5 lists reddish orange and magenta as
+qualifying under Harding.
+
+## 2. Commercial QC tools
+
+| Source | What it says | Standard | Status |
+|---|---|---|---|
+| [Vidcheck patent US10911797B2](https://patents.google.com/patent/US10911797B2/en) | "contrasts in the red area of the colour spectrum are more likely to trigger PSE seizures". No definition. | Ofcom, ITU | VERIFIED |
+| [Interra BATON](https://www.interrasystems.com/file-based-qc.php), [Venera](https://www.veneratech.com/automated-file-qc-system-for-photosensitive-epilepsy-pse), [Hybrik](https://docs.hybrik.com/tutorials/analyze_video_pse/), [Telestream Aurora V6.7 manual](https://www.telestream.net/pdfs/user-guides/Aurora-Automated-File-based-Quality-Control-System-User-Manual-V6.7-077111108.pdf) | They pass the standard's sentence through. Venera says "deeply saturated red"; Hybrik says "There are no specific settings". | BT.1702, DPP | VERIFIED |
+| [Hitachi FLICKER CHECK](https://www.hitachi-solutions.com/pdf/flickercheck.pdf) | "area of red are displayed". No criterion. | ITU and JBA | VERIFIED |
+| Cerify, Leader, Astrodesign, K-WILL | Nothing found | n/a | UNVERIFIED |
+
+## 3. DPP (UK broadcasters' delivery body)
+
+| Source | What it says | Status |
+|---|---|---|
+| [DPP PSE Devices v3.4.1](https://clearcast.co.uk/wp-content/uploads/2024/02/DPP-Supplement-PSE-Test-Devices-v3.4.1-1.pdf) | "products that have been agreed by the UK broadcasters to competently perform PSE testing"; "This Supplement is not a DPP document". It lists products and algorithm versions only, with no protocol, red criterion or test material. | VERIFIED |
+| [DPP012 v2.0](https://cdn-2.4sales.com/staging/2025-11/dpp012-production-and-post-production-commercial-guidance-v2.0[43].pdf) | Requires "a tool that complies with the ITU-R BT.1702-2 or ITU-R BT.1702-3 recommendation" | VERIFIED |
+
+## 4. Ofcom and ITC
+
+| Source | What it says | Status |
+|---|---|---|
+| [ITC gn_flash.pdf, July 2001 (archive copy)](https://web.archive.org/web/20210402125242id_/https://www.ofcom.org.uk/__data/assets/pdf_file/0021/16248/gn_flash.pdf) | The same sentence as today's Annex 1. The appendix covers luminance only. | VERIFIED |
+| Ofcom Broadcast Bulletins 148, 178, 275, 280, 287 | No red-flash wording | VERIFIED (absence) |
+| Any Ofcom number for red | Not found | UNVERIFIED |
+
+## 5. ITU-R
+
+| Source | What it says | Status |
+|---|---|---|
+| [BT.1702-0](https://www.itu.int/dms_pubrec/itu-r/rec/bt/R-REC-BT.1702-0-200502-I!!PDF-E.pdf) through [BT.1702-3](https://www.itu.int/dms_pubrec/itu-r/rec/bt/R-REC-BT.1702-3-202311-I!!PDF-E.pdf) | Identical red sentence and identical "more explicit definitions… will also be required" wording in all four editions. None cites ISO or WCAG. | VERIFIED |
+| Working Party 6C drafts [C-0221](https://www.itu.int/md/R19-WP6C-C-0221/en) and [C-0263](https://www.itu.int/md/R19-WP6C-C-0263/en) | "Restricted to TIES users" | Content UNVERIFIED |
+
+## 6. Japan
+
+| Source | What it says | Status |
+|---|---|---|
+| [NHK STRL, ITE Tech. Rep. 22(40), 1998](https://www.jstage.jst.go.jp/article/itetr/22.40/0/22.40_1/_pdf/-char/ja) | 「ガイドラインに明確な規定のない項目…「鮮やかな赤」の範囲」 (the range of vivid red is not defined in the guideline). NHK set its own experience-based values, which are not published. Its detector correlates frame differences of 「Cw＝0.63R−0.47G−0.16B」. | VERIFIED |
+| [TV Tokyo, ITE Tech. Rep. 38(21), 2014](https://www.jstage.jst.go.jp/article/itetr/38.21/0/38.21_21/_pdf/-char/ja) | 「106°から90°に至る色相で、彩度の高い（50%以上）の色」 (NTSC vectorscope hue 106° to 90°, saturation of 50% or more) | VERIFIED. That this comes from the 民放連 2006 解説資料 (the commercial broadcasters' 2006 explanatory notes) is UNVERIFIED |
+| [TV Tokyo, ITE Tech. Rep. 23(7), 1999](https://www.jstage.jst.go.jp/article/itetr/23.7/0/23.7_53/_pdf/-char/ja) | In-house rule: no flicker at 4 Hz or faster over more than 10% of the screen; an FFT runs per channel, 「通常RチャンネルとBチャンネル」 (normally the R and B channels) | VERIFIED |
+
+## 7. Open-source and academic tools
+
+| Tool | Red rule | Status |
+|---|---|---|
+| [FFmpeg vf_photosensitivity](https://github.com/FFmpeg/FFmpeg/blob/master/libavfilter/vf_photosensitivity.c), [Apple VideoFlashingReduction](https://github.com/apple-aiml-research/VideoFlashingReduction) | None. FFmpeg sums RGB differences; Apple uses luminance only. | VERIFIED |
+| [iris-pse-detection](https://github.com/tokoroten/iris-pse-detection/blob/main/src/iris_pse_detection/flash.py), [PEAT_V2](https://github.com/rakeeb-hossain/PEAT_V2/blob/master/rkbcore.cpp) | `red_ratio >= 0.8`, `(r - g - b) * 320` (the WCAG 2.0 formula) | VERIFIED |
+| Luma (Includia) | Nothing found | UNVERIFIED |
+
+No open-source tool found implements the ISO u′v′ rule. PEAT and EA IRIS use the WCAG 2.0 formula
+(see [existing tools](existing-tools.md)).
+
+## 8. Origin of the numbers and why WCAG changed them
+
+| Source | What it says | Status |
+|---|---|---|
+| [Vanderheiden, WAI working group list, 2007-10-28](https://lists.w3.org/Archives/Public/w3c-wai-gl/2007OctDec/0040.html) | First appearance found of "R/(R+ G + B) >= 0.8, and the change in the value of (R-G-B)x320 is > 20" | VERIFIED |
+| [WCAG 2.0](https://www.w3.org/TR/WCAG20/) | Cites "[HARDING-BINNIE]", an unpublished 2002 ITC calibration-tape analysis | VERIFIED |
+| [Jordan and Vanderheiden 2024](https://pmc.ncbi.nlm.nih.gov/articles/PMC11872230/) | The source is "unclear… may have initially been a working definition from the HardingFPA tool". The change was made "to harmonize with… ISO 9241–391", because under the old rule "both states of a red flash could be saturated red (e.g., #FF0000 and #FF3636)". They admit "limited information for picking a color difference threshold", and call the 0.8 share "likely conservative for darker reds". | VERIFIED |
+| [w3c/wcag issue 4285](https://github.com/w3c/wcag/issues/4285) | The change "isn't noted in the changelog" | VERIFIED |
+
+## 9. Expert views
+
+| Source | What it says | Status |
+|---|---|---|
+| [Trace pseGuidelines](https://github.com/traceRERC/pseGuidelines/blob/main/pseGuidelines.md) | Proposes a u′v′ difference of "0.2 units or greater" for BT.709, BT.2020 and BT.2100. It says "≥" where ISO 9241-391 and WCAG 2.2 say "more than 0.2". | VERIFIED |
+| [Epilepsy Action](https://www.epilepsy.org.uk/press/photosensitive-epilepsy-and-online-content) | "Avoids fully saturated reds". No number. | VERIFIED |
+| EBU, CRS public guidance | Nothing found | UNVERIFIED |
+
+## What this adds up to
+
+Harding, Vidcheck and Telestream, Interra, Venera, Hybrik and Hitachi all report red flashes against
+BT.1702, Ofcom or the Japanese guideline without publishing the rule they apply. The DPP certifies
+product and algorithm versions and has no red criterion or test material. So a broadcast-standard
+pass on red rests on each vendor's private definition.
+
+For Harding, the one public hint is second-hand. Jordan and Vanderheiden quote a CRS paper
+(Hodgetts, IBC 2014) as saying Harding uses R/(R+G+B) ≥ 0.8 "in the absence of a specific
+definition". Harding probably does this in all three of its modes, but that could not be confirmed
+because the paper is paywalled.
+
+In Japan, NHK says in print that the guideline leaves vivid red undefined and that it uses its own
+unpublished values. TV Tokyo published a vectorscope definition (hue 106° to 90°, saturation of 50%
+or more). That is one broadcaster's rule for analogue NTSC signals, not the guideline, and it says
+which colours count as red without saying how large a change makes a flash.
+
+There is no authoritative statement for the three broadcast standards. BT.1702 itself says the
+definition is still needed. The closest thing to a recommendation is Trace's, which applies the ISO
+u′v′ difference to television content, and that is a research proposal. Trace's 48 broadcast red
+test videos (18 simple, 30 multi-colour) expect the ISO definition for ITU-R and Ofcom. Trace has no
+red test videos for the Japanese guideline and notes that many of its failing red flashes "would
+pass" it, so Trace reads the Japanese guideline as having no red test.

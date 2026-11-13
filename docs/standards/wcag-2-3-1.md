@@ -1,0 +1,85 @@
+# WCAG Success Criterion 2.3.1
+
+Web Content Accessibility Guidelines, Success Criterion 2.3.1 "Three Flashes or Below Threshold"
+(Level A). The normative wording of the criterion is the same in WCAG 2.0, 2.1 and 2.2. WCAG 2.2
+changed the informative note that says how to measure a red flash. W3C states that content
+conforming to WCAG 2.2 also conforms to 2.0 and 2.1.
+
+- Where to get it: free from W3C: [WCAG 2.2 normative
+  text](https://www.w3.org/TR/WCAG22/#three-flashes-or-below-threshold) and the [Understanding page
+  for 2.3.1](https://www.w3.org/WAI/WCAG22/Understanding/three-flashes-or-below-threshold.html)
+  (informative). [WCAG 2.0](https://www.w3.org/TR/WCAG20/) has the old red formula.
+- Read on 2026-11-13 from the W3C pages. Quotes are short extracts from the W3C text.
+- psecheck offers one WCAG choice, labelled as covering WCAG 2.0, 2.1 and 2.2 and measured with the
+  current red definition ([ADR 0010](../adr/0010-current-editions-only-one-wcag-choice.md)).
+
+## The criterion and its definitions (normative)
+
+- Success criterion: "Web pages do not contain anything that flashes more than three times in any
+  one second period, or the flash is below the general flash and red flash thresholds."
+- Flash: "a pair of opposing changes in relative luminance that can cause seizures in some people if
+  it is large enough and in the right frequency range".
+- General flash and red flash thresholds: content passes if any of these holds:
+  - "there are no more than three general flashes and / or no more than three red flashes within any
+    one-second period"; or
+  - "the combined area of flashes occurring concurrently occupies no more than a total of .006
+    steradians within any 10 degree visual field on the screen (25% of any 10 degree visual field on
+    the screen) at typical viewing distance".
+- General flash: "a pair of opposing changes in relative luminance of 10% or more of the maximum
+  relative luminance (1.0) where the relative luminance of the darker image is below 0.80".
+- Red flash: "any pair of opposing transitions involving a saturated red".
+- Exception: "a fine, balanced, pattern such as white noise or an alternating checkerboard pattern
+  with 'squares' smaller than 0.1 degree (of visual field at typical viewing distance) on a side"
+  does not violate the thresholds.
+- Relative luminance: the sRGB formula, L = 0.2126 R + 0.7152 G + 0.0722 B on linearised values
+  (threshold 0.04045 since May 2021; 0.03928 before, "no practical effect").
+
+So a video fails when it has more than three general flashes or more than three red flashes in some
+one-second period, and the concurrent flashing area is more than 25% of some 10° field.
+
+## Notes to the threshold definition (informative)
+
+- Note 1: a 341 x 256 pixel rectangle anywhere on the screen at 1024 x 768 is "a good estimate of a
+  10 degree visual field" for a 15 to 17 inch screen at 22 to 26 inches. That is 75 to 85 ppi,
+  "lower, and thus more conservative than the nominal CSS pixel resolution of 96 ppi".
+- Note 2: "A transition is the change in relative luminance (or relative luminance/color for red
+  flashing) between adjacent peaks and valleys in a plot of relative luminance … against time."
+- Note 3 (new in WCAG 2.2): the working definition of a red flash is a pair of opposing transitions
+  where one transition is to or from a state with R/(R + G + B) "greater than or equal to 0.8", and
+  "the difference between states is more than 0.2 (unitless) in the CIE 1976 UCS chromaticity
+  diagram", citing ISO 9241-391. The Understanding page gives the u′v′ and XYZ formulas, with R, G
+  and B "as specified in 'relative luminance' definition" (linear values).
+- Note 4: no tool is needed when flashing is three flashes or fewer in any one second.
+- WCAG 2.0 and 2.1 red formula, replaced in 2.2: a red flash is a change of more than 20 in (R − G −
+  B) x 320, counted only when positive. Under it two saturated reds such as #FF0000 and #FF3636
+  count as a red flash ([red flash definitions](../research/red-flash-definitions.md)).
+
+## Points from the Understanding page (informative)
+
+- The 341 x 256 block becomes 341 x 256 CSS pixels, "a flashing area of 87,296 CSS pixels". A CSS
+  pixel is a visual angle of about 0.0213°.
+- "Content should be analyzed at the largest scale at which a user may view the content"; a video
+  that can play full screen is analysed full screen.
+- Content in colour spaces other than sRGB: test the version with the highest dynamic range; a
+  general flash is then "a change in luminance of 20 cd/m2 or more where the darker image is below
+  160 cd/m2" (citing ITU-R BT.1702), for SDR and HDR, and for HDR with the darker state at "160
+  cd/m2 or more", a Michelson contrast of "1/17 or greater". That HDR boundary matches BT.1702-3
+  Annex 2, not its Guideline 1 ([ITU digest](itu-r-bt-1702-3.md)).
+- "For short clips that might be looped (such as GIF animations), the content should be analyzed
+  while looping."
+- The combined area is "calculated by adding up the contiguous area that is flashing simultaneously
+  within any 10 degree angle of view".
+- The specification "cannot account for the actual viewing distance that a person chooses".
+
+## What the text leaves undefined
+
+| Gap | Where psecheck settles it |
+| --- | --- |
+| Screen size and viewing distance for a video file | [ADR 0021](../adr/0021-viewing-condition-default-with-override.md): 341 x 256 CSS px scaled to the file at full screen on 1920 x 1080 by default, or the real 10° field when the user states screen size and distance |
+| Which boundary applies at exactly 25% of the 10° field | WCAG passes "no more than" 25%, so more than 25% fails ([ADR 0017](../adr/0017-each-rule-set-keeps-its-own-boundaries.md)) |
+| "and / or" in the count condition | Open; the change that implements the WCAG rule set must settle it in a decision record. Trace counts luminance and red transitions separately, which is one published reading |
+| How a transition is measured, how slow it may be | analysis model, `docs/architecture/analysis-model.md`; [flash measurement details](../research/flash-measurement-details.md) |
+| Whether "contiguous" requires connected areas | analysis model |
+| How to measure the fine-pattern exception | analysis model (one published approach: Luma's low-pass filter sized to 0.1°) |
+| Looping animated images | Open; not discussed in the interview. Animated images are in scope ([ADR 0026](../adr/0026-version-1-scope-files-in-verdicts-out.md)) |
+| HDR files | The Understanding page's ITU fallback; the HDR boundary question is open (see the ITU digest) |

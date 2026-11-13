@@ -1,0 +1,117 @@
+---
+status: accepted
+date: 2026-11-13
+decision-makers: [martinfrancois]
+consulted: [implementing coding agent]
+informed: [Future maintainers and coding agents working on this repository]
+---
+
+# Processor only, and a benchmark in CI instead of a speed target
+
+## Context and Problem Statement
+
+The owner's brief asked that the tool "should gave a good performance" (verbatim, 17:13:31 UTC). The
+agent proposed a number (18:34:29 UTC): a 1080p video at 30 frames per second analysed at 5 times
+playback speed on a 4-core laptop. 1920 x 1080 x 30 is 62.2 million pixels per second, so 5 times is
+311 million per second, about 78 million per core. That was an estimate, not a measurement. What
+does "good performance" mean for psecheck?
+
+## Decision Drivers
+
+* Verdicts must be identical on every platform ([ADR 0007](0007-definite-verdict-per-standard-and-version.md)).
+* Long films and batch runs must not take hours.
+* The code must stay readable for maintainers and reviewers.
+* A graphics card path means a second code path that must give identical verdicts.
+
+## Considered Options
+
+* Several times faster than real time on an ordinary laptop, processor only
+* Real time is enough
+* As fast as possible, using the graphics card where there is one
+* Processor only, a compiled language, straightforward fast code and a benchmark in CI
+
+## Decision Outcome
+
+Chosen option: "Processor only, a compiled language, straightforward fast code and a benchmark in
+CI", because the owner reframed the question as choosing the right platform and writing fast code
+without blowing up complexity, rather than meeting a number.
+
+Rules that follow:
+
+- Processor only, no graphics card. A graphics path may come later only if it is simple and gives
+  identical verdicts.
+- Speed comes from a compiled language ([ADR 0023](0023-rust-for-the-core.md)) and straightforward fast code, with
+  no hand-tuned tricks that make the code hard to follow.
+- No fixed speed number in the spec. A benchmark runs in CI, reports the measured speed and fails on
+  a clear slowdown.
+- Identical verdicts on every platform rank above speed whenever the two conflict.
+
+Origin: interview decision by the owner, Q8, 2026-11-13. He did not pick an option; he answered
+(verbatim, 18:37:22 UTC):
+
+> to me its about choosing the right platform to build it, for exampe it hink pythoj and typescript
+> probably arent fast eniugb (right?) i also want the code to be written to ve performant where
+> possivke wigout blowing up the complexity and lets keep it cpu only witgout gpu gor now to not
+> make it too complex ubless its simple
+
+The agent then dropped the number and recorded the rules above (18:37:45 UTC). It also answered his
+question: plain Python loops are far too slow for per-pixel work and NumPy fits per-pixel state with
+branching badly; TypeScript has no good access to vector instructions and no solid FFmpeg binding.
+
+A further rule applies that was not discussed in the interview: the owner's standing rule that a
+performance change must be measured, keeping only measured wins and listing dropped attempts in the
+pull request.
+
+### Consequences
+
+* Good, because one code path runs everywhere, and CI and servers need no graphics card.
+* Good, because the benchmark catches slowdowns without a target that could push the code toward
+  tricks.
+* Bad, because nobody can promise a user a speed in advance.
+* Bad, because "a clear slowdown" needs a threshold that tolerates run-to-run noise; the change that
+  adds the benchmark must set and record it.
+
+### Confirmation
+
+The benchmark job in CI reports frames per second on fixed inputs and fails on a slowdown beyond its
+recorded threshold. The benchmark does not exist yet; it is part of the build order
+([ADR 0037](0037-build-order.md)). Pull requests that claim a speed-up include the measurement.
+
+## Pros and Cons of the Options
+
+### Several times faster than real time on an ordinary laptop, processor only
+
+The agent's proposed target: 1080p30 at 5 times playback speed or better on a 4-core laptop, all six
+standards in one pass; a one-hour video in 12 minutes or less.
+
+* Good, because users know what to expect.
+* Bad, because the number was an estimate, and holding to it could push the design toward
+  complexity.
+
+### Real time is enough
+
+A one-hour video takes up to an hour.
+
+* Good, because it is the simplest to build and leaves the most freedom in language choice.
+* Bad, because it is slow for batch work and long films.
+
+### As fast as possible, using the graphics card where there is one
+
+A graphics card path next to the processor path, used whenever a card is present.
+
+* Good, because it is the fastest on machines with a graphics card.
+* Bad, because it means two code paths that must give identical verdicts, and drivers differ per
+  platform.
+
+### Processor only, a compiled language, straightforward fast code and a benchmark in CI
+
+The owner's reframing as recorded above.
+
+* Good, because speed is measured and guarded without fixing a number in advance.
+* Bad, because there is no stated speed to advertise.
+
+## More Information
+
+Language comparison and measured facts: [language and decoding
+stack](../research/language-and-decoding-stack.md). Interview trace: [design
+interview](../design-interview-2026-11-13.md), Q8.

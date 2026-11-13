@@ -1,0 +1,68 @@
+# ISO 9241-391 (provisional)
+
+ISO 9241-391, "Ergonomics of human-system interaction, Part 391: Requirements, analysis and
+compliance test methods for the reduction of photosensitive seizures". First published 2016,
+reaffirmed 2021. It grew out of the ISO workshop agreement IWA 3:2005. There is no 2010 edition of
+Part 391.
+
+- Where to get it: buy it from ISO ([catalogue page](https://www.iso.org/standard/56350.html)) or a
+  national standards body. Not freely available.
+- What psecheck is built from: the German draft E DIN EN ISO 9241-391:2014-04 (the same text as
+  ISO/DIS 9241-391:2014, 21 pages; it replaced the draft of 2013-01). The owner holds a copy and may
+  not share it. The draft is not in this repository and is never quoted. Everything below restates
+  the draft in our own words with its clause numbers, plus what public sources report about the
+  standard. Nobody on the project has read the published 2016 text.
+- Therefore every ISO verdict is a provisional verdict, labelled as such in the report
+  ([ADR 0009](../adr/0009-six-rule-sets-in-version-1.md)). The label can come off once the published text is read and the
+  rule set is checked against it; that needs someone to buy the 2016 edition.
+- Draft read in full on 2026-11-13.
+
+## Clause map of the 2014 draft (restated)
+
+| Clause | Content, in our words | Kind |
+| --- | --- | --- |
+| 3.1 | Defines a flash as a pair of opposing changes in relative luminance | Definition |
+| 4 | Lists the image factors: luminance and contrast, share of the visual field, flashes per unit time, fast cuts, colour for red flashes, duration, and for patterns the stripes, their number and area, motion, contrast and duration | Informative |
+| 5.1 | General; a note says the requirements rest on data from screens of at most 200 cd/m2 and at most 60 inches (152 cm); another says interactive media such as games can only be judged on typical sequences | Informative notes |
+| 5.2.1 | Harmful flashes must be avoided. A flash counts when opposing luminance changes are 20 cd/m2 or more with the darker image below 160 cd/m2; the flashes fail when their simultaneous area totals more than a quarter of the displayed screen and there are more than 3 and fewer than 65 of them in any one second | Requirement |
+| 5.2.2 | Fast cuts must be avoided when they produce harmful flashing areas | Requirement |
+| 5.2.3 | Harmful red flashes must be avoided regardless of luminance change: a change between a saturated red and a colour more than 0.2 apart on the CIE 1976 UCS diagram, with the same area (more than a quarter) and count (more than 3, fewer than 65 per second) conditions; a note points to Annex C | Requirement |
+| 5.2.4 | Flashing longer than 5 s may be a risk even when 5.2.1 to 5.2.3 are met; no limit | Informative |
+| 5.2.5 | A prior warning is required when the images cannot be adjusted to meet 5.2.1 and 5.2.3 | Requirement |
+| 5.3.1 | Harmful regular patterns should be avoided (a recommendation, not a requirement): clearly discernible stripes in any direction, parallel or radial, curved or straight; stationary patterns with more than 8 light-dark pairs over more than 40% of the screen, or changing patterns (direction change, oscillation, flashing, contrast reversal) with more than 5 pairs over more than 25%; stripes differing by 20 cd/m2 or more with the darker stripe below 160 cd/m2; lasting 0.5 s or longer. Note 1: smooth flow in one direction is not harmful. Note 2: checkerboards are not provocative, while text can be when its spacing forms such stripes | Recommendation |
+| 6.1 to 6.3 | Conformance: measure flashes from the video signal (Fig. 1 signal flow), using the voltage-to-luminance relation in Annex D; Fig. 2 is an example flowchart for flashes and red flashes; conformance means meeting every applicable requirement, and a claim to meet the recommendations must state the assessment procedure | Conformance |
+| Annex C | Saturated red: a red share R/(R+G+B) of at least 80%, with R, G and B from 0 to 1 as in the relative luminance definition; Fig. C.1 shows the saturated-red region on the 1976 diagram for NTSC and for PAL and HDTV | Informative |
+| Annex D | Typical relation between luminance voltage and screen luminance | Informative |
+| Annex E | Viewing environment: preferred viewing distances from 160 cm to 450 cm as screens grow from 18 cm to 90 cm (citing BT.500); 20 cm minimum for portable devices (citing ISO 9241-307); lower screen luminance and brighter surroundings lower risk | Informative |
+| Annex F | Example checklist; its requirement list names 5.2.1, 5.2.2, 5.2.3 and 5.2.5; one checklist item speaks of simultaneous and adjacent flashes | Informative |
+
+## Boundary wording
+
+Restated from the draft, since the draft cannot be quoted:
+
+- luminance change: 20 cd/m2 **or more**;
+- darker image: **below** 160 cd/m2;
+- area: **more than** a quarter of the displayed screen;
+- count: **more than 3 and fewer than 65** flashes in any one second;
+- red difference: **more than** 0.2 on the 1976 UCS diagram;
+- saturated red: red share **at least** 80% (Annex C, informative).
+
+The Trace paper reports ISO's luminance boundary as "more than 20 cd/m2" in its text and "≥ 20" in a
+table; the draft says 20 or more. WCAG 2.2, which cites ISO for its red note, also says "more than
+0.2".
+
+## What the draft leaves undefined or differs on
+
+| Point | Where psecheck settles it |
+| --- | --- |
+| The published 2016 text may differ from the 2014 draft | Provisional verdict label ([ADR 0009](../adr/0009-six-rule-sets-in-version-1.md)) |
+| 3.1 defines a flash in relative luminance while 5.2.1 sets limits in cd/m2 | Open; the change that implements the ISO rule set must settle it in a decision record |
+| No pacing exception (ITU-R and Ofcom have one) | Not an omission to fill: the rule set has none |
+| The 65-per-second upper bound lets a mix of fast and slow flashing escape (Trace paper) | Open for the ISO change |
+| No HDR rule; data only from screens up to 200 cd/m2 | Not discussed in the interview; the HDR change must state how ISO applies to HDR files, under [ADR 0015](../adr/0015-four-step-procedure-for-interpretations.md) |
+| How a transition and a simultaneous area are measured | analysis model, `docs/architecture/analysis-model.md` |
+| Flashing longer than 5 s (5.2.4) | [ADR 0035](../adr/0035-extended-flashing-is-a-warning.md) |
+| Prior warning (5.2.5) | psecheck judges the pictures; whether the report mentions the warning route is open for the report change |
+| How distinct stripes must be to count, regularity, pattern area method | Open; step 2 of the four-step procedure, see [pattern hazards](../research/pattern-hazards.md) |
+| Viewing distance for patterns | [ADR 0022](../adr/0022-pattern-viewing-distance-default.md) |
+| Red boundary "more than 0.2" against Trace's "0.2 or greater" | [ADR 0017](../adr/0017-each-rule-set-keeps-its-own-boundaries.md) |

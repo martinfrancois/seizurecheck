@@ -1,0 +1,223 @@
+# Existing tools
+
+Gathered on 2026-11-13, at the start of and during the design interview. The owner's opening message
+listed the starting material (Luma, Trace's PEAT and open-source tool pages, EA IRIS, Harding FPA,
+Trace's GitHub account). Facts come from the tools' own web pages, manuals, data sheets and source
+code, the GitHub API (`gh api`) for repository metadata, and the later research runs on red flashes,
+measurement details, patterns and languages. Where a fact comes from a summary, a search result or
+another paper, the text says so.
+
+This note explains why psecheck exists and what it must do better. The detailed evidence on how each
+tool measures red flashes, transitions, area, motion and patterns is in [red flash
+definitions](red-flash-definitions.md), [flash measurement details](flash-measurement-details.md)
+and [pattern hazards](pattern-hazards.md).
+
+## Harding FPA
+
+Commercial analyser by Cambridge Research Systems (CRS) with Whitedot, sold "since 2001", product
+version 6, analysis algorithm FPA v3.5 (v2.5 for legacy SD)
+([hardingfpa.com](https://www.hardingfpa.com/)).
+
+- Status in the UK: its site calls it "an allowable PSE device according to DPP Technical Standards
+  v4.0 and later". The UK broadcasters' delivery body granted that status; Harding could not declare
+  it for itself. The [DPP device list
+  v3.4.1](https://clearcast.co.uk/wp-content/uploads/2024/02/DPP-Supplement-PSE-Test-Devices-v3.4.1-1.pdf)
+  lists products and algorithm versions only, with no test protocol or test material. [DPP012
+  v2.0](https://cdn-2.4sales.com/staging/2025-11/dpp012-production-and-post-production-commercial-guidance-v2.0[43].pdf)
+  asks for a certificate "to prevent multiple tests with different results".
+- Output: PDF pass certificates and heat maps.
+- Formats: base support is 1080p60 SDR; UHD, 8K and HDR (HLG, PQ, Dolby Vision) are paid extensions.
+  Runs on Windows 10 and 11 and on macOS. Products: Desktop, Server, UK Digital, an FX plug-in, and
+  a Viewer. A separate "legaliser" product changes footage to pass.
+- Modes, per [hardingtest.com](https://www.hardingtest.com/): "Ofcom/ITC", "Japan/NAB 2006 (Japan
+  Only)" and "ITU-R BT.1702-3 (Netflix, Amazon Prime, HDR10, HLG & non-UK)". The HD manual 3.6.0
+  treats Ofcom and ITU as one mode. "Japan NAB 2006" is the 2006 Japanese text, without the 2020 HDR
+  rules.
+- Method, from its manuals and FAQ: per-pixel transitions of at least 20 cd/m2 "after compensation
+  for motion and noise", then a search for the opposing transition; a per-pixel count of transitions
+  in the most recent second; the verdict looks at "the most active 25% of the image frame"; all
+  video is resized and analysed in 16:9; a Japan-mode scene change is 80% of the image with a 20 IRE
+  transition, which lowers the allowed transitions from 6 to 3; extended-flash warnings for
+  near-limit activity in at least 80% of the most recent 5 s; a pattern detector for stationary,
+  regular patterns with an unpublished regularity limit.
+- What it does not publish: its red definition (one second-hand hint says R/(R+G+B) ≥ 0.8), its
+  motion compensation, its accumulation rule, its luminance mapping, and its warning thresholds in
+  physical units. The [Trace paper](https://pmc.ncbi.nlm.nih.gov/articles/PMC11872230/) reports
+  Harding failing a video when flashing is "close to the guideline limit in more than 80% of video
+  frames in the last 5 s"; the Harding manual itself calls this a warning.
+
+## PEAT (Trace Center)
+
+The Photosensitive Epilepsy Analysis Tool, published by the Trace Center at the University of
+Maryland ([PEAT page](https://trace.umd.edu/peat/), [user guide](https://trace.umd.edu/?p=719)).
+
+- Version 1.6, dated 2017-02-15. Windows only. Reads AVI files only; screen capture "does not always
+  work". It needs an uncompressed bottom-up BI_RGB AVI.
+- Its analysis engine (PSEe) is copyright Cambridge Research Systems. Its licence bans commercial
+  broadcast, film, home entertainment and game use. It was funded by NIDRR grants.
+- It applies the WCAG 2.0 rule: a 341 x 256 px area at 1024 x 768, and the WCAG 2.0 red formula (R −
+  G − B) x 320. It reports general flash, red flash and extended-flash warnings (at least one third
+  of the Ofcom failure level in at least 80% of the images over any 5 s). It has no pattern
+  analysis.
+- Trace's page says PEAT is "breaking in slow motion": it is decaying with age. The owner quoted
+  this as the thing psecheck must avoid ([ADR 0034](../adr/0034-longevity-measures.md)).
+
+## EA IRIS
+
+[electronicarts/IRIS](https://github.com/electronicarts/IRIS), C++ with OpenCV through vcpkg,
+BSD-3-Clause. Facts as of 2026-11-13: 241 stars; releases 1.0.0 (2024-04-01) and 1.1.0 (2024-04-21);
+last push 2025-01-14; issues 5, 8, 9 and 10 open; a macOS pull request (4) closed; contributors must
+sign a CLA.
+
+Its README says it "is not intended to guarantee, certify or otherwise validate visual content's
+compliance with legal, regulatory or other requirements". The owner called this disclaimer his
+biggest problem with IRIS; it is where the design interview started
+([ADR 0007](../adr/0007-definite-verdict-per-standard-and-version.md)).
+
+What the source of version 1.1.0 does (read on 2026-11-13):
+
+- Thresholds from `appsettings.json`: relative luminance flash threshold 0.1, dark threshold 0.8;
+  red flash threshold 20, `RedDarkThreshold` 321; transition tracker maximum 6, minimum 4, extended
+  failure when 4 s of a 5 s window are flagged, warning at 4 transitions; flash area proportion
+  0.25; pattern detection MinStripes 6, TimeThreshold 0.5, AreaProportion 0.25.
+- Area: `Flash::CheckSafeArea` counts the pixels whose value changed at all between two frames. If
+  that count is at least 25% of the frame, it returns the change of the whole-frame mean luminance;
+  otherwise 0.
+- Transitions: `CheckTransition` adds up same-sign differences of the frame mean and resets on a
+  sign change, with `TIME_WINDOW` 1.0 s. `IsFlashTransition` tests the darker frame mean against
+  0.8.
+- Colour: 8-bit BGR converted to linear sRGB through a 256-entry lookup table (`FrameRgbConverter`,
+  `cv::LUT`), whatever the file's real transfer function. Relative luminance uses the weights
+  0.0722, 0.7152 and 0.2126 in BGR order. No HDR and no 10-bit path.
+- Red: the WCAG 2.0 (R − G − B) x 320 approach, partly in commented-out code.
+- Time: `VideoAnalyser` rounds `avg_frame_rate` to a whole number, and file mode computes timestamps
+  as `1000*numFrames/fps`. A time-based frame manager exists only in real-time mode.
+- Patterns: off by default; an FFT-based detector with its own thresholds (20% and 10% thresholds,
+  contour area 0.00155 of the frame, average light luminance at least 0.25). It fails a pattern
+  after 0.5 s, which matches ISO 9241-391 draft clause 5.3.1, but it ignores the 20 cd/m2 and 160
+  cd/m2 test, motion type and the 40% stationary case. Details in [pattern
+  hazards](pattern-hazards.md).
+- Output: a per-frame CSV with frame results from 0 to 3. Tests: 8 expected-CSV regression files.
+
+### Two worked examples of the area logic
+
+These come from the interviewing agent's arithmetic on the code above (17:23 UTC), not from a run of
+IRIS.
+
+| Case | IRIS arithmetic | IRIS result | Result under the standards |
+| --- | --- | --- | --- |
+| 30% of the screen flashes from black to 0.3 relative luminance; the rest is still | changed pixels 30%, so the gate opens; mean change 0.30 x 0.3 = 0.09 | no transition, because 0.09 < 0.1 | a flash: each of those pixels changes by 0.3 over 30% of the screen |
+| 11% of the screen flashes black to white; the rest has film grain | changed pixels about 100%, so the gate opens; mean change 0.11 x 1.0 = 0.11 | a transition, because 0.11 ≥ 0.1 | no flash: only 11% of the screen flashes |
+
+The first case misses a large flash because the whole-frame mean dilutes it. The second raises a
+false alarm because grain makes every pixel count as "changed".
+
+### Where IRIS does not differ
+
+IRIS is already cross-platform, permissively licensed, and has a pattern detector. Pattern detection
+is the one area where IRIS had something psecheck has to match.
+
+## Apple VideoFlashingReduction
+
+[apple-aiml-research/VideoFlashingReduction](https://github.com/apple-aiml-research/VideoFlashingReduction),
+MIT licence, code in Wolfram, MATLAB and Swift/Metal; 190 stars, last push 2026-09-11. Early in the
+interview the repository was also seen under the `apple` organisation; which name is current was not
+settled.
+
+It is a mitigation method, not a conformance checker. It filters the frame-average luminance (no
+per-pixel transitions), snaps the frame rate to the nearest of 24, 25, 30, 50, 60, 90 or 120 Hz,
+converts with `(RGB/255).^2.2` and the 0.299/0.587/0.114 weights at a default of 100 nits, and has
+no red rule.
+
+## FFmpeg photosensitivity filter
+
+[`vf_photosensitivity.c`](https://github.com/FFmpeg/FFmpeg/blob/master/libavfilter/vf_photosensitivity.c),
+part of FFmpeg's libavfilter, LGPL. FFmpeg's filter documentation describes it as reducing "various
+flashes in video, so to help users with epilepsy". Options: `frames` (default 30), `threshold`,
+`skip`, `bypass` and `blend`. It averages an 8 x 8 grid of cells (`GRID_SIZE 8`) and sums RGB
+differences. It has no red rule and names no standard. Like Apple's code it changes footage; it does
+not give a verdict.
+
+## Luma (Includia)
+
+A web tool described in a paper by Topaloglu (2022, [archived
+PDF](https://web.archive.org/web/20240218211449/https://www.includia.com/luma-paper.pdf); [product
+page](https://web.archive.org/web/20250901145459/https://www.includia.com/luma/)). The product page
+claims conformance with WCAG 2.3.1 and ITU-R BT.1702-2.
+
+- Per-pixel transitions: a transition runs from a stored start state to the next extremum, with no
+  time limit.
+- A uniform (box) filter before analysis, so fine checkerboards are ignored; a test checkerboard of
+  15 x 11 px squares passed.
+- WCAG area: one third of the frame's width by one third of its height (160 x 120 at 480 x 360) as a
+  sliding 10° window. That is about 2.6 times more lenient than WCAG's 341 x 256 px rectangle on a
+  1920 x 1080 frame (2.78% of the frame against 1.05%).
+- 11 synthetic test videos on Zenodo, record 7049057.
+- Analyses the whole frame. No published red rule was found (UNVERIFIED).
+
+## Other commercial QC tools
+
+Interra BATON, Venera (which uses the CRS engine), Vidchecker (Telestream; see Vidcheck patent
+US10911797B2), Telestream Aurora and Vantage, Hybrik and Hitachi Flicker Check all report against
+BT.1702, Ofcom or the Japanese guideline. None publishes its red rule or its measurement method:
+they repeat the standard's wording, and Hybrik's documentation says "There are no specific
+settings". BATON claims "pattern analysis conforming to ITU-R BT.1702" without a method. The
+Vidcheck patent averages over a grid of sub-areas and never mentions motion. A Tektronix patent
+mentions "20 nit" bar patterns. Nothing was found for Cerify, Leader, Astrodesign or K-WILL
+(UNVERIFIED). Sources and quotes: [red flash definitions](red-flash-definitions.md) and [pattern
+hazards](pattern-hazards.md).
+
+## Small open-source projects
+
+| Project | What it is |
+| --- | --- |
+| [rakeeb-hossain/PEAT_V2](https://github.com/rakeeb-hossain/PEAT_V2) (7★) | Unofficial C++ reimplementation of PEAT; WCAG 2.0 red formula |
+| [tokoroten/iris-pse-detection](https://github.com/tokoroten/iris-pse-detection) | Python port of IRIS; `red_ratio >= 0.8` and the WCAG 2.0 formula |
+| LeoLezury/Hydrogen (57★) | C++ tool; not analysed |
+| [gbaloch/pulse](https://github.com/gbaloch/pulse) | Scanline pattern heuristic, self-described "experimental", 25% even for stationary patterns |
+
+## The Trace Center project
+
+The Trace Center at the University of Maryland announced an [open-source photosensitive epilepsy
+analysis tool](https://trace.umd.edu/open-source-photosensitive-epilepsy-analysis-tool/) with the
+same goal as psecheck. The owner pointed to it as the model for how good psecheck should be.
+
+- Lead: J. Bern Jordan. Funding: NIDILRR grant 90REGE0024; the proposed guidelines also acknowledge
+  grant 90REGE0008 and a gift from Meta.
+- Stated aim: "Instead of stating 'this may have a hazard', systems could note where the hazard is".
+- Intended users: content creators, social platforms and streaming services.
+- Published so far ([traceRERC on GitHub](https://github.com/traceRERC)): test media and proposed
+  guidelines, no analysis code.
+  - [pse-test-media](https://github.com/traceRERC/pse-test-media): a Python/OpenCV generator and
+    per-video definitions with expected results, BSD-3-Clause, last commit ef78542 on 2026-09-09.
+    How psecheck uses it is described in `docs/research/trace-test-media.md`.
+  - [pseGuidelines](https://github.com/traceRERC/pseGuidelines): the 2024 proposal
+    (`pseGuidelines.md`, CC BY 4.0) and the original text from the paper (`guidelinesFromPaper.md`,
+    CC BY-ND 4.0), created 2024-12-17, last commit 48d0c20 on that day. Digest: [Trace 2024
+    proposal](../standards/trace-2024-proposal.md).
+- Papers: Jordan and Vanderheiden 2024, the gap analysis behind the proposal
+  ([ACM](https://doi.org/10.1145/3694790), [author
+  manuscript](https://pmc.ncbi.nlm.nih.gov/articles/PMC11872230/)); Jordan 2025, which describes how
+  the test videos are built ([DOI](https://doi.org/10.1007/978-3-031-93848-1_7),
+  [PMC](https://pmc.ncbi.nlm.nih.gov/articles/PMC12249941/)). The 2025 paper lists the existing
+  tools and says none of three it names strictly follows the standards, but it scores no tool. No
+  published per-tool score on Trace's videos was found, so psecheck publishing its own would be new.
+
+## How psecheck differs from IRIS
+
+The owner asked that psecheck not be "jsut making an iris remake" (verbatim, 17:20:44 UTC). The
+agent's answer at 17:23 UTC, with the decisions that later made each line binding:
+
+| Aspect | IRIS, from its code | psecheck | Record |
+| --- | --- | --- | --- |
+| Standard | Names none; mixes WCAG thresholds with a broadcast area rule and its own extended-flash rule | One verdict per named standard and version, each rule traceable to a clause | [ADR 0007](../adr/0007-definite-verdict-per-standard-and-version.md) |
+| Flash area | Any changed pixel counts; threshold applied to the frame average | Per-pixel tracking: the same pixels must cross the threshold in both directions | analysis model, `docs/architecture/analysis-model.md` |
+| WCAG area rule | 25% of the whole frame | 25% of any 10° field, from WCAG's 341 x 256 rectangle or a stated viewing condition | [ADR 0021](../adr/0021-viewing-condition-default-with-override.md) |
+| Colour | Every file treated as 8-bit sRGB | Transfer function, bit depth and range from the file's metadata, PQ and HLG included | [ADR 0024](../adr/0024-ffmpeg-built-in-behind-a-small-interface.md) |
+| Red flash | WCAG 2.0 formula | Each standard's own definition; the ISO definition where a broadcast standard gives none | [ADR 0016](../adr/0016-iso-red-flash-definition-for-broadcast-standards.md) |
+| Timing | One second is the average frame rate rounded to whole frames | Frame timestamps, so 29.97 fps, variable and high frame rates are measured in real time | analysis model |
+| Patterns | Off by default; no motion class, no 40% case, no 20 or 160 cd/m2 test | Each standard's pattern rule, with public generated pattern tests | [ADR 0012](../adr/0012-regular-patterns-in-version-1.md) |
+| Evidence | 8 regression files of its own | Results on the reference set, including all Trace test videos, published with every release | [ADR 0032](../adr/0032-tool-version-and-analysis-version-per-standard.md) |
+| Report | Per-frame CSV, no position in the frame | When, where in the frame, the measured values against the limit, and the interpretations relied on | [ADR 0027](../adr/0027-command-defaults-exit-codes-and-report.md) |
+| Claim | A disclaimer instead of a verdict | A pass or fail per standard; only the licence's warranty clause as disclaimer | [ADR 0007](../adr/0007-definite-verdict-per-standard-and-version.md) |
+| Contributions | Last release April 2024; contributors sign an EA agreement | Active; Apache-2.0 with no contributor agreement | [ADR 0020](../adr/0020-apache-2-0-licence.md) |

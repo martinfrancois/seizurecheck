@@ -10,6 +10,12 @@ A published photosensitive epilepsy guideline identified by name and version, fo
 BT.1702-3 or WCAG 2.2 Success Criterion 2.3.1.
 _Avoid_: Guideline (unversioned), rules, criteria
 
+**Rule set**:
+The limits psecheck checks a video against for one standard, or for the Trace Center 2024
+proposal, which is not a standard. Each rule set gives one verdict and keeps the boundaries its
+own text states.
+_Avoid_: Mode, profile
+
 **Verdict**:
 A pass or fail of one video against one standard. A video has one verdict per standard and no
 overall verdict.
