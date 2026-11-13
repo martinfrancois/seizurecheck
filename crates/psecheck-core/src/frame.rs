@@ -1,0 +1,402 @@
+//! The frame: the one input type of the analysis.
+//!
+//! A decoder, a test generator or a browser front end builds frames, and the
+//! analysis reads nothing else. `Frame::new` checks a frame once, so the
+//! stages after it can rely on plane sizes and sample values without checking
+//! again.
+
+use core::fmt;
+use core::num::NonZeroU32;
+
+use crate::colour::{ColourDescription, Matrix};
+
+/// The number of bits per sample, from 8 to 16.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub struct BitDepth(u8);
+
+impl BitDepth {
+    /// The lowest bit depth a frame can have.
+    pub const MIN: u8 = 8;
+    /// The highest bit depth a frame can have: a sample is stored in 16 bits.
+    pub const MAX: u8 = 16;
+
+    /// Accepts a bit depth from [`Self::MIN`] to [`Self::MAX`].
+    ///
+    /// # Errors
+    ///
+    /// [`FrameError::UnsupportedBitDepth`] for any other depth.
+    pub fn new(bits: u8) -> Result<Self, FrameError> {
+        if (Self::MIN..=Self::MAX).contains(&bits) {
+            Ok(Self(bits))
+        } else {
+            Err(FrameError::UnsupportedBitDepth(bits))
+        }
+    }
+
+    /// The number of bits per sample.
+    #[must_use]
+    pub fn bits(self) -> u8 {
+        self.0
+    }
+
+    /// The highest code value a sample of this depth can hold.
+    #[must_use]
+    pub fn max_code(self) -> u16 {
+        u16::MAX >> (Self::MAX - self.0)
+    }
+}
+
+/// The length of one timestamp tick in seconds, as a fraction above zero.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct TimeBase {
+    numerator: NonZeroU32,
+    denominator: NonZeroU32,
+}
+
+impl TimeBase {
+    /// A time base of `numerator / denominator` seconds per tick.
+    ///
+    /// # Errors
+    ///
+    /// [`FrameError::ZeroTimeBase`] when either number is 0.
+    pub fn new(numerator: u32, denominator: u32) -> Result<Self, FrameError> {
+        match (NonZeroU32::new(numerator), NonZeroU32::new(denominator)) {
+            (Some(numerator), Some(denominator)) => Ok(Self {
+                numerator,
+                denominator,
+            }),
+            _ => Err(FrameError::ZeroTimeBase),
+        }
+    }
+
+    /// The numerator of the seconds per tick.
+    #[must_use]
+    pub fn numerator(self) -> u32 {
+        self.numerator.get()
+    }
+
+    /// The denominator of the seconds per tick.
+    #[must_use]
+    pub fn denominator(self) -> u32 {
+        self.denominator.get()
+    }
+}
+
+/// When a frame is shown: `pts` ticks of `time_base` seconds each.
+///
+/// Both stay integers. Rounding to a floating-point number of seconds would
+/// move a frame across the edge of a one-second window on some frame rates.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Timestamp {
+    /// The presentation timestamp in ticks.
+    pub pts: i64,
+    /// The length of one tick.
+    pub time_base: TimeBase,
+}
+
+/// Whether a frame holds one picture or two interlaced fields.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FieldOrder {
+    /// One picture taken at one time.
+    Progressive,
+    /// Two fields, the one with the top line first in time.
+    TopFieldFirst,
+    /// Two fields, the one with the second line first in time.
+    BottomFieldFirst,
+}
+
+/// How many pixels share one chroma sample of a Y'CbCr frame.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ChromaSubsampling {
+    /// 4:4:4, one chroma sample per pixel.
+    Cs444,
+    /// 4:2:2, one chroma sample per two pixels of a row.
+    Cs422,
+    /// 4:2:0, one chroma sample per two by two pixels.
+    Cs420,
+}
+
+impl ChromaSubsampling {
+    /// How often the frame's width halves to give the chroma width: 0 or 1.
+    #[must_use]
+    pub fn horizontal_shift(self) -> u32 {
+        match self {
+            Self::Cs444 => 0,
+            Self::Cs422 | Self::Cs420 => 1,
+        }
+    }
+
+    /// How often the frame's height halves to give the chroma height: 0 or 1.
+    #[must_use]
+    pub fn vertical_shift(self) -> u32 {
+        match self {
+            Self::Cs444 | Self::Cs422 => 0,
+            Self::Cs420 => 1,
+        }
+    }
+
+    /// The width and height of a chroma plane. An odd size rounds up, so the
+    /// last column and row have a chroma sample of their own.
+    pub(crate) fn chroma_size(self, width: usize, height: usize) -> (usize, usize) {
+        (
+            width.div_ceil(1 << self.horizontal_shift()),
+            height.div_ceil(1 << self.vertical_shift()),
+        )
+    }
+}
+
+/// The samples of a frame, row by row from the top left, without padding.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Pixels {
+    /// Three samples per pixel in the order R', G', B'.
+    PackedRgb(Vec<u16>),
+    /// One plane per component.
+    PlanarYCbCr {
+        /// How the chroma planes are subsampled.
+        subsampling: ChromaSubsampling,
+        /// Luma, one sample per pixel.
+        y: Vec<u16>,
+        /// Blue-difference chroma.
+        cb: Vec<u16>,
+        /// Red-difference chroma.
+        cr: Vec<u16>,
+    },
+}
+
+/// A plane of samples, named in errors.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Plane {
+    /// The packed R'G'B' samples.
+    Rgb,
+    /// The luma plane of a Y'CbCr frame.
+    Luma,
+    /// The blue-difference chroma plane.
+    Cb,
+    /// The red-difference chroma plane.
+    Cr,
+}
+
+impl fmt::Display for Plane {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str(match self {
+            Self::Rgb => "R'G'B'",
+            Self::Luma => "luma",
+            Self::Cb => "Cb",
+            Self::Cr => "Cr",
+        })
+    }
+}
+
+/// What stays the same for every frame of a video.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct FrameFormat {
+    /// The width in pixels.
+    pub width: u32,
+    /// The height in pixels.
+    pub height: u32,
+    /// The bits per sample.
+    pub bit_depth: BitDepth,
+    /// How the stored values relate to light.
+    pub colour: ColourDescription,
+    /// Whether frames are progressive or interlaced.
+    pub field_order: FieldOrder,
+}
+
+/// One decoded picture with its timestamp and colour description.
+///
+/// The fields are private so that every frame has passed [`Frame::new`]. Why
+/// a frame owns 16-bit samples:
+/// `docs/adr/0059-frames-own-their-samples-as-16-bit-values-and-are-checked-once.md`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Frame {
+    format: FrameFormat,
+    /// The format's width and height as plane indices.
+    width: usize,
+    height: usize,
+    timestamp: Timestamp,
+    pixels: Pixels,
+}
+
+impl Frame {
+    /// Checks the samples against the format and builds the frame.
+    ///
+    /// # Errors
+    ///
+    /// A [`FrameError`] when the frame is empty, a plane has the wrong size,
+    /// a sample exceeds the bit depth, or the matrix does not fit the layout.
+    pub fn new(
+        format: FrameFormat,
+        timestamp: Timestamp,
+        pixels: Pixels,
+    ) -> Result<Self, FrameError> {
+        if format.width == 0 || format.height == 0 {
+            return Err(FrameError::EmptyFrame);
+        }
+        let width = usize::try_from(format.width).map_err(|_| FrameError::TooLarge)?;
+        let height = usize::try_from(format.height).map_err(|_| FrameError::TooLarge)?;
+        let max = format.bit_depth.max_code();
+        let matrix = format.colour.matrix;
+        match &pixels {
+            Pixels::PackedRgb(samples) => {
+                if matrix != Matrix::Identity {
+                    return Err(FrameError::MatrixMismatch { matrix });
+                }
+                let expected = sample_count(width, height)?
+                    .checked_mul(RGB_COMPONENTS)
+                    .ok_or(FrameError::TooLarge)?;
+                check_plane(Plane::Rgb, samples, expected, max)?;
+            }
+            Pixels::PlanarYCbCr {
+                subsampling,
+                y,
+                cb,
+                cr,
+            } => {
+                if matrix == Matrix::Identity {
+                    return Err(FrameError::MatrixMismatch { matrix });
+                }
+                let (chroma_width, chroma_height) = subsampling.chroma_size(width, height);
+                let chroma = sample_count(chroma_width, chroma_height)?;
+                check_plane(Plane::Luma, y, sample_count(width, height)?, max)?;
+                check_plane(Plane::Cb, cb, chroma, max)?;
+                check_plane(Plane::Cr, cr, chroma, max)?;
+            }
+        }
+        Ok(Self {
+            format,
+            width,
+            height,
+            timestamp,
+            pixels,
+        })
+    }
+
+    /// The size, bit depth, colour description and field order.
+    #[must_use]
+    pub fn format(&self) -> &FrameFormat {
+        &self.format
+    }
+
+    /// When the frame is shown.
+    #[must_use]
+    pub fn timestamp(&self) -> Timestamp {
+        self.timestamp
+    }
+
+    /// The samples.
+    #[must_use]
+    pub fn pixels(&self) -> &Pixels {
+        &self.pixels
+    }
+
+    /// The width in pixels, as an index into a row.
+    pub(crate) fn width(&self) -> usize {
+        self.width
+    }
+
+    /// The height in pixels, as an index into the rows.
+    pub(crate) fn height(&self) -> usize {
+        self.height
+    }
+}
+
+/// The samples per pixel of packed R'G'B'.
+pub(crate) const RGB_COMPONENTS: usize = 3;
+
+fn sample_count(width: usize, height: usize) -> Result<usize, FrameError> {
+    width.checked_mul(height).ok_or(FrameError::TooLarge)
+}
+
+fn check_plane(plane: Plane, samples: &[u16], expected: usize, max: u16) -> Result<(), FrameError> {
+    if samples.len() != expected {
+        return Err(FrameError::PlaneSize {
+            plane,
+            expected,
+            found: samples.len(),
+        });
+    }
+    match samples.iter().copied().find(|&sample| sample > max) {
+        Some(value) => Err(FrameError::SampleOutOfRange { plane, value, max }),
+        None => Ok(()),
+    }
+}
+
+/// Why a frame, a bit depth or a time base was refused.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FrameError {
+    /// The bit depth is outside 8 to 16.
+    UnsupportedBitDepth(u8),
+    /// The time base has a numerator or a denominator of 0.
+    ZeroTimeBase,
+    /// The width or the height is 0.
+    EmptyFrame,
+    /// The number of samples does not fit the address space of this platform.
+    TooLarge,
+    /// A plane does not hold the number of samples the format needs.
+    PlaneSize {
+        /// The plane with the wrong size.
+        plane: Plane,
+        /// The number of samples the format needs.
+        expected: usize,
+        /// The number of samples the plane holds.
+        found: usize,
+    },
+    /// A sample is above the highest code value of the bit depth.
+    SampleOutOfRange {
+        /// The plane that holds the sample.
+        plane: Plane,
+        /// The sample.
+        value: u16,
+        /// The highest code value of the bit depth.
+        max: u16,
+    },
+    /// Packed R'G'B' came with a Y'CbCr matrix, or planar Y'CbCr with the
+    /// identity matrix.
+    MatrixMismatch {
+        /// The matrix of the colour description.
+        matrix: Matrix,
+    },
+}
+
+impl fmt::Display for FrameError {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match *self {
+            Self::UnsupportedBitDepth(bits) => write!(
+                formatter,
+                "a bit depth of {bits} is not supported; frames have {} to {} bits per sample",
+                BitDepth::MIN,
+                BitDepth::MAX
+            ),
+            Self::ZeroTimeBase => {
+                formatter.write_str("a time base needs a numerator and a denominator above 0")
+            }
+            Self::EmptyFrame => formatter.write_str("a frame needs a width and a height above 0"),
+            Self::TooLarge => {
+                formatter.write_str("the frame holds more samples than this platform can address")
+            }
+            Self::PlaneSize {
+                plane,
+                expected,
+                found,
+            } => write!(
+                formatter,
+                "the {plane} plane holds {found} samples where the frame's size needs {expected}"
+            ),
+            Self::SampleOutOfRange { plane, value, max } => write!(
+                formatter,
+                "the {plane} plane holds the sample {value}, above the highest code value {max} of its bit depth"
+            ),
+            Self::MatrixMismatch {
+                matrix: Matrix::Identity,
+            } => {
+                formatter.write_str("a Y'CbCr frame needs a Y'CbCr matrix, not the identity matrix")
+            }
+            Self::MatrixMismatch { matrix } => write!(
+                formatter,
+                "an R'G'B' frame needs the identity matrix, not {matrix}"
+            ),
+        }
+    }
+}
+
+impl core::error::Error for FrameError {}

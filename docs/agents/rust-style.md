@@ -23,8 +23,15 @@ that can change a verdict follows these rules:
 - Avoid FFmpeg's `swscale` for converting pixel formats and sizes. Where it can't be avoided, set
   its bit-exact flags.
 
-The proof is a fingerprint of the detailed results, compared in CI across the three platforms.
-That comparison does not exist yet. The change that adds the first analysis adds it.
+The proof has two parts. The lookup tables are the only values built with floating-point
+functions, and `crates/psecheck-core/tests/photometry_tables.rs` pins the SHA3-256 digest of each
+one, so a platform that builds a different table fails its tests. The second part is a
+fingerprint of the detailed results, compared in CI across the three platforms. That comparison
+does not exist yet. The change that adds the first verdict adds it.
+
+A new lookup table gets its digest in that test file in the same change. Compute the digest
+outside the code base, from the table's formula in decimal arithmetic of at least 50 digits, so
+that the pinned value does not come from the code it checks.
 
 A module whose arithmetic decides a verdict opts into Clippy's float lint at its top with
 `#![deny(clippy::float_arithmetic)]` and allows it only at the sites that follow the rules above,

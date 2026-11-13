@@ -137,22 +137,26 @@ The steps, all in integers ([ADR
 0053](../adr/0053-integer-photometry-and-pixel-counts-for-identical-verdicts.md)):
 
 1. Convert Y'CbCr to R'G'B' when the frame is not RGB, with the matrix and range of the colour
-   description. Chroma planes are upsampled to full resolution first, by one fixed integer filter.
-   This page does not choose the filter. The change that adds colour conversion to the core
-   specifies and tests it, and until then the page does not determine verdicts on subsampled
-   input.
+   description. The result keeps the bit depth and range of the file ([ADR
+   0058](../adr/0058-convert-ycbcr-to-rgb-code-values-of-the-same-depth-and-range.md)). With 4:2:2
+   or 4:2:0 chroma, each pixel takes the chroma sample at its own column, and with 4:2:0 also at
+   its own row, halved and rounded down. No chroma value is interpolated ([ADR
+   0056](../adr/0056-repeat-subsampled-chroma-samples.md)).
 2. Look each of R', G', B' up in the table of the photometric model. The table has one entry per
    code value at the file's bit depth. An entry is the light of that component in units of
    1/65,536 cd/m2 for a white of that level: entry = round(peak * EOTF(V) * 65,536).
 3. `L = (wR * R + wG * G + wB * B + 32,768) >> 16`, with the luminance weights of the content's
    primaries as integers that sum to 65,536. For BT.709 and sRGB primaries the weights are 13,933,
-   46,871 and 4,732 (0.2126, 0.7152, 0.0722).
+   46,871 and 4,732 (0.2126, 0.7152, 0.0722). These are the weights as the standards print them,
+   not the middle row of the matrix in step 5 ([ADR
+   0057](../adr/0057-luminance-weights-as-the-standards-print-them-and-the-chromaticity-matrix-of-wcag.md)).
 4. `black = (R + G + B == 0)` and `red = R > 0 and R >= 4 * (G + B)`, on the linear values of
    step 2. The red test is R/(R+G+B) >= 0.8 without a division. Black has no red share and is
    not a saturated red.
-5. A black pixel has no chromaticity, and `u` and `v` stay 0. Otherwise `X`, `Y`, `Z` come from
-   the linear values with the integer matrix of the content's primaries,
-   `d = X + 15 * Y + 3 * Z`, `u = round(4 * X * 65,536 / d)` and
+5. A black pixel has no chromaticity, and photometry gives it no `u` and `v`. Otherwise `X`, `Y`,
+   `Z` come from the linear values with the integer matrix of the content's primaries, in units of
+   1/65,536. For BT.709 and sRGB primaries it is the matrix of WCAG's Understanding page for
+   2.3.1. Then `d = X + 15 * Y + 3 * Z`, `u = round(4 * X * 65,536 / d)` and
    `v = round(9 * Y * 65,536 / d)`, rounding half up.
 
 HLG needs one more step because its display light depends on the pixel's own luminance: the
@@ -165,9 +169,9 @@ Worked example, sRGB content, 8 bit:
 | (64, 64, 64) | 10.25 | 0.333 | no | 0.1978 | 0.4683 |
 | (90, 90, 90) | 20.45 | 0.333 | no | 0.1978 | 0.4683 |
 | (205, 78, 78) | 37.96 | 0.8003 | yes | 0.3425 | 0.4995 |
-| (204, 78, 78) | 37.68 | 0.7985 | no | 0.3417 | 0.4994 |
+| (204, 78, 78) | 37.67 | 0.7985 | no | 0.3417 | 0.4994 |
 | (60, 132, 132) | 38.26 | 0.0892 | no | 0.1521 | 0.4585 |
-| (255, 0, 0) | 42.53 | 1.000 | yes | 0.4507 | 0.5229 |
+| (255, 0, 0) | 42.52 | 1.000 | yes | 0.4507 | 0.5229 |
 | (0, 0, 0) | 0.00 | none | no | none | none |
 
 ## Transition detection
@@ -786,8 +790,8 @@ The test generator needs definitions for each, on both sides of the limit:
    between slow flashes.
 6. SDR video in BT.709 with narrow range at 8 and 10 bit, for BT.1886 under ITU-R and the table
    model under Ofcom: code values on both sides of 20 and 160 cd/m2.
-7. PQ and HLG content for every rule set, and 4:2:0 and 4:2:2 files once the chroma filter is
-   specified.
+7. PQ and HLG content for every rule set, and 4:2:0 and 4:2:2 files with a colour edge inside a
+   pair of pixels, where repeating the chroma sample decides the result.
 8. Other resolutions for the scaled windows: 1280 x 720, 3840 x 2160, a 4:3 and a portrait file.
 9. NHK/JBA: every row of its table, the relaxed tier on both sides of each of its three limits,
    red without the tier, and scene changes at 79% and 80% of the frame, 3 and 4 in a second, in

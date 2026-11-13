@@ -75,6 +75,10 @@ How flashes are measured, summed up in the [analysis model](architecture/analysi
 - [ADR 0055](adr/0055-wcag-fine-balanced-patterns-by-a-block-and-balance-test.md): WCAG's exemption for fine balanced patterns
 - [ADR 0053](adr/0053-integer-photometry-and-pixel-counts-for-identical-verdicts.md): integer photometry and pixel counts
 - [ADR 0054](adr/0054-one-pass-core-with-rule-sets-as-data.md): a one-pass core with rule sets as data
+- [ADR 0059](adr/0059-frames-own-their-samples-as-16-bit-values-and-are-checked-once.md): a frame owns 16-bit samples and is checked when it is built
+- [ADR 0058](adr/0058-convert-ycbcr-to-rgb-code-values-of-the-same-depth-and-range.md): Y'CbCr becomes R'G'B' code values of the same depth and range
+- [ADR 0056](adr/0056-repeat-subsampled-chroma-samples.md): subsampled chroma samples are repeated, not interpolated
+- [ADR 0057](adr/0057-luminance-weights-as-the-standards-print-them-and-the-chromaticity-matrix-of-wcag.md): luminance weights as the standards print them, chromaticity from the matrix WCAG prints
 
 The program:
 

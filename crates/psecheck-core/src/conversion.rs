@@ -1,0 +1,205 @@
+//! Colour conversion: Y'CbCr to R'G'B' code values, in integers.
+//!
+//! The result keeps the bit depth and the range of the frame, so a narrow-range
+//! frame gives narrow-range R'G'B' and values above nominal white survive
+//! until the photometric model reads them.
+
+// A converted code value picks the lookup table entry that decides a verdict.
+#![deny(clippy::float_arithmetic)]
+
+use crate::colour::{
+    BT601_LUMA_WEIGHTS, BT709_LUMA_WEIGHTS, BT2020_LUMA_WEIGHTS, LUMA_WEIGHT_DENOMINATOR,
+    LumaWeights, Matrix, NARROW_RANGE_CHROMA_SPAN_8_BIT, NARROW_RANGE_LUMA_SPAN_8_BIT, Range,
+};
+use crate::frame::{BitDepth, Frame, Pixels, RGB_COMPONENTS};
+
+/// Fractional bits of a stored conversion coefficient.
+///
+/// A coefficient is at most 2^-31 off its exact value and a chroma sample at
+/// most 2^15 from its mid value, so a converted component is within 2^-15 of a
+/// code value of the exact result before rounding, at every bit depth. It can
+/// differ from the exactly rounded conversion only when the exact result lies
+/// that close to half a code value. Fewer bits move 16-bit results by up to
+/// half a code value, see
+/// `docs/adr/0058-convert-ycbcr-to-rgb-code-values-of-the-same-depth-and-range.md`.
+const COEFFICIENT_BITS: u32 = 30;
+
+/// A fraction that scales a chroma difference to luma code values.
+struct ChromaScale {
+    numerator: u128,
+    denominator: u128,
+}
+
+/// Narrow range spreads luma over fewer code values than chroma, in the same
+/// proportion at every bit depth.
+const NARROW: ChromaScale = ChromaScale {
+    numerator: NARROW_RANGE_LUMA_SPAN_8_BIT as u128,
+    denominator: NARROW_RANGE_CHROMA_SPAN_8_BIT as u128,
+};
+
+/// Full range spreads luma and chroma over the same code values.
+const FULL: ChromaScale = ChromaScale {
+    numerator: 1,
+    denominator: 1,
+};
+
+/// What a chroma difference adds to each of R', G' and B', as fixed-point
+/// numbers with [`COEFFICIENT_BITS`] fractional bits. The two green entries
+/// are subtracted.
+#[derive(Clone, Copy)]
+struct Coefficients {
+    cr_to_red: i64,
+    cb_to_green: i64,
+    cr_to_green: i64,
+    cb_to_blue: i64,
+}
+
+impl Coefficients {
+    /// Derives the coefficients from the luma weights, so each matrix is
+    /// written down once: `R' = Y' + 2 (1 - Kr) Cr`, `B' = Y' + 2 (1 - Kb) Cb`,
+    /// and G' from `Y' = Kr R' + Kg G' + Kb B'`.
+    const fn new(weights: &LumaWeights, scale: &ChromaScale) -> Self {
+        let whole = LUMA_WEIGHT_DENOMINATOR as u128;
+        let red = weights.red as u128;
+        let blue = weights.blue as u128;
+        let green = whole - red - blue;
+        let one = (1_u128 << COEFFICIENT_BITS) * scale.numerator;
+        let to_primary = whole * scale.denominator;
+        let to_green = to_primary * green;
+        Self {
+            cr_to_red: rounded_quotient(2 * (whole - red) * one, to_primary),
+            cb_to_green: rounded_quotient(2 * blue * (whole - blue) * one, to_green),
+            cr_to_green: rounded_quotient(2 * red * (whole - red) * one, to_green),
+            cb_to_blue: rounded_quotient(2 * (whole - blue) * one, to_primary),
+        }
+    }
+}
+
+#[expect(
+    clippy::cast_possible_truncation,
+    reason = "every coefficient is below 2, so below 2^31 with 30 fractional bits"
+)]
+const fn rounded_quotient(numerator: u128, denominator: u128) -> i64 {
+    ((numerator + denominator / 2) / denominator) as i64
+}
+
+const BT601_NARROW: Coefficients = Coefficients::new(&BT601_LUMA_WEIGHTS, &NARROW);
+const BT601_FULL: Coefficients = Coefficients::new(&BT601_LUMA_WEIGHTS, &FULL);
+const BT709_NARROW: Coefficients = Coefficients::new(&BT709_LUMA_WEIGHTS, &NARROW);
+const BT709_FULL: Coefficients = Coefficients::new(&BT709_LUMA_WEIGHTS, &FULL);
+const BT2020_NARROW: Coefficients = Coefficients::new(&BT2020_LUMA_WEIGHTS, &NARROW);
+const BT2020_FULL: Coefficients = Coefficients::new(&BT2020_LUMA_WEIGHTS, &FULL);
+
+/// The coefficients of a Y'CbCr matrix, or `None` for the identity.
+fn coefficients(matrix: Matrix, range: Range) -> Option<Coefficients> {
+    match (matrix, range) {
+        (Matrix::Identity, _) => None,
+        (Matrix::Bt601, Range::Narrow) => Some(BT601_NARROW),
+        (Matrix::Bt601, Range::Full) => Some(BT601_FULL),
+        (Matrix::Bt709, Range::Narrow) => Some(BT709_NARROW),
+        (Matrix::Bt709, Range::Full) => Some(BT709_FULL),
+        (Matrix::Bt2020NonConstant, Range::Narrow) => Some(BT2020_NARROW),
+        (Matrix::Bt2020NonConstant, Range::Full) => Some(BT2020_FULL),
+    }
+}
+
+/// The conversion of one matrix, range and bit depth.
+struct Converter {
+    coefficients: Option<Coefficients>,
+    /// The chroma code value that stands for no colour difference.
+    chroma_zero: i64,
+    max_code: u16,
+}
+
+impl Converter {
+    fn new(matrix: Matrix, range: Range, bit_depth: BitDepth) -> Self {
+        Self {
+            coefficients: coefficients(matrix, range),
+            chroma_zero: 1 << (bit_depth.bits() - 1),
+            max_code: bit_depth.max_code(),
+        }
+    }
+
+    fn convert(&self, [luma, cb, cr]: [u16; 3]) -> [u16; 3] {
+        let Some(coefficients) = self.coefficients else {
+            return [luma, cb, cr];
+        };
+        let luma = i64::from(luma);
+        let cb = i64::from(cb) - self.chroma_zero;
+        let cr = i64::from(cr) - self.chroma_zero;
+        [
+            luma + rounded(coefficients.cr_to_red * cr),
+            luma + rounded(-coefficients.cb_to_green * cb - coefficients.cr_to_green * cr),
+            luma + rounded(coefficients.cb_to_blue * cb),
+        ]
+        .map(|component| self.limited(component))
+    }
+
+    fn limited(&self, component: i64) -> u16 {
+        u16::try_from(component.clamp(0, i64::from(self.max_code))).unwrap_or(self.max_code)
+    }
+}
+
+/// Drops the fractional bits of a fixed-point product, rounding half up.
+fn rounded(product: i64) -> i64 {
+    (product + (1 << (COEFFICIENT_BITS - 1))) >> COEFFICIENT_BITS
+}
+
+/// Converts one Y'CbCr pixel to R'G'B' code values of the same bit depth and
+/// range. A result below 0 or above the highest code value is limited to
+/// them. With the identity matrix the components are R'G'B' already and come
+/// back unchanged.
+#[must_use]
+pub fn ycbcr_to_rgb(
+    ycbcr: [u16; 3],
+    matrix: Matrix,
+    range: Range,
+    bit_depth: BitDepth,
+) -> [u16; 3] {
+    Converter::new(matrix, range, bit_depth).convert(ycbcr)
+}
+
+/// Replaces the content of `out` with the R'G'B' code values of one row of
+/// `frame`, left to right.
+///
+/// With subsampled chroma every pixel takes the chroma sample at its own
+/// column and row halved and rounded down. Nothing is interpolated: a filter
+/// here would change which pixels count as a saturated red, see
+/// `docs/adr/0056-repeat-subsampled-chroma-samples.md`. The field order does
+/// not change the rule, so an interlaced 4:2:0 frame is read like a
+/// progressive one.
+///
+/// # Panics
+///
+/// When `row` is not below the frame's height.
+pub fn rgb_row(frame: &Frame, row: usize, out: &mut Vec<[u16; 3]>) {
+    let width = frame.width();
+    assert!(row < frame.height(), "row {row} is outside the frame");
+    out.clear();
+    match frame.pixels() {
+        Pixels::PackedRgb(samples) => {
+            let row_samples = &samples[row * width * RGB_COMPONENTS..][..width * RGB_COMPONENTS];
+            let (pixels, _) = row_samples.as_chunks::<RGB_COMPONENTS>();
+            out.extend_from_slice(pixels);
+        }
+        Pixels::PlanarYCbCr {
+            subsampling,
+            y,
+            cb,
+            cr,
+        } => {
+            let format = frame.format();
+            let converter =
+                Converter::new(format.colour.matrix, format.colour.range, format.bit_depth);
+            let shift = subsampling.horizontal_shift();
+            let (chroma_width, _) = subsampling.chroma_size(width, frame.height());
+            let chroma_start = (row >> subsampling.vertical_shift()) * chroma_width;
+            let luma = &y[row * width..][..width];
+            let cb = &cb[chroma_start..][..chroma_width];
+            let cr = &cr[chroma_start..][..chroma_width];
+            out.extend(luma.iter().enumerate().map(|(column, &luma)| {
+                converter.convert([luma, cb[column >> shift], cr[column >> shift]])
+            }));
+        }
+    }
+}

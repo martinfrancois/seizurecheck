@@ -1,0 +1,3 @@
+# `CbCr` is half of the term Y'CbCr. Without this entry clippy::doc_markdown
+# asks for backticks in the middle of the word. `..` keeps Clippy's own list.
+doc-valid-idents = ["CbCr", ".."]

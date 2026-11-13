@@ -1,0 +1,117 @@
+# Spec Delta
+
+## Purpose
+
+What a decoded video frame must hold before the analysis accepts it: its size, samples, timing and
+colour description. A decoder or a test generator builds frames to this contract, and the analysis
+core refuses any frame that breaks it instead of guessing.
+
+## ADDED Requirements
+
+### Requirement: Bit depth from 8 to 16
+
+The analysis core SHALL accept frames whose samples have a bit depth of 8, 9, 10, 11, 12, 13, 14,
+15 or 16 bits, and SHALL refuse any other bit depth with an error that states the depth.
+
+#### Scenario: Lowest supported depth
+
+- **WHEN** a bit depth of 8 is requested
+- **THEN** the depth is accepted and its highest code value is 255
+
+#### Scenario: Highest supported depth
+
+- **WHEN** a bit depth of 16 is requested
+- **THEN** the depth is accepted and its highest code value is 65,535
+
+#### Scenario: Below the lowest depth
+
+- **WHEN** a bit depth of 7 is requested
+- **THEN** the depth is refused with an error that names 7
+
+#### Scenario: Above the highest depth
+
+- **WHEN** a bit depth of 17 is requested
+- **THEN** the depth is refused with an error that names 17
+
+### Requirement: Frame samples match the frame's size
+
+The analysis core SHALL accept a packed R'G'B' frame only when it holds exactly three samples per
+pixel, and a planar Y'CbCr frame only when its luma plane holds one sample per pixel and each
+chroma plane holds one sample per chroma position. With 4:2:2 chroma the chroma width is half the
+frame width, rounded up. With 4:2:0 chroma the chroma height is halved the same way. A frame with
+a zero width or height, or a plane of another size, SHALL be refused with an error that names the
+plane.
+
+#### Scenario: Packed R'G'B' of the right size
+
+- **WHEN** a frame of 3 by 2 pixels is built from 18 R'G'B' samples
+- **THEN** the frame is accepted
+
+#### Scenario: Packed R'G'B' one sample short
+
+- **WHEN** a frame of 3 by 2 pixels is built from 17 R'G'B' samples
+- **THEN** the frame is refused with an error that states 18 expected and 17 found
+
+#### Scenario: 4:2:0 chroma of an odd-sized frame
+
+- **WHEN** a 4:2:0 frame of 5 by 3 pixels is built from 15 luma samples and chroma planes of 6
+  samples each
+- **THEN** the frame is accepted
+
+#### Scenario: Chroma plane of the wrong size
+
+- **WHEN** a 4:2:0 frame of 5 by 3 pixels is built with a Cb plane of 4 samples
+- **THEN** the frame is refused with an error that names the Cb plane
+
+#### Scenario: Empty frame
+
+- **WHEN** a frame with a width of 0 is built
+- **THEN** the frame is refused
+
+### Requirement: Sample values fit the bit depth
+
+The analysis core SHALL refuse a frame that holds a sample above the highest code value of its bit
+depth, with an error that names the plane, the value and the highest code value.
+
+#### Scenario: Highest code value
+
+- **WHEN** a 10-bit frame holds a sample of 1,023
+- **THEN** the frame is accepted
+
+#### Scenario: One above the highest code value
+
+- **WHEN** a 10-bit frame holds a sample of 1,024
+- **THEN** the frame is refused with an error that names the value 1,024 and the limit 1,023
+
+### Requirement: Matrix agrees with the sample layout
+
+The analysis core SHALL accept a packed R'G'B' frame only when its colour description names the
+identity matrix, and a planar Y'CbCr frame only when it names the BT.601, BT.709 or BT.2020
+non-constant-luminance matrix. Any other pairing SHALL be refused.
+
+#### Scenario: R'G'B' with a Y'CbCr matrix
+
+- **WHEN** a packed R'G'B' frame is built with the BT.709 matrix
+- **THEN** the frame is refused
+
+#### Scenario: Y'CbCr with the identity matrix
+
+- **WHEN** a planar Y'CbCr frame is built with the identity matrix
+- **THEN** the frame is refused
+
+### Requirement: Exact timestamps
+
+A frame SHALL carry its presentation timestamp as a whole number of ticks together with a time
+base, the length of one tick in seconds as a fraction of two whole numbers above zero. The analysis
+core SHALL keep both as given and SHALL NOT round the timestamp to a floating-point number of
+seconds.
+
+#### Scenario: A frame of a 30,000/1,001 frames-per-second video
+
+- **WHEN** a frame is built with timestamp 30 and time base 1,001/30,000
+- **THEN** the frame reports timestamp 30 and time base 1,001/30,000
+
+#### Scenario: A time base of zero
+
+- **WHEN** a time base is built with a numerator or a denominator of 0
+- **THEN** it is refused

@@ -95,6 +95,16 @@ The mapping from a file's stored colour values to luminance in cd/m2 and to chro
 screen a rule set assumes for that kind of content.
 _Avoid_: Colour pipeline, display profile
 
+**Colour description**:
+The four properties that say how a frame's stored values relate to light: the primaries, the
+transfer function, the matrix and the range. A verdict lists the colour description it used.
+_Avoid_: Colour space, colour profile, pixel format
+
+**Code value**:
+The whole number a file stores for one component of one pixel, from 0 to the highest value of its
+bit depth. A photometric model turns code values into light.
+_Avoid_: Pixel value, intensity
+
 **Reference set**:
 The videos with a known expected result that the project tests against and uses to decide
 interpretations: synthetic threshold tests, real broadcasts known to have failed, and ordinary

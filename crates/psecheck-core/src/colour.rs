@@ -1,0 +1,138 @@
+//! The colour description of a frame: how its stored values relate to light.
+//!
+//! A decoder reads these four properties from a file's colour tags. Photometry
+//! needs all of them: the matrix and the range to get R'G'B' code values, the
+//! transfer function to pick the photometric model, and the primaries for the
+//! luminance weights and the chromaticity.
+
+use core::fmt;
+
+/// How a frame's stored colour values relate to light.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ColourDescription {
+    /// The red, green and blue the content is mastered in.
+    pub primaries: Primaries,
+    /// The curve between signal level and light.
+    pub transfer: Transfer,
+    /// How R'G'B' is stored.
+    pub matrix: Matrix,
+    /// Which code values stand for black and white.
+    pub range: Range,
+}
+
+/// The chromaticities of red, green and blue. All sets here use the D65 white.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Primaries {
+    /// ITU-R BT.709, which sRGB shares.
+    Bt709,
+    /// ITU-R BT.601 for 525-line systems (SMPTE 170M).
+    Bt601Line525,
+    /// ITU-R BT.601 for 625-line systems (BT.470 System B, G).
+    Bt601Line625,
+    /// ITU-R BT.2020, which BT.2100 shares.
+    Bt2020,
+}
+
+/// The transfer function of the content, grouped by the display it is made for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Transfer {
+    /// IEC 61966-2-1 sRGB: computer graphics, screen recordings, and R'G'B'
+    /// files without a colour tag.
+    Srgb,
+    /// SDR television: BT.709, BT.601 and BT.2020 at standard dynamic range.
+    /// All three are made for the same reference display, and the display is
+    /// what photometry models.
+    SdrVideo,
+    /// SMPTE ST 2084 perceptual quantizer. No photometric model exists yet.
+    Pq,
+    /// ITU-R BT.2100 hybrid log-gamma. No photometric model exists yet.
+    Hlg,
+}
+
+impl fmt::Display for Transfer {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str(match self {
+            Self::Srgb => "sRGB",
+            Self::SdrVideo => "SDR video",
+            Self::Pq => "PQ",
+            Self::Hlg => "HLG",
+        })
+    }
+}
+
+/// How the three stored components of a pixel encode R'G'B'.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Matrix {
+    /// The components are R', G' and B' themselves.
+    Identity,
+    /// Y'CbCr of ITU-R BT.601.
+    Bt601,
+    /// Y'CbCr of ITU-R BT.709.
+    Bt709,
+    /// Non-constant-luminance Y'CbCr of ITU-R BT.2020.
+    Bt2020NonConstant,
+}
+
+impl fmt::Display for Matrix {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str(match self {
+            Self::Identity => "the identity matrix",
+            Self::Bt601 => "the BT.601 matrix",
+            Self::Bt709 => "the BT.709 matrix",
+            Self::Bt2020NonConstant => "the BT.2020 non-constant-luminance matrix",
+        })
+    }
+}
+
+/// The share of red and of blue in the luminance signal, in ten-thousandths,
+/// as a standard prints them. Green has the rest.
+///
+/// A standard uses the three numbers twice: on R'G'B' to form Y', and on
+/// linear light to form luminance. Colour conversion and photometry both read
+/// them here.
+pub(crate) struct LumaWeights {
+    pub(crate) red: u32,
+    pub(crate) blue: u32,
+}
+
+/// What the numbers of [`LumaWeights`] are parts of.
+pub(crate) const LUMA_WEIGHT_DENOMINATOR: u32 = 10_000;
+
+/// ITU-R BT.601-7, 2.5.1: `E'Y = 0.299 E'R + 0.587 E'G + 0.114 E'B`.
+pub(crate) const BT601_LUMA_WEIGHTS: LumaWeights = LumaWeights {
+    red: 2_990,
+    blue: 1_140,
+};
+
+/// ITU-R BT.709-6, 3.2: `E'Y = 0.2126 E'R + 0.7152 E'G + 0.0722 E'B`. WCAG 2.2
+/// defines relative luminance with the same three numbers.
+pub(crate) const BT709_LUMA_WEIGHTS: LumaWeights = LumaWeights {
+    red: 2_126,
+    blue: 722,
+};
+
+/// ITU-R BT.2020-2, Table 4: `Y' = 0.2627 R' + 0.6780 G' + 0.0593 B'`.
+pub(crate) const BT2020_LUMA_WEIGHTS: LumaWeights = LumaWeights {
+    red: 2_627,
+    blue: 593,
+};
+
+/// The code value of black in a narrow-range 8-bit signal (ITU-R BT.709-6,
+/// 4.6). Deeper signals scale it by a power of two.
+pub(crate) const NARROW_RANGE_BLACK_8_BIT: u32 = 16;
+/// The code values between black and nominal white of narrow-range 8-bit
+/// R', G', B' or Y' (ITU-R BT.709-6, 4.6).
+pub(crate) const NARROW_RANGE_LUMA_SPAN_8_BIT: u32 = 219;
+/// The code values that narrow-range 8-bit Cb and Cr span (ITU-R BT.709-6,
+/// 4.6).
+pub(crate) const NARROW_RANGE_CHROMA_SPAN_8_BIT: u32 = 224;
+
+/// Which code values stand for black and white.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Range {
+    /// Black at 16 and white at 235 of an 8-bit signal, scaled to the bit
+    /// depth. Also called limited, video or studio range.
+    Narrow,
+    /// Black at 0 and white at the highest code value.
+    Full,
+}
