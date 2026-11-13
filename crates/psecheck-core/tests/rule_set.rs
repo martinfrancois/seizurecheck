@@ -1,10 +1,12 @@
 //! The rule sets as data: the limits each one holds, and the two comparisons
 //! that read them, at the limit itself and one step to each side.
 
-use psecheck_core::photometry::SdrVideoDisplay;
+use std::path::Path;
+
+use psecheck_core::photometry::{Chromaticity, SdrVideoDisplay};
 use psecheck_core::rule_set::{
-    Admission, COUNTING_WINDOW, Comparison, ISO_9241_391, ITU_R_BT1702_3, Interval, OFCOM_ANNEX_1,
-    RULE_SETS, Region, RuleSetId, TRANSITION_LOOKBACK,
+    Admission, AreaLimit, COUNTING_WINDOW, ChromaticityDistance, Comparison, ISO_9241_391,
+    ITU_R_BT1702_3, Interval, OFCOM_ANNEX_1, RULE_SETS, Region, RuleSetId, TRANSITION_LOOKBACK,
 };
 
 /// 20 cd/m2 in units of 1/65,536 cd/m2.
@@ -52,9 +54,9 @@ fn only_iso_9241_391_is_provisional() {
 }
 
 #[test]
-fn every_rule_set_starts_at_analysis_version_1() {
+fn every_rule_set_is_at_analysis_version_2() {
     for rule_set in RULE_SETS {
-        assert_eq!(rule_set.analysis_version, 1, "{}", rule_set.standard);
+        assert_eq!(rule_set.analysis_version, 2, "{}", rule_set.standard);
     }
 }
 
@@ -164,4 +166,146 @@ fn every_transition_counts_within_66_ms_and_one_second() {
     assert_eq!(TRANSITION_LOOKBACK.numerator(), 66);
     assert_eq!(TRANSITION_LOOKBACK.denominator(), 1_000);
     assert_eq!(COUNTING_WINDOW, Interval::fraction(1, 1));
+}
+
+#[test]
+fn an_area_limit_can_fail_at_the_limit_itself() {
+    // No rule set of today reads its area limit this way. The comparison
+    // exists for the texts that say "or more".
+    let area = AreaLimit {
+        comparison: Comparison::OrMore,
+        ..ITU_R_BT1702_3.luminance_flash.area
+    };
+    assert!(!area.is_exceeded(518_399, 2_073_600));
+    assert!(area.is_exceeded(518_400, 2_073_600));
+}
+
+/// The squared distance of 0.2 on the u'v' diagram is 171,798,691.84 square
+/// units of 1/65,536: 2^32 / 25.
+const SQUARED_DISTANCE_BELOW_0_2: u64 = 171_798_691;
+const SQUARED_DISTANCE_ABOVE_0_2: u64 = 171_798_692;
+
+/// Whether `distance` separates two points of the diagram, each given as u'
+/// and v' in units.
+fn separates(distance: ChromaticityDistance, one: (u16, u16), other: (u16, u16)) -> bool {
+    let point = |(u, v)| Some(Chromaticity { u, v });
+    distance.separates(point(one), point(other))
+}
+
+#[test]
+fn a_red_failure_cites_the_clause_on_red() {
+    assert_eq!(ITU_R_BT1702_3.red_flash.clause, "Annex 1, Guideline 1");
+    assert_eq!(OFCOM_ANNEX_1.red_flash.clause, "Annex 1, paragraph 3");
+    assert_eq!(ISO_9241_391.red_flash.clause, "5.2.3");
+}
+
+#[test]
+fn a_red_transition_needs_a_distance_of_more_than_0_2() {
+    for rule_set in RULE_SETS {
+        let distance = rule_set.red_flash.chromaticity_distance;
+        assert_eq!(
+            distance,
+            ChromaticityDistance {
+                numerator: 1,
+                denominator: 5,
+                comparison: Comparison::MoreThan,
+            },
+            "{}",
+            rule_set.standard
+        );
+        assert!(!distance.is_reached(SQUARED_DISTANCE_BELOW_0_2));
+        assert!(distance.is_reached(SQUARED_DISTANCE_ABOVE_0_2));
+        // 13,107 units are 0.199997 and 13,108 units 0.200012.
+        assert!(!separates(distance, (20_000, 30_000), (33_107, 30_000)));
+        assert!(separates(distance, (20_000, 30_000), (33_108, 30_000)));
+        assert!(!separates(distance, (20_000, 30_000), (20_000, 16_893)));
+        assert!(separates(distance, (20_000, 30_000), (20_000, 16_892)));
+        // 9,268 units in each direction are 13,106.9 along the diagonal, and
+        // 9,269 are 13,108.3.
+        assert!(!separates(distance, (20_000, 30_000), (29_268, 39_268)));
+        assert!(separates(distance, (20_000, 30_000), (29_269, 39_269)));
+        assert!(!separates(distance, (20_000, 30_000), (20_000, 30_000)));
+    }
+}
+
+#[test]
+fn a_distance_of_0_2_or_more_selects_the_same_pairs_as_more_than_0_2() {
+    // The limit of 0.2 squared is no whole number of square units, so no two
+    // points are exactly 0.2 apart and the two comparisons never disagree.
+    // Both stay in the code, because each text states its own.
+    let or_more = ChromaticityDistance {
+        numerator: 1,
+        denominator: 5,
+        comparison: Comparison::OrMore,
+    };
+    assert!(!or_more.is_reached(SQUARED_DISTANCE_BELOW_0_2));
+    assert!(or_more.is_reached(SQUARED_DISTANCE_ABOVE_0_2));
+}
+
+#[test]
+fn the_two_comparisons_differ_at_a_distance_that_points_can_have() {
+    // A quarter of the diagram is 16,384 units, which two points can be
+    // apart exactly.
+    let quarter = |comparison| ChromaticityDistance {
+        numerator: 1,
+        denominator: 4,
+        comparison,
+    };
+    let from = (10_000, 30_000);
+    let exactly = (26_384, 30_000);
+    assert!(!separates(quarter(Comparison::MoreThan), from, exactly));
+    assert!(separates(quarter(Comparison::OrMore), from, exactly));
+    let one_unit_less = (26_383, 30_000);
+    assert!(!separates(quarter(Comparison::OrMore), from, one_unit_less));
+    let one_unit_more = (26_385, 30_000);
+    assert!(separates(
+        quarter(Comparison::MoreThan),
+        from,
+        one_unit_more
+    ));
+}
+
+#[test]
+fn black_is_far_from_every_colour() {
+    for rule_set in RULE_SETS {
+        let distance = rule_set.red_flash.chromaticity_distance;
+        // The red primary of BT.709.
+        let red = Some(Chromaticity {
+            u: 29_537,
+            v: 34_268,
+        });
+        assert!(distance.separates(None, red));
+        assert!(distance.separates(red, None));
+    }
+}
+
+#[test]
+fn a_chromaticity_distance_holds_for_the_largest_values() {
+    let distance = ITU_R_BT1702_3.red_flash.chromaticity_distance;
+    assert!(distance.is_reached(u64::MAX));
+    assert!(separates(distance, (0, 0), (u16::MAX, u16::MAX)));
+    let widest = ChromaticityDistance {
+        numerator: u32::MAX,
+        denominator: u32::MAX,
+        comparison: Comparison::OrMore,
+    };
+    // A distance of 1 is 65,536 units.
+    assert!(!widest.is_reached(65_536 * 65_536 - 1));
+    assert!(widest.is_reached(65_536 * 65_536));
+}
+
+#[test]
+fn every_red_rule_says_that_its_distance_rests_on_thin_evidence() {
+    let repository = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    for rule_set in RULE_SETS {
+        let note = rule_set.red_flash.distance_evidence;
+        assert_eq!(note.id, "red-distance-has-thin-evidence");
+        assert!(note.summary.contains("0.2"), "{}", note.summary);
+        assert!(note.summary.contains("thin evidence"), "{}", note.summary);
+        assert_eq!(
+            note.record,
+            "docs/adr/0016-iso-red-flash-definition-for-broadcast-standards.md"
+        );
+        assert!(repository.join(note.record).is_file());
+    }
 }

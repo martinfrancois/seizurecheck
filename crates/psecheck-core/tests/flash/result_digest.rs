@@ -17,24 +17,24 @@ use crate::trace::results;
 /// The analysis version and the SHA3-256 digest of the results, per rule set.
 ///
 /// When a digest changes, some verdict, failure or list of interpretations
-/// changed on the 90 Trace videos. If that is intended, raise
+/// changed on the 138 Trace videos. If that is intended, raise
 /// `analysis_version` of the rule set, and put the new version and the new
 /// digest here in the same change.
 const PINNED: [(RuleSetId, u32, &str); 3] = [
     (
         RuleSetId::ItuRBt1702,
-        1,
-        "ece9690a389fe7cbee04c23fd5d194d78d87a8e74bc01d19d3df50b5b0bf428b",
+        2,
+        "48abeafdd7929ee591af348f6be7d2e99cd9265144da4fa6bb490d61293aeac1",
     ),
     (
         RuleSetId::OfcomAnnex1,
-        1,
-        "3750baf10cb169a35f57cc4b97b0f8ed67613242320cc2ec2863faf3cd5d9d5c",
+        2,
+        "5806ab83cebd1ed5d000fa3da2c582ddc7f563b61c49924fb7e2101e6bde0059",
     ),
     (
         RuleSetId::Iso9241_391,
-        1,
-        "72e2a58b84eba6a4c7fd75dea9d486d348f05e42fff6e0d3d98fb747af128402",
+        2,
+        "1492d1e8f1e4e34ff19d80a6ba76bf31ad36eaa1238c4d396c5b17320643678f",
     ),
 ];
 

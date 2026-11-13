@@ -1,0 +1,187 @@
+//! Red flashes on SDR video. The red share and the chromaticity come from
+//! linear light, so they depend on the display a rule set assumes: ITU-R
+//! BT.1702-3 measures on a BT.1886 display, whose black gives no light, and
+//! Ofcom and ISO 9241-391 with the curve of Ofcom's voltage table, whose
+//! black gives 0.07 cd/m2.
+
+use psecheck_core::analysis::{Analysis, Analyzer, Bounds};
+use psecheck_core::colour::{ColourDescription, Matrix, Primaries, Range, Transfer};
+use psecheck_core::frame::{
+    BitDepth, ChromaSubsampling, FieldOrder, Frame, FrameFormat, Pixels, TimeBase, Timestamp,
+};
+use psecheck_core::rule_set::FlashKind::Red;
+use psecheck_core::rule_set::{ISO_9241_391, ITU_R_BT1702_3, OFCOM_ANNEX_1, RULE_SETS};
+use psecheck_testgen::ColourEncoding;
+
+use crate::support::{
+    ALL_FAIL, ALL_PASS, Fail, Pass, Verdicts, Video, all_fail_for, interpretation_ids, toggling,
+};
+
+/// Seven changes between two narrow-range 8-bit colours within a quarter of
+/// a second, over the whole frame.
+fn flashing(first: [u16; 3], other: [u16; 3]) -> Video {
+    Video {
+        colour_encoding: ColourEncoding::Bt709Video,
+        background: first,
+        ..Video::full_frame((25, 1), toggling(first, other, &[2, 3, 4, 5, 6, 7, 8], 40))
+    }
+}
+
+/// Black is code value 16.
+const VIDEO_BLACK: [u16; 3] = [16, 16, 16];
+
+/// (16, 30, 30) is a dark cyan, below 1 cd/m2 on both displays.
+const DARK_CYAN: [u16; 3] = [16, 30, 30];
+
+#[test]
+fn a_dark_red_is_a_saturated_red_on_a_bt1886_display_only() {
+    // (25, 16, 16): on a BT.1886 display green and blue give no light, the
+    // red share is 1, and the cyan is 0.3195 away. On Ofcom's table the
+    // light of black leaves a red share of 0.7917.
+    assert_eq!(
+        flashing([25, 16, 16], DARK_CYAN).verdicts(),
+        [Fail, Pass, Pass]
+    );
+}
+
+#[test]
+fn one_code_value_more_is_a_saturated_red_on_both_displays() {
+    // (26, 16, 16) has a red share of 0.8142 on Ofcom's table, where the
+    // cyan is 0.2100 away.
+    let video = flashing([26, 16, 16], DARK_CYAN);
+    assert_eq!(video.verdicts(), ALL_FAIL);
+    assert_eq!(video.kinds(), all_fail_for(&[Red]));
+}
+
+#[test]
+fn video_black_is_black_on_a_bt1886_display_only() {
+    // (26, 16, 16) against black. On a BT.1886 display black gives no light
+    // and the change counts. On Ofcom's table black is a grey of 0.07 cd/m2,
+    // 0.1543 from this red.
+    let video = flashing([26, 16, 16], VIDEO_BLACK);
+    assert_eq!(video.verdicts(), [Fail, Pass, Pass]);
+    assert!(interpretation_ids(&video, ITU_R_BT1702_3).contains(&"red-against-black-counts"));
+    assert!(!interpretation_ids(&video, OFCOM_ANNEX_1).contains(&"red-against-black-counts"));
+}
+
+#[test]
+fn a_brighter_red_against_video_black_fails_under_all_three() {
+    // (40, 16, 16) is 0.2241 from the grey that black is on Ofcom's table.
+    // Only the BT.1886 display needs the rule for black.
+    let video = flashing([40, 16, 16], VIDEO_BLACK);
+    assert_eq!(video.kinds(), all_fail_for(&[Red]));
+    assert!(interpretation_ids(&video, ITU_R_BT1702_3).contains(&"red-against-black-counts"));
+    assert!(!interpretation_ids(&video, ISO_9241_391).contains(&"red-against-black-counts"));
+}
+
+// 4:2:0 video. A chroma sample belongs to all four pixels of its two by two
+// block, and luma is per pixel.
+
+/// Neutral chroma.
+const GREY_CHROMA: (u16, u16) = (128, 128);
+
+/// With a luma of 60 this chroma gives R'G'B' (171, 32, 9): a red share of
+/// 0.9957 on a BT.1886 display and of 0.9870 on Ofcom's table, 0.2546 and
+/// 0.2468 from the grey of the same luma, and less than 15 cd/m2 above it.
+/// With a luma of 180 it gives (255, 152, 129), a red share of 0.7022 and
+/// 0.6644, about 1 cd/m2 from the grey of that luma.
+const RED_CHROMA: (u16, u16) = (100, 200);
+
+/// Four by four pixels of 8-bit BT.709 video in narrow range.
+fn format_420() -> FrameFormat {
+    FrameFormat {
+        width: 4,
+        height: 4,
+        bit_depth: BitDepth::new(8).expect("8 bits"),
+        colour: ColourDescription {
+            primaries: Primaries::Bt709,
+            transfer: Transfer::SdrVideo,
+            matrix: Matrix::Bt709,
+            range: Range::Narrow,
+        },
+        field_order: FieldOrder::Progressive,
+    }
+}
+
+/// A frame with 4:2:0 chroma: `luma` per pixel, and `chroma` per two by two
+/// block.
+fn frame_420(luma: [u16; 16], chroma: [(u16, u16); 4], pts: i64) -> Frame {
+    let pixels = Pixels::PlanarYCbCr {
+        subsampling: ChromaSubsampling::Cs420,
+        y: luma.to_vec(),
+        cb: chroma.iter().map(|&(cb, _)| cb).collect(),
+        cr: chroma.iter().map(|&(_, cr)| cr).collect(),
+    };
+    let timestamp = Timestamp {
+        pts,
+        time_base: TimeBase::new(1, 25).expect("a time base"),
+    };
+    Frame::new(format_420(), timestamp, pixels).expect("a valid frame")
+}
+
+/// Forty frames in which the chroma of the two upper blocks changes between
+/// grey and red at each of the frames 2 to 8, seven times within a quarter
+/// of a second. The luma never changes.
+fn upper_blocks_flashing_red(luma: [u16; 16]) -> Analysis {
+    let mut analyzer = Analyzer::new(&RULE_SETS, format_420()).expect("SDR video");
+    for pts in 0..40_i64 {
+        let changes_so_far = pts.clamp(1, 8) - 1;
+        let upper = if changes_so_far % 2 == 1 {
+            RED_CHROMA
+        } else {
+            GREY_CHROMA
+        };
+        let frame = frame_420(luma, [upper, upper, GREY_CHROMA, GREY_CHROMA], pts);
+        analyzer.push(&frame).expect("frames in order");
+    }
+    analyzer.finish().expect("forty frames")
+}
+
+fn verdicts_of(analysis: &Analysis) -> Verdicts {
+    [0, 1, 2].map(|rule_set| analysis.results[rule_set].verdict)
+}
+
+/// A luma of 60 everywhere but in the upper right block, whose four pixels
+/// have a luma of 180: only the four pixels of the upper left block turn
+/// into a saturated red.
+const UPPER_LEFT_BLOCK_DARK: [u16; 16] = [
+    60, 60, 180, 180, //
+    60, 60, 180, 180, //
+    60, 60, 60, 60, //
+    60, 60, 60, 60,
+];
+
+#[test]
+fn the_four_pixels_of_a_block_share_its_chroma_sample() {
+    // Four of sixteen pixels are a quarter of the frame, which passes. They
+    // are four because every pixel of the block takes the block's sample.
+    let analysis = upper_blocks_flashing_red(UPPER_LEFT_BLOCK_DARK);
+    assert_eq!(verdicts_of(&analysis), ALL_PASS);
+}
+
+#[test]
+fn a_fifth_pixel_with_a_luma_of_its_own_turns_red_and_fails() {
+    // The pixel in the second row and the fourth column takes the chroma
+    // sample of the upper right block, at its own column and row halved. With
+    // a luma of 60 it is the fifth saturated red.
+    let mut luma = UPPER_LEFT_BLOCK_DARK;
+    luma[7] = 60;
+    let analysis = upper_blocks_flashing_red(luma);
+    assert_eq!(verdicts_of(&analysis), ALL_FAIL);
+    for result in &analysis.results {
+        let [failure] = result.failures[..] else {
+            panic!("one failure expected, found {:?}", result.failures);
+        };
+        assert_eq!(failure.kind, Red);
+        assert_eq!(failure.area_pixels, 5);
+        assert_eq!(
+            failure.bounds,
+            Bounds {
+                left: 0,
+                top: 0,
+                right: 4,
+                bottom: 2,
+            }
+        );
+    }
+}

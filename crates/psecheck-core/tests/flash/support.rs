@@ -3,7 +3,7 @@
 use psecheck_core::analysis::{Analysis, Analyzer, Verdict};
 use psecheck_core::colour::{ColourDescription, Matrix, Primaries, Range, Transfer};
 use psecheck_core::frame::{BitDepth, FieldOrder, Frame, FrameFormat, Pixels, TimeBase, Timestamp};
-use psecheck_core::rule_set::{RULE_SETS, RuleSet};
+use psecheck_core::rule_set::{FlashKind, RULE_SETS, RuleSet};
 use psecheck_testgen::{ColourEncoding, Layer, Mask, Rational, Samples, VideoDefinition};
 
 pub use psecheck_core::analysis::Verdict::{Fail, Pass};
@@ -14,8 +14,19 @@ pub type Verdicts = [Verdict; 3];
 pub const ALL_PASS: Verdicts = [Pass, Pass, Pass];
 pub const ALL_FAIL: Verdicts = [Fail, Fail, Fail];
 
+/// The kinds of flash that the failures of ITU-R BT.1702-3, Ofcom and ISO
+/// 9241-391 have, in that order.
+pub type Kinds = [Vec<FlashKind>; 3];
+
+/// The same kinds of flash under each of the three rule sets.
+pub fn all_fail_for(kinds: &[FlashKind]) -> Kinds {
+    [kinds.to_vec(), kinds.to_vec(), kinds.to_vec()]
+}
+
 pub const BLACK: [u16; 3] = [0, 0, 0];
 pub const WHITE: [u16; 3] = [255, 255, 255];
+/// The red primary of 8-bit sRGB: 42.52 cd/m2, a red share of 1.
+pub const RED: [u16; 3] = [255, 0, 0];
 
 pub fn grey(code: u16) -> [u16; 3] {
     [code, code, code]
@@ -76,6 +87,11 @@ impl Video {
     /// The verdicts of the three rule sets.
     pub fn verdicts(&self) -> Verdicts {
         verdicts(&self.definition())
+    }
+
+    /// The kinds of flash the three rule sets fail for.
+    pub fn kinds(&self) -> Kinds {
+        kinds(&self.definition())
     }
 }
 
@@ -179,4 +195,22 @@ pub fn verdicts(definition: &VideoDefinition) -> Verdicts {
         together.results[1].verdict,
         together.results[2].verdict,
     ]
+}
+
+/// The kinds of flash each of the three rule sets fails for on `definition`,
+/// in the order of the failures and each kind once. A rule set that passes
+/// has none.
+pub fn kinds(definition: &VideoDefinition) -> Kinds {
+    // Analysed together and alone, like the verdicts.
+    verdicts(definition);
+    let analysis = analyse(definition, &RULE_SETS);
+    [0, 1, 2].map(|rule_set| {
+        let mut kinds: Vec<FlashKind> = Vec::new();
+        for failure in &analysis.results[rule_set].failures {
+            if !kinds.contains(&failure.kind) {
+                kinds.push(failure.kind);
+            }
+        }
+        kinds
+    })
 }

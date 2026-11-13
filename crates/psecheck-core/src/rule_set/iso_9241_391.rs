@@ -1,4 +1,4 @@
-//! ISO 9241-391, provisional: luminance flashes on SDR content.
+//! ISO 9241-391, provisional: luminance and red flashes on SDR content.
 //!
 //! The limits come from the 2014 draft and secondary sources, because the
 //! published 2016 text has not been read. The draft is restated here in our
@@ -6,12 +6,13 @@
 
 use super::interpretation::{
     CONSECUTIVE_FRAMES_ARE_ALWAYS_COMPARED, FAST_FLASHES_MERGE, FLASH_AREA_IS_COUNTED_PER_PIXEL,
+    RED_AGAINST_BLACK_COUNTS, RED_DISTANCE_HAS_THIN_EVIDENCE, RED_ON_LINEAR_LIGHT_COUNTED_APART,
     RUNS_IN_A_HALF_OPEN_SECOND, SDR_VIDEO_ON_THE_OFCOM_TABLE, SRGB_CONTENT_ON_A_200_CD_M2_SCREEN,
     THE_WHOLE_FRAME_IS_ANALYSED, TRANSITION_WITHIN_66_MS,
 };
 use super::{
-    Admission, AreaLimit, Comparison, CriticalDifference, FlashRule, Interval, Region, RuleSet,
-    RuleSetId, TRANSITION_LOOKBACK,
+    Admission, AreaLimit, ChromaticityDistance, Comparison, CriticalDifference, FlashRule,
+    Interval, RedFlashRule, Region, RuleSet, RuleSetId, TRANSITION_LOOKBACK,
 };
 use crate::photometry::SdrVideoDisplay;
 
@@ -40,13 +41,22 @@ const AREA_LIMIT: AreaLimit = AreaLimit {
     comparison: Comparison::MoreThan,
 };
 
+/// 5.2.3 of the 2014 draft: a red flash changes between a saturated red and a
+/// colour more than 0.2 away on the CIE 1976 UCS diagram. The rule sets
+/// whose texts give no number for red use this constant.
+pub(super) const RED_CHROMATICITY_DISTANCE: ChromaticityDistance = ChromaticityDistance {
+    numerator: 1,
+    denominator: 5,
+    comparison: Comparison::MoreThan,
+};
+
 /// ISO 9241-391, provisional, from the 2014 draft.
 pub const ISO_9241_391: RuleSet = RuleSet {
     id: RuleSetId::Iso9241_391,
     standard: "ISO 9241-391",
     edition: "provisional, from the 2014 draft ISO/DIS 9241-391",
     provisional: true,
-    analysis_version: 1,
+    analysis_version: 2,
     // Annex D only draws a typical curve. The limits and the 200 cd/m2 screen
     // are Ofcom's, so the display is Ofcom's too.
     sdr_video_display: SdrVideoDisplay::OfcomTable,
@@ -62,6 +72,11 @@ pub const ISO_9241_391: RuleSet = RuleSet {
         admission: Admission::All,
         area: AREA_LIMIT,
     },
+    red_flash: RedFlashRule {
+        clause: "5.2.3",
+        chromaticity_distance: RED_CHROMATICITY_DISTANCE,
+        distance_evidence: RED_DISTANCE_HAS_THIN_EVIDENCE,
+    },
     interpretations: &[
         SRGB_CONTENT_ON_A_200_CD_M2_SCREEN,
         SDR_VIDEO_ON_THE_OFCOM_TABLE,
@@ -71,5 +86,7 @@ pub const ISO_9241_391: RuleSet = RuleSet {
         FAST_FLASHES_MERGE,
         FLASH_AREA_IS_COUNTED_PER_PIXEL,
         THE_WHOLE_FRAME_IS_ANALYSED,
+        RED_ON_LINEAR_LIGHT_COUNTED_APART,
+        RED_AGAINST_BLACK_COUNTS,
     ],
 };

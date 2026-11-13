@@ -12,9 +12,9 @@
 //! - [`analysis`]: the [`analysis::Analyzer`], which takes the frames of a
 //!   video and gives a verdict per rule set, with the failures behind it.
 //!
-//! The rule sets hold the luminance flash limits of ITU-R BT.1702-3, of the
-//! Ofcom Guidance Notes, Section 2, Annex 1, and of ISO 9241-391
-//! (provisional), for SDR content. Red flashes, regular patterns, HDR content
+//! The rule sets hold the limits for luminance flashes and red flashes of
+//! ITU-R BT.1702-3, of the Ofcom Guidance Notes, Section 2, Annex 1, and of
+//! ISO 9241-391 (provisional), for SDR content. Regular patterns, HDR content
 //! and the other standards are not checked yet, so a pass is not yet a pass
 //! against a whole standard. `docs/architecture/analysis-model.md` in the
 //! repository is the design.

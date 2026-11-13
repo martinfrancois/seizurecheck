@@ -18,6 +18,8 @@ pub enum ReliedOn {
     FrameGapAboveLookback,
     /// When fast flashes merged at some pixel.
     FastFlashesMerged,
+    /// When some pixel changed between a saturated red and black.
+    RedAgainstBlack,
 }
 
 /// A documented choice of how to measure what a standard leaves open.
@@ -33,6 +35,28 @@ pub struct Interpretation {
     /// When a verdict relies on it.
     pub relied_on: ReliedOn,
 }
+
+/// What is known about a limit whose number has little published evidence
+/// behind it. A report prints it wherever a verdict rests on that limit, see
+/// `docs/adr/0069-a-result-names-what-the-red-rule-rests-on.md`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct EvidenceNote {
+    /// A short name that stays the same between releases.
+    pub id: &'static str,
+    /// What a report says, in one sentence.
+    pub summary: &'static str,
+    /// The decision record with the sources, as a path from the repository
+    /// root.
+    pub record: &'static str,
+}
+
+/// The note on the chromaticity distance of a red flash. The number is the
+/// same under every rule set, and so is what is known about it.
+pub(super) const RED_DISTANCE_HAS_THIN_EVIDENCE: EvidenceNote = EvidenceNote {
+    id: "red-distance-has-thin-evidence",
+    summary: "The distance of 0.2 on the CIE 1976 u'v' diagram rests on thin evidence: Jordan and Vanderheiden, who reviewed the red flash definitions in 2024, write of limited information for picking a colour difference threshold.",
+    record: "docs/adr/0016-iso-red-flash-definition-for-broadcast-standards.md",
+};
 
 pub(super) const SRGB_CONTENT_ON_A_200_CD_M2_SCREEN: Interpretation = Interpretation {
     id: "srgb-content-on-a-200-cd-m2-screen",
@@ -102,4 +126,25 @@ pub(super) const FAST_FLASHES_MERGE: Interpretation = Interpretation {
     summary: "Flashes at 65 per second or faster merge into two transitions and count together with slower flashes around them.",
     record: "docs/adr/0047-fast-flashes-merge-under-iso-and-the-trace-proposal.md",
     relied_on: ReliedOn::FastFlashesMerged,
+};
+
+pub(super) const RED_FLASH_BY_THE_ISO_DEFINITION: Interpretation = Interpretation {
+    id: "red-flash-by-the-iso-definition",
+    summary: "A transition to or from a saturated red is measured as ISO 9241-391 defines it: a red share of at least 0.8 against a colour more than 0.2 away on the CIE 1976 u'v' diagram, within the count and area limits of luminance flashes.",
+    record: "docs/adr/0016-iso-red-flash-definition-for-broadcast-standards.md",
+    relied_on: ReliedOn::Always,
+};
+
+pub(super) const RED_ON_LINEAR_LIGHT_COUNTED_APART: Interpretation = Interpretation {
+    id: "red-on-linear-light-counted-apart",
+    summary: "The red share and the chromaticity come from linear light in the content's own primaries, and red flashes are counted apart from luminance flashes.",
+    record: "docs/adr/0048-red-flashes-use-linear-light-and-count-apart-from-luminance.md",
+    relied_on: ReliedOn::Always,
+};
+
+pub(super) const RED_AGAINST_BLACK_COUNTS: Interpretation = Interpretation {
+    id: "red-against-black-counts",
+    summary: "Black has no chromaticity, so a change between a saturated red and black is a red transition whatever the colours.",
+    record: "docs/adr/0048-red-flashes-use-linear-light-and-count-apart-from-luminance.md",
+    relied_on: ReliedOn::RedAgainstBlack,
 };

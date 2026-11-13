@@ -4,9 +4,9 @@
 //!
 //! Every limit of the three rule sets has a test on each side of it. Where
 //! code values can reach a limit exactly, a test sits on the limit itself.
-//! The luminances named in the comments come from the formulas of
-//! `docs/architecture/analysis-model.md`, evaluated outside this code base
-//! with 60-digit decimal arithmetic.
+//! The luminances, red shares and chromaticity distances named in the
+//! comments come from the formulas of `docs/architecture/analysis-model.md`,
+//! evaluated outside this code base with 60-digit decimal arithmetic.
 
 mod analyzer;
 mod area;
@@ -15,6 +15,8 @@ mod fast_flashes;
 mod frame_rates;
 mod luminance;
 mod pacing;
+mod red;
+mod red_video;
 mod result_digest;
 mod sdr_video;
 mod support;

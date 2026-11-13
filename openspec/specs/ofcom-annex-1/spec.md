@@ -3,7 +3,7 @@
 ## Purpose
 The limits of Ofcom's Guidance Notes, Section 2, Annex 1 (issue of 18 July 2017) that psecheck
 checks a video against, and the display the rule set assumes. Today these are the limits for
-luminance flashes on SDR content.
+luminance flashes and red flashes on SDR content.
 
 ## Requirements
 
@@ -104,11 +104,101 @@ annex, with white at 200 cd/m2. This is an interpretation, recorded in ADR 0042.
 
 The rule set SHALL name its standard as "Ofcom Guidance Notes, Section 2, Annex 1" and its edition
 as the issue of 18 July 2017, and its verdicts are not provisional. Its analysis version SHALL be
-1 and SHALL go up with every change that could alter a verdict against this standard, as ADR 0032
-records.
+2 and SHALL go up with every change that could alter a verdict against this standard, as ADR 0032
+records. Version 1 checked luminance flashes only.
 
 #### Scenario: The first analysis version
 
+- **WHEN** a result names analysis version 1
+- **THEN** it covers luminance flashes only
+
+#### Scenario: The second analysis version
+
 - **WHEN** a video is analysed against this rule set
 - **THEN** the result names Ofcom Guidance Notes, Section 2, Annex 1, the issue of 18 July 2017,
-  analysis version 1, not provisional
+  analysis version 2, not provisional
+
+### Requirement: A red transition needs a chromaticity distance of more than 0.2
+
+Ofcom's Guidance Notes, Section 2, Annex 1 (issue of 18 July 2017), paragraph 3 calls a
+transition to or from a saturated red potentially harmful and gives no number for it. The rule
+set SHALL use the definition of ISO 9241-391: exactly one of the two colours is a saturated red
+and they are more than 0.2 apart on the CIE 1976 u'v' diagram. This is an interpretation,
+recorded in ADR 0016, and a result lists it as `red-flash-by-the-iso-definition`.
+
+#### Scenario: The nearest distance above 0.2
+
+- **WHEN** a frame of 8-bit sRGB content flashes between (197, 96, 37), a saturated red, and
+  (194, 66, 217), which are 171,798,692 square units apart and differ by 0.01 cd/m2
+- **THEN** each change is a red transition
+
+#### Scenario: The nearest distance below 0.2
+
+- **WHEN** a frame of 8-bit sRGB content flashes between (210, 96, 56), a saturated red, and
+  (197, 73, 230), which are 171,798,688 square units apart
+- **THEN** no change is a red transition
+
+### Requirement: More than three red flashes within any one second break the limit
+
+Ofcom's Guidance Notes, Section 2, Annex 1 (issue of 18 July 2017), paragraph 3 names a
+transition to or from a saturated red next to the luminance flash and gives it no limits of its
+own. A pixel SHALL belong to the red flash area when it has more than three red flashes, counted
+as more than six red transitions, within any one second, the count of paragraph 3.1.1. Red
+transitions are counted apart from luminance transitions. This is an interpretation, recorded in
+ADR 0048.
+
+#### Scenario: Six red transitions within one second
+
+- **WHEN** the whole frame has six red transitions within one second
+- **THEN** the rule set passes
+
+#### Scenario: Seven red transitions within one second
+
+- **WHEN** the whole frame has seven red transitions within one second
+- **THEN** the rule set fails, and the failure is a red flash that names Annex 1, paragraph 3
+
+#### Scenario: The seventh red transition exactly one second after the first
+
+- **WHEN** the whole frame has a red transition every five frames at 30 frames per second
+- **THEN** the rule set passes
+- **AND** with the seventh 29 frames after the first, it fails
+
+### Requirement: The red flash area may cover no more than one quarter of the frame
+
+The rule set SHALL fail at a frame when the red flash area is more than one quarter of the
+pixels of the frame, the area limit of paragraph 3.1.1 for luminance flashes. An area of exactly
+one quarter passes.
+
+#### Scenario: Exactly one quarter of an eight by eight frame
+
+- **WHEN** 16 of the 64 pixels have seven red transitions within one second
+- **THEN** the rule set passes
+
+#### Scenario: One pixel more
+
+- **WHEN** 17 pixels have seven red transitions within one second
+- **THEN** the rule set fails
+
+### Requirement: Red in SDR video is measured with the curve of Ofcom's voltage table
+
+For SDR video, the red share and the chromaticity SHALL come from the light of the photometric
+model that the rule set uses for luminance, where video black gives some light.
+
+#### Scenario: A dark red one code value below a saturated red
+
+- **WHEN** a frame of 8-bit narrow-range SDR video flashes between (25, 16, 16), which has a red
+  share of 0.7917 with this curve, and (16, 30, 30)
+- **THEN** no change is a red transition
+
+#### Scenario: One code value more
+
+- **WHEN** the frame flashes between (26, 16, 16), which has a red share of 0.8142, and
+  (16, 30, 30), which is 0.2100 away
+- **THEN** each change is a red transition
+
+#### Scenario: A dark red against video black
+
+- **WHEN** the frame flashes between (26, 16, 16) and (16, 16, 16), which gives light with this
+  curve and is 0.1543 away
+- **THEN** no change is a red transition
+- **AND** with (40, 16, 16), which is 0.2241 from video black, each change is one

@@ -85,6 +85,12 @@ A named, documented choice of a measurable value where a standard bans something
 how to measure it. A verdict lists every interpretation it relied on.
 _Avoid_: Assumption, heuristic, default, working value
 
+**Evidence note**:
+A statement that a limit's number has little published evidence behind it, kept with the limit so
+that a report prints it wherever a verdict rests on that limit. It is not an interpretation: the
+number can be a standard's own. Today the chromaticity distance of 0.2 of a red flash has one.
+_Avoid_: Caveat, disclaimer, warning
+
 **Viewing condition**:
 The screen size and viewing distance a verdict assumes. A check needs one when it measures flash
 area as a part of the viewer's vision, and when it looks for regular patterns.

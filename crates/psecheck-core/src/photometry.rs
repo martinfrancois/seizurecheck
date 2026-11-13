@@ -40,6 +40,9 @@ pub const SDR_WHITE_CD_M2: u32 = 200;
 /// division first.
 pub const MAX_LIGHT: u32 = 1 << 28;
 
+/// The u'v' diagram is measured in units of 1/65,536.
+pub const CHROMATICITY_UNITS: u32 = 1 << FRACTION_BITS;
+
 /// The fractional bits of luminance, of chromaticity and of the weights.
 const FRACTION_BITS: u32 = 16;
 
@@ -400,6 +403,27 @@ impl Photometer {
     pub fn luminance(&self, rgb: [u16; 3]) -> u32 {
         let light = rgb.map(|code| self.light(code));
         luminance(&constants(self.primaries).luminance_weights, light)
+    }
+
+    /// The luminance and the saturated-red flag of one pixel: what
+    /// [`Self::measure`] gives without the chromaticity, whose two divisions
+    /// take as long as everything else together.
+    #[must_use]
+    pub fn luminance_and_saturated_red(&self, rgb: [u16; 3]) -> (u32, bool) {
+        let light = rgb.map(|code| self.light(code));
+        (
+            luminance(&constants(self.primaries).luminance_weights, light),
+            is_saturated_red(light),
+        )
+    }
+
+    /// Where the colour of one pixel lies on the CIE 1976 u'v' diagram, or
+    /// `None` for a pixel without any light: the `chromaticity` of
+    /// [`Self::measure`] without the rest.
+    #[must_use]
+    pub fn chromaticity(&self, rgb: [u16; 3]) -> Option<Chromaticity> {
+        let light = rgb.map(|code| self.light(code));
+        Chromaticity::of_tristimulus(tristimulus(&constants(self.primaries).xyz, light))
     }
 
     /// Measures every pixel of `frame` into `planes`, replacing what they

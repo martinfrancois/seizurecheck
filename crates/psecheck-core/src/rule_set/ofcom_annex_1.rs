@@ -1,14 +1,16 @@
 //! Ofcom Guidance Notes, Section 2, Annex 1 (issue of 18 July 2017),
-//! luminance flashes on SDR content.
+//! luminance and red flashes on SDR content.
 
 use super::interpretation::{
     CONSECUTIVE_FRAMES_ARE_ALWAYS_COMPARED, FLASH_AREA_IS_COUNTED_PER_PIXEL,
-    PACING_FOLLOWS_FROM_THE_COUNT, RUNS_IN_A_HALF_OPEN_SECOND, SDR_VIDEO_ON_THE_OFCOM_TABLE,
-    SRGB_CONTENT_ON_A_200_CD_M2_SCREEN, THE_WHOLE_FRAME_IS_ANALYSED, TRANSITION_WITHIN_66_MS,
+    PACING_FOLLOWS_FROM_THE_COUNT, RED_AGAINST_BLACK_COUNTS, RED_DISTANCE_HAS_THIN_EVIDENCE,
+    RED_FLASH_BY_THE_ISO_DEFINITION, RED_ON_LINEAR_LIGHT_COUNTED_APART, RUNS_IN_A_HALF_OPEN_SECOND,
+    SDR_VIDEO_ON_THE_OFCOM_TABLE, SRGB_CONTENT_ON_A_200_CD_M2_SCREEN, THE_WHOLE_FRAME_IS_ANALYSED,
+    TRANSITION_WITHIN_66_MS,
 };
 use super::{
-    Admission, AreaLimit, Comparison, CriticalDifference, FlashRule, Region, RuleSet, RuleSetId,
-    TRANSITION_LOOKBACK,
+    Admission, AreaLimit, ChromaticityDistance, Comparison, CriticalDifference, FlashRule,
+    RedFlashRule, Region, RuleSet, RuleSetId, TRANSITION_LOOKBACK, iso_9241_391,
 };
 use crate::photometry::SdrVideoDisplay;
 
@@ -33,6 +35,12 @@ const AREA_LIMIT: AreaLimit = AreaLimit {
     comparison: Comparison::MoreThan,
 };
 
+/// Annex 1, paragraph 3: "a transition to or from a saturated red is also
+/// potentially harmful", irrespective of luminance. The text gives no number,
+/// so the distance is the constant of ISO 9241-391 itself, see
+/// `docs/adr/0016-iso-red-flash-definition-for-broadcast-standards.md`.
+const RED_CHROMATICITY_DISTANCE: ChromaticityDistance = iso_9241_391::RED_CHROMATICITY_DISTANCE;
+
 /// Ofcom Guidance Notes, Section 2, Annex 1, issue of 18 July 2017.
 ///
 /// Paragraph 3.1.1 also accepts flashes whose leading edges are 9 frames or
@@ -44,7 +52,7 @@ pub const OFCOM_ANNEX_1: RuleSet = RuleSet {
     standard: "Ofcom Guidance Notes, Section 2, Annex 1",
     edition: "issue of 18 July 2017",
     provisional: false,
-    analysis_version: 1,
+    analysis_version: 2,
     // Footnotes 1 and 2 and the voltage table of the annex.
     sdr_video_display: SdrVideoDisplay::OfcomTable,
     luminance_flash: FlashRule {
@@ -60,6 +68,11 @@ pub const OFCOM_ANNEX_1: RuleSet = RuleSet {
         admission: Admission::All,
         area: AREA_LIMIT,
     },
+    red_flash: RedFlashRule {
+        clause: "Annex 1, paragraph 3",
+        chromaticity_distance: RED_CHROMATICITY_DISTANCE,
+        distance_evidence: RED_DISTANCE_HAS_THIN_EVIDENCE,
+    },
     interpretations: &[
         SRGB_CONTENT_ON_A_200_CD_M2_SCREEN,
         SDR_VIDEO_ON_THE_OFCOM_TABLE,
@@ -69,5 +82,8 @@ pub const OFCOM_ANNEX_1: RuleSet = RuleSet {
         PACING_FOLLOWS_FROM_THE_COUNT,
         FLASH_AREA_IS_COUNTED_PER_PIXEL,
         THE_WHOLE_FRAME_IS_ANALYSED,
+        RED_FLASH_BY_THE_ISO_DEFINITION,
+        RED_ON_LINEAR_LIGHT_COUNTED_APART,
+        RED_AGAINST_BLACK_COUNTS,
     ],
 };

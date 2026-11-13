@@ -3,30 +3,33 @@
 //! An [`Analyzer`] takes the frames of one video in order and checks every
 //! selected rule set in the same pass. Rule sets whose limits are equal share
 //! the work: photometry runs once per photometric model, transition detection
-//! once per critical difference, and counting once per transition limit and
-//! merge rule. Only the area test and the failures are kept per rule set.
+//! once per critical difference or chromaticity distance, and counting once
+//! per kind of flash, transition limit and merge rule. Only the area test and
+//! the failures are kept per rule set.
 //! `docs/adr/0054-one-pass-core-with-rule-sets-as-data.md` in the repository
 //! says why.
 //!
-//! A verdict covers what the rule sets hold today: luminance flashes on SDR
-//! content. Red flashes and regular patterns are not checked yet, so a pass
+//! A verdict covers what the rule sets hold today: luminance flashes and red
+//! flashes on SDR content. Regular patterns are not checked yet, so a pass
 //! here is not yet a pass against the whole standard.
 
 // Every number here is compared with a limit of a standard.
 #![deny(clippy::float_arithmetic)]
 
 use core::fmt;
-use std::collections::VecDeque;
 
+use crate::colour::Transfer;
 use crate::conversion::rgb_row;
 use crate::flash::clock::{Clock, ClockError, Edge, FrameNumber};
 use crate::flash::counting::{Counter, FlashArea};
 use crate::flash::detection::{Direction, detect};
+use crate::flash::history::History;
+use crate::flash::red::{self, RedPlanes};
 use crate::frame::{Frame, FrameError, FrameFormat, Timestamp};
 use crate::photometry::{Photometer, PhotometricModel, PhotometryError};
 use crate::rule_set::{
-    Admission, COUNTING_WINDOW, CriticalDifference, FlashKind, Interpretation, Interval, ReliedOn,
-    RuleSet, RuleSetId,
+    Admission, COUNTING_WINDOW, ChromaticityDistance, CriticalDifference, FlashKind, FlashRule,
+    Interpretation, Interval, ReliedOn, RuleSet, RuleSetId,
 };
 
 pub use crate::flash::counting::Bounds;
@@ -86,7 +89,8 @@ pub struct RuleSetResult {
     pub rule_set: RuleSet,
     /// Fail when there is any failure, else pass.
     pub verdict: Verdict,
-    /// The failures in the order they began.
+    /// The failures in the order they began. Where a luminance flash and a
+    /// red flash begin at the same frame, the luminance flash comes first.
     pub failures: Vec<Failure>,
     /// The interpretations this verdict relied on.
     pub interpretations: Vec<Interpretation>,
@@ -120,12 +124,18 @@ impl Analysis {
 pub struct Stages {
     /// Photometry runs once per photometric model.
     pub luminance: usize,
-    /// Transition detection runs once per photometric model, critical
-    /// difference and lookback.
+    /// Detection of luminance transitions runs once per photometric model,
+    /// critical difference and lookback.
     pub detection: usize,
-    /// Counting runs once per detection stage, transition limit, merge
-    /// interval and admission rule.
+    /// Counting of luminance transitions runs once per detection stage,
+    /// transition limit, merge interval and admission rule.
     pub counting: usize,
+    /// Detection of red transitions runs once per photometric model,
+    /// chromaticity distance and lookback.
+    pub red_detection: usize,
+    /// Counting of red transitions runs once per red detection stage,
+    /// transition limit, merge interval and admission rule.
+    pub red_counting: usize,
 }
 
 /// Why a video can't be analysed.
@@ -188,60 +198,84 @@ impl fmt::Display for AnalysisError {
 
 impl core::error::Error for AnalysisError {}
 
-/// The luminance of the newest frames under one photometric model.
+/// The luminance and the saturated-red flag of the newest frames under one
+/// photometric model.
 #[derive(Debug)]
-struct LuminanceStage {
+struct PhotometryStage {
     model: PhotometricModel,
     photometer: Photometer,
-    /// The newest frame.
-    now: Vec<u32>,
-    /// The frames before it that a lookback can still reach, oldest first.
-    earlier: VecDeque<(FrameNumber, Vec<u32>)>,
+    luminance: History<u32>,
+    saturated_red: History<bool>,
 }
 
-impl LuminanceStage {
+impl PhotometryStage {
     /// Empties the newest frame, before the rows of the next one arrive.
     fn start_frame(&mut self) {
-        self.now.clear();
+        self.luminance.start_frame();
+        self.saturated_red.start_frame();
     }
 
-    /// Adds the luminance of one row of R'G'B' code values to the newest
-    /// frame.
+    /// Adds the luminance and the saturated-red flag of one row of R'G'B'
+    /// code values to the newest frame.
     fn measure_row(&mut self, row: &[[u16; 3]]) {
-        let photometer = &self.photometer;
-        self.now
-            .extend(row.iter().map(|&rgb| photometer.luminance(rgb)));
+        for &rgb in row {
+            let (luminance, saturated_red) = self.photometer.luminance_and_saturated_red(rgb);
+            self.luminance.push(luminance);
+            self.saturated_red.push(saturated_red);
+        }
     }
 
     /// Files the newest frame as `number` and drops the frames older than
-    /// `keep_from`. The buffer of a dropped frame takes the next frame.
+    /// `keep_from`.
     fn keep(&mut self, number: FrameNumber, keep_from: FrameNumber) {
-        let mut spare = Vec::new();
-        while let Some((_, plane)) = self.earlier.pop_front_if(|(oldest, _)| *oldest < keep_from) {
-            spare = plane;
-        }
-        let newest = core::mem::replace(&mut self.now, spare);
-        self.earlier.push_back((number, newest));
+        self.luminance.keep(number, keep_from);
+        self.saturated_red.keep(number, keep_from);
     }
 }
 
-/// The transitions of the newest frame for one critical difference.
+/// The luminance transitions of the newest frame for one critical
+/// difference.
 #[derive(Debug)]
 struct DetectionStage {
-    /// The index of the luminance stage it reads.
-    luminance: usize,
+    /// The index of the photometry stage it reads.
+    photometry: usize,
     critical_difference: CriticalDifference,
     lookback: Interval,
     transitions: Vec<Option<Direction>>,
+    /// Whether any pixel has a transition at the newest frame.
+    any_transition: bool,
     /// Whether two consecutive frames were further apart than the lookback.
     gap_above_lookback: bool,
 }
 
-/// The run rings for one transition limit and merge rule.
+/// The red transitions of the newest frame for one chromaticity distance.
+#[derive(Debug)]
+struct RedDetectionStage {
+    /// The index of the photometry stage it reads.
+    photometry: usize,
+    distance: ChromaticityDistance,
+    lookback: Interval,
+    transitions: Vec<Option<Direction>>,
+    /// Whether any pixel has a transition at the newest frame.
+    any_transition: bool,
+    /// Whether any pixel changed between a saturated red and black.
+    against_black: bool,
+}
+
+/// The detection stage a counting stage reads its transitions from.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Detection {
+    /// The index of a stage for luminance transitions.
+    Luminance(usize),
+    /// The index of a stage for red transitions.
+    Red(usize),
+}
+
+/// The run rings for one kind of transition, transition limit and merge
+/// rule.
 #[derive(Debug)]
 struct CountingStage {
-    /// The index of the detection stage it reads.
-    detection: usize,
+    detection: Detection,
     transition_limit: u32,
     merge_interval: Option<Interval>,
     admission: Admission,
@@ -250,15 +284,42 @@ struct CountingStage {
     area: FlashArea,
 }
 
-/// One rule set with the failures found so far.
+/// One kind of flash under one rule set, with the failures found so far.
 #[derive(Debug)]
-struct RuleState {
-    rule_set: RuleSet,
+struct KindState {
+    kind: FlashKind,
+    /// The clause a failure of this kind breaks.
+    clause: &'static str,
     /// The index of the counting stage it reads.
     counting: usize,
     /// The failure that includes the newest frame.
     open: Option<Failure>,
     failures: Vec<Failure>,
+}
+
+impl KindState {
+    fn new(kind: FlashKind, clause: &'static str, counting: usize) -> Self {
+        Self {
+            kind,
+            clause,
+            counting,
+            open: None,
+            failures: Vec::new(),
+        }
+    }
+}
+
+/// One rule set with what was found so far.
+#[derive(Debug)]
+struct RuleState {
+    rule_set: RuleSet,
+    /// The index of the detection stage of its luminance transitions.
+    detection: usize,
+    /// The index of the detection stage of its red transitions.
+    red_detection: usize,
+    /// Luminance flashes, then red flashes: the order of two failures that
+    /// begin at the same frame.
+    kinds: [KindState; 2],
 }
 
 /// Checks the frames of one video against the selected rule sets.
@@ -268,8 +329,14 @@ pub struct Analyzer {
     frame_pixels: u64,
     clock: Clock,
     frames: u64,
-    luminances: Vec<LuminanceStage>,
+    /// The R'G'B' code values of the newest frames. A red transition reads
+    /// the chromaticity of a pixel from them, and only for a pixel whose
+    /// saturated-red flag changed, see
+    /// `docs/adr/0067-red-detection-keeps-code-values-and-measures-chromaticity-on-demand.md`.
+    code_values: History<[u16; 3]>,
+    photometries: Vec<PhotometryStage>,
     detections: Vec<DetectionStage>,
+    red_detections: Vec<RedDetectionStage>,
     countings: Vec<CountingStage>,
     rules: Vec<RuleState>,
     row: Vec<[u16; 3]>,
@@ -291,8 +358,10 @@ impl Analyzer {
             frame_pixels: u64::from(format.width) * u64::from(format.height),
             clock: Clock::new(longest_interval(rule_sets)),
             frames: 0,
-            luminances: Vec::new(),
+            code_values: History::new(pixels),
+            photometries: Vec::new(),
             detections: Vec::new(),
+            red_detections: Vec::new(),
             countings: Vec::new(),
             rules: Vec::new(),
             row: Vec::new(),
@@ -301,39 +370,57 @@ impl Analyzer {
             let model =
                 PhotometricModel::for_content(format.colour.transfer, rule_set.sdr_video_display)
                     .map_err(AnalysisError::Photometry)?;
-            let luminance = analyzer.luminance_stage(model);
+            let photometry = analyzer.photometry_stage(model, pixels);
+            // A red flash is counted within the limits of the luminance
+            // flash, see
+            // docs/adr/0068-a-red-flash-rule-holds-what-differs-from-the-luminance-rule.md
             let rule = &rule_set.luminance_flash;
+            let red_rule = &rule_set.red_flash;
             let detection =
-                analyzer.detection_stage(luminance, rule.critical_difference, rule.lookback);
-            let counting = analyzer.counting_stage(
-                detection,
-                rule.transition_limit(),
-                rule.merge_interval,
-                rule.admission,
-                pixels,
+                analyzer.detection_stage(photometry, rule.critical_difference, rule.lookback);
+            let red_detection = analyzer.red_detection_stage(
+                photometry,
+                red_rule.chromaticity_distance,
+                rule.lookback,
             );
+            let kinds = [
+                (
+                    FlashKind::Luminance,
+                    rule.clause,
+                    Detection::Luminance(detection),
+                ),
+                (
+                    FlashKind::Red,
+                    red_rule.clause,
+                    Detection::Red(red_detection),
+                ),
+            ]
+            .map(|(kind, clause, detection)| {
+                let counting = analyzer.counting_stage(detection, rule, pixels);
+                KindState::new(kind, clause, counting)
+            });
             analyzer.rules.push(RuleState {
                 rule_set: *rule_set,
-                counting,
-                open: None,
-                failures: Vec::new(),
+                detection,
+                red_detection,
+                kinds,
             });
         }
         Ok(analyzer)
     }
 
-    /// The index of the luminance stage for `model`, added when no rule set
+    /// The index of the photometry stage for `model`, added when no rule set
     /// before asked for it.
-    fn luminance_stage(&mut self, model: PhotometricModel) -> usize {
+    fn photometry_stage(&mut self, model: PhotometricModel, pixels: usize) -> usize {
         if let Some(index) = self
-            .luminances
+            .photometries
             .iter()
             .position(|stage| stage.model == model)
         {
             return index;
         }
         let colour = &self.format.colour;
-        self.luminances.push(LuminanceStage {
+        self.photometries.push(PhotometryStage {
             model,
             photometer: Photometer::new(
                 model,
@@ -341,60 +428,82 @@ impl Analyzer {
                 colour.range,
                 colour.primaries,
             ),
-            now: Vec::new(),
-            earlier: VecDeque::new(),
+            luminance: History::new(pixels),
+            saturated_red: History::new(pixels),
         });
-        self.luminances.len() - 1
+        self.photometries.len() - 1
     }
 
-    /// The index of the detection stage with these parameters, added when no
-    /// rule set before asked for it.
+    /// The index of the detection stage for luminance transitions with these
+    /// parameters, added when no rule set before asked for it.
     fn detection_stage(
         &mut self,
-        luminance: usize,
+        photometry: usize,
         critical_difference: CriticalDifference,
         lookback: Interval,
     ) -> usize {
         if let Some(index) = self.detections.iter().position(|stage| {
-            stage.luminance == luminance
+            stage.photometry == photometry
                 && stage.critical_difference == critical_difference
                 && stage.lookback == lookback
         }) {
             return index;
         }
         self.detections.push(DetectionStage {
-            luminance,
+            photometry,
             critical_difference,
             lookback,
             transitions: Vec::new(),
+            any_transition: false,
             gap_above_lookback: false,
         });
         self.detections.len() - 1
     }
 
-    /// The index of the counting stage with these parameters, added when no
-    /// rule set before asked for it.
-    fn counting_stage(
+    /// The index of the detection stage for red transitions with these
+    /// parameters, added when no rule set before asked for it.
+    fn red_detection_stage(
         &mut self,
-        detection: usize,
-        transition_limit: u32,
-        merge_interval: Option<Interval>,
-        admission: Admission,
-        pixels: usize,
+        photometry: usize,
+        distance: ChromaticityDistance,
+        lookback: Interval,
     ) -> usize {
+        if let Some(index) = self.red_detections.iter().position(|stage| {
+            stage.photometry == photometry
+                && stage.distance == distance
+                && stage.lookback == lookback
+        }) {
+            return index;
+        }
+        self.red_detections.push(RedDetectionStage {
+            photometry,
+            distance,
+            lookback,
+            transitions: Vec::new(),
+            any_transition: false,
+            against_black: false,
+        });
+        self.red_detections.len() - 1
+    }
+
+    /// The index of the counting stage that counts the transitions of
+    /// `detection` within the limits of `rule`, added when no rule set
+    /// before asked for it.
+    fn counting_stage(&mut self, detection: Detection, rule: &FlashRule, pixels: usize) -> usize {
+        let transition_limit = rule.transition_limit();
         if let Some(index) = self.countings.iter().position(|stage| {
             stage.detection == detection
                 && stage.transition_limit == transition_limit
-                && stage.merge_interval == merge_interval
-                && stage.admission == admission
+                && stage.merge_interval == rule.merge_interval
+                && stage.admission == rule.admission
         }) {
             return index;
         }
         self.countings.push(CountingStage {
             detection,
             transition_limit,
-            merge_interval,
-            admission,
+            merge_interval: rule.merge_interval,
+            admission: rule.admission,
             counter: Counter::new(self.format.width, pixels, transition_limit),
             area: FlashArea::default(),
         });
@@ -404,10 +513,18 @@ impl Analyzer {
     /// How many stages run per frame for the selected rule sets.
     #[must_use]
     pub fn stages(&self) -> Stages {
+        let counting = |kind: fn(&Detection) -> bool| {
+            self.countings
+                .iter()
+                .filter(|stage| kind(&stage.detection))
+                .count()
+        };
         Stages {
-            luminance: self.luminances.len(),
+            luminance: self.photometries.len(),
             detection: self.detections.len(),
-            counting: self.countings.len(),
+            counting: counting(|detection| matches!(detection, Detection::Luminance(_))),
+            red_detection: self.red_detections.len(),
+            red_counting: counting(|detection| matches!(detection, Detection::Red(_))),
         }
     }
 
@@ -443,68 +560,80 @@ impl Analyzer {
                 ClockError::TooManyFrames => AnalysisError::TooManyFrames,
             })?;
 
-        self.measure_luminance(frame);
+        self.measure(frame);
         let keep_from = self.detect_transitions(number);
         self.count_runs(number);
         self.track_failures(FrameTime {
             frame: position,
             timestamp: frame.timestamp(),
         });
-        for stage in &mut self.luminances {
+        self.code_values.keep(number, keep_from);
+        for stage in &mut self.photometries {
             stage.keep(number, keep_from);
         }
         self.frames += 1;
         Ok(())
     }
 
-    /// Converts each row of `frame` to R'G'B' once and measures its luminance
-    /// under every photometric model.
-    fn measure_luminance(&mut self, frame: &Frame) {
-        for stage in &mut self.luminances {
+    /// Converts each row of `frame` to R'G'B' once, keeps the code values,
+    /// and measures luminance and the saturated-red flag under every
+    /// photometric model.
+    fn measure(&mut self, frame: &Frame) {
+        self.code_values.start_frame();
+        for stage in &mut self.photometries {
             stage.start_frame();
         }
         for index in 0..frame.height() {
             rgb_row(frame, index, &mut self.row);
-            for stage in &mut self.luminances {
+            self.code_values.extend_from_slice(&self.row);
+            for stage in &mut self.photometries {
                 stage.measure_row(&self.row);
             }
         }
     }
 
-    /// Finds the transitions of frame `number` and returns the oldest frame a
-    /// lookback of a later frame can still reach.
+    /// Finds the luminance and the red transitions of frame `number` and
+    /// returns the oldest frame a lookback of a later frame can still reach.
     fn detect_transitions(&mut self, number: FrameNumber) -> FrameNumber {
-        let previous = self.clock.previous();
         let mut keep_from = number;
         for stage in &mut self.detections {
-            let within = self.clock.oldest_within(stage.lookback, Edge::Inside);
-            keep_from = keep_from.min(within);
-            // The frame before is compared even when it is older than the
-            // lookback: on a screen, one frame replaces the other in one
-            // step. Without it a video below 15 frames per second would have
-            // no transition at all, see
-            // docs/adr/0064-the-frame-before-is-always-inside-the-lookback.md
-            let from = match previous {
-                Some(previous) if within > previous => {
-                    stage.gap_above_lookback = true;
-                    previous
-                }
-                _ => within,
-            };
-            let luminance = &self.luminances[stage.luminance];
-            let earlier: Vec<&[u32]> = luminance
-                .earlier
-                .iter()
-                .rev()
-                .take_while(|(frame, _)| *frame >= from)
-                .map(|(_, plane)| plane.as_slice())
-                .collect();
-            detect(
-                &luminance.now,
+            let reach = Reach::of(&self.clock, stage.lookback);
+            keep_from = keep_from.min(reach.within);
+            stage.gap_above_lookback |= reach.from < reach.within;
+            let luminance = &self.photometries[stage.photometry].luminance;
+            let earlier: Vec<&[u32]> = luminance.since(reach.from).collect();
+            stage.any_transition = detect(
+                luminance.now(),
                 &earlier,
                 stage.critical_difference,
                 &mut stage.transitions,
             );
+        }
+        for stage in &mut self.red_detections {
+            let reach = Reach::of(&self.clock, stage.lookback);
+            keep_from = keep_from.min(reach.within);
+            let photometry = &self.photometries[stage.photometry];
+            let earlier: Vec<RedPlanes<'_>> = photometry
+                .saturated_red
+                .since(reach.from)
+                .zip(self.code_values.since(reach.from))
+                .map(|(saturated_red, code_values)| RedPlanes {
+                    saturated_red,
+                    code_values,
+                })
+                .collect();
+            let detected = red::detect(
+                RedPlanes {
+                    saturated_red: photometry.saturated_red.now(),
+                    code_values: self.code_values.now(),
+                },
+                &earlier,
+                &photometry.photometer,
+                stage.distance,
+                &mut stage.transitions,
+            );
+            stage.any_transition = detected.any;
+            stage.against_black |= detected.against_black;
         }
         keep_from
     }
@@ -517,47 +646,58 @@ impl Analyzer {
             let merge_from = stage
                 .merge_interval
                 .map(|interval| self.clock.oldest_within(interval, Edge::Inside));
-            match stage.admission {
-                Admission::All => stage.counter.record(
-                    &self.detections[stage.detection].transitions,
-                    number,
-                    merge_from,
-                ),
+            let (transitions, any_transition) = match stage.detection {
+                Detection::Luminance(index) => {
+                    let detection = &self.detections[index];
+                    (&detection.transitions, detection.any_transition)
+                }
+                Detection::Red(index) => {
+                    let detection = &self.red_detections[index];
+                    (&detection.transitions, detection.any_transition)
+                }
+            };
+            // A frame without a transition changes no run.
+            if any_transition {
+                match stage.admission {
+                    Admission::All => stage.counter.record(transitions, number, merge_from),
+                }
             }
             stage.area = stage.counter.flash_area(window_from);
         }
     }
 
-    /// Applies every rule set's area limit to the flash area at the newest
-    /// frame, and opens, extends or closes its failure.
+    /// Applies every rule set's area limit to the flash area of each kind at
+    /// the newest frame, and opens, extends or closes its failure.
     fn track_failures(&mut self, at: FrameTime) {
         for rule in &mut self.rules {
             let flash = &rule.rule_set.luminance_flash;
-            let area = self.countings[rule.counting].area;
-            let over_the_limit = area
-                .bounds
-                .filter(|_| flash.area.is_exceeded(area.pixels, self.frame_pixels));
-            let Some(bounds) = over_the_limit else {
-                rule.failures.extend(rule.open.take());
-                continue;
-            };
-            match &mut rule.open {
-                Some(failure) => {
-                    failure.end = at;
-                    failure.area_pixels = failure.area_pixels.max(area.pixels);
-                    failure.bounds = failure.bounds.union(bounds);
-                }
-                None => {
-                    rule.open = Some(Failure {
-                        kind: FlashKind::Luminance,
-                        clause: flash.clause,
-                        start: at,
-                        end: at,
-                        transitions: flash.transition_limit() + 1,
-                        area_pixels: area.pixels,
-                        region_pixels: self.frame_pixels,
-                        bounds,
-                    });
+            for state in &mut rule.kinds {
+                let area = self.countings[state.counting].area;
+                let over_the_limit = area
+                    .bounds
+                    .filter(|_| flash.area.is_exceeded(area.pixels, self.frame_pixels));
+                let Some(bounds) = over_the_limit else {
+                    state.failures.extend(state.open.take());
+                    continue;
+                };
+                match &mut state.open {
+                    Some(failure) => {
+                        failure.end = at;
+                        failure.area_pixels = failure.area_pixels.max(area.pixels);
+                        failure.bounds = failure.bounds.union(bounds);
+                    }
+                    None => {
+                        state.open = Some(Failure {
+                            kind: state.kind,
+                            clause: state.clause,
+                            start: at,
+                            end: at,
+                            transitions: flash.transition_limit() + 1,
+                            area_pixels: area.pixels,
+                            region_pixels: self.frame_pixels,
+                            bounds,
+                        });
+                    }
                 }
             }
         }
@@ -572,18 +712,31 @@ impl Analyzer {
         if self.frames == 0 {
             return Err(AnalysisError::NoFrames);
         }
-        let transfer = self.format.colour.transfer;
         let countings = &self.countings;
         let detections = &self.detections;
+        let red_detections = &self.red_detections;
+        let transfer = self.format.colour.transfer;
         let results = self
             .rules
             .into_iter()
             .map(|rule| {
-                let counting = &countings[rule.counting];
-                let merged = counting.counter.has_merged();
-                let gap_above_lookback = detections[counting.detection].gap_above_lookback;
-                let mut failures = rule.failures;
-                failures.extend(rule.open);
+                let seen = Seen {
+                    transfer,
+                    gap_above_lookback: detections[rule.detection].gap_above_lookback,
+                    merged: rule
+                        .kinds
+                        .iter()
+                        .any(|state| countings[state.counting].counter.has_merged()),
+                    red_against_black: red_detections[rule.red_detection].against_black,
+                };
+                let mut failures: Vec<Failure> = rule
+                    .kinds
+                    .into_iter()
+                    .flat_map(|state| state.failures.into_iter().chain(state.open))
+                    .collect();
+                // The sort keeps the order of the kinds where two failures
+                // begin at the same frame.
+                failures.sort_by_key(|failure| failure.start.frame);
                 RuleSetResult {
                     rule_set: rule.rule_set,
                     verdict: if failures.is_empty() {
@@ -596,11 +749,7 @@ impl Analyzer {
                         .rule_set
                         .interpretations
                         .iter()
-                        .filter(|interpretation| {
-                            interpretation
-                                .relied_on
-                                .holds(transfer, gap_above_lookback, merged)
-                        })
+                        .filter(|interpretation| interpretation.relied_on.holds(&seen))
                         .copied()
                         .collect(),
                 }
@@ -642,22 +791,49 @@ fn longest_interval(rule_sets: &[RuleSet]) -> Interval {
         })
 }
 
+/// The frames a lookback reaches from the newest frame.
+struct Reach {
+    /// The oldest frame inside the lookback.
+    within: FrameNumber,
+    /// The oldest frame the newest one is compared with.
+    from: FrameNumber,
+}
+
+impl Reach {
+    /// The frame before is compared even when it is older than the lookback:
+    /// on a screen, one frame replaces the other in one step. Without it a
+    /// video below 15 frames per second would have no transition at all, see
+    /// `docs/adr/0064-the-frame-before-is-always-inside-the-lookback.md`.
+    fn of(clock: &Clock, lookback: Interval) -> Self {
+        let within = clock.oldest_within(lookback, Edge::Inside);
+        let from = clock
+            .previous()
+            .map_or(within, |previous| within.min(previous));
+        Self { within, from }
+    }
+}
+
+/// What an analysis saw of the things an interpretation can depend on.
+struct Seen {
+    transfer: Transfer,
+    /// Whether two consecutive frames were further apart than the lookback.
+    gap_above_lookback: bool,
+    /// Whether fast flashes merged at some pixel.
+    merged: bool,
+    /// Whether some pixel changed between a saturated red and black.
+    red_against_black: bool,
+}
+
 impl ReliedOn {
-    /// Whether a verdict on content with `transfer` relied on an
-    /// interpretation with this condition.
-    fn holds(
-        self,
-        transfer: crate::colour::Transfer,
-        gap_above_lookback: bool,
-        merged: bool,
-    ) -> bool {
-        use crate::colour::Transfer;
+    /// Whether a verdict relied on an interpretation with this condition.
+    fn holds(self, seen: &Seen) -> bool {
         match self {
             Self::Always => true,
-            Self::SrgbContent => transfer == Transfer::Srgb,
-            Self::SdrVideoContent => transfer == Transfer::SdrVideo,
-            Self::FrameGapAboveLookback => gap_above_lookback,
-            Self::FastFlashesMerged => merged,
+            Self::SrgbContent => seen.transfer == Transfer::Srgb,
+            Self::SdrVideoContent => seen.transfer == Transfer::SdrVideo,
+            Self::FrameGapAboveLookback => seen.gap_above_lookback,
+            Self::FastFlashesMerged => seen.merged,
+            Self::RedAgainstBlack => seen.red_against_black,
         }
     }
 }

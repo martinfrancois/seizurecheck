@@ -1,0 +1,414 @@
+//! Red flashes: pairs of opposing transitions between a saturated red and a
+//! colour far enough from it on the CIE 1976 u'v' diagram, counted apart from
+//! luminance flashes within the same limits.
+//!
+//! The three rule sets share one definition: a red share of at least 0.8 of
+//! the linear light, and a distance of more than 0.2. In the units of the
+//! analysis the distance limit is a squared distance of 171,798,691.84.
+
+use psecheck_core::analysis::{Bounds, Failure, FrameTime, Verdict};
+use psecheck_core::frame::{TimeBase, Timestamp};
+use psecheck_core::rule_set::FlashKind::{Luminance, Red};
+use psecheck_core::rule_set::{ISO_9241_391, ITU_R_BT1702_3, OFCOM_ANNEX_1, RULE_SETS};
+use psecheck_testgen::ColourEncoding;
+
+use crate::support::{
+    ALL_FAIL, ALL_PASS, BLACK, Fail, Pass, RED, Video, WHITE, all_fail_for, analyse,
+    interpretation_ids, repeated, toggling,
+};
+
+const THIRTY: (u32, u32) = (30, 1);
+
+/// Grey 127 is 42.45 cd/m2, 0.07 from the 42.52 of the red primary, and
+/// 0.2587 away from it on the diagram.
+const GREY: [u16; 3] = [127, 127, 127];
+
+/// (25, 134, 134) is 37.96 cd/m2 and 0.3165 from the red primary.
+const CYAN: [u16; 3] = [25, 134, 134];
+
+/// (204, 78, 78) has a red share of 0.7985, so it is no saturated red. It is
+/// 37.67 cd/m2 and 0.1115 from the red primary.
+const NEARLY_RED: [u16; 3] = [204, 78, 78];
+
+/// Seven changes between two colours within a quarter of a second, over the
+/// whole frame. The video fails when the change is a transition.
+fn flashing(bit_depth: u8, first: [u16; 3], other: [u16; 3]) -> Video {
+    Video {
+        bit_depth,
+        ..Video::full_frame(THIRTY, toggling(first, other, &[2, 3, 4, 5, 6, 7, 8], 40))
+    }
+}
+
+// The red share.
+
+#[test]
+fn a_red_share_just_above_0_8_is_a_saturated_red() {
+    // (205, 78, 78) has a red share of 0.8003 and is 37.96 cd/m2. The cyan
+    // is 0.2058 away and as bright, so only the colour changes.
+    let video = flashing(8, [205, 78, 78], CYAN);
+    assert_eq!(video.verdicts(), ALL_FAIL);
+    assert_eq!(video.kinds(), all_fail_for(&[Red]));
+}
+
+#[test]
+fn a_red_share_just_below_0_8_is_no_saturated_red() {
+    // (204, 78, 78) has a red share of 0.7985. The cyan is 0.2050 away.
+    assert_eq!(flashing(8, NEARLY_RED, CYAN).verdicts(), ALL_PASS);
+}
+
+#[test]
+fn a_red_share_of_exactly_0_8_is_a_saturated_red() {
+    // 16-bit sRGB (6,478, 1,042, 1,042): the light of the red component is
+    // exactly four times the light of the other two together. The cyan
+    // (0, 2,000, 2,000) is 0.2087 away, and both are below 1 cd/m2.
+    let video = flashing(16, [6_478, 1_042, 1_042], [0, 2_000, 2_000]);
+    assert_eq!(video.kinds(), all_fail_for(&[Red]));
+}
+
+#[test]
+fn a_red_share_one_code_value_below_0_8_is_no_saturated_red() {
+    // 16-bit sRGB (6,477, 1,042, 1,042) has a red share of 0.79996.
+    let video = flashing(16, [6_477, 1_042, 1_042], [0, 2_000, 2_000]);
+    assert_eq!(video.verdicts(), ALL_PASS);
+}
+
+// The chromaticity distance. No two points of the diagram are exactly 0.2
+// apart: the limit is a squared distance of 171,798,691.84 units, and
+// 171,798,689 to 171,798,691 are no sum of two squares. So 171,798,688 and
+// 171,798,692 are the nearest squared distances on each side at any bit
+// depth, and both are found among the 8-bit colours.
+
+#[test]
+fn a_distance_just_above_0_2_is_a_red_transition() {
+    // (197, 96, 37), red share 0.8047, and (194, 66, 217): a squared
+    // distance of 171,798,692 units, 40.74 and 40.75 cd/m2.
+    let video = flashing(8, [197, 96, 37], [194, 66, 217]);
+    assert_eq!(video.verdicts(), ALL_FAIL);
+    assert_eq!(video.kinds(), all_fail_for(&[Red]));
+}
+
+#[test]
+fn a_distance_just_below_0_2_is_no_red_transition() {
+    // (210, 96, 56), red share 0.8046, and (197, 73, 230): a squared
+    // distance of 171,798,688 units, 44.71 and 44.70 cd/m2.
+    assert_eq!(
+        flashing(8, [210, 96, 56], [197, 73, 230]).verdicts(),
+        ALL_PASS
+    );
+}
+
+// Black.
+
+#[test]
+fn a_saturated_red_against_black_is_a_red_transition() {
+    // (139, 50, 50) has a red share of 0.8019 and is 16.00 cd/m2, so black
+    // is no luminance transition away. Black has no place on the diagram.
+    let video = flashing(8, [139, 50, 50], BLACK);
+    assert_eq!(video.verdicts(), ALL_FAIL);
+    assert_eq!(video.kinds(), all_fail_for(&[Red]));
+}
+
+#[test]
+fn a_saturated_red_against_the_darkest_grey_is_measured_on_the_diagram() {
+    // (1, 1, 1) is 0.06 cd/m2 and has the chromaticity of white, 0.1487 from
+    // (139, 50, 50).
+    assert_eq!(flashing(8, [139, 50, 50], [1, 1, 1]).verdicts(), ALL_PASS);
+}
+
+#[test]
+fn a_verdict_that_counted_red_against_black_says_so() {
+    let against_black = flashing(8, [139, 50, 50], BLACK);
+    let against_grey = flashing(8, RED, GREY);
+    for rule_set in RULE_SETS {
+        assert!(
+            interpretation_ids(&against_black, rule_set).contains(&"red-against-black-counts"),
+            "{}",
+            rule_set.standard
+        );
+        assert!(
+            !interpretation_ids(&against_grey, rule_set).contains(&"red-against-black-counts"),
+            "{}",
+            rule_set.standard
+        );
+    }
+}
+
+// The count.
+
+#[test]
+fn three_red_flashes_within_a_second_pass() {
+    let colours = toggling(GREY, RED, &[2, 4, 6, 8, 10, 12], 72);
+    assert_eq!(Video::full_frame(THIRTY, colours).verdicts(), ALL_PASS);
+}
+
+#[test]
+fn a_seventh_red_transition_within_the_second_fails() {
+    let colours = toggling(GREY, RED, &[2, 4, 6, 8, 10, 12, 14], 72);
+    let video = Video::full_frame(THIRTY, colours);
+    assert_eq!(video.verdicts(), ALL_FAIL);
+    assert_eq!(video.kinds(), all_fail_for(&[Red]));
+}
+
+#[test]
+fn a_seventh_red_transition_exactly_one_second_after_the_first_passes() {
+    // A transition every 5 frames is 6 in a second, however long it goes on.
+    let changes: Vec<usize> = (1..60).map(|transition| transition * 5).collect();
+    let colours = toggling(GREY, RED, &changes, 310);
+    assert_eq!(Video::full_frame(THIRTY, colours).verdicts(), ALL_PASS);
+}
+
+#[test]
+fn a_seventh_red_transition_one_frame_inside_the_second_fails() {
+    // The first at frame 5, the seventh at frame 34: 29 frames apart.
+    let colours = toggling(GREY, RED, &[5, 10, 15, 20, 25, 30, 34], 72);
+    assert_eq!(Video::full_frame(THIRTY, colours).verdicts(), ALL_FAIL);
+}
+
+#[test]
+fn a_pixel_that_starts_red_counts_like_one_that_starts_grey() {
+    let colours = toggling(RED, GREY, &[2, 4, 6, 8, 10, 12, 14], 72);
+    assert_eq!(Video::full_frame(THIRTY, colours).verdicts(), ALL_FAIL);
+    let colours = toggling(RED, GREY, &[2, 4, 6, 8, 10, 12], 72);
+    assert_eq!(Video::full_frame(THIRTY, colours).verdicts(), ALL_PASS);
+}
+
+#[test]
+fn transitions_into_red_that_are_never_left_by_a_transition_are_one_run() {
+    // Cyan, red, nearly red, twelve times. Every change into the red is a
+    // transition. The red is left through a colour 0.1115 away, which is
+    // none, and nearly red to cyan has no saturated red on either side. So
+    // the twelve transitions have one direction and count once.
+    let colours = repeated(&[CYAN, RED, NEARLY_RED], 12);
+    assert_eq!(Video::full_frame(THIRTY, colours).verdicts(), ALL_PASS);
+}
+
+// The area.
+
+/// Seven red transitions within a quarter of a second on the first
+/// `area_pixels` pixels of an eight by eight frame.
+fn red_flashing_area(area_pixels: usize) -> Video {
+    Video {
+        width: 8,
+        height: 8,
+        bit_depth: 8,
+        colour_encoding: ColourEncoding::Srgb,
+        frame_rate: THIRTY,
+        background: GREY,
+        area_pixels,
+        colours: toggling(GREY, RED, &[2, 3, 4, 5, 6, 7, 8], 12),
+    }
+}
+
+#[test]
+fn a_red_flash_area_of_exactly_a_quarter_of_the_frame_passes() {
+    assert_eq!(red_flashing_area(16).verdicts(), ALL_PASS);
+}
+
+#[test]
+fn a_red_flash_area_one_pixel_above_a_quarter_of_the_frame_fails() {
+    let video = red_flashing_area(17);
+    assert_eq!(video.verdicts(), ALL_FAIL);
+    assert_eq!(video.kinds(), all_fail_for(&[Red]));
+}
+
+// Red and luminance, each with a count of its own.
+
+#[test]
+fn a_red_flash_without_a_luminance_change_fails_for_red_alone() {
+    assert_eq!(flashing(8, GREY, RED).kinds(), all_fail_for(&[Red]));
+}
+
+#[test]
+fn a_luminance_flash_without_red_fails_for_luminance_alone() {
+    assert_eq!(
+        flashing(8, BLACK, WHITE).kinds(),
+        all_fail_for(&[Luminance])
+    );
+}
+
+#[test]
+fn a_flash_between_black_and_red_fails_for_both_kinds() {
+    // The red primary is 42.52 cd/m2 above black, and black is far from
+    // every red.
+    let video = flashing(8, BLACK, RED);
+    assert_eq!(video.verdicts(), ALL_FAIL);
+    assert_eq!(video.kinds(), all_fail_for(&[Luminance, Red]));
+}
+
+#[test]
+fn a_flash_between_white_and_red_fails_for_both_kinds() {
+    // White is 157.48 cd/m2 above the red primary and 0.2587 away from it.
+    assert_eq!(
+        flashing(8, WHITE, RED).kinds(),
+        all_fail_for(&[Luminance, Red])
+    );
+}
+
+/// Grey with `luminance_flashes` flashes to white and `red_flashes` flashes
+/// to the red primary in turn, each flash two frames long, all within one
+/// second.
+fn white_and_red_flashes(luminance_flashes: usize, red_flashes: usize) -> Video {
+    let mut colours = vec![GREY; 2];
+    for flash in 0..luminance_flashes.max(red_flashes) {
+        if flash < luminance_flashes {
+            colours.extend([WHITE, GREY]);
+        }
+        if flash < red_flashes {
+            colours.extend([RED, GREY]);
+        }
+    }
+    assert!(colours.len() < 30, "the flashes fit in one second");
+    colours.resize(72, GREY);
+    Video::full_frame(THIRTY, colours)
+}
+
+#[test]
+fn red_and_luminance_transitions_do_not_add_up_to_one_count() {
+    // Six luminance transitions and six red transitions within twelve
+    // frames: twelve transitions of the pixel, and neither kind is above six.
+    assert_eq!(white_and_red_flashes(3, 3).verdicts(), ALL_PASS);
+}
+
+#[test]
+fn a_fourth_red_flash_next_to_three_luminance_flashes_fails_for_red_alone() {
+    assert_eq!(white_and_red_flashes(3, 4).kinds(), all_fail_for(&[Red]));
+}
+
+#[test]
+fn a_fourth_luminance_flash_next_to_three_red_flashes_fails_for_luminance_alone() {
+    assert_eq!(
+        white_and_red_flashes(4, 3).kinds(),
+        all_fail_for(&[Luminance])
+    );
+}
+
+// The lookback.
+
+#[test]
+fn at_60_frames_per_second_a_red_transition_is_found_two_frames_back() {
+    // Red, nearly red, cyan, nearly red. Nearly red is too close to the red
+    // for a transition, and the cyan is far enough. At the cyan frame the
+    // red is two frames back, 33.3 ms.
+    let colours = repeated(&[RED, NEARLY_RED, CYAN, NEARLY_RED], 15);
+    let video = Video::full_frame((60, 1), colours);
+    assert_eq!(video.verdicts(), ALL_FAIL);
+    assert_eq!(video.kinds(), all_fail_for(&[Red]));
+}
+
+#[test]
+fn at_30_frames_per_second_the_same_frames_have_no_red_transition() {
+    // Two frames back is 66.7 ms, outside the lookback of 66 ms.
+    let colours = repeated(&[RED, NEARLY_RED, CYAN, NEARLY_RED], 15);
+    assert_eq!(Video::full_frame(THIRTY, colours).verdicts(), ALL_PASS);
+}
+
+#[test]
+fn at_10_frames_per_second_the_frame_before_is_still_compared() {
+    let colours = toggling(GREY, RED, &[1, 2, 3, 4, 5, 6, 7], 12);
+    let video = Video::full_frame((10, 1), colours);
+    assert_eq!(video.kinds(), all_fail_for(&[Red]));
+    let six = toggling(GREY, RED, &[1, 2, 3, 4, 5, 6], 12);
+    assert_eq!(Video::full_frame((10, 1), six).verdicts(), ALL_PASS);
+}
+
+// Fast flashes.
+
+#[test]
+fn fast_red_flashes_merge_under_iso_only() {
+    // Red and grey frames in turn at 144 frames per second for a second and
+    // a half: same-direction transitions are 13.9 ms apart.
+    let changes: Vec<usize> = (1..216).collect();
+    let video = Video::full_frame((144, 1), toggling(GREY, RED, &changes, 216));
+    assert_eq!(video.verdicts(), [Fail, Fail, Pass]);
+    assert!(interpretation_ids(&video, ISO_9241_391).contains(&"fast-flashes-merge"));
+    assert!(!interpretation_ids(&video, OFCOM_ANNEX_1).contains(&"fast-flashes-merge"));
+}
+
+// What a failure reports.
+
+fn frame_at(frame: u64) -> FrameTime {
+    FrameTime {
+        frame,
+        timestamp: Timestamp {
+            pts: i64::try_from(frame).expect("a small frame number"),
+            time_base: TimeBase::new(1, 30).expect("a time base"),
+        },
+    }
+}
+
+#[test]
+fn a_red_failure_says_when_where_and_how_much() {
+    // Eight of thirty pixels, the top row and two pixels of the second.
+    // The seventh transition is at frame 8. The first, at frame 2, is one
+    // second old at frame 32.
+    let video = Video {
+        width: 6,
+        height: 5,
+        bit_depth: 8,
+        colour_encoding: ColourEncoding::Srgb,
+        frame_rate: THIRTY,
+        background: GREY,
+        area_pixels: 8,
+        colours: toggling(GREY, RED, &[2, 3, 4, 5, 6, 7, 8], 60),
+    };
+    let analysis = analyse(&video.definition(), &RULE_SETS);
+    let clauses = ["Annex 1, Guideline 1", "Annex 1, paragraph 3", "5.2.3"];
+    for (result, clause) in analysis.results.iter().zip(clauses) {
+        assert_eq!(result.verdict, Verdict::Fail);
+        let [failure] = result.failures[..] else {
+            panic!("one failure expected, found {:?}", result.failures);
+        };
+        let Failure {
+            kind,
+            clause: broken,
+            start,
+            end,
+            transitions,
+            area_pixels,
+            region_pixels,
+            bounds,
+            ..
+        } = failure;
+        assert_eq!(kind, Red);
+        assert_eq!(broken, clause);
+        assert_eq!(start, frame_at(8));
+        assert_eq!(end, frame_at(31));
+        assert_eq!(transitions, 7);
+        assert_eq!(area_pixels, 8);
+        assert_eq!(region_pixels, 30);
+        assert_eq!(
+            bounds,
+            Bounds {
+                left: 0,
+                top: 0,
+                right: 6,
+                bottom: 2,
+            }
+        );
+    }
+}
+
+#[test]
+fn failures_of_both_kinds_come_in_the_order_they_began() {
+    // Seven luminance transitions from frame 2 on, seven red transitions
+    // from frame 42 on, and seven of both kinds at once from frame 82 on.
+    // The first part ends on black, so the change to grey at frame 40 goes
+    // up and the change from red to black at frame 82 starts a run of its
+    // own.
+    let mut colours = toggling(WHITE, BLACK, &[2, 3, 4, 5, 6, 7, 8], 40);
+    colours.extend(toggling(GREY, RED, &[2, 3, 4, 5, 6, 7, 8], 40));
+    colours.extend(toggling(RED, BLACK, &[2, 3, 4, 5, 6, 7, 8], 40));
+    let analysis = analyse(
+        &Video::full_frame(THIRTY, colours).definition(),
+        &[ITU_R_BT1702_3],
+    );
+    let failures: Vec<_> = analysis.results[0]
+        .failures
+        .iter()
+        .map(|failure| (failure.kind, failure.start.frame))
+        .collect();
+    assert_eq!(
+        failures,
+        [(Luminance, 8), (Red, 48), (Luminance, 88), (Red, 88)]
+    );
+}

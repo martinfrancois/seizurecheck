@@ -292,13 +292,16 @@ fn a_verdict_lists_the_interpretations_it_relied_on() {
             "pacing-follows-from-the-count",
             "flash-area-is-counted-per-pixel",
             "the-whole-frame-is-analysed",
+            "red-flash-by-the-iso-definition",
+            "red-on-linear-light-counted-apart",
         ]
     );
     assert_eq!(
         interpretation_ids(&video, OFCOM_ANNEX_1),
         interpretation_ids(&video, ITU_R_BT1702_3)
     );
-    // ISO 9241-391 has no pacing allowance.
+    // ISO 9241-391 has no pacing allowance, and the red flash definition is
+    // its own.
     assert_eq!(
         interpretation_ids(&video, ISO_9241_391),
         [
@@ -307,6 +310,7 @@ fn a_verdict_lists_the_interpretations_it_relied_on() {
             "runs-in-a-half-open-second",
             "flash-area-is-counted-per-pixel",
             "the-whole-frame-is-analysed",
+            "red-on-linear-light-counted-apart",
         ]
     );
 }
@@ -408,11 +412,21 @@ fn sdr_video_format() -> FrameFormat {
     }
 }
 
+/// The photometry stages, then the detection and counting stages for
+/// luminance transitions.
 fn stage_counts(rule_sets: &[RuleSet], format: FrameFormat) -> (usize, usize, usize) {
     let stages = Analyzer::new(rule_sets, format)
         .expect("SDR content")
         .stages();
     (stages.luminance, stages.detection, stages.counting)
+}
+
+/// The detection and counting stages for red transitions.
+fn red_stage_counts(rule_sets: &[RuleSet], format: FrameFormat) -> (usize, usize) {
+    let stages = Analyzer::new(rule_sets, format)
+        .expect("SDR content")
+        .stages();
+    (stages.red_detection, stages.red_counting)
 }
 
 #[test]
@@ -440,6 +454,24 @@ fn sdr_video_is_measured_once_per_assumed_display() {
     assert_eq!(
         stage_counts(&[OFCOM_ANNEX_1, ISO_9241_391], sdr_video_format()),
         (1, 1, 2)
+    );
+}
+
+#[test]
+fn red_transitions_share_their_stages_like_luminance_transitions() {
+    // The three rule sets have one chromaticity distance. ISO counts apart,
+    // because it merges fast flashes.
+    assert_eq!(red_stage_counts(&RULE_SETS, srgb_format(2, 2)), (1, 2));
+    assert_eq!(
+        red_stage_counts(&[ITU_R_BT1702_3, OFCOM_ANNEX_1], srgb_format(2, 2)),
+        (1, 1)
+    );
+    assert_eq!(red_stage_counts(&[ISO_9241_391], srgb_format(2, 2)), (1, 1));
+    // The red share and the chromaticity depend on the assumed display.
+    assert_eq!(red_stage_counts(&RULE_SETS, sdr_video_format()), (2, 3));
+    assert_eq!(
+        red_stage_counts(&[OFCOM_ANNEX_1, ISO_9241_391], sdr_video_format()),
+        (1, 2)
     );
 }
 

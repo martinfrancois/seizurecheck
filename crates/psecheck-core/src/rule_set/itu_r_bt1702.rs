@@ -1,13 +1,15 @@
-//! ITU-R BT.1702-3 (11/2023), luminance flashes on SDR content.
+//! ITU-R BT.1702-3 (11/2023), luminance and red flashes on SDR content.
 
 use super::interpretation::{
     CONSECUTIVE_FRAMES_ARE_ALWAYS_COMPARED, FLASH_AREA_IS_COUNTED_PER_PIXEL,
-    PACING_FOLLOWS_FROM_THE_COUNT, RUNS_IN_A_HALF_OPEN_SECOND, SDR_VIDEO_ON_A_BT1886_DISPLAY,
-    SRGB_CONTENT_ON_A_200_CD_M2_SCREEN, THE_WHOLE_FRAME_IS_ANALYSED, TRANSITION_WITHIN_66_MS,
+    PACING_FOLLOWS_FROM_THE_COUNT, RED_AGAINST_BLACK_COUNTS, RED_DISTANCE_HAS_THIN_EVIDENCE,
+    RED_FLASH_BY_THE_ISO_DEFINITION, RED_ON_LINEAR_LIGHT_COUNTED_APART, RUNS_IN_A_HALF_OPEN_SECOND,
+    SDR_VIDEO_ON_A_BT1886_DISPLAY, SRGB_CONTENT_ON_A_200_CD_M2_SCREEN, THE_WHOLE_FRAME_IS_ANALYSED,
+    TRANSITION_WITHIN_66_MS,
 };
 use super::{
-    Admission, AreaLimit, Comparison, CriticalDifference, FlashRule, Region, RuleSet, RuleSetId,
-    TRANSITION_LOOKBACK,
+    Admission, AreaLimit, ChromaticityDistance, Comparison, CriticalDifference, FlashRule,
+    RedFlashRule, Region, RuleSet, RuleSetId, TRANSITION_LOOKBACK, iso_9241_391,
 };
 use crate::photometry::SdrVideoDisplay;
 
@@ -33,6 +35,12 @@ const AREA_LIMIT: AreaLimit = AreaLimit {
     comparison: Comparison::MoreThan,
 };
 
+/// Annex 1, Guideline 1: "a transition to or from a saturated red is also
+/// potentially harmful", irrespective of luminance. The text gives no number,
+/// so the distance is the constant of ISO 9241-391 itself, see
+/// `docs/adr/0016-iso-red-flash-definition-for-broadcast-standards.md`.
+const RED_CHROMATICITY_DISTANCE: ChromaticityDistance = iso_9241_391::RED_CHROMATICITY_DISTANCE;
+
 /// ITU-R BT.1702-3 (11/2023).
 ///
 /// The guideline also accepts flashes whose leading edges are 360 ms or more
@@ -43,7 +51,7 @@ pub const ITU_R_BT1702_3: RuleSet = RuleSet {
     standard: "ITU-R BT.1702-3",
     edition: "11/2023",
     provisional: false,
-    analysis_version: 1,
+    analysis_version: 2,
     // Annex 2 Table 1 gives SDR screen luminance through BT.1886.
     sdr_video_display: SdrVideoDisplay::Bt1886,
     luminance_flash: FlashRule {
@@ -59,6 +67,11 @@ pub const ITU_R_BT1702_3: RuleSet = RuleSet {
         admission: Admission::All,
         area: AREA_LIMIT,
     },
+    red_flash: RedFlashRule {
+        clause: "Annex 1, Guideline 1",
+        chromaticity_distance: RED_CHROMATICITY_DISTANCE,
+        distance_evidence: RED_DISTANCE_HAS_THIN_EVIDENCE,
+    },
     interpretations: &[
         SRGB_CONTENT_ON_A_200_CD_M2_SCREEN,
         SDR_VIDEO_ON_A_BT1886_DISPLAY,
@@ -68,5 +81,8 @@ pub const ITU_R_BT1702_3: RuleSet = RuleSet {
         PACING_FOLLOWS_FROM_THE_COUNT,
         FLASH_AREA_IS_COUNTED_PER_PIXEL,
         THE_WHOLE_FRAME_IS_ANALYSED,
+        RED_FLASH_BY_THE_ISO_DEFINITION,
+        RED_ON_LINEAR_LIGHT_COUNTED_APART,
+        RED_AGAINST_BLACK_COUNTS,
     ],
 };

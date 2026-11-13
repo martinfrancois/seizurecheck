@@ -3,12 +3,13 @@
 
 use crate::rule_set::CriticalDifference;
 
-/// The direction of a transition.
+/// The direction of a transition. Counting needs no more than two directions
+/// that alternate, so a red transition uses the same two.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Direction {
-    /// The luminance went up.
+    /// The luminance went up, or the colour became a saturated red.
     Rising,
-    /// The luminance went down.
+    /// The luminance went down, or the colour stopped being a saturated red.
     Falling,
 }
 
@@ -54,19 +55,24 @@ pub(crate) fn transition(
 /// The transition of every pixel at the newest frame.
 ///
 /// `now` holds the luminance of the newest frame and `earlier` the luminance
-/// planes of the frames inside the lookback, newest first.
+/// planes of the frames inside the lookback, newest first. Returns whether
+/// any pixel has a transition.
 pub(crate) fn detect(
     now: &[u32],
     earlier: &[&[u32]],
     critical: CriticalDifference,
     transitions: &mut Vec<Option<Direction>>,
-) {
+) -> bool {
+    let mut any = false;
     transitions.clear();
     transitions.extend(now.iter().enumerate().map(|(pixel, &luminance)| {
-        transition(
+        let found = transition(
             luminance,
             earlier.iter().map(|plane| plane[pixel]),
             critical,
-        )
+        );
+        any |= found.is_some();
+        found
     }));
+    any
 }

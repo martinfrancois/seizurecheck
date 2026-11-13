@@ -27,9 +27,14 @@ const FRAMES_PER_SECOND: u32 = 30;
 enum Picture {
     /// The same grey in every frame: no transition anywhere.
     Still,
-    /// Black and white frames in turn: every pixel has a transition in every
-    /// frame, the most work the counting stage can get.
+    /// Black and white frames in turn: every pixel has a luminance
+    /// transition in every frame, the most work the counting of luminance
+    /// transitions can get.
     Flashing,
+    /// Black and red frames in turn: every pixel has a luminance transition
+    /// and a red transition in every frame, the most work both kinds of
+    /// counting can get.
+    FlashingRed,
     /// Samples from a random number generator, new in every frame.
     Noise,
 }
@@ -39,6 +44,7 @@ impl Picture {
         match self {
             Self::Still => "still",
             Self::Flashing => "flashing",
+            Self::FlashingRed => "flashing red",
             Self::Noise => "noise",
         }
     }
@@ -80,6 +86,10 @@ fn samples(picture: Picture, frame: i64, range: Range, random: &mut Random) -> V
     match picture {
         Picture::Still => vec![u16::midpoint(black, white); count],
         Picture::Flashing => vec![if frame % 2 == 0 { black } else { white }; count],
+        Picture::FlashingRed => {
+            let red_component = if frame % 2 == 0 { black } else { white };
+            [red_component, black, black].repeat(count / 3)
+        }
         Picture::Noise => (0..count)
             .map(|_| {
                 let step =
@@ -147,7 +157,12 @@ fn main() {
     // Smallest first, so the peak memory printed on a line belongs to it or
     // to a run that held no more.
     for (content, format, names, rule_sets) in runs {
-        for picture in [Picture::Still, Picture::Flashing, Picture::Noise] {
+        for picture in [
+            Picture::Still,
+            Picture::Flashing,
+            Picture::FlashingRed,
+            Picture::Noise,
+        ] {
             let (spent, failed) = run(picture, format, rule_sets);
             let per_frame = (spent / FRAMES).as_secs_f64() * 1_000.0;
             println!(

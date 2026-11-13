@@ -3,8 +3,9 @@
 //!
 //! `docs/architecture/analysis-model.md` in the repository is the design.
 //! Every stage here works on whole numbers: luminance in units of 1/65,536
-//! cd/m2, time as frame numbers that the clock derives from exact timestamps,
-//! and areas as pixel counts.
+//! cd/m2, chromaticity in units of 1/65,536 on the CIE 1976 u'v' diagram, time
+//! as frame numbers that the clock derives from exact timestamps, and areas as
+//! pixel counts.
 
 // Every comparison in these stages decides a verdict.
 #![deny(clippy::float_arithmetic)]
@@ -12,3 +13,5 @@
 pub(crate) mod clock;
 pub(crate) mod counting;
 pub(crate) mod detection;
+pub(crate) mod history;
+pub(crate) mod red;

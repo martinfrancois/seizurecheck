@@ -113,6 +113,10 @@ pub(crate) struct Counter {
     last: Vec<Option<Direction>>,
     /// Whether any run merged into an earlier one.
     merged: bool,
+    /// The newest frame of any run that ever reached the last place of a
+    /// ring. While it is older than the counting window, no pixel is in the
+    /// flash area.
+    newest_in_last_place: FrameNumber,
 }
 
 impl Counter {
@@ -125,6 +129,7 @@ impl Counter {
             places: vec![vec![Run::NONE; pixels]; places],
             last: vec![None; pixels],
             merged: false,
+            newest_in_last_place: 0,
         }
     }
 
@@ -189,14 +194,21 @@ impl Counter {
         for plane in &mut self.places[..=dropped] {
             moving = core::mem::replace(&mut plane[pixel], moving);
         }
+        if dropped == self.places.len() - 1 {
+            let oldest = self.places[dropped][pixel].frame();
+            self.newest_in_last_place = self.newest_in_last_place.max(oldest);
+        }
     }
 
     /// The pixels with more runs than the transition limit among the frames
     /// from `window_from` on, the oldest frame inside the counting window.
     pub(crate) fn flash_area(&self, window_from: FrameNumber) -> FlashArea {
+        let mut area = FlashArea::default();
+        if self.newest_in_last_place < window_from {
+            return area;
+        }
         let oldest = self.places.last().expect("a ring has at least one place");
         let width = usize::try_from(self.width).expect("a width fits in usize");
-        let mut area = FlashArea::default();
         for (row, runs) in (0_u32..).zip(oldest.chunks_exact(width)) {
             for (column, run) in (0_u32..).zip(runs) {
                 // The places of a ring are in the order of their frames, so

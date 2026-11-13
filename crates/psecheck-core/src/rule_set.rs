@@ -18,9 +18,11 @@ mod ofcom_annex_1;
 
 use core::fmt;
 
-use crate::photometry::{LUMINANCE_UNITS_PER_CD_M2, SdrVideoDisplay};
+use crate::photometry::{
+    CHROMATICITY_UNITS, Chromaticity, LUMINANCE_UNITS_PER_CD_M2, SdrVideoDisplay,
+};
 
-pub use interpretation::{Interpretation, ReliedOn};
+pub use interpretation::{EvidenceNote, Interpretation, ReliedOn};
 pub use iso_9241_391::ISO_9241_391;
 pub use itu_r_bt1702::ITU_R_BT1702_3;
 pub use ofcom_annex_1::OFCOM_ANNEX_1;
@@ -148,13 +150,27 @@ pub enum Region {
     WholeFrame,
 }
 
-/// How a measured area is compared with the limit.
+/// How a measured value is compared with a limit. Each rule set keeps the
+/// comparison of its own text, see
+/// `docs/adr/0017-each-rule-set-keeps-its-own-boundaries.md`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum Comparison {
-    /// The rule set fails when the area is more than the limit. An area of
-    /// exactly the limit passes.
+    /// The limit is broken by more than the limit. A value of exactly the
+    /// limit stays within it.
     MoreThan,
+    /// The limit is broken by the limit itself and by more.
+    OrMore,
+}
+
+impl Comparison {
+    /// Whether `measured` breaks `limit`.
+    fn is_broken(self, measured: u128, limit: u128) -> bool {
+        match self {
+            Self::MoreThan => measured > limit,
+            Self::OrMore => measured >= limit,
+        }
+    }
 }
 
 /// The largest flash area a rule set allows.
@@ -176,9 +192,45 @@ impl AreaLimit {
     pub fn is_exceeded(&self, pixels: u64, region_pixels: u64) -> bool {
         let area = u128::from(pixels) * u128::from(self.denominator);
         let limit = u128::from(region_pixels) * u128::from(self.numerator);
-        match self.comparison {
-            Comparison::MoreThan => area > limit,
+        self.comparison.is_broken(area, limit)
+    }
+}
+
+/// How far a saturated red and another colour must be apart on the CIE 1976
+/// u'v' diagram for a change between them to be a red transition.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ChromaticityDistance {
+    /// The numerator of the distance.
+    pub numerator: u32,
+    /// The denominator of the distance.
+    pub denominator: u32,
+    /// Whether a distance of exactly the limit is far enough.
+    pub comparison: Comparison,
+}
+
+impl ChromaticityDistance {
+    /// Whether two colours are far enough apart. `None` is a colour without
+    /// any light. It has no place on the diagram and is far from every
+    /// colour: a change between a saturated red and black counts, see
+    /// `docs/adr/0048-red-flashes-use-linear-light-and-count-apart-from-luminance.md`.
+    #[must_use]
+    pub fn separates(self, one: Option<Chromaticity>, other: Option<Chromaticity>) -> bool {
+        match (one, other) {
+            (Some(one), Some(other)) => self.is_reached(one.distance_squared(other)),
+            _ => true,
         }
+    }
+
+    /// Whether a squared distance, in square units of 1/65,536, reaches the
+    /// limit: `distance / 65,536` against `numerator / denominator`, squared
+    /// and cross-multiplied.
+    #[must_use]
+    pub fn is_reached(self, distance_squared: u64) -> bool {
+        // Fits 128 bits: the factors are below 2^64, 2^32 and 2^32.
+        let denominator = u128::from(self.denominator);
+        let measured = u128::from(distance_squared) * denominator * denominator;
+        let numerator = u128::from(self.numerator) * u128::from(CHROMATICITY_UNITS);
+        self.comparison.is_broken(measured, numerator * numerator)
     }
 }
 
@@ -188,12 +240,15 @@ impl AreaLimit {
 pub enum FlashKind {
     /// A pair of opposing luminance transitions.
     Luminance,
+    /// A pair of opposing transitions to and from a saturated red.
+    Red,
 }
 
 impl fmt::Display for FlashKind {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         formatter.write_str(match self {
             Self::Luminance => "luminance flash",
+            Self::Red => "red flash",
         })
     }
 }
@@ -228,6 +283,25 @@ impl FlashRule {
     }
 }
 
+/// What a rule set's red flashes have of their own.
+///
+/// Everything else is the rule set's [`FlashRule`] for luminance flashes: a
+/// red transition has the same lookback, and red flashes have the same flash
+/// limit, merge interval, admission rule and area limit, with a count of
+/// their own. `docs/adr/0068-a-red-flash-rule-holds-what-differs-from-the-luminance-rule.md`
+/// says why the limits are not written down twice.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct RedFlashRule {
+    /// The clause a failure of this rule breaks.
+    pub clause: &'static str,
+    /// How far the other colour must be from the saturated red.
+    pub chromaticity_distance: ChromaticityDistance,
+    /// What a report says about that distance wherever a verdict rests on a
+    /// red flash.
+    pub distance_evidence: EvidenceNote,
+}
+
 /// The limits psecheck checks a video against for one standard.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[non_exhaustive]
@@ -249,6 +323,9 @@ pub struct RuleSet {
     pub sdr_video_display: SdrVideoDisplay,
     /// The limits for luminance flashes.
     pub luminance_flash: FlashRule,
+    /// What red flashes have of their own. Their other limits are those of
+    /// `luminance_flash`.
+    pub red_flash: RedFlashRule,
     /// The interpretations a verdict under this rule set can rely on.
     pub interpretations: &'static [Interpretation],
 }

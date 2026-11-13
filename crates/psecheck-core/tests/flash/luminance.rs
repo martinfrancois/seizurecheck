@@ -81,6 +81,7 @@ fn a_darker_state_of_exactly_160_cd_m2_can_not_flash() {
 
 #[test]
 fn a_change_in_colour_alone_is_no_luminance_transition() {
-    // 8-bit sRGB (255, 0, 0) is 42.52 cd/m2 and grey 127 is 42.45.
-    assert_eq!(flashing(8, grey(127), [255, 0, 0]), ALL_PASS);
+    // 8-bit sRGB (0, 150, 0) is 43.63 cd/m2 and grey 127 is 42.45. Neither
+    // is a saturated red.
+    assert_eq!(flashing(8, grey(127), [0, 150, 0]), ALL_PASS);
 }

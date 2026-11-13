@@ -6,8 +6,8 @@ implement the analysis from it, or audit the code against it, with no other sour
 standards themselves.
 
 Status: design, written before the analysis code. `psecheck-core` implements the luminance
-flashes of ITU-R BT.1702-3, Ofcom and ISO 9241-391 on SDR content, with the flash area on the
-whole frame. Red flashes, the other three rule sets, HDR content, windows and warnings are
+flashes and the red flashes of ITU-R BT.1702-3, Ofcom and ISO 9241-391 on SDR content, with the
+flash area on the whole frame. The other three rule sets, HDR content, windows and warnings are
 design only. A throwaway prototype tested every choice on
 this page that Trace's test media can test. [Trace test media](../research/trace-test-media.md)
 holds the results. Regular patterns are out of scope here and get their own page; the section on
@@ -762,24 +762,39 @@ What the code has of this today, and where it differs:
 - `push` refuses a frame of another format, another time base or a timestamp that does not rise,
   and leaves the analysis as it was. `finish` refuses a video without frames, which gets no
   verdict.
-- The detector is three kinds of stage: luminance per photometric model, detection per
-  photometric model, critical difference and lookback, and counting per detection, limit, merge
-  interval and admission rule.
+- The detector is three kinds of stage: photometry per photometric model, detection per
+  photometric model, lookback and critical difference or chromaticity distance, and counting per
+  detection, limit, merge interval and admission rule. Luminance and red each have their
+  detection and counting stages.
+- Photometry gives luminance and the saturated-red flag. The chromaticity is no plane: the
+  analysis keeps the R'G'B' code values of the frames inside the lookback and computes the
+  chromaticity of a pixel only when its flag differs from an earlier sample. A pixel without
+  chromaticity is the black of this page
+  ([ADR 0067](../adr/0067-red-detection-keeps-code-values-and-measures-chromaticity-on-demand.md)).
+- A red flash rule holds its clause, its chromaticity distance and a note on the evidence for
+  it, and takes the lookback, the count, the merge interval and the area limit from the
+  luminance rule
+  ([ADR 0068](../adr/0068-a-red-flash-rule-holds-what-differs-from-the-luminance-rule.md)).
 - A failure is one unbroken span of frames at which the flash area is over the area limit
   ([ADR 0066](../adr/0066-a-failure-is-an-unbroken-span-of-frames-over-the-area-limit.md)). Its
   count is the limit plus one, because the run rings hold no more.
 - A result lists the interpretations it relied on: those of the content's kind, the merge of fast
-  flashes only when a run merged, and the rule for the frame before only when two frames were
-  more than 66 ms apart.
+  flashes only when a run merged, the rule for the frame before only when two frames were
+  more than 66 ms apart, and the rule for red against black only when a red transition against
+  black was found
+  ([ADR 0069](../adr/0069-a-result-names-what-the-red-rule-rests-on.md)).
 
 - `psecheck-core` takes frames and knows nothing about files or FFmpeg. The decoder crate turns a
   file into frames with exact timestamps and the colour description.
 - Per-pixel state per detector: the luminance samples inside the lookback (one at 30 frames per
   second, three at 60, seven at 120), the same for the red and black flags and the chromaticity, and
   per kind the last direction and the run ring. The code keeps one frame more than the lookback
-  reached, because the time of the next frame is not known, and stores a run as a frame number: 12 bytes
-  per pixel and photometric model at 30 frames per second, and 29 per counting stage
-  ([ADR 0065](../adr/0065-run-rings-hold-frame-numbers-in-one-plane-per-ring-place.md)).
+  reached, because the time of the next frame is not known, keeps the R'G'B' code values in place
+  of the chromaticity, and stores a run as a frame number. At 30 frames per second that is 18
+  bytes per pixel for the code values, 15 per photometric model for luminance and the
+  saturated-red flag, and 29 per counting stage
+  ([ADR 0065](../adr/0065-run-rings-hold-frame-numbers-in-one-plane-per-ring-place.md),
+  [ADR 0067](../adr/0067-red-detection-keeps-code-values-and-measures-chromaticity-on-demand.md)).
 - Shared in one pass: colour conversion once; photometry once per photometric model; detection
   and counting once per detector, where detectors that differ only in merge interval or admission
   rule share the detection; only the area stage and the events are per rule set.
