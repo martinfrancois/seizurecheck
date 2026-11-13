@@ -1,0 +1,43 @@
+//! Reports of psecheck: the result of one analysis, written for people and for programs.
+//!
+//! The crate has its own input model, so it does not depend on the analysis core. The caller
+//! fills a [`Report`] with one [`RuleSetResult`] per analysed rule set, plus the input file, the
+//! video and the viewing condition, and [`Report::new`] checks that the content is consistent.
+//!
+//! [`Report::to_json`] writes the JSON form. Its shape is a public contract: the document carries
+//! [`SCHEMA_VERSION`], the repository holds the JSON Schema that [`json_schema`] generates, and
+//! `docs/adr/` records what counts as a breaking change.
+//!
+//! The report gives one verdict per rule set and never one across rule sets. It never calls a
+//! video safe: a pass means the video meets that rule set's limits as psecheck measures them.
+
+#![forbid(unsafe_code)]
+
+mod error;
+mod model;
+
+pub use error::ReportError;
+pub use model::{
+    Area, ColourDescription, Comparison, CountStretch, Failure, FailureKind, InputFile,
+    Interpretation, Measurement, Number, Quantity, Region, Report, RuleSetKind, RuleSetResult,
+    SCHEMA_VERSION, Sha3Digest, Time, Verdict, Video, ViewingCondition, Warning, WarningKind,
+    Window,
+};
+
+/// The JSON Schema of the JSON report, as the repository publishes it in
+/// `crates/psecheck-report/schema/report.schema.json`.
+#[must_use]
+pub fn json_schema() -> String {
+    let schema = schemars::schema_for!(Report);
+    pretty_json(&schema)
+}
+
+/// Writes a value as JSON indented by two spaces, with a final line feed, so that files and
+/// command output end the way text files do.
+fn pretty_json<T: serde::Serialize + ?Sized>(value: &T) -> String {
+    // The report types serialise without error: every map key is a string, and no custom
+    // serialiser returns an error.
+    let mut text = serde_json::to_string_pretty(value).expect("report types always serialise");
+    text.push('\n');
+    text
+}

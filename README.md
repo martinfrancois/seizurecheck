@@ -19,6 +19,9 @@ stored colour values into screen luminance, the saturated-red flag and chromatic
 detects a flash yet, and HDR content (PQ and HLG) is refused. The `psecheck-testgen` crate renders
 the Trace Center's 346 test videos to frames in memory, with the expected verdict of each, for the
 analysis tests to come.
+The `psecheck-report` crate writes the JSON report from a result the caller fills in, with a
+published schema in `crates/psecheck-report/schema/report.schema.json`; the command does not
+write reports yet.
 
 ## Standards it will check
 

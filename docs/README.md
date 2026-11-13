@@ -85,6 +85,10 @@ The program:
 - [ADR 0013](adr/0013-command-line-program-with-a-library.md): a command-line program with a library inside
 - [ADR 0027](adr/0027-command-defaults-exit-codes-and-report.md): default checks, exit codes and the report
 - [ADR 0028](adr/0028-html-report-follows-the-owners-ui-standards.md): the HTML report's contrast and themes
+- [ADR 0060](adr/0060-json-report-is-a-versioned-contract-with-a-generated-schema.md): the JSON
+  report's generated schema and what counts as a breaking change
+- [ADR 0061](adr/0061-report-crate-has-its-own-input-model.md): the report's own input model, which
+  refuses contradictions
 - [ADR 0032](adr/0032-tool-version-and-analysis-version-per-standard.md): a tool version plus an analysis version per
   standard
 - [ADR 0033](adr/0033-no-telemetry.md): no telemetry

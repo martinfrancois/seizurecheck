@@ -121,3 +121,24 @@ _Avoid_: Test pattern, test script
 A counter per standard that goes up whenever a change could alter any verdict against that
 standard. A verdict is identified by input file, standard and analysis version.
 _Avoid_: Algorithm version, engine version, rules version
+
+**Failure**:
+One place where a video breaks a limit of a rule set: what failed, the clause, the start and end
+time, the measured values next to their limits, and the flash area. A rule set's verdict is a fail
+exactly when it has at least one failure.
+_Avoid_: Violation, error, hit, incident
+
+**Warning**:
+A finding of a rule set that does not change its verdict, such as extended flashing, or a pass
+under the relaxed tier of the NHK/JBA guideline.
+_Avoid_: Soft fail, caution, partial fail
+
+**Fingerprint**:
+The SHA3-256 digest of the input file's bytes, which identifies the file in a report without its
+name or location.
+_Avoid_: Checksum, hash (for the input file)
+
+**Report**:
+The result of one analysis of one video, written as JSON for programs or as one HTML file for
+people. Both forms hold the same facts.
+_Avoid_: Certificate, result file

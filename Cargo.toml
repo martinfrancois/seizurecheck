@@ -3,7 +3,13 @@
 # docs/adr/0006-start-the-workspace-with-a-core-library-and-a-command-line-crate.md
 [workspace]
 resolver = "3"
-members = ["crates/psecheck-core", "crates/psecheck-cli", "crates/psecheck-testgen", "xtask"]
+members = [
+    "crates/psecheck-core",
+    "crates/psecheck-cli",
+    "crates/psecheck-report",
+    "crates/psecheck-testgen",
+    "xtask",
+]
 
 [workspace.package]
 version = "0.0.0"
