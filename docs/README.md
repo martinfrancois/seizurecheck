@@ -10,6 +10,8 @@ the specifications are under [openspec/](../openspec/).
   2026-11-13, with his answers verbatim, and links each to its decision record.
 - To check a rule against its source, read the digest of that standard under [Standards
   digests](#standards-digests).
+- To learn how psecheck measures a flash and turns the measurement into a verdict, read the
+  [analysis model](architecture/analysis-model.md).
 - To change how psecheck works, read [AGENTS.md](../AGENTS.md) and the pages under
   [agents/](agents/) first.
 
@@ -57,6 +59,23 @@ How gaps in the standards are filled:
 - [ADR 0035](adr/0035-extended-flashing-is-a-warning.md): flashing over 5 seconds is a warning until measured
 - [ADR 0036](adr/0036-analyse-the-whole-frame.md): no overscan border is trimmed
 
+How flashes are measured, summed up in the [analysis model](architecture/analysis-model.md):
+
+- [ADR 0042](adr/0042-photometric-model-per-standard-and-content-type.md): from stored colour values to cd/m2, per rule set and kind of content
+- [ADR 0043](adr/0043-a-transition-reaches-the-critical-difference-within-66-ms.md): a transition reaches the critical difference within 66 ms
+- [ADR 0044](adr/0044-count-runs-of-transitions-in-a-half-open-second.md): runs of transitions counted in a half-open second
+- [ADR 0045](adr/0045-flash-area-is-the-pixels-that-each-exceed-the-limit.md): flash area is the pixels that each exceed the limit
+- [ADR 0046](adr/0046-trace-2024-admits-transitions-through-a-synchrony-gate.md): the synchrony gate of the Trace 2024 rule set
+- [ADR 0047](adr/0047-fast-flashes-merge-under-iso-and-the-trace-proposal.md): fast flashes merge under ISO and the Trace proposal
+- [ADR 0048](adr/0048-red-flashes-use-linear-light-and-count-apart-from-luminance.md): red flashes on linear light, counted apart from luminance
+- [ADR 0049](adr/0049-flash-area-windows-scale-with-the-frame.md): flash area windows scale with the frame
+- [ADR 0050](adr/0050-nhk-jba-limits-in-candela-with-a-relaxed-tier-and-scene-changes.md): the NHK/JBA limits in cd/m2, the relaxed tier and scene changes
+- [ADR 0051](adr/0051-extended-flashing-warning-at-four-runs-for-80-percent-of-five-seconds.md): the level and span of the extended-flashing warning
+- [ADR 0052](adr/0052-itu-r-guideline-1-wording-decides-the-hdr-flash-boundary.md): the ITU-R boundary for flashes between bright images
+- [ADR 0055](adr/0055-wcag-fine-balanced-patterns-by-a-block-and-balance-test.md): WCAG's exemption for fine balanced patterns
+- [ADR 0053](adr/0053-integer-photometry-and-pixel-counts-for-identical-verdicts.md): integer photometry and pixel counts
+- [ADR 0054](adr/0054-one-pass-core-with-rule-sets-as-data.md): a one-pass core with rule sets as data
+
 The program:
 
 - [ADR 0013](adr/0013-command-line-program-with-a-library.md): a command-line program with a library inside
@@ -94,6 +113,12 @@ How the work is run:
 - [ADR 0039](adr/0039-review-loop-then-agent-merges.md): review loop, then the agent merges
 - [ADR 0037](adr/0037-build-order.md): the build order
 
+## Architecture
+
+- [Analysis model](architecture/analysis-model.md): how psecheck measures flashes, red flashes and
+  scene changes under each rule set, with the limits, the algorithms, worked numbers and the
+  source that decided each interpretation
+
 ## Standards digests
 
 One page per rule set: where to get the text, the clause numbers, the exact boundary wording, and
@@ -121,6 +146,9 @@ UNVERIFIED marks.
   and FFmpeg facts
 - [Existing tools](research/existing-tools.md): Harding FPA, PEAT, IRIS and others, and how psecheck
   differs from IRIS
+- [Trace test media](research/trace-test-media.md): what the Trace Center's test definitions
+  contain, where they contradict themselves, and how far a prototype of the analysis model agrees
+  with them
 - [Sources](research/sources.md): the bibliography
 
 ## Agent and contributor guidance

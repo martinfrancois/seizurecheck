@@ -85,10 +85,10 @@ psecheck applies each rule set's own boundaries ([ADR 0017](../adr/0017-each-rul
 
 | Gap | Where psecheck settles it |
 | --- | --- |
-| Which of the three area cases applies to a file of unknown destination | Open. [ADR 0017](../adr/0017-each-rule-set-keeps-its-own-boundaries.md) only says the 416 x 416 window belongs to this rule set and no other. Which case is the default, and whether a stated viewing condition ([ADR 0021](../adr/0021-viewing-condition-default-with-override.md)) selects the known-screen case, is for the change that implements the Trace 2024 rule set |
-| "after gamma correction" next to "linear values" for saturated red | Open. The equation's own wording says linear values, as ISO Annex C and WCAG do; the Trace paper has the same conflict ([sources](../research/sources.md)). The change that implements red flashes must settle it in a decision record |
-| How near "adjoining or nearby" areas must be in space (only the 20 ms time window is defined) | analysis model, `docs/architecture/analysis-model.md` |
-| How a transition's 66 ms is measured across frames | analysis model |
-| Which reference luminance applies to SDR files that may play on a computer or a television | analysis model; not discussed in the interview |
+| Which of the three area cases applies to a file of unknown destination | [ADR 0049](../adr/0049-flash-area-windows-scale-with-the-frame.md): the 416 x 416 window, which Trace's own lists expect; a stated viewing condition ([ADR 0021](../adr/0021-viewing-condition-default-with-override.md)) selects the known-screen case; the television case is not applied |
+| "after gamma correction" next to "linear values" for saturated red | [ADR 0048](../adr/0048-red-flashes-use-linear-light-and-count-apart-from-luminance.md): linear values, which Trace's own lists require. The equation's own wording says the same, as ISO Annex C and WCAG do; the Trace paper has the same conflict ([sources](../research/sources.md)) |
+| How near "adjoining or nearby" areas must be in space (only the 20 ms time window is defined) | [ADR 0046](../adr/0046-trace-2024-admits-transitions-through-a-synchrony-gate.md): areas add up when they lie inside one 416 x 416 window |
+| How a transition's 66 ms is measured across frames | [ADR 0043](../adr/0043-a-transition-reaches-the-critical-difference-within-66-ms.md): against every sample at most 66 ms old, on exact timestamps |
+| Which reference luminance applies to SDR files that may play on a computer or a television | [ADR 0042](../adr/0042-photometric-model-per-standard-and-content-type.md): the file's transfer function decides, sRGB as relative luminance and BT.709 video through BT.1886 at 200 cd/m2; not discussed in the interview |
 | Extended flashing | The proposal has no rule; [ADR 0035](../adr/0035-extended-flashing-is-a-warning.md) |
 | Patterns | The proposal has none |

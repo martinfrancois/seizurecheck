@@ -98,6 +98,7 @@ Use ISO's comparisons for all rule sets.
   contrast, while Note 2 under Annex 2, Fig. 3 says "above this level" and "1/17 or more". The
   change that implements ITU-R HDR must settle this in its own decision record; the [ITU-R
   digest](../standards/itu-r-bt-1702-3.md) has the details.
+  [ADR 0052](0052-itu-r-guideline-1-wording-decides-the-hdr-flash-boundary.md) is that record.
 - The wording of every boundary: the digests under `docs/standards/`, for example [Trace
   2024](../standards/trace-2024-proposal.md) and [WCAG](../standards/wcag-2-3-1.md).
-- How transitions and area are measured: the analysis model, `docs/architecture/analysis-model.md`.
+- How transitions and area are measured: the [analysis model](../architecture/analysis-model.md).

@@ -99,6 +99,6 @@ The reference set holds only generated threshold tests.
 ## More Information
 
 - What Trace's definitions contain and which expected results are authoritative:
-  `docs/research/trace-test-media.md`.
+  [Trace test media](../research/trace-test-media.md).
 - "Reference set" is defined in `CONTEXT.md`.
 - Interview trace: [design interview](../design-interview-2026-11-13.md), Q19.

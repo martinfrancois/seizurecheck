@@ -1,0 +1,822 @@
+# Analysis model
+
+How psecheck measures flashes, red flashes and scene changes, and how a measurement becomes a
+verdict. This page is the design the analysis code in `psecheck-core` implements. A maintainer can
+implement the analysis from it, or audit the code against it, with no other source than the
+standards themselves.
+
+Status: design, written before the analysis code. A throwaway prototype tested every choice on
+this page that Trace's test media can test. [Trace test media](../research/trace-test-media.md)
+holds the results. Regular patterns are out of scope here and get their own page; the section on
+the shape of the core says what this design leaves ready for them.
+
+What each standard says, clause by clause, is in the digests under [standards](../standards/).
+The published sources for each gap are in
+[flash measurement details](../research/flash-measurement-details.md) and
+[red flash definitions](../research/red-flash-definitions.md). This page says what psecheck does
+with them.
+
+## How to read this page
+
+- A **rule set** holds the limits psecheck checks for one standard, as data: thresholds, clause
+  references and interpretations. There are six: ITU-R BT.1702-3, Ofcom Guidance Notes Section 2
+  Annex 1 (issue of 18 July 2017), ISO 9241-391 (provisional, from the 2014 draft), WCAG 2.2
+  Success Criterion 2.3.1, the NHK/JBA guideline as revised on 1 April 2020, and the Trace Center
+  2024 proposal, which is a proposal and not a standard.
+- Every interpretation names the step of the
+  [four-step procedure](../adr/0015-four-step-procedure-for-interpretations.md) that decided it.
+  Step 1 takes a published source in a fixed order: (1a) another standard's number for the same
+  thing, (1b) what Trace's test videos expect, (1c) what a broadcaster or tool maker has
+  published, (1d) peer-reviewed science. Step 2 measures candidate values on the reference set.
+  When no step answers, the stricter reading applies. A standard's own text comes before all of
+  these: where the text states a number or a boundary, the text decides, also against the
+  published behaviour of other tools
+  ([ADR 0008](../adr/0008-standards-text-decides-over-harding.md)), and each rule set keeps the
+  boundaries of its own text
+  ([ADR 0017](../adr/0017-each-rule-set-keeps-its-own-boundaries.md)).
+- Luminance is in cd/m2 on the screen a standard assumes. Time is exact: every frame has a
+  presentation timestamp as a rational number of seconds, and no step rounds it.
+- "Clause" columns cite where a number comes from. ISO 9241-391 is restated in our own words with
+  clause numbers of the 2014 draft and never quoted.
+
+## The pipeline in one pass
+
+Each decoded frame goes through these stages once. All rule sets are evaluated in the same pass.
+
+```text
+frame (code values, timestamp, colour description)
+  -> colour conversion        integer Y'CbCr to R'G'B' where needed
+  -> photometry               per photometric model: luminance, red and black flags, u'v'
+  -> transition detection     per pixel, per detector: luminance and red transitions
+  -> counting                 per pixel, per detector: runs of transitions in the last second
+  -> flash area               per rule set: which pixels exceed the limit, and how much area
+  -> events                   per rule set: failures and warnings with time, place and numbers
+  -> verdict                  per rule set: fail if any failure, else pass
+```
+
+Three stages before photometry exist as named places in the pipeline and do nothing yet:
+de-interlacing, spatial pre-filtering and motion compensation.
+[Open points](#open-points-for-measurement-on-real-footage) says why.
+
+A **photometric model** maps stored colour values to screen luminance and chromaticity. Rule sets
+that share a photometric model share its output. A **detector** is one combination of photometric
+model, critical difference, time limit, merge interval and admission rule. The admission rule says
+which transitions reach the count: all of them, those that pass WCAG's fine-pattern test, or those
+that pass the Trace synchrony gate. Rule sets with equal detector parameters share one detector
+and its per-pixel state. For sRGB content, ITU-R and Ofcom share one detector. ISO differs by its
+merge interval and WCAG by its fine-pattern test. Both find the same transitions as ITU-R and
+Ofcom, share that step with them, and keep their own counts. NHK/JBA has its own critical
+difference, because its SDR rule names no limit for the darker state, and adds its strength and
+scene-change tests. The Trace proposal has its own critical difference and its synchrony gate.
+
+## Photometric model
+
+Decision record: [ADR 0042](../adr/0042-photometric-model-per-standard-and-content-type.md).
+
+### Which display each rule set assumes
+
+| Content | ITU-R BT.1702-3 | Ofcom | ISO 9241-391 | WCAG 2.2 | Trace 2024 | NHK/JBA |
+| --- | --- | --- | --- | --- | --- | --- |
+| sRGB, and RGB without a tag | sRGB, white at 200 cd/m2 | sRGB, 200 | sRGB, 200 | sRGB relative luminance | sRGB relative luminance | sRGB, 200 |
+| SDR video (BT.709, BT.601, BT.2020 SDR) | BT.1886, gamma 2.4, white 200, black 0 | Ofcom table model | Ofcom table model | BT.1886 as ITU-R | BT.1886 as ITU-R | BT.1886 as ITU-R |
+| PQ (SMPTE ST 2084) | absolute, up to 10,000 cd/m2 | same luminance, SDR limits only | same luminance, SDR limits only | as ITU-R | as ITU-R, reference white 200 | as ITU-R, HDR reading |
+| HLG (BT.2100) | display with peak 1,000 cd/m2, system gamma 1.2 | same luminance, SDR limits only | same luminance, SDR limits only | as ITU-R | as ITU-R, reference white 200 | as ITU-R, HDR reading |
+
+sRGB content is a file whose transfer function is tagged as sRGB (IEC 61966-2-1), or RGB without
+a tag. SDR video is a file tagged with the BT.709, BT.601 or BT.2020 SDR transfer function, or
+Y'CbCr without a tag.
+
+Where the numbers come from:
+
+- sRGB content uses the sRGB transfer function under every rule set. Decided by step 1b. All
+  346 Trace definitions are sRGB, and their expected results for ITU-R, Ofcom and ISO only come
+  out with sRGB decoding scaled to 200 cd/m2: 137 of 138 agree, against 110 with a pure 2.2 power
+  and 105 with a pure 2.4 power. Example: the greys 177 and 194 differ by 19.96 cd/m2 with sRGB
+  (no transition, as Trace expects), by 20.02 with a 2.2 power and by 20.50 with a 2.4 power.
+  WCAG defines relative luminance with the sRGB formula in its own text, and 10% of the maximum
+  equals 20 cd/m2 at 200 cd/m2 white, so the two scales hold the same numbers.
+- SDR video under ITU-R uses BT.1886. ITU-R BT.1702-3 Annex 2 Table 1 maps a 10-bit code
+  value `D` through `V = (D - 64) / 876` and BT.1886 with white 200 cd/m2 and black 0. Checks
+  against the table's notes: code 400 gives 20.06, code 863 gives 160.37, code 940 gives 200.
+- SDR video under Ofcom uses Ofcom's own table. Annex 1 footnote 1 says a gamma of 2.2 may be
+  assumed and footnote 2 sets peak white to 200 cd/m2, but the published voltage table is not a
+  pure 2.2 power: it lists 0.1 cd/m2 at 0 mV and 20.1 at 234 mV, where a pure power gives 0 and
+  18.0. The curve `L = 200 * ((v + 19) / 719) ^ 2.2`, with `v` in millivolts from 0 to 700,
+  reproduces 30 of the table's 31 rows after rounding to 0.1 cd/m2, with a largest error of
+  0.19 cd/m2. A pure 2.2 power, a pure 2.4 power, sRGB and BT.1886 with a 0.1 cd/m2 black level
+  each reproduce at most 3 rows. psecheck uses the fitted curve, with `v = 700 * V`.
+- ISO 9241-391 uses the Ofcom table model for SDR video. Its Annex D is informative and only
+  draws a typical curve of luminance against signal voltage. The flash limits and the 200 cd/m2
+  screen are the same as Ofcom's (step 1a).
+- WCAG, the Trace proposal and NHK/JBA follow ITU-R for video. WCAG's Understanding page for
+  2.3.1 sends content outside sRGB to the ITU-R limits. The Trace proposal names BT.1886 at
+  200 cd/m2 for SDR television. NHK/JBA note 1 sets the same nominal peaks as ITU-R: 200 cd/m2 for
+  SDR, 1,000 for HLG and 10,000 for PQ.
+- Ofcom and ISO have no rule for HDR. Their limits are written in cd/m2, so psecheck applies
+  them to the displayed luminance of HDR content as written: a transition needs a darker state
+  below 160 cd/m2. No source says how these two apply to HDR, and the other reading is no verdict
+  at all, so this is the stricter reading. The report states that the standard has no HDR rule.
+- A file without colour tags is read as sRGB when it stores RGB, and as SDR video when it
+  stores Y'CbCr: BT.709 matrix above 576 lines, BT.601 otherwise, narrow range. This is what
+  FFmpeg-based players do with such files (step 1c). The report lists this as an interpretation
+  whenever it applied.
+- Bit depth and range. `V` comes from the code value at the file's bit depth `n`. Narrow
+  range: `V = (D - 64 * 2^(n-10)) / (876 * 2^(n-10))`, clamped to at least 0 and allowed to exceed
+  1 up to the highest code. Full range: `V = D / (2^n - 1)`.
+
+### What photometry produces per pixel
+
+| Value | Type | Unit | Used for |
+| --- | --- | --- | --- |
+| `L` | unsigned 32 bit | 1/65,536 cd/m2 | luminance transitions |
+| `red` | 1 bit | saturated red or not | red transitions |
+| `black` | 1 bit | no light at all | red transitions |
+| `u`, `v` | unsigned 16 bit each | 1/65,536 on the CIE 1976 u'v' diagram | red transitions |
+
+The steps, all in integers ([ADR
+0053](../adr/0053-integer-photometry-and-pixel-counts-for-identical-verdicts.md)):
+
+1. Convert Y'CbCr to R'G'B' when the frame is not RGB, with the matrix and range of the colour
+   description. Chroma planes are upsampled to full resolution first, by one fixed integer filter.
+   This page does not choose the filter. The change that adds colour conversion to the core
+   specifies and tests it, and until then the page does not determine verdicts on subsampled
+   input.
+2. Look each of R', G', B' up in the table of the photometric model. The table has one entry per
+   code value at the file's bit depth. An entry is the light of that component in units of
+   1/65,536 cd/m2 for a white of that level: entry = round(peak * EOTF(V) * 65,536).
+3. `L = (wR * R + wG * G + wB * B + 32,768) >> 16`, with the luminance weights of the content's
+   primaries as integers that sum to 65,536. For BT.709 and sRGB primaries the weights are 13,933,
+   46,871 and 4,732 (0.2126, 0.7152, 0.0722).
+4. `black = (R + G + B == 0)` and `red = R > 0 and R >= 4 * (G + B)`, on the linear values of
+   step 2. The red test is R/(R+G+B) >= 0.8 without a division. Black has no red share and is
+   not a saturated red.
+5. A black pixel has no chromaticity, and `u` and `v` stay 0. Otherwise `X`, `Y`, `Z` come from
+   the linear values with the integer matrix of the content's primaries,
+   `d = X + 15 * Y + 3 * Z`, `u = round(4 * X * 65,536 / d)` and
+   `v = round(9 * Y * 65,536 / d)`, rounding half up.
+
+HLG needs one more step because its display light depends on the pixel's own luminance: the
+system gamma is applied through a second table indexed by scene luminance.
+
+Worked example, sRGB content, 8 bit:
+
+| Colour | L (cd/m2) | Red share | red | u' | v' |
+| --- | --- | --- | --- | --- | --- |
+| (64, 64, 64) | 10.25 | 0.333 | no | 0.1978 | 0.4683 |
+| (90, 90, 90) | 20.45 | 0.333 | no | 0.1978 | 0.4683 |
+| (205, 78, 78) | 37.96 | 0.8003 | yes | 0.3425 | 0.4995 |
+| (204, 78, 78) | 37.68 | 0.7985 | no | 0.3417 | 0.4994 |
+| (60, 132, 132) | 38.26 | 0.0892 | no | 0.1521 | 0.4585 |
+| (255, 0, 0) | 42.53 | 1.000 | yes | 0.4507 | 0.5229 |
+| (0, 0, 0) | 0.00 | none | no | none | none |
+
+## Transition detection
+
+Decision record: [ADR
+0043](../adr/0043-a-transition-reaches-the-critical-difference-within-66-ms.md).
+
+A luminance transition exists at frame `k` of a pixel when the luminance reaches a new high or low
+that differs from an earlier sample by at least the critical difference, and that earlier sample
+is at most 66 ms old. "New high" means no sample between the two is brighter than the current
+one. The rule is the same for every rule set. Only the critical difference differs.
+
+```text
+lookback = 66 ms
+
+function luminance_transition(samples, k):
+    # samples: this pixel's luminance per frame, with exact timestamps t[]
+    lo = none; hi = none
+    for j = k-1 down to the oldest sample with t[k] - t[j] <= lookback:
+        if L[j] > L[k]:
+            if lo is set: stop          # a darker sample was found first, then a brighter one
+            hi = max(hi, L[j])
+        else if L[j] < L[k]:
+            if hi is set: stop
+            lo = min(lo, L[j])
+    if lo is set and critical(lo, L[k]): return RISING
+    if hi is set and critical(L[k], hi): return FALLING
+    return none
+```
+
+`critical(darker, brighter)` is the rule set's critical difference, see the tables under
+[Rule sets](#rule-sets). A frame can't be both rising and falling: a rising result needs every
+sample since `lo` to be at or below `L[k]`, a falling result needs every sample since `hi` to be
+at or above it. Taking the lowest `lo` and the highest `hi` is enough because every critical
+difference on this page is easier to meet with a darker `darker` or a brighter `brighter`.
+
+Why this form, and what decided it:
+
+- A transition is found per pixel between a low and a high (WCAG 2.2 note on general flash and
+  red flash thresholds; Harding FPA's published description).
+- The 66 ms limit applies under every rule set (step 1a and 1b). Only the Trace proposal
+  states a time limit: a change that takes more than 66 ms to reach the critical difference is
+  not a transition. No other standard says how slow a change may be. Trace's test lists for
+  ITU-R, Ofcom, ISO and WCAG expect the same: `broadcast_30fps_01/f006l034` steps 0.342, 0.440,
+  0.539 of relative luminance over two frames (66.7 ms). Each step is below 0.1, the total is
+  0.197, and the expected result is a pass for too little luminance change. A detector that adds
+  up changes between a low and a high without a time limit fails that video. It agrees with 133 of
+  138 broadcast expectations, the time-limited detector with 137.
+- The limit is on reaching the critical difference, not on finishing the change. Trace's
+  three-level patterns step 0.051, 0.153, 0.258: the first step alone meets the critical
+  difference within one frame, and Trace expects these to count.
+- Reaching a new extreme instead of comparing neighbouring frames only matters above
+  30 frames per second and is the stricter reading that still avoids false alternation. At 30
+  frames per second the lookback holds one earlier frame (33.3 ms; two frames are 66.7 ms) and the
+  rule reduces to a frame difference, so Trace's media can't tell the readings apart. This needs
+  exact frame times, see [Numbers and determinism](#numbers-and-determinism).
+
+Worked examples with a critical difference of 0.1 below 0.8 (relative luminance):
+
+| Frame rate | Samples | Transitions |
+| --- | --- | --- |
+| 30 | 0.051, 0.153, 0.258, 0.051 | rising at 1 and 2, falling at 3 |
+| 30 | 0.342, 0.440, 0.539, 0.342 | falling at 3 only |
+| 60 | 0.30, 0.34, 0.37, 0.40 | rising at 3 (0.10 in 50 ms) |
+| 60 | 0.30, 0.325, 0.35, 0.375, 0.40 | none (0.10 takes 66.7 ms) |
+| 60 | 0.30, 0.36, 0.35, 0.41 | rising at 3 (0.11 above the low of 0.30, no brighter sample between) |
+| 60 | 0.0, 0.70, 0.58, 0.63 | rising at 1, falling at 2, none at 3 (0.05 above the low of 0.58) |
+
+A red transition exists at frame `k` when exactly one of the two states is a saturated red and the
+two states differ by the rule set's chromaticity distance, or the other state is black. Details
+under
+[Red flashes](#red-flashes).
+
+## Counting
+
+Decision record: [ADR 0044](../adr/0044-count-runs-of-transitions-in-a-half-open-second.md).
+
+Each pixel keeps, per detector and per kind (luminance, red), the direction of its last transition
+and the times of its most recent runs. A **run** is one or more consecutive transitions in the
+same direction. A run counts as one transition and is dated by its first member, the frame where
+the critical difference was first reached.
+
+```text
+limit = 6                      # transitions; a rule set fails above this
+ring  = the newest runs of this pixel, each with a direction and a time; as many as the largest
+        count a rule set of this detector asks about: limit + 1 = 7, or 11 for NHK/JBA
+
+on transition(t, direction):
+    if direction == last_direction: return           # same run, nothing new to count
+    last_direction = direction
+    previous = newest run in ring with this direction
+    if merge is set and previous exists and t - previous.time <= merge:
+        previous.time = t                             # fast flash, see below
+    else:
+        push run(direction, time = t), dropping the oldest when the ring is full
+
+count(now) = number of runs in ring with time > now - 1 s
+```
+
+A pixel exceeds the limit at frame time `now` when `count(now) > limit`. With the limit of 6 that
+is seven runs whose first and last are less than one second apart.
+
+What decided each part:
+
+- Transitions must alternate (ITU-R Guideline 1, Ofcom paragraph 3, ISO 3.1 and WCAG all
+  define a flash as a pair of opposing changes). Counting every transition without the
+  alternation agrees with 124 of 138 broadcast expectations instead of 137.
+- A run is dated by its first member (step 1b). `30fps_alternating_01/f001c037` has runs whose
+  first members span exactly 30 frames and whose other members would bring the span to 29. Trace
+  expects a pass. Counting a run while any member is inside the window agrees with 126 of 138.
+  Dating by the last member agrees on the broadcast sets but fails
+  `trace24_30fps_area_combo01/04m90c032_04n10f037`.
+- The one-second window is half open (step 1b). Seven runs spanning exactly 1.000 s pass,
+  seven spanning 29 frames at 30 frames per second fail: Trace's `c` patterns put the seventh
+  transition 30 frames after the first, the `f` patterns 29. A closed window agrees with 108 of
+  138.
+- Exact timestamps, no frame counting. At 30,000/1,001 frames per second, 30 frames last
+  1.001 s. Seven runs spanning 30 frames pass and seven spanning 29 frames (0.9676 s) fail.
+
+### Pacing allowances are consequences
+
+ITU-R Guideline 1 accepts flashes whose leading edges are 360 ms or more apart at 50 Hz, or 334 ms
+or more at 60 Hz. Ofcom paragraph 3.1 accepts leading edges 9 frames or more apart. psecheck has no
+separate test for these. Any seven consecutive transitions hold two edges of the same kind three
+flashes apart. With leading edges at least 334 ms apart those two are at least 1.002 s apart, so
+such a sequence never has seven runs within one second. Ofcom's 9 frames are read as 9 frames of
+the United Kingdom's 25 per second, which is ITU-R's 360 ms (step 1a).
+
+| Frame rate | Leading edges this far apart fail | One frame more passes |
+| --- | --- | --- |
+| 25 | 8 frames (320.0 ms) | 9 frames (360.0 ms) |
+| 30 | 9 frames (300.0 ms) | 10 frames (333.3 ms) |
+| 30,000/1,001 | 9 frames (300.3 ms) | 10 frames (333.7 ms) |
+| 50 | 16 frames (320.0 ms) | 17 frames (340.0 ms) |
+| 60 | 19 frames (316.7 ms) | 20 frames (333.3 ms) |
+
+### Fast flashes
+
+Decision record: [ADR 0047](../adr/0047-fast-flashes-merge-under-iso-and-the-trace-proposal.md).
+
+ISO 9241-391 5.2.1 limits flashes to more than 3 and fewer than 65 in one second. The Trace
+proposal merges flashes whose same-direction transitions are 15 ms or less apart into two
+transitions. psecheck implements both with the `merge` interval in the pseudocode above: 1/65 s
+for ISO, 15 ms for the Trace proposal, none for the other rule sets, whose texts have no upper
+limit. A run that starts within the interval after the previous run of the same direction does not
+add a run. It refreshes the earlier one, so a burst of fast flashes counts as two transitions for
+as long as it lasts and for one second after.
+
+This only matters above 130 frames per second. One bright and one dark frame alternating at 120
+frames per second puts same-direction transitions 16.7 ms apart, which is not fast under either
+rule set. At 144 frames per second they are 13.9 ms apart and merge: 1.5 s of such flashing counts
+2 under ISO and the Trace proposal. Under the other rule sets every one of its 144 transitions a
+second is a run, and the count exceeds the limit. Three slow flashes followed
+by a fast burst count 8 under ISO, a fail, where a literal count of flashes per second would exceed
+65 and pass.
+
+## Flash area
+
+Two models exist. Five rule sets use the first. The Trace proposal uses the second.
+
+### Pixels that each exceed the limit
+
+Decision record: [ADR 0045](../adr/0045-flash-area-is-the-pixels-that-each-exceed-the-limit.md).
+
+At every frame, the **flash area** of a kind is the set of pixels whose count exceeds the limit.
+A rule set fails at that frame when the flash area is larger than its area limit:
+
+```text
+whole frame:    4 * pixels(flash area) > width * height
+window w x h:   some position (x0, y0) has 4 * pixels(flash area inside the window) > w * h
+```
+
+A pixel's transitions need not happen at the same time as its neighbours'. Two regions that flash
+out of step add up, as long as each pixel saw more than six transitions in the last second. This
+is Harding FPA's published model, which reports the number of transitions seen by the most active
+quarter of the picture over the most recent second (step 1c), and Trace's interference sets expect
+it (step 1b):
+
+- `broadcast_30fps_inf01/f002c015_f001cs012` has a target and an interfering pattern that together
+  make more than six large transitions in a second, but no pixel sees more than six. Trace expects
+  a pass. A counter of frame-wide events fails it and agrees with 133 of 138.
+- `broadcast_30fps_inf02/f002tc03_f004ics03` has a small overlap of target and interference where
+  pixels do see more than six transitions, each of them in step with more than a quarter of the
+  frame. The overlap itself is far below a quarter. Trace expects a pass. A model that counts a
+  transition whenever enough of the frame moves with it fails this video and agrees with 134 of
+  138.
+
+WCAG's "contiguous" is not a connectivity test. Trace's WCAG area sets expect failures for a hollow
+shape, two bars, a diffuse pattern and corner brackets, all counted by pixels inside one window.
+
+Boundaries follow each text: ITU-R and Ofcom say "more than" a quarter, ISO 5.2.1 and NHK/JBA
+rule 1 (2) set the same limit in their own words, and WCAG passes at "no more than" a quarter of
+the field. Exactly 25% passes under all five. No Trace video sits
+on the boundary: the smallest failing area is 25.19% of the frame and the largest passing one
+24.81%.
+
+### Synchronised transitions (Trace 2024)
+
+Decision record: [ADR 0046](../adr/0046-trace-2024-admits-transitions-through-a-synchrony-gate.md).
+
+The Trace proposal counts a transition only when its summed area reaches the area threshold, where
+areas add up when they transition in the same direction within 20 ms of each other.
+
+```text
+sync = 20 ms
+at frame f, for each kind and each direction:
+    S = pixels with a transition of that kind and direction dated within sync of t[f]
+    a pixel of S with a transition dated at f is admitted when some w x h window that contains
+    it has 4 * pixels(S inside the window) >= w * h
+only admitted transitions reach the counting stage
+the rule set fails at f when any pixel has count > limit
+```
+
+Below 50 frames per second, frames are more than 20 ms apart and `S` holds one frame's
+transitions. At 50 and above, `S` spans neighbouring frames, so the admission of frame `f` is
+decided once the frames within 20 ms after it have arrived.
+
+Evidence (step 1b): `trace24_30fps_sync01` pairs two sub-areas that together reach the threshold.
+In step they fail. With one transition one frame late (33 ms) the video passes. The per-pixel
+count without the gate agrees with 170 of 176 Trace expectations, the gate with 172. Counting
+frame-wide events instead of per pixel agrees with 169.
+
+No Trace video has a small area that sees more than six admitted transitions from two different
+large areas. Under the pixel model of the other rule sets such a video passes. Under the Trace
+rule set it fails, because the proposal's text asks only that each counted transition is large.
+This is the stricter reading and is listed under
+[tests psecheck must generate](#tests-psecheck-must-generate).
+
+### Windows
+
+Decision record: [ADR 0049](../adr/0049-flash-area-windows-scale-with-the-frame.md).
+
+| Rule set | Region | Area limit |
+| --- | --- | --- |
+| ITU-R, Ofcom, ISO, NHK/JBA | whole frame | more than 25% |
+| WCAG 2.2 | any 341 x 256 window, scaled | more than 25% of the window |
+| Trace 2024 | any 416 x 416 window, scaled | 25% of the window or more |
+
+- The whole frame is analysed. No overscan border is trimmed
+  ([ADR 0036](../adr/0036-analyse-the-whole-frame.md)).
+- Scaling. Without user input the viewing condition is the video shown as large as it fits on a
+  1920 x 1080 CSS-pixel display ([ADR
+  0021](../adr/0021-viewing-condition-default-with-override.md)). With `k = max(width / 1920, height
+  / 1080)` the WCAG window is `floor(341 * k)` by `floor(256 * k)` pixels and the Trace window
+  `floor(416 * k)` square, each at least 1. A 1920 x 1080 file gets 341 x 256 (25% is 21,824
+  pixels), a 3840 x 2160 file 682 x 512. Rounding down is the stricter reading for a compact area.
+- A stated viewing condition replaces the window by a square with the pixel area of a
+  10 degree circle at that screen size and distance, which is how the Trace proposal derives 416
+  from 0.0213 degrees per CSS pixel (step 1a). If the square is larger than the frame, the window
+  is clipped to the frame and the limit stays a quarter of the unclipped square.
+- The 416 x 416 window belongs to the Trace 2024 rule set only (ADR 0017). It is the proposal's
+  limit for a screen of unknown type and size, and Trace's own lists expect it (step 1b). A stated
+  viewing condition selects the proposal's limit for a known screen. The proposal's limit of 25%
+  of the screen for a television is not applied, because a file does not say where it is shown.
+
+Every window position is evaluated exactly with an integral image:
+
+```text
+I[y][x] = number of flash-area pixels in rows < y and columns < x       # (H+1) x (W+1), 32 bit
+sum(x0, y0) = I[y0+h][x0+w] - I[y0][x0+w] - I[y0+h][x0] + I[y0][x0]
+fails = some x0 in 0..=W-w and y0 in 0..=H-h has 4 * sum(x0, y0) > w * h
+```
+
+If the whole flash area is not larger than the limit, no window can be, and the integral image is
+skipped. The Trace gate uses the same sums: mark every window position that reaches the threshold,
+build a second integral image over the marks, and admit a pixel when any marked position among the
+`w x h` positions whose window contains it is set.
+
+Worked example, WCAG on 1920 x 1080: Trace's mask `f002_on_341x256` has 22,400 pixels, all inside
+one window: `4 * 22,400 = 89,600 > 87,296`, fail. Mask `a002_on_341x256` has 20,800:
+`83,200 <= 87,296`, pass.
+
+## Red flashes
+
+Decision record: [ADR
+0048](../adr/0048-red-flashes-use-linear-light-and-count-apart-from-luminance.md). The definition
+itself, saturated red with a red share of at least 0.8 and a chromaticity change on the CIE 1976
+diagram, is the owner's decision for ITU-R, Ofcom and NHK/JBA, whose texts give no number ([ADR
+0016](../adr/0016-iso-red-flash-definition-for-broadcast-standards.md)).
+
+```text
+function red_transition(samples, k):
+    for j = k-1 down to the oldest sample with t[k] - t[j] <= lookback:
+        if red[j] != red[k] and far(j, k):
+            return INTO_RED if red[k] else OUT_OF_RED
+    return none
+
+far(j, k), with du = u[k] - u[j] and dv = v[k] - v[j]:
+    black[j] or black[k], or
+    25 * (du * du + dv * dv) >  65,536 * 65,536     # more than 0.2: ISO, WCAG, ITU-R, Ofcom, NHK/JBA
+    25 * (du * du + dv * dv) >= 65,536 * 65,536     # 0.2 or more: Trace 2024
+```
+
+- Red share on linear values. Trace's lists only come out with the share taken after the
+  transfer function: 137 of 138 broadcast expectations, against 117 with the share of the stored
+  values. ISO Annex C and the WCAG definition say the same.
+- In the content's own primaries. ISO Annex C notes that the saturated-red region depends on
+  the primaries. The share and the XYZ matrix use the primaries of the colour description.
+- Red and luminance count separately, each against the same count and area limits (WCAG,
+  ISO 5.2.3 and the Trace proposal say so; for ITU-R and Ofcom, step 1b). A video fails when
+  either count exceeds the limit. Merging both kinds into one sequence agrees with 131 of 138
+  broadcast expectations and 166 of 176 Trace expectations, separate counting with 137 and 172.
+- Each rule set keeps its own boundary (ADR 0017): ISO and WCAG say more than 0.2, the Trace
+  proposal 0.2 or greater. No Trace video sits on the boundary: the nearest distances are 0.1955
+  and 0.2017.
+- Black has no chromaticity, and a change between a saturated red and black counts. No step of
+  the procedure answers this: the texts do not mention it and no Trace definition holds such a
+  change, so the stricter reading applies. The other reading gives black the white point's
+  chromaticity. Then the red primary (255, 0, 0) is 0.259 from black and counts, while a weaker
+  saturated red such as (139, 50, 50) is 0.149 away, changes luminance by 16 cd/m2 and would pass
+  every rule set as a full-frame flash against black. A dark grey such as (1, 1, 1) does have
+  the white point's chromaticity, so the rule has a step at black. That step belongs to the open
+  point on very dark pixels.
+- Red transitions use the same 66 ms lookback, the same runs, the same window and the same area
+  models as luminance transitions.
+
+Worked example: (139, 50, 50) is a saturated red (share 0.8019). Against (60, 132, 132) the
+distance is 0.1955, no red transition. (101, 34, 34), share 0.8027, against (9, 63, 63) is 0.2058
+apart, a red transition. (100, 34, 34) has a share of 0.7993 and is not a saturated red.
+
+## Rule sets
+
+Each rule set below is data: the code holds one constant per row, with the clause in its comment.
+
+### ITU-R BT.1702-3
+
+| Item | Value | Clause |
+| --- | --- | --- |
+| Critical difference, darker state below 160 cd/m2 | 20 cd/m2 or more | Annex 1, Guideline 1 |
+| Critical difference, darker state 160 cd/m2 or above, PQ and HLG content | Michelson contrast above 1/17: `17 * (hi - lo) > hi + lo` | Annex 1, Guideline 1 |
+| Critical difference, darker state 160 cd/m2 or above, SDR content | none: no transition exists | Annex 1, Guideline 1 |
+| Count | more than 6 transitions (three flashes) within any one second | Annex 1, Guideline 1 |
+| Area | more than 25% of the frame | Annex 1, Guideline 1 |
+| Red | transition to or from a saturated red, no number in the text | Annex 1, Guideline 1; owner's decision on the definition |
+| Screen | SDR white 200 cd/m2, HLG 1,000, PQ per code value | Annex 1 note 3, Annex 2 Table 1 |
+| Longer than five seconds | warning only | Annex 1, Guideline 1, last paragraph |
+
+Annex 2 Figure 3 note 2 says "1/17 or more" where Guideline 1 says "more than 1/17". Guideline 1
+is the rule and decides
+([ADR 0052](../adr/0052-itu-r-guideline-1-wording-decides-the-hdr-flash-boundary.md)). The two
+differ only at exactly 1/17. Guideline 1 applies the contrast rule to HDR programmes only, so SDR
+content has no transition between two images that are both at 160 cd/m2 or more.
+
+### Ofcom Guidance Notes, Section 2, Annex 1
+
+| Item | Value | Clause |
+| --- | --- | --- |
+| Critical difference | 20 cd/m2 or more, darker state below 160 cd/m2 | paragraph 3 |
+| Count | more than 6 transitions within any one second | paragraph 3.1 |
+| Area | more than one quarter of the frame | paragraph 3.1 |
+| Red | transition to or from a saturated red | paragraph 3; owner's decision on the definition |
+| Screen | gamma 2.2 table, peak white 200 cd/m2 | footnotes 1 and 2, voltage table |
+| Longer than five seconds | warning only | paragraph 2 |
+
+### ISO 9241-391 (provisional)
+
+| Item | Value | Clause of the 2014 draft |
+| --- | --- | --- |
+| Critical difference | 20 cd/m2 or more, darker state below 160 cd/m2 | 5.2.1 i |
+| Area | more than one quarter of the frame | 5.2.1 ii |
+| Count | more than 6 transitions within any one second; flashes at 65 per second or faster merge | 5.2.1 iii |
+| Red | saturated red (share at least 0.8) against a colour more than 0.2 away | 5.2.3, Annex C |
+| Longer than five seconds | warning only | 5.2.4 |
+
+### WCAG 2.2 Success Criterion 2.3.1
+
+| Item | Value | Source in WCAG 2.2 |
+| --- | --- | --- |
+| Critical difference | 10% or more of the maximum relative luminance, darker state below 0.80 | definition of general flash and red flash thresholds |
+| Critical difference, HDR, darker state 160 cd/m2 or above | Michelson contrast 1/17 or more | Understanding 2.3.1 |
+| Count | more than 6 transitions within any one second, luminance and red each | definition, note 2 |
+| Area | more than 25% of any 10 degree field, 341 x 256 CSS pixels | definition, note 1 |
+| Red | saturated red (share at least 0.8) and more than 0.2 on the u'v' diagram | definition, note 3 |
+| Exemption | fine, balanced patterns | definition, exception |
+
+For sRGB content, 10% and 0.80 of the maximum are 20 and 160 cd/m2 on the 200 cd/m2 scale, so
+WCAG finds the same transitions as ITU-R, Ofcom and ISO.
+
+### Trace Center 2024 proposal
+
+| Item | Value | Section of the proposal |
+| --- | --- | --- |
+| Critical difference, lower state below 80% of reference | 10% of reference or more | luminance transition |
+| Critical difference, lower state at 80% or above | Michelson contrast 1/17 or more | luminance transition |
+| Time limit | 66 ms to reach the critical difference | qualifying transition duration |
+| Count | more than 6 transition counts in any one second, luminance and red each | main criterion |
+| Synchrony | same direction within 20 ms | sufficiently synchronized |
+| Area | 25% or more of any 416 x 416 CSS-pixel window | potentially hazardous area threshold |
+| Fast flashes | same-direction transitions 15 ms or less apart merge | fast flashes |
+| Red | saturated red against a colour 0.2 or more away | red transition |
+
+The reference is relative luminance 1.0 for sRGB and 200 cd/m2 for video, also for PQ and HLG.
+
+### NHK/JBA guideline, revision of 1 April 2020
+
+Decision record: [ADR
+0050](../adr/0050-nhk-jba-limits-in-candela-with-a-relaxed-tier-and-scene-changes.md).
+
+| Item | SDR content | HDR content (PQ, HLG) | Clause |
+| --- | --- | --- | --- |
+| Critical difference | 20 cd/m2 or more | darker below 160: 20 cd/m2 or more; else more than 1/8 of the darker state: `8 * (hi - lo) > lo` | rule 1 (2) |
+| Count | more than 6 transitions (3 flashes) in one second | same | rule 1 |
+| Area | more than one quarter of the frame | same | rule 1 (2) |
+| Relaxed tier: count | up to 10 transitions (5 flashes) in one second | same | rule 1 (3) |
+| Relaxed tier: strength | no more than a quarter of the frame with transitions above 40 cd/m2 | same area, with 40 cd/m2 when the darker state is below 160 and 1/4 of the darker state otherwise | rule 1 (3) |
+| Relaxed tier: duration | at most 2 s | same | rule 1 (3) |
+| Red | no relaxed tier | same | rule 1 (1); owner's decision |
+| Scene change | more than 40 cd/m2 | darker below 160: more than 40 cd/m2; else more than 1/4 of the darker state | rule 2 |
+| Scene change count | more than 3 in one second | same | rule 2 |
+| Screen | 200 cd/m2 | HLG 1,000, PQ 10,000 | note 1 |
+
+- "10 percent" and "20 percent" are 20 and 40 cd/m2. The guideline does not say what the
+  percentages are shares of. Its own HDR reading replaces 10% by 20 cd/m2 and 20% by 40 cd/m2,
+  and note 1 sets the SDR peak to 200 cd/m2, of which they are 10% and 20%. Harding FPA reads 20%
+  as 20 IRE of the signal. The guideline's own numbers come first (ADR 0008).
+- SDR has no darker-state condition. The SDR text states none. The HDR reading adds one.
+- HDR content is content with a PQ or HLG transfer function. The text says content with
+  regions above 200 cd/m2, and an SDR signal can't exceed its 200 cd/m2 peak.
+- Rule 1 verdict. With `A(n)` the share of the frame whose pixels count `n` or more runs of
+  luminance transitions in the last second:
+
+  ```text
+  fail when the red flash area > 1/4   red has no relaxed tier
+  if A(7) <= 1/4:                      no finding for luminance
+  else fail when any of:
+      A(11) > 1/4                      more than 5 flashes in a second
+      strong area > 1/4                pixels in A(7) with a run above the relaxed strength
+      the state A(7) > 1/4 has lasted, from the first transition of its first second to the
+        latest transition, more than 2 s
+  else pass, and the report says the relaxed tier of rule 1 (3) was used
+  ```
+
+  A run's strength is the largest difference between the luminance before its first member and
+  any member of the run.
+- Rule 2, scene changes. A scene change is a frame where at least 80% of the pixels have a
+  transition above the scene-change strength, in either direction. Its direction is the direction
+  of the majority. Scene changes are counted like transitions: runs of the same direction count
+  once, and more than 3 runs within one second fail. The 80% is Harding FPA's published reading
+  (step 1c). Trace's experimental set `scene_30fps_0p1rl` expects the same logic with a 0.1
+  threshold: the event model agrees with 12 of 12, the pixel model of rule 1 with 10 of 12, and
+  counting without alternation with 9 of 12.
+
+### Boundaries as encoded
+
+Each wording below was checked in the published text itself. A boundary test for each row sits
+at the limit and on both sides of it. `lo` and `hi` are the darker and brighter luminance, `d2`
+the squared chromaticity distance in units of 1/65,536.
+
+| Rule set | Wording | Encoded as |
+| --- | --- | --- |
+| ITU-R BT.1702-3, Guideline 1 | darker image "below 160 cd/m2", change "of 20 cd/m2 or more" | `lo < 160` and `hi - lo >= 20` |
+| ITU-R BT.1702-3, Guideline 1 | HDR, darker image "not less than 160 cd/m2", "more than 1/17" | `lo >= 160` and `17 * (hi - lo) > hi + lo` |
+| ITU-R BT.1702-3, Guideline 1 | "more than 25%", "more than three flashes" | `4 * area > total`, more than 6 runs |
+| Ofcom Annex 1, paragraphs 3 and 3.1 | 20 cd/m2 "or more", darker "below 160", "more than one quarter", "more than three" | the same forms |
+| ISO 9241-391, 5.2.1 and 5.2.3 | at least 20 cd/m2, darker below 160, more than a quarter, more than 3 and fewer than 65, more than 0.2 | the same forms; `25 * d2 > 2^32` |
+| WCAG 2.2, 2.3.1 | "10% or more", darker "below 0.80", "no more than" 25% passes, "more than 0.2" | `>=`, `<`, fail on `>`, `>` |
+| WCAG 2.2, Understanding 2.3.1 | HDR: Michelson contrast "1/17 or greater" | `17 * (hi - lo) >= hi + lo` |
+| Trace 2024 proposal | 1/17 "or greater", area "equals or exceeds", red "0.2 or greater" | `>=` in all three |
+| NHK/JBA | area over 1/4, change of 10% or more, over 1/8 and over 1/4 of the darker state, over 20% for scene changes | `>`, `>=`, `>`, `>`, `>` |
+
+## Extended flashing
+
+Decision records: [ADR 0035](../adr/0035-extended-flashing-is-a-warning.md) for the warning,
+[ADR 0051](../adr/0051-extended-flashing-warning-at-four-runs-for-80-percent-of-five-seconds.md)
+for the measure.
+
+ITU-R, Ofcom and ISO 5.2.4 say that flashing for more than five seconds may be a risk even when it
+meets the limits, and give no rule. psecheck reports it as a warning under those three rule sets.
+A warning never changes a verdict.
+
+Harding FPA and PEAT publish the span: activity near the limit in at least 80% of five seconds.
+Only IRIS publishes a level in transitions: 4 to 6 in the last second (step 1c). With `W(f)` the
+largest `n` such that the pixels with `n` or more runs in the last second exceed the rule set's
+area limit at frame `f`, psecheck warns when `W >= 4` holds for at least 80% of the time of any
+five-second span. Four runs are two flashes in a second, two thirds of the limit.
+
+## Fine balanced patterns under WCAG
+
+Decision record: [ADR 0055](../adr/0055-wcag-fine-balanced-patterns-by-a-block-and-balance-test.md).
+
+WCAG exempts flashing that is a fine, balanced pattern, such as white noise or a checkerboard with
+squares smaller than 0.1 degree. A 10 degree field is 341 pixels wide in WCAG's own estimate, so
+0.1 degree is 3.41 pixels at 1920 x 1080.
+
+psecheck drops a transition from the WCAG flash area when it is fine and balanced. Two tests
+decide, for a pixel with a transition at frame `f`:
+
+```text
+m = ceil(3.41 * k)             # smallest square that is not smaller than 0.1 degree; 4 at k = 1
+b = max(2, floor(6.82 * k))    # balance box of 0.2 degree; 6 at k = 1
+
+coarse   = some m x m block that contains the pixel has a transition in the same direction
+           at f in every one of its pixels
+up, down = pixels with a rising and a falling transition at f in the box of columns
+           x - floor(b / 2) .. x - floor(b / 2) + b - 1 and the same rows around y,
+           clipped to the frame
+dropped  = not coarse and 4 * |up - down| <= up + down
+```
+
+The block test is WCAG's size: a square of 0.1 degree or more always holds an `m` x `m` block, a
+smaller square never does. The balance test keeps fine detail that flashes in one direction, such
+as thin lines. A uniformly flashing area has `down = 0` and is never dropped, also at its edge, so
+Trace's WCAG area sets are unaffected.
+
+A prototype on synthetic frames at `k = 1`, in which every pixel has a transition: checkerboards
+with squares of 1, 2 and 3 pixels lose every transition, squares of 4 to 8 pixels keep every one,
+and white noise keeps about 14%. The balance test alone would also drop squares of 4 pixels, which
+is why the block test exists. The limit of 1/4 has no published source and goes to measurement on
+the reference set.
+
+The test runs after detection and before counting, on the transitions of one frame. It is the
+admission rule of the WCAG detector, so the WCAG rule set keeps its own counts.
+
+## Numbers and determinism
+
+Decision record: [ADR
+0053](../adr/0053-integer-photometry-and-pixel-counts-for-identical-verdicts.md).
+
+A verdict must be identical on x86-64 and ARM64 and on Linux, macOS and Windows.
+
+- Everything after the lookup tables is integer arithmetic. Luminance, chromaticity, the red
+  test, critical differences, counts, areas and time comparisons use the forms shown on this page.
+  Ratios are compared by cross-multiplication in 64 bits: `17 * (hi - lo) > hi + lo`,
+  `4 * area > total`, `25 * d2 > 2^32`.
+- Lookup tables are the only place with floating point. A table is built at first use from
+  the transfer function with the `libm` crate's functions in 64-bit floats and rounded half up to
+  an integer. A test pins the SHA3-256 digest of every table, so a platform that builds a
+  different table fails the tests.
+- Luminance resolution. One unit is 1/65,536 cd/m2. The closest that any Trace definition
+  comes to a luminance limit is 0.036 cd/m2 (19.964 against 20), about 2,300 units. The closest
+  red share is 0.79986 against 0.8, and the closest chromaticity distance 0.2017 against 0.2.
+- Time is the frame's presentation timestamp times the stream's time base, kept as integers.
+  `t[k] - t[j] < 1 s` is `(pts[k] - pts[j]) * tb_num < tb_den`.
+  A container with a coarse time base rounds frame times: Matroska's usual 1 ms makes two frames
+  at 30 frames per second 66 ms apart in some places and 67 ms in others, which would move
+  frames in and out of the lookback. The decoder must hand over exact frame times for a stream
+  with a constant frame rate. The test list holds such a file.
+- Areas are pixel counts. Integral images hold 32-bit counts, enough for 8K frames.
+- Parallel work can't change a result. Photometry, detection and counting are independent per
+  pixel and run on horizontal bands. Bands return integer sums, maxima and flags that are combined
+  in band order. No floating-point sum crosses a band, and no verdict path iterates a hash map.
+
+## Shape of the core
+
+Decision record: [ADR 0054](../adr/0054-one-pass-core-with-rule-sets-as-data.md).
+
+```text
+Frame            width, height, timestamp (integer pts, rational time base),
+                 planes (packed RGB or planar Y'CbCr with subsampling, 8 to 16 bit),
+                 colour description (primaries, transfer, matrix, range), field order
+RuleSet          id, edition, analysis version, clause references,
+                 photometric model per content class, critical differences, lookback, limit,
+                 merge interval, admission rule (all | fine pattern | synchrony gate),
+                 area test (flash area | any pixel), region, comparison,
+                 red boundary, scene-change rule, relaxed tier, warning rule, interpretations
+Detector         photometric model + critical difference + lookback + merge interval +
+                 admission rule;
+                 owns per-pixel history and run rings; shared by rule sets with equal parameters
+Analyzer         new(rule sets, viewing condition, first frame's description)
+                 push(frame) -> ()
+                 finish() -> Analysis
+Analysis         per rule set: verdict, provisional flag, analysis version,
+                 failures (clause, kind, start, end, count, area in pixels and as a share,
+                           window position, limit), warnings, interpretations relied on,
+                 plus the viewing condition and the colour description used
+```
+
+- `psecheck-core` takes frames and knows nothing about files or FFmpeg. The decoder crate turns a
+  file into frames with exact timestamps and the colour description.
+- Per-pixel state per detector: the luminance samples inside the lookback (one at 30 frames per
+  second, three at 60, seven at 120), the same for the red and black flags and the chromaticity, and
+  per kind the last direction and the run ring.
+- Shared in one pass: colour conversion once; photometry once per photometric model; detection
+  and counting once per detector, where detectors that differ only in merge interval or admission
+  rule share the detection; only the area stage and the events are per rule set.
+- A new edition of a standard is data plus tests. It adds a `RuleSet` constant with its own id
+  and analysis version and threshold tests on both sides of every limit. Code changes only when an
+  edition needs a measurement no rule set has yet.
+- Analysis version. Each rule set carries its own counter. A change to a rule set's data, to a
+  detector it uses, to a photometric model it uses or to a stage before photometry raises the
+  counter of every rule set it can reach.
+- Room for regular patterns. The pattern check reads the same luminance planes that
+  photometry produces and the same viewing condition, and reports failures through the same
+  `Analysis`. Nothing in the flash stages needs to change for it.
+
+## Open points for measurement on real footage
+
+These have no published source. They go to step 2 of the interpretation procedure once the
+reference set holds real footage. Each has a fixed place in the design so that settling it changes
+one stage or one number.
+
+| Open point | Where it lives | State until measured |
+| --- | --- | --- |
+| Camera motion: a pan across a high-contrast edge makes per-pixel transitions | motion compensation stage before photometry | stage does nothing |
+| Film grain and compression noise | spatial pre-filter stage; a tolerance in the new-extreme test of the detector | no filter, tolerance 0 |
+| Interlaced video | de-interlacing stage; ITU-R Annex 3 says to de-interlace first | frames are analysed as decoded |
+| Spatial pre-filtering in general | spatial pre-filter stage | none; a blur would move Trace's WCAG area results across the limit |
+| Chromaticity of very dark pixels in a red transition | a luminance floor in the red test | no floor; only pixels with no light at all count as black |
+| Balance limit of the WCAG fine-pattern exemption | one constant | 1/4 |
+| Extended-flashing warning levels | one rule per rule set | `W >= 4` for 80% of 5 s |
+
+## Tests psecheck must generate
+
+Trace's media are all 30 frames per second, sRGB, 8 bit, 1920 x 1080, and leave these untested.
+The test generator needs definitions for each, on both sides of the limit:
+
+1. Exactly 25% area, for "more than" and for "or more".
+2. Chromaticity distance on both sides of 0.2 by the smallest step 8-bit colours allow, for both
+   boundaries. A saturated red against black, and against the darkest grey.
+3. Darker state on both sides of 160 cd/m2, and Michelson contrast on both sides of 1/17, under
+   ITU-R for HDR content, WCAG and the Trace proposal. SDR content with both states above
+   160 cd/m2 under ITU-R, Ofcom and ISO.
+4. Frame rates other than 30: 24, 25, 30,000/1,001, 50, 60, 120, one variable-rate file and one
+   Matroska file with a 1 ms time base, for the one-second window and the 66 ms lookback.
+5. Fast flashes at 144 and 240 frames per second for ISO and the Trace proposal, and a fast burst
+   between slow flashes.
+6. SDR video in BT.709 with narrow range at 8 and 10 bit, for BT.1886 under ITU-R and the table
+   model under Ofcom: code values on both sides of 20 and 160 cd/m2.
+7. PQ and HLG content for every rule set, and 4:2:0 and 4:2:2 files once the chroma filter is
+   specified.
+8. Other resolutions for the scaled windows: 1280 x 720, 3840 x 2160, a 4:3 and a portrait file.
+9. NHK/JBA: every row of its table, the relaxed tier on both sides of each of its three limits,
+   red without the tier, and scene changes at 79% and 80% of the frame, 3 and 4 in a second, in
+   mixed directions.
+10. Trace 2024: a small area that sees more than six admitted transitions from two different large
+    areas.
+11. WCAG: checkerboards of 1, 2, 3, 4 and 5 pixel squares, bars 2, 3 and 4 pixels wide that
+    alternate in direction, and white noise.
+12. Extended flashing: two flashes a second for 4 s and for 6 s.
+13. Corrected copies of the Trace definitions that contradict their own lists, see
+    [Trace test media](../research/trace-test-media.md).
+
+## Interpretations and what decided them
+
+| Interpretation | Decided by | Record |
+| --- | --- | --- |
+| sRGB content is decoded with sRGB at 200 cd/m2 under every rule set | step 1b, Trace lists | [ADR 0042](../adr/0042-photometric-model-per-standard-and-content-type.md) |
+| SDR video: BT.1886 under ITU-R, the table model under Ofcom and ISO | the standards' own tables; step 1a for ISO | [ADR 0042](../adr/0042-photometric-model-per-standard-and-content-type.md) |
+| A transition must reach the critical difference within 66 ms, under every rule set | step 1a (the Trace proposal's number), step 1b | [ADR 0043](../adr/0043-a-transition-reaches-the-critical-difference-within-66-ms.md) |
+| A transition is a new extreme inside the lookback | stricter reading; not testable at 30 frames per second | [ADR 0043](../adr/0043-a-transition-reaches-the-critical-difference-within-66-ms.md) |
+| Runs count once, dated by their first member, in a half-open second | step 1b | [ADR 0044](../adr/0044-count-runs-of-transitions-in-a-half-open-second.md) |
+| Pacing allowances need no test of their own; Ofcom's 9 frames are 360 ms | follows from the count; step 1a | [ADR 0044](../adr/0044-count-runs-of-transitions-in-a-half-open-second.md) |
+| Flash area is the pixels that each exceed the limit | step 1b, step 1c (Harding FPA) | [ADR 0045](../adr/0045-flash-area-is-the-pixels-that-each-exceed-the-limit.md) |
+| Trace 2024 admits a transition per pixel through the synchrony gate | step 1b; stricter reading for the untested overlap case | [ADR 0046](../adr/0046-trace-2024-admits-transitions-through-a-synchrony-gate.md) |
+| ISO's upper limit of 65 is a merge of fast flashes | step 1a (the Trace proposal), stricter than counting | [ADR 0047](../adr/0047-fast-flashes-merge-under-iso-and-the-trace-proposal.md) |
+| Red: linear share in content primaries, counted apart from luminance, own boundary per rule set; a change between saturated red and black counts | step 1b; the texts; stricter reading for black | [ADR 0048](../adr/0048-red-flashes-use-linear-light-and-count-apart-from-luminance.md) |
+| Windows scale with the frame and round down; a stated viewing condition gives an equal-area square | owner's decision on the viewing condition; stricter reading; step 1a | [ADR 0049](../adr/0049-flash-area-windows-scale-with-the-frame.md) |
+| NHK/JBA percentages are 20 and 40 cd/m2; tiers; scene changes at 80% of the frame | the guideline's HDR reading; step 1c | [ADR 0050](../adr/0050-nhk-jba-limits-in-candela-with-a-relaxed-tier-and-scene-changes.md) |
+| The extended-flashing warning needs 4 runs a second for 80% of five seconds | step 1c (IRIS for the level; Harding FPA and PEAT for the span); step 2 pending | [ADR 0051](../adr/0051-extended-flashing-warning-at-four-runs-for-80-percent-of-five-seconds.md) |
+| The whole frame is analysed | agent choice; no published tool trims a border | [ADR 0036](../adr/0036-analyse-the-whole-frame.md) |
+| The ITU-R boundary for bright images is "more than 1/17", for HDR content only | the text: Guideline 1 over the note in Annex 2 | [ADR 0052](../adr/0052-itu-r-guideline-1-wording-decides-the-hdr-flash-boundary.md) |
+| WCAG fine balanced patterns are dropped by a block test and a balance test | WCAG's text for the size; balance limit open for step 2 | [ADR 0055](../adr/0055-wcag-fine-balanced-patterns-by-a-block-and-balance-test.md) |

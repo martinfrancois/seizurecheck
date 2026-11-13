@@ -77,9 +77,9 @@ one-second period, and the concurrent flashing area is more than 25% of some 10�
 | --- | --- |
 | Screen size and viewing distance for a video file | [ADR 0021](../adr/0021-viewing-condition-default-with-override.md): 341 x 256 CSS px scaled to the file at full screen on 1920 x 1080 by default, or the real 10° field when the user states screen size and distance |
 | Which boundary applies at exactly 25% of the 10° field | WCAG passes "no more than" 25%, so more than 25% fails ([ADR 0017](../adr/0017-each-rule-set-keeps-its-own-boundaries.md)) |
-| "and / or" in the count condition | Open; the change that implements the WCAG rule set must settle it in a decision record. Trace counts luminance and red transitions separately, which is one published reading |
-| How a transition is measured, how slow it may be | analysis model, `docs/architecture/analysis-model.md`; [flash measurement details](../research/flash-measurement-details.md) |
-| Whether "contiguous" requires connected areas | analysis model |
-| How to measure the fine-pattern exception | analysis model (one published approach: Luma's low-pass filter sized to 0.1°) |
+| "and / or" in the count condition | [ADR 0048](../adr/0048-red-flashes-use-linear-light-and-count-apart-from-luminance.md): luminance and red transitions are counted apart, as Trace's lists expect |
+| How a transition is measured, how slow it may be | [ADR 0043](../adr/0043-a-transition-reaches-the-critical-difference-within-66-ms.md): per pixel, a new extreme reached within 66 ms; the whole model is in the [analysis model](../architecture/analysis-model.md), the sources in [flash measurement details](../research/flash-measurement-details.md) |
+| Whether "contiguous" requires connected areas | No: pixels inside one window add up, connected or not, as Trace's WCAG area lists expect ([ADR 0045](../adr/0045-flash-area-is-the-pixels-that-each-exceed-the-limit.md)) |
+| How to measure the fine-pattern exception | [ADR 0055](../adr/0055-wcag-fine-balanced-patterns-by-a-block-and-balance-test.md): a block test for the size and a balance test whose limit waits for step 2 (another published approach: Luma's low-pass filter sized to 0.1°) |
 | Looping animated images | Open; not discussed in the interview. Animated images are in scope ([ADR 0026](../adr/0026-version-1-scope-files-in-verdicts-out.md)) |
-| HDR files | The Understanding page's ITU fallback; the HDR boundary question is open (see the ITU digest) |
+| HDR files | The Understanding page's ITU fallback, with the page's own wording "1/17 or greater" ([ADR 0042](../adr/0042-photometric-model-per-standard-and-content-type.md)); ITU-R itself says "more than 1/17" ([ADR 0052](../adr/0052-itu-r-guideline-1-wording-decides-the-hdr-flash-boundary.md)) |

@@ -111,5 +111,5 @@ each.
 
 - An Ofcom bulletin scan during the research covered 142 of 526 broadcast bulletins and found no
   pattern ruling; the rest are candidates for known-failed clips.
-- What Trace's test media contain: `docs/research/trace-test-media.md`.
+- What Trace's test media contain: [Trace test media](../research/trace-test-media.md).
 - Interview trace: [design interview](../design-interview-2026-11-13.md), Q9 and Q18.

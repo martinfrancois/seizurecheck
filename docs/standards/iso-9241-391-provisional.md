@@ -56,12 +56,12 @@ table; the draft says 20 or more. WCAG 2.2, which cites ISO for its red note, al
 | Point | Where psecheck settles it |
 | --- | --- |
 | The published 2016 text may differ from the 2014 draft | Provisional verdict label ([ADR 0009](../adr/0009-six-rule-sets-in-version-1.md)) |
-| 3.1 defines a flash in relative luminance while 5.2.1 sets limits in cd/m2 | Open; the change that implements the ISO rule set must settle it in a decision record |
+| 3.1 defines a flash in relative luminance while 5.2.1 sets limits in cd/m2 | [ADR 0042](../adr/0042-photometric-model-per-standard-and-content-type.md): the limits of 5.2.1 are applied in cd/m2 on a 200 cd/m2 screen |
 | No pacing exception (ITU-R and Ofcom have one) | Not an omission to fill: the rule set has none |
-| The 65-per-second upper bound lets a mix of fast and slow flashing escape (Trace paper) | Open for the ISO change |
-| No HDR rule; data only from screens up to 200 cd/m2 | Not discussed in the interview; the HDR change must state how ISO applies to HDR files, under [ADR 0015](../adr/0015-four-step-procedure-for-interpretations.md) |
-| How a transition and a simultaneous area are measured | analysis model, `docs/architecture/analysis-model.md` |
-| Flashing longer than 5 s (5.2.4) | [ADR 0035](../adr/0035-extended-flashing-is-a-warning.md) |
+| The 65-per-second upper bound lets a mix of fast and slow flashing escape (Trace paper) | [ADR 0047](../adr/0047-fast-flashes-merge-under-iso-and-the-trace-proposal.md): flashes at 65 per second or faster merge into two transitions and count together with the slow ones |
+| No HDR rule; data only from screens up to 200 cd/m2 | [ADR 0042](../adr/0042-photometric-model-per-standard-and-content-type.md): the limits apply to the displayed luminance of HDR content as written; not discussed in the interview |
+| How a transition and a simultaneous area are measured | [ADR 0043](../adr/0043-a-transition-reaches-the-critical-difference-within-66-ms.md), [ADR 0044](../adr/0044-count-runs-of-transitions-in-a-half-open-second.md) and [ADR 0045](../adr/0045-flash-area-is-the-pixels-that-each-exceed-the-limit.md); the whole model is in the [analysis model](../architecture/analysis-model.md) |
+| Flashing longer than 5 s (5.2.4) | [ADR 0035](../adr/0035-extended-flashing-is-a-warning.md); the measure is in [ADR 0051](../adr/0051-extended-flashing-warning-at-four-runs-for-80-percent-of-five-seconds.md) |
 | Prior warning (5.2.5) | psecheck judges the pictures; whether the report mentions the warning route is open for the report change |
 | How distinct stripes must be to count, regularity, pattern area method | Open; step 2 of the four-step procedure, see [pattern hazards](../research/pattern-hazards.md) |
 | Viewing distance for patterns | [ADR 0022](../adr/0022-pattern-viewing-distance-default.md) |

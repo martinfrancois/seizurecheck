@@ -91,5 +91,6 @@ psecheck neither warns nor fails on flashing that lasts more than 5 seconds.
 ## More Information
 
 Sources with VERIFIED marks: [flash measurement details](../research/flash-measurement-details.md),
-section 6. The analysis model may refine how windows are measured:
-`docs/architecture/analysis-model.md`.
+section 6. The [analysis model](../architecture/analysis-model.md#extended-flashing) says how the
+span is measured, and [ADR 0051](0051-extended-flashing-warning-at-four-runs-for-80-percent-of-five-seconds.md)
+sets the level that counts as near the limit.

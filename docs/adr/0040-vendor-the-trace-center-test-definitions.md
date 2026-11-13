@@ -107,7 +107,7 @@ The tests fetch an archive of the commit from GitHub and check its checksum befo
 ## More Information
 
 - What the media contain, which expected results are authoritative and where they are wrong:
-  `docs/research/trace-test-media.md`.
+  [Trace test media](../research/trace-test-media.md).
 - How the vendored definitions are rendered and checked:
   [ADR 0041](0041-render-trace-definitions-in-rust-and-check-them-against-traces-generator.md).
 - Look at this decision again if Trace's media grow past about 20 MB, or if Trace starts to

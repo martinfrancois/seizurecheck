@@ -190,7 +190,7 @@ same goal as psecheck. The owner pointed to it as the model for how good psechec
   guidelines, no analysis code.
   - [pse-test-media](https://github.com/traceRERC/pse-test-media): a Python/OpenCV generator and
     per-video definitions with expected results, BSD-3-Clause, last commit ef78542 on 2026-09-09.
-    How psecheck uses it is described in `docs/research/trace-test-media.md`.
+    How psecheck uses it is described in [Trace test media](trace-test-media.md).
   - [pseGuidelines](https://github.com/traceRERC/pseGuidelines): the 2024 proposal
     (`pseGuidelines.md`, CC BY 4.0) and the original text from the paper (`guidelinesFromPaper.md`,
     CC BY-ND 4.0), created 2024-12-17, last commit 48d0c20 on that day. Digest: [Trace 2024
@@ -211,11 +211,11 @@ agent's answer at 17:23 UTC, with the decisions that later made each line bindin
 | Aspect | IRIS, from its code | psecheck | Record |
 | --- | --- | --- | --- |
 | Standard | Names none; mixes WCAG thresholds with a broadcast area rule and its own extended-flash rule | One verdict per named standard and version, each rule traceable to a clause | [ADR 0007](../adr/0007-definite-verdict-per-standard-and-version.md) |
-| Flash area | Any changed pixel counts; threshold applied to the frame average | Per-pixel tracking: the same pixels must cross the threshold in both directions | analysis model, `docs/architecture/analysis-model.md` |
+| Flash area | Any changed pixel counts; threshold applied to the frame average | Per-pixel tracking: the same pixels must cross the threshold in both directions | [analysis model](../architecture/analysis-model.md) |
 | WCAG area rule | 25% of the whole frame | 25% of any 10° field, from WCAG's 341 x 256 rectangle or a stated viewing condition | [ADR 0021](../adr/0021-viewing-condition-default-with-override.md) |
 | Colour | Every file treated as 8-bit sRGB | Transfer function, bit depth and range from the file's metadata, PQ and HLG included | [ADR 0024](../adr/0024-ffmpeg-built-in-behind-a-small-interface.md) |
 | Red flash | WCAG 2.0 formula | Each standard's own definition; the ISO definition where a broadcast standard gives none | [ADR 0016](../adr/0016-iso-red-flash-definition-for-broadcast-standards.md) |
-| Timing | One second is the average frame rate rounded to whole frames | Frame timestamps, so 29.97 fps, variable and high frame rates are measured in real time | analysis model |
+| Timing | One second is the average frame rate rounded to whole frames | Frame timestamps, so 29.97 fps, variable and high frame rates are measured in real time | [analysis model](../architecture/analysis-model.md) |
 | Patterns | Off by default; no motion class, no 40% case, no 20 or 160 cd/m2 test | Each standard's pattern rule, with public generated pattern tests | [ADR 0012](../adr/0012-regular-patterns-in-version-1.md) |
 | Evidence | 8 regression files of its own | Results on the reference set, including all Trace test videos, published with every release | [ADR 0032](../adr/0032-tool-version-and-analysis-version-per-standard.md) |
 | Report | Per-frame CSV, no position in the frame | When, where in the frame, the measured values against the limit, and the interpretations relied on | [ADR 0027](../adr/0027-command-defaults-exit-codes-and-report.md) |

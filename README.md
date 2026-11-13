@@ -65,8 +65,8 @@ ci/check.sh
 
 - [CONTEXT.md](CONTEXT.md) is the glossary.
 - [docs/adr/](docs/adr/) holds the decisions and the reasons behind them.
-- [docs/README.md](docs/README.md) indexes the decision records, the standards digests, the
-  research notes and the trace of the design interview.
+- [docs/README.md](docs/README.md) indexes the decision records, the analysis model, the standards
+  digests, the research notes and the trace of the design interview.
 - [openspec/](openspec/) holds the specifications and the changes to them.
 - [AGENTS.md](AGENTS.md) and [docs/agents/](docs/agents/) are the working rules, for people and
   coding agents alike.

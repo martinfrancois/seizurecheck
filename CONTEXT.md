@@ -27,24 +27,53 @@ sources and drafts. ISO 9241-391:2016 is the only such standard.
 _Avoid_: Best-effort result, approximate verdict
 
 **Transition**:
-A change in luminance, or to or from saturated red, in one direction that meets a standard's
-threshold.
+A change in luminance, or to or from saturated red, in one direction at one pixel, that reaches a
+rule set's critical difference within 66 ms.
 _Avoid_: Flash (for a single change), flicker
+
+**Critical difference**:
+The least change between a darker and a brighter state that a rule set counts as a transition, for
+example 20 cd/m2 with the darker state below 160 cd/m2.
+_Avoid_: Delta, step size
+
+**Run**:
+One or more consecutive transitions of one pixel in the same direction. A run counts as one
+transition, at the time of its first member.
+_Avoid_: Streak, group
 
 **Flash**:
 A pair of opposing transitions: an increase followed by a decrease, or a decrease followed by an
 increase.
 _Avoid_: Flicker, blink, strobe
 
+**Flash area**:
+The pixels that each saw more transitions in the last second than a rule set allows. A rule set
+fails when the flash area is larger than its area limit, in the whole frame or in a window. The
+Trace Center 2024 proposal has no flash area in this sense: it applies its area limit to each
+transition and fails when any pixel then exceeds the count.
+_Avoid_: Flash region, flashing zone
+
 **Red flash**:
 A flash whose transitions go to or from a saturated red and change the colour on the CIE 1976
 chromaticity diagram by the amount the rule set names: more than 0.2, or 0.2 or more under the
-Trace Center 2024 proposal. It is counted regardless of luminance change.
+Trace Center 2024 proposal. Black has no place on the diagram, and a change between a saturated
+red and black counts too. A red flash is counted regardless of luminance change.
 _Avoid_: Red saturation flash, colour flash
 
 **Saturated red**:
 A colour whose red share R/(R+G+B), taken from linear light values, is at least 0.8.
 _Avoid_: Pure red, vivid red, deep red
+
+**Scene change**:
+A frame in which at least 80% of the pixels have a transition stronger than the NHK/JBA limit for
+scene changes. Only the NHK/JBA rule set counts scene changes.
+_Avoid_: Shot change
+
+**Extended flashing**:
+Flashing near a rule set's limits that fills at least 80% of a five-second span. The standards
+speak of flashing that lasts more than five seconds and set no limit. It draws a warning and never
+changes a verdict.
+_Avoid_: Prolonged flashing, long flash
 
 **Regular pattern**:
 Light and dark stripes that a viewer can clearly tell apart, in any orientation, straight or
@@ -60,6 +89,11 @@ _Avoid_: Assumption, heuristic, default, working value
 The screen size and viewing distance a verdict assumes. A check needs one when it measures flash
 area as a part of the viewer's vision, and when it looks for regular patterns.
 _Avoid_: Display profile, screen setup
+
+**Photometric model**:
+The mapping from a file's stored colour values to luminance in cd/m2 and to chromaticity, on the
+screen a rule set assumes for that kind of content.
+_Avoid_: Colour pipeline, display profile
 
 **Reference set**:
 The videos with a known expected result that the project tests against and uses to decide

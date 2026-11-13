@@ -108,25 +108,26 @@ guidance on measurement and maps its levels from rounded code values. So the tex
 than 1/17" with the split at 160 cd/m2, and [ADR 0008](../adr/0008-standards-text-decides-over-harding.md) says the
 standard's own rule text decides.
 
-Open: the change that implements the ITU-R HDR rule must confirm this reading in a decision record
-under [ADR 0015](../adr/0015-four-step-procedure-for-interpretations.md), with tests just above and just below exactly
-1/17 and exactly 160 cd/m2. This also bears on the NHK/JBA HDR reading, which uses "160 or above"
-and "more than 1/8" ([NHK/JBA digest](nhk-jba-2020.md)).
+[ADR 0052](../adr/0052-itu-r-guideline-1-wording-decides-the-hdr-flash-boundary.md) confirms this reading.
+Tests just above and just below exactly 1/17 and exactly 160 cd/m2 are on the list of tests
+psecheck must generate in the [analysis model](../architecture/analysis-model.md). The NHK/JBA
+HDR reading uses "160 or above" and "more than 1/8" in the same way
+([NHK/JBA digest](nhk-jba-2020.md)).
 
 ## What the text leaves undefined
 
 | Gap | Where psecheck settles it |
 | --- | --- |
 | What a saturated red is and how large a change counts | [ADR 0016](../adr/0016-iso-red-flash-definition-for-broadcast-standards.md) |
-| How a transition is measured (per pixel or not, how slow it may be, how changes accumulate) | `docs/architecture/analysis-model.md` and [flash measurement details](../research/flash-measurement-details.md) |
-| How "concurrent" areas are added up | analysis model |
-| The pacing exception at frame rates other than 50 Hz and 60 Hz environments | analysis model; not discussed in the interview |
+| How a transition is measured (per pixel or not, how slow it may be, how changes accumulate) | [ADR 0043](../adr/0043-a-transition-reaches-the-critical-difference-within-66-ms.md): per pixel, a new extreme reached within 66 ms; [ADR 0044](../adr/0044-count-runs-of-transitions-in-a-half-open-second.md): runs of transitions counted once in a half-open second. The whole model is in the [analysis model](../architecture/analysis-model.md), the sources in [flash measurement details](../research/flash-measurement-details.md) |
+| How "concurrent" areas are added up | [ADR 0045](../adr/0045-flash-area-is-the-pixels-that-each-exceed-the-limit.md): the pixels that each exceed the count limit add up, wherever they are |
+| The pacing exception at frame rates other than 50 Hz and 60 Hz environments | [ADR 0044](../adr/0044-count-runs-of-transitions-in-a-half-open-second.md): the allowance follows from counting on exact timestamps, at every frame rate; not discussed in the interview |
 | Motion and noise compensation (Annex 3 names the step, gives no method) | Step 2 of [ADR 0015](../adr/0015-four-step-procedure-for-interpretations.md), measured on harmless footage |
-| De-interlacing (Annex 3 says de-interlace first, gives no method) | analysis model |
-| Flashing longer than five seconds | [ADR 0035](../adr/0035-extended-flashing-is-a-warning.md) |
+| De-interlacing (Annex 3 says de-interlace first, gives no method) | Open. The [analysis model](../architecture/analysis-model.md#open-points-for-measurement-on-real-footage) keeps a stage for it that does nothing yet |
+| Flashing longer than five seconds | [ADR 0035](../adr/0035-extended-flashing-is-a-warning.md); the measure is in [ADR 0051](../adr/0051-extended-flashing-warning-at-four-runs-for-80-percent-of-five-seconds.md) |
 | Overscan (Note 4) | [ADR 0036](../adr/0036-analyse-the-whole-frame.md) |
-| The HDR boundary at exactly 1/17 and at 160 cd/m2 | Open, see above |
-| SDR content with the darker image at 160 cd/m2 or more (Guideline 1 applies the Michelson rule to HDR only) | Open; the text gives no SDR flash in that range. To be settled in the same change as the HDR boundary |
+| The HDR boundary at exactly 1/17 and at 160 cd/m2 | [ADR 0052](../adr/0052-itu-r-guideline-1-wording-decides-the-hdr-flash-boundary.md): Guideline 1 as written |
+| SDR content with the darker image at 160 cd/m2 or more (Guideline 1 applies the Michelson rule to HDR only) | [ADR 0052](../adr/0052-itu-r-guideline-1-wording-decides-the-hdr-flash-boundary.md): no transition exists there for SDR content |
 | "Clearly discernible" stripes, regularity, how pattern area is measured, pattern duration | Open; step 2 of the four-step procedure, see [pattern hazards](../research/pattern-hazards.md) |
 | Viewing distance for patterns | [ADR 0022](../adr/0022-pattern-viewing-distance-default.md) |
 | Who may override: Note 1 allows regional and distributor variations | psecheck reports against the Recommendation's text only |
