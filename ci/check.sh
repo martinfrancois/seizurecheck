@@ -27,7 +27,7 @@ portable_checks() {
   step openspec validate --all --strict --no-interactive
   step cargo deny --locked check
   step actionlint
-  step shellcheck ci/check.sh ci/run
+  step shellcheck ci/check.sh ci/run crates/psecheck-testgen/vendor/update-pse-test-media.sh
 }
 
 platform_checks() {

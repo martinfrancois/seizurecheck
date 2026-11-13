@@ -22,7 +22,7 @@ unmaintained = "all"
 # example BSD-2-Clause, BSD-3-Clause, ISC and Unicode-3.0. What may not: GPL and
 # AGPL, which would put the whole program under their terms, and any licence
 # that restricts use or redistribution.
-allow = ["Apache-2.0", "MIT", "Zlib"]
+allow = ["Apache-2.0", "BSD-3-Clause", "MIT", "Unicode-3.0", "Zlib"]
 unused-allowed-license = "deny"
 
 [bans]

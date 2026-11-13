@@ -12,7 +12,8 @@ means the video meets that standard's limits as psecheck measures them, and noth
 Pre-release. psecheck does not analyse anything yet. The `psecheck` command answers `--version`
 and exits with code 2 and the message "analysis is not implemented yet" for every other call.
 What exists today is the project setup: the Rust workspace, the checks, the specification
-workflow and the decision records.
+workflow and the decision records. The `psecheck-testgen` crate renders the Trace Center's 346 test
+videos to frames in memory, with the expected verdict of each, for the analysis tests to come.
 
 ## Standards it will check
 

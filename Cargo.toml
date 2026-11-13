@@ -3,7 +3,7 @@
 # docs/adr/0006-start-the-workspace-with-a-core-library-and-a-command-line-crate.md
 [workspace]
 resolver = "3"
-members = ["crates/psecheck-core", "crates/psecheck-cli", "xtask"]
+members = ["crates/psecheck-core", "crates/psecheck-cli", "crates/psecheck-testgen", "xtask"]
 
 [workspace.package]
 version = "0.0.0"
@@ -27,3 +27,35 @@ unimplemented = "warn"
 # clippy::float_arithmetic stays off for the workspace: reports and statistics
 # may use floats. A module whose arithmetic decides a verdict opts in with
 # `#![deny(clippy::float_arithmetic)]`, see docs/agents/rust-style.md.
+
+# `cargo test` renders all 15,052 frames of Trace's 346 test videos at 1920 x 1080 and hashes the
+# distinct ones. Unoptimised, one set of 12 videos took 35.5 s; with these overrides the whole
+# suite takes about 7 s. Debug assertions and overflow checks stay on. Removing them makes the
+# test run minutes long. The measurements are in
+# docs/adr/0041-render-trace-definitions-in-rust-and-check-them-against-traces-generator.md
+[profile.dev.package.psecheck-testgen]
+opt-level = 3
+
+[profile.dev.package.sha3]
+opt-level = 3
+
+[profile.dev.package.keccak]
+opt-level = 3
+
+[profile.dev.package.png]
+opt-level = 3
+
+[profile.dev.package.fdeflate]
+opt-level = 3
+
+[profile.dev.package.miniz_oxide]
+opt-level = 3
+
+[profile.dev.package.crc32fast]
+opt-level = 3
+
+[profile.dev.package.adler2]
+opt-level = 3
+
+[profile.dev.package.simd-adler32]
+opt-level = 3

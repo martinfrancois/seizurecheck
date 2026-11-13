@@ -56,8 +56,8 @@ the dependency graph from the first commit, and nothing empty has to be maintain
 
 ### Confirmation
 
-The root `Cargo.toml` lists exactly the members `crates/psecheck-core`, `crates/psecheck-cli` and
-`xtask`. `crates/psecheck-core/src/lib.rs` starts with `#![forbid(unsafe_code)]` and its crate
+The root `Cargo.toml` lists the members `crates/psecheck-core`, `crates/psecheck-cli` and `xtask`,
+plus the crates added later with their first code, such as `crates/psecheck-testgen`. `crates/psecheck-core/src/lib.rs` starts with `#![forbid(unsafe_code)]` and its crate
 documentation says it must not depend on FFmpeg. `cargo tree -p psecheck-core` shows no FFmpeg
 binding.
 

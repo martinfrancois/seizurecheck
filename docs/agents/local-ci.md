@@ -38,7 +38,7 @@ The checks, in the order `ci/check.sh` runs them:
 | Specs and changes | `openspec validate --all --strict --no-interactive` |
 | Licences, advisories, bans, sources | `cargo deny --locked check` |
 | Workflow lint | `actionlint` |
-| Shell script lint | `shellcheck ci/check.sh ci/run` |
+| Shell script lint | `shellcheck` on `ci/check.sh`, `ci/run` and the Trace vendoring script |
 | Lints | `cargo clippy --locked --workspace --all-targets`, warnings are errors |
 | Tests | `cargo test --locked --workspace` |
 

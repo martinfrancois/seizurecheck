@@ -67,6 +67,12 @@ interpretations: synthetic threshold tests, real broadcasts known to have failed
 footage known to be harmless.
 _Avoid_: Corpus, test data, golden set
 
+**Test definition**:
+The data a synthetic test video is rendered from: size, bit depth, colour encoding, frame rate, a
+background, layers of masks with a colour per frame, and a lead-in of copies of the first frame.
+The Trace Center's published definitions and psecheck's own take this form.
+_Avoid_: Test pattern, test script
+
 **Analysis version**:
 A counter per standard that goes up whenever a change could alter any verdict against that
 standard. A verdict is identified by input file, standard and analysis version.

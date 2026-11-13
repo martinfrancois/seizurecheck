@@ -37,6 +37,12 @@ The reference set has three parts, and each is stored differently.
 - **Synthetic threshold tests** are generated when the tests run. The repository holds the
   generator and the definitions, plus a checksum for each generated video, so every platform is
   shown to test the same frames.
+
+  The Trace Center's definitions are vendored in `crates/psecheck-testgen/vendor/`, and
+  `psecheck_testgen::TraceMedia` reads them. Take a Trace test's expected verdict from
+  `TraceTest::verdict`, which reads the set's list, never from the definition's own
+  `expected_result`: the two disagree in 31 definitions, which `TraceMedia::contradictions`
+  lists. The checksum of each Trace video is in `crates/psecheck-testgen/tests/data/`.
 - **Harmless real footage**, such as pans, grain, credits and distant fireworks, comes only from
   openly licensed sources. The files live in a separate public media repository with the source,
   the licence and a checksum for each clip. This repository downloads them by checksum.

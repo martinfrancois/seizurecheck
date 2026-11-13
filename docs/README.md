@@ -83,6 +83,10 @@ Evidence and publication:
 - [ADR 0031](adr/0031-reference-set-storage.md): where each part of the reference set lives
 - [ADR 0011](adr/0011-standards-texts-stay-out-of-the-repository.md): standards texts stay out of the repository
 - [ADR 0034](adr/0034-longevity-measures.md): measures against decay
+- [ADR 0040](adr/0040-vendor-the-trace-center-test-definitions.md): the Trace Center's test
+  definitions are vendored
+- [ADR 0041](adr/0041-render-trace-definitions-in-rust-and-check-them-against-traces-generator.md):
+  Trace's definitions are rendered in Rust and checked against Trace's generator
 
 How the work is run:
 
