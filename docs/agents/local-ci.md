@@ -1,0 +1,94 @@
+# Local CI and platforms
+
+How the checks run, on a maintainer's machine and on GitHub, and what is and is not verified on
+macOS and Windows.
+
+## One script, one image
+
+`ci/check.sh` is the list of checks. `ci/run` builds the image described by `ci/Containerfile` and
+runs that script in it. The Linux job of `.github/workflows/ci.yml` calls `ci/run` too, so a local
+run and the hosted Linux job execute the same commands with the same tools.
+
+```sh
+ci/run                                  # every check, as CI runs them
+ci/run cargo test -p psecheck-cli       # one command with the pinned tools
+ci/run openspec status --change <name>  # OpenSpec without a local install
+```
+
+`ci/run` needs `podman` or `docker` and nothing else. It keeps Cargo's downloads and build output
+in named volumes, so the checkout stays clean and a second run is fast. Set
+`PSECHECK_CONTAINER_ENGINE` to choose between the two engines, and `CARGO_BUILD_JOBS` to limit
+parallel compiler jobs on a shared machine.
+
+The downloads go to `psecheck-ci-cargo`, which all checkouts share. The build output goes to a
+volume per checkout, `psecheck-ci-target-<checksum of the checkout's path>`, because two checkouts
+or worktrees that shared one could reuse each other's compiled code. After you remove a checkout,
+remove its volume: `podman volume ls --filter name=psecheck-ci-target` lists them.
+
+A command that writes into the checkout, such as `ci/run cargo fmt`, creates files as the
+container's root user. Rootless podman and rootless docker map that to your own user. Under
+rootful docker the files belong to root.
+
+The checks, in the order `ci/check.sh` runs them:
+
+| Check | Command |
+| --- | --- |
+| Formatting | `cargo fmt --all --check` |
+| Decision record shape | `cargo xtask check-adr` |
+| Specs and changes | `openspec validate --all --strict --no-interactive` |
+| Licences, advisories, bans, sources | `cargo deny --locked check` |
+| Workflow lint | `actionlint` |
+| Shell script lint | `shellcheck ci/check.sh ci/run` |
+| Lints | `cargo clippy --locked --workspace --all-targets`, warnings are errors |
+| Tests | `cargo test --locked --workspace` |
+
+When a check fails, fix its cause. Never weaken a check, skip it or mark its finding as accepted
+to get a pass, unless the owner decides so and a decision record says why.
+
+## Without a container
+
+`mise trust && mise install` in the repository root installs the tools from `mise.toml`, and
+rustup installs the Rust version from `rust-toolchain.toml`. Then `ci/check.sh` runs the same
+checks directly. This needs a C compiler for linking, which the image has and some machines lack.
+The container run is the reference: a pass without it does not replace `ci/run` before a pull
+request.
+
+mise asks for `mise trust` once per checkout, and again in every new Git worktree, before it reads
+`mise.toml`.
+
+## What changes the image
+
+`ci/run` rebuilds the image whenever `ci/Containerfile`, `rust-toolchain.toml` or `mise.toml`
+changed, and reuses the cached layers otherwise. The image installs Rust from `rust-toolchain.toml`
+and the other tools from `mise.toml`; see [Dependencies](dependencies.md) for where each version is
+set.
+
+## Hosted CI and the three platforms
+
+psecheck must give identical verdicts on Linux, macOS and Windows, on x86-64 and ARM64. The
+workflow has a job for each platform from the first day. `ubuntu-24.04` and `windows-2025` are
+x86-64, and `macos-15` is ARM64.
+
+While the repository is private, hosted minutes are scarce. GitHub gives an account a monthly
+allowance of minutes for its private repositories, and the owner's account often uses it up:
+
+- The Linux job starts on every pull request and every push to `main`. When the allowance is used
+  up, the job fails within seconds without running a single step. That failure says nothing about
+  the change: check with `gh run view <run-id>` that no step ran, and move on.
+- `ci/run` on the maintainer's machine is the verification, whether or not the hosted job ran. The
+  pull request says exactly what was run and with what result.
+- The macOS and Windows jobs start only by hand, when minutes are available:
+  `gh workflow run ci.yml --ref <branch>`. They run `ci/check.sh platform`, which is Clippy and the
+  tests. The other checks read text that is the same everywhere and run in the Linux job only.
+- A pull request states that macOS and Windows were not run, unless they were.
+- Never arm GitHub's auto-merge on a pull request here. Merge after the checks ran and passed.
+
+Once the repository is public, all three jobs run on every pull request and every push to `main`
+without any edit: the workflow reads the repository's visibility. The workflow can only make them
+run. To make them mandatory, the owner sets a ruleset for `main` in the repository settings that
+requires the three jobs, at the time the repository becomes public. The reasons are in
+[ADR 0004](../adr/0004-macos-and-windows-jobs-run-on-demand-while-the-repository-is-private.md).
+
+Until then, treat anything that can differ by platform with extra care: file paths, line endings,
+floating-point functions, iteration order. [Rust style and determinism](rust-style.md) has the
+rules.

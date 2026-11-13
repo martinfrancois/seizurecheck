@@ -1,0 +1,15 @@
+[package]
+name = "psecheck-cli"
+description = "The psecheck command: PSE check for video files"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "psecheck"
+path = "src/main.rs"
+
+[lints]
+workspace = true

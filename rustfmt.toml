@@ -1,0 +1,5 @@
+# Matches the edition in Cargo.toml, so an editor that calls rustfmt directly
+# formats the way `cargo fmt` does.
+style_edition = "2024"
+# Windows checkouts keep LF too; .gitattributes sets the same for Git.
+newline_style = "Unix"

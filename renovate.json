@@ -1,0 +1,150 @@
+{
+  "$schema": "https://docs.renovatebot.com/renovate-schema.json",
+  "description": [
+    "The intent the rules below answer to: every version pinned in this repository is tracked, a new release waits seven days before it is proposed, a security fix is proposed at once, a minor or patch update merges on its own once checks have run and passed, and a major update is always a maintainer's decision. docs/adr/0005-dependency-updates-wait-seven-days-and-arrive-in-weekly-bundles.md gives the reasons, and docs/agents/dependencies.md says how to handle the pull requests.",
+    "Absent is not passing. When the account's hosted minutes for private repositories are used up, the CI job fails without running a step or never reports, and Renovate must not merge then. automergeType pr, platformAutomerge false and ignoreTests false make it wait for checks that ran and passed, and statusCheckWhen stops Renovate's own age check from being the one green status that lets a merge through. When hosted CI did not run, a maintainer or agent runs ci/run on the branch and merges.",
+    "This repository is private. Updates arrive on Fridays in two bundles to keep the number of pull requests low. The pull request that prepares publication switches to the public pattern: no schedule, no bundles, stale branches rebased."
+  ],
+  "extends": [
+    "config:recommended",
+    "helpers:pinGitHubActionDigests",
+    "customManagers:dockerfileVersions"
+  ],
+  "rebaseWhen": "conflicted",
+  "reviewers": [
+    "martinfrancois"
+  ],
+  "labels": [
+    "dependencies"
+  ],
+  "schedule": [
+    "* * * * 5"
+  ],
+  "rangeStrategy": "pin",
+  "pinDigests": true,
+  "minimumReleaseAge": "7 days",
+  "minimumReleaseAgeBehaviour": "timestamp-required",
+  "internalChecksFilter": "strict",
+  "statusCheckWhen": {
+    "minimumReleaseAge": "never"
+  },
+  "automergeType": "pr",
+  "platformAutomerge": false,
+  "ignoreTests": false,
+  "prConcurrentLimit": 0,
+  "branchConcurrentLimit": 0,
+  "separateMajorMinor": true,
+  "separateMultipleMajor": false,
+  "separateMinorPatch": false,
+  "updateNotScheduled": false,
+  "vulnerabilityAlerts": {
+    "enabled": true,
+    "labels": [
+      "security"
+    ],
+    "schedule": [],
+    "updateNotScheduled": true,
+    "minimumReleaseAge": null,
+    "groupName": null,
+    "groupSlug": null
+  },
+  "packageRules": [
+    {
+      "description": "Minor, patch and digest updates merge on their own once checks have run and passed. This is the default so that a dependency added later inherits it. The rules below take single dependencies out, and each says which evidence a check cannot give.",
+      "matchUpdateTypes": [
+        "minor",
+        "patch",
+        "pin",
+        "pinDigest",
+        "digest"
+      ],
+      "automerge": true
+    },
+    {
+      "description": "A crate update changes what is built.",
+      "matchManagers": [
+        "cargo"
+      ],
+      "semanticCommitType": "chore",
+      "semanticCommitScope": "deps"
+    },
+    {
+      "description": [
+        "A new compiler can change generated code, and psecheck promises the same verdict on every platform. The checks compare results on one platform per run, so a person reads the release notes and, once the reference set exists, compares its results before and after.",
+        "From Rust 1.100 on, Cargo can refuse registry versions younger than a set age. The note below asks whoever handles that update to turn it on."
+      ],
+      "matchDepNames": [
+        "rust"
+      ],
+      "automerge": false,
+      "semanticCommitType": "chore",
+      "semanticCommitScope": "rust",
+      "prBodyNotes": [
+        "Read the Rust release notes for changes to floating-point code generation and to lints. If this update reaches Rust 1.100 or newer, follow the section \"When the toolchain reaches Rust 1.100\" in docs/agents/dependencies.md in the same pull request."
+      ]
+    },
+    {
+      "description": "An OpenSpec update changes the generated skills and may change the schema the project's own schema was forked from. Neither is rewritten by the version bump, so a person regenerates and compares.",
+      "matchDepNames": [
+        "npm:@fission-ai/openspec",
+        "@fission-ai/openspec"
+      ],
+      "automerge": false,
+      "prBodyNotes": [
+        "After the version change, rebuild the CI image, run `ci/run openspec update` and commit the regenerated skills. Then compare the built-in schema with ours: `ci/run openspec schema fork spec-driven upstream-check`, diff `openspec/schemas/upstream-check` against `openspec/schemas/psecheck`, carry over what changed upstream, and delete `openspec/schemas/upstream-check`."
+      ]
+    },
+    {
+      "description": "ci/Containerfile checks rustup-init against two SHA-256 values that Renovate cannot compute, so the image build fails until a person replaces them.",
+      "matchDepNames": [
+        "rust-lang/rustup"
+      ],
+      "automerge": false,
+      "prBodyNotes": [
+        "Replace both SHA-256 values in ci/Containerfile with the contents of https://static.rust-lang.org/rustup/archive/<version>/x86_64-unknown-linux-gnu/rustup-init.sha256 and the aarch64-unknown-linux-gnu one, then run `ci/run`."
+      ]
+    },
+    {
+      "description": "A major update is a maintainer's decision whatever the checks say: migration and rollback are choices. This rule sets automerge only, so the pull request is still opened.",
+      "matchUpdateTypes": [
+        "major"
+      ],
+      "automerge": false,
+      "addLabels": [
+        "major update"
+      ]
+    },
+    {
+      "description": "Private repository: one weekly pull request for the updates that may merge on their own.",
+      "matchUpdateTypes": [
+        "minor",
+        "patch",
+        "pin",
+        "pinDigest",
+        "digest"
+      ],
+      "matchJsonata": [
+        "automerge = true"
+      ],
+      "groupName": "Routine dependency updates",
+      "groupSlug": "routine-dependencies"
+    },
+    {
+      "description": "Private repository: one weekly pull request for the updates a person must look at. Automerge stays off for the whole bundle.",
+      "matchUpdateTypes": [
+        "major",
+        "minor",
+        "patch",
+        "pin",
+        "pinDigest",
+        "digest"
+      ],
+      "matchJsonata": [
+        "$not(automerge = true)"
+      ],
+      "groupName": "Reviewed dependency updates",
+      "groupSlug": "reviewed-dependencies",
+      "automerge": false
+    }
+  ]
+}

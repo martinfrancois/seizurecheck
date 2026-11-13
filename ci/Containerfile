@@ -1,0 +1,93 @@
+# The image that ci/run starts and ci/check.sh runs in, on a maintainer's
+# machine and in the Linux job of .github/workflows/ci.yml alike. Why local CI
+# runs in a container: docs/adr/0003-run-ci-checks-in-a-pinned-container-image.md
+
+FROM docker.io/library/debian:trixie-slim@sha256:a72b4433de1cf7d6bae0c4cee74d0547f58601a643b3375f070c51600d63b6b2
+
+# clang is the C compiler and the linker driver rustc calls. libclang-dev and
+# pkg-config are what a build against the FFmpeg libraries needs: bindgen loads
+# libclang to read the C headers, and pkg-config finds the libraries. cargo-deny
+# calls git to fetch the advisory database. minisign checks the mise download
+# below.
+RUN apt-get update \
+ && apt-get install --yes --no-install-recommends \
+      ca-certificates \
+      clang \
+      curl \
+      git \
+      libc6-dev \
+      libclang-dev \
+      minisign \
+      pkg-config \
+ && rm -rf /var/lib/apt/lists/*
+
+ENV RUSTUP_HOME=/usr/local/rustup \
+    CARGO_HOME=/usr/local/cargo \
+    PATH=/usr/local/share/mise/shims:/usr/local/cargo/bin:$PATH
+
+# rustup publishes no signature, so each rustup-init is checked against a
+# SHA-256 written here. A version update must replace both values with the
+# ones from https://static.rust-lang.org/rustup/archive/<version>/<triple>/rustup-init.sha256
+# renovate: datasource=github-tags depName=rust-lang/rustup
+ARG RUSTUP_VERSION=1.29.3
+RUN set -eu; \
+    case "$(dpkg --print-architecture)" in \
+      amd64) triple=x86_64-unknown-linux-gnu; \
+             sha256=b1c8cb14e30889e7e2999e6b69e62d9e9b9ffc0f4df8180564d306d9680e6c55 ;; \
+      arm64) triple=aarch64-unknown-linux-gnu; \
+             sha256=9f608c142e0e38a78957d0661ba1dfaf0b6fb37184cfaa4b9a0aa57af6184282 ;; \
+      *) echo "no rustup-init checksum for $(dpkg --print-architecture)" >&2; exit 1 ;; \
+    esac; \
+    curl --fail --silent --show-error --location --output /tmp/rustup-init \
+      "https://static.rust-lang.org/rustup/archive/${RUSTUP_VERSION}/${triple}/rustup-init"; \
+    echo "${sha256}  /tmp/rustup-init" | sha256sum --check -; \
+    chmod +x /tmp/rustup-init; \
+    /tmp/rustup-init -y --no-modify-path --profile minimal --default-toolchain none; \
+    rm /tmp/rustup-init
+
+# The toolchain itself comes from rust-toolchain.toml, the one place its
+# version is set.
+COPY rust-toolchain.toml /opt/psecheck/rust-toolchain.toml
+RUN cd /opt/psecheck && rustup toolchain install
+
+# mise signs the checksum list of every release with minisign. The key below is
+# minisign.pub in the jdx/mise repository. Keep PUBLIC in the argument's name:
+# without it docker build warns that a secret is passed as a build argument.
+# renovate: datasource=github-releases depName=jdx/mise extractVersion=^v(?<version>.+)$
+ARG MISE_VERSION=2026.11.3
+ARG MISE_MINISIGN_PUBLIC_KEY=RWTC3g8W3z4RZK3V3qv7fa1QY4JEWyBtqIHW+85QlJpZc5yG+uNYNBSZ
+RUN set -eu; \
+    case "$(dpkg --print-architecture)" in \
+      amd64) platform=linux-x64 ;; \
+      arm64) platform=linux-arm64 ;; \
+      *) echo "no mise build for $(dpkg --print-architecture)" >&2; exit 1 ;; \
+    esac; \
+    base="https://github.com/jdx/mise/releases/download/v${MISE_VERSION}"; \
+    cd /tmp; \
+    curl --fail --silent --show-error --location \
+      --output mise "${base}/mise-v${MISE_VERSION}-${platform}" \
+      --output SHASUMS256.txt "${base}/SHASUMS256.txt" \
+      --output SHASUMS256.txt.minisig "${base}/SHASUMS256.txt.minisig"; \
+    minisign -V -m SHASUMS256.txt -P "${MISE_MINISIGN_PUBLIC_KEY}"; \
+    grep " ./mise-v${MISE_VERSION}-${platform}$" SHASUMS256.txt | sed 's| ./mise-.*| mise|' | sha256sum --check -; \
+    install -m 755 mise /usr/local/bin/mise; \
+    rm mise SHASUMS256.txt SHASUMS256.txt.minisig
+
+# Node, OpenSpec, cargo-deny, actionlint and shellcheck come from mise.toml, the
+# one place their versions are set. /work is where ci/run mounts the repository.
+ENV MISE_DATA_DIR=/usr/local/share/mise \
+    MISE_TRUSTED_CONFIG_PATHS=/opt/psecheck:/work \
+    MISE_YES=1 \
+    OPENSPEC_TELEMETRY=0
+COPY mise.toml /opt/psecheck/mise.toml
+RUN cd /opt/psecheck && mise install && mise reshim
+
+# Cargo's download cache and build output live outside the mounted checkout, in
+# the two named volumes ci/run attaches, so a run leaves no files behind in the
+# repository and the next run starts warm. rustup's own files stay in
+# /usr/local/cargo, which is on PATH.
+ENV CARGO_HOME=/var/cache/psecheck/cargo \
+    CARGO_TARGET_DIR=/var/cache/psecheck/target
+
+WORKDIR /work
+CMD ["ci/check.sh"]

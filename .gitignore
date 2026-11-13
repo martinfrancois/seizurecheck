@@ -1,0 +1,16 @@
+# Cargo build output. Cargo.lock is committed on purpose.
+/target/
+
+# Editors and operating systems.
+/.idea/
+/.vscode/
+*.iml
+.DS_Store
+
+# Machine-local settings of coding agents and mise. The shared ones are tracked.
+/.claude/settings.local.json
+/mise.local.toml
+
+# Standards documents must never be committed, see docs/agents/never-commit.md.
+# This pattern catches the common accident; the rule itself is wider.
+*.pdf

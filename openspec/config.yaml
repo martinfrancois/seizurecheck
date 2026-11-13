@@ -1,0 +1,58 @@
+# The project's own workflow: OpenSpec's spec-driven schema plus an `adr` step
+# between design and tasks. It lives in openspec/schemas/psecheck/, and
+# docs/adr/0002-openspec-changes-with-a-decision-review-step.md says why.
+schema: psecheck
+
+context: |
+  psecheck is a Rust command-line tool and library. It gives a pass or fail for
+  one video file against each published photosensitive epilepsy standard, with
+  a report that says where, when and why. It never calls a video "safe" and
+  gives no overall verdict.
+
+  Read before writing any artifact:
+  - CONTEXT.md in the repository root is the glossary. Use its terms exactly
+    and none of the words it lists under "Avoid". When a change adds or
+    redefines a term, the change updates CONTEXT.md.
+  - AGENTS.md and the pages under docs/agents/ are the working rules.
+  - docs/adr/ holds the decision records. Records with status "accepted" are
+    in force.
+
+  Constraints every artifact must respect:
+  - Verdicts must be identical on x86-64 and ARM64 and on Linux, macOS and
+    Windows. Arithmetic that can change a verdict uses integers and lookup
+    tables where it can, the `libm` crate where it needs floating-point
+    functions, no fused multiply-add, and no iteration order that depends on
+    the platform. The rules are in docs/agents/rust-style.md.
+  - psecheck-core never depends on FFmpeg. Decoding stays behind an interface
+    in its own crate.
+  - Standards documents, text extracted from them, and media without an open
+    licence never enter the repository. Restate a rule in your own words and
+    cite the standard, its edition and the clause. See
+    docs/agents/never-commit.md.
+  - Tests come first: each task that changes behaviour starts with a test that
+    fails for the expected reason. Every rule the tool checks has tests at its
+    threshold. See docs/agents/testing.md.
+  - Each threshold lives in one named constant that cites its clause.
+
+rules:
+  specs:
+    - Give each standard its own capability, named after the standard, for example `itu-r-bt1702` or `wcag-2-3-1`.
+    - A requirement that restates a rule of a standard names the standard, its edition and the clause, in words of our own.
+    - A requirement that fills a gap in a standard says that it is an interpretation and names the decision record that settles it.
+    - A requirement with a numeric limit has one scenario just inside the limit and one just outside it.
+  adr:
+    - Follow docs/adr/adr-template.md and the rules in docs/agents/specification-and-decision-records.md.
+  tasks:
+    - Within a task group, the task that writes the failing test comes before the task that makes it pass.
+    - Include a task that runs `ci/run`.
+    - Archiving happens in the same pull request, after the tracked tasks. List it under `## Workflow follow-up`, not as a tracked task.
+
+operations:
+  apply:
+    guidance:
+      - Write the failing test first, watch it fail for the expected reason, then write the code.
+      - Run `ci/run` before reporting the work as done; it is what CI runs.
+  archive:
+    guidance:
+      - Archive in the pull request that implements the change, after the tasks are done and `ci/run` passes.
+      - Check that every record named in adr.md exists under docs/adr/ before archiving.

@@ -1,0 +1,44 @@
+# Working on psecheck
+
+psecheck is a Rust command-line tool and library that gives a pass or fail for a video file
+against each published photosensitive epilepsy standard. `README.md` says what exists today,
+`CONTEXT.md` fixes the words, `docs/adr/` holds the decisions and their reasons, and `openspec/`
+holds the specifications.
+
+Before any task, read [Default workflow](docs/agents/default-workflow.md) and follow it.
+
+## Rules for every change
+
+- Use the terms in `CONTEXT.md` exactly, in code, docs, specs and messages. A verdict is a pass or
+  a fail against one standard. No video is ever called "safe". When a change adds or redefines a
+  term, update `CONTEXT.md` in the same change.
+- A change in what the tool does goes through an OpenSpec change, archived in the same pull
+  request.
+- Write the failing test first.
+- A choice that the code alone can't explain gets a decision record in `docs/adr/` in the same
+  pull request, before anyone asks for it.
+- Run `ci/run` before you call work done. It runs what CI runs.
+- Standards documents and text taken from them stay out of the repository. Restate the rule in
+  your own words and cite the clause.
+- When the user corrects a repeatable mistake or states a preference for this repository, write it
+  into the page under `docs/agents/` that owns the topic, in the same change. Keep this file short
+  and put details in those pages.
+
+## Where the details are
+
+- [Default workflow](docs/agents/default-workflow.md): the order of work from task to merge.
+- [Specification and decision records](docs/agents/specification-and-decision-records.md): read
+  before changing behaviour, writing a spec, making a choice between options, or touching
+  `CONTEXT.md` or `docs/adr/`.
+- [Testing](docs/agents/testing.md): read before writing a test or adding any video, image or
+  expected result.
+- [Rust style and determinism](docs/agents/rust-style.md): read before writing Rust, above all
+  arithmetic that can change a verdict.
+- [Dependencies](docs/agents/dependencies.md): read before adding or updating a crate, a tool, a
+  GitHub action or the container image.
+- [Documentation and writing](docs/agents/documentation-and-writing.md): read before writing
+  prose, including comments, commit messages and pull request text.
+- [Local CI and platforms](docs/agents/local-ci.md): read when a check fails, when you change
+  `ci/` or `.github/workflows/`, or when a change needs macOS or Windows evidence.
+- [What must never be committed](docs/agents/never-commit.md): read before adding a file you did
+  not write yourself.

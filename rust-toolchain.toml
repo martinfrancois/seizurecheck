@@ -1,0 +1,7 @@
+# The one place the Rust version is set. rustup reads it on every platform, and
+# ci/Containerfile installs from it, so local runs and CI build with the same
+# compiler.
+[toolchain]
+channel = "1.99.1"
+profile = "minimal"
+components = ["rustfmt", "clippy"]

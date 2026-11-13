@@ -1,0 +1,53 @@
+# Documentation and writing
+
+Rules for every piece of prose in the repository: docs, decision records, specs, comments, commit
+messages, pull request text, and the messages the tool prints.
+
+## Plain words
+
+- Short sentences, one idea each. Active voice: name who or what acts.
+- The plain word over the fancy one: "use", "help", "many", "because".
+- Facts and numbers with their source. Give the measurement, the version, the clause. Leave out
+  words that praise.
+- Sentence-case headings. No em dashes. No decorative emoji. Bold is for the rare term that needs
+  it. The fixed MADR headings in decision records keep their title case.
+- Say what a thing does. If a sentence could stand unchanged in another project's docs, cut it.
+
+## Words of the glossary
+
+Use the terms in `CONTEXT.md` exactly, and none of the words it lists under "Avoid". A verdict is
+a pass or a fail of one video against one standard. psecheck never calls a video "safe" or
+"unsafe", in a doc, a message or a test name. The Trace Center 2024 text is a proposal, and the
+ISO 9241-391 verdict is provisional; say so wherever either is named to a user.
+
+## For any reader on any machine
+
+Write for a maintainer who has a different computer, a different coding agent and no access to
+the conversation that produced the change. Say "the owner" for the person who owns the repository
+and "the user" for the person driving an agent. Describe a condition by its cause, such as "a
+machine without a C compiler", never as "here" or "this host".
+
+## Keep the docs true
+
+- The README describes what exists. It states the status plainly, promises nothing with a date,
+  and changes in the pull request that changes what it describes.
+- When a doc promises something the code does not do, decide which one is wrong before editing
+  either.
+- When you fix a wording pattern, search the docs for its other occurrences and fix them in the
+  same change.
+- Detailed agent guidance goes into the page under `docs/agents/` that owns the topic. `AGENTS.md`
+  stays a short router with the rules every task needs.
+
+## Standards
+
+Restate a rule of a standard in your own words and cite the standard, its edition and the clause.
+[What must never be committed](never-commit.md) says what may be quoted.
+
+## Comments, commits and pull requests
+
+- A code comment gives a lasting reason. The history of a change goes into the commit message.
+- Commit subjects follow Conventional Commits and say what changes for someone reading the log.
+- Pull request text is written in the first person, in plain words: what changes, why, how it was
+  verified with the exact commands and results, what is out of scope, and what could not be run.
+- Decision records cite issues and pull requests as full Markdown links with text that says what
+  they point to.

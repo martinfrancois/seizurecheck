@@ -1,0 +1,19 @@
+//! Analysis core of psecheck.
+//!
+//! This crate is where the analysis goes: it takes decoded video frames and
+//! gives, for each photosensitive epilepsy standard, a pass or fail of the
+//! video against that standard. It holds no analysis yet.
+//!
+//! Three rules apply to everything added here:
+//!
+//! - **No `FFmpeg`.** This crate must not depend on `FFmpeg` or on any crate
+//!   that links it. Decoding lives behind an interface in a crate of its own,
+//!   so the decoder can be replaced and a browser build can feed frames from
+//!   another source.
+//! - **No `unsafe`.** The attribute below makes the compiler reject it, and no
+//!   inner `allow` can switch it back on.
+//! - **Same verdict on every platform.** Arithmetic that can change a verdict
+//!   must give identical results on x86-64 and ARM64 and on Linux, macOS and
+//!   Windows. `docs/agents/rust-style.md` in the repository says how.
+
+#![forbid(unsafe_code)]

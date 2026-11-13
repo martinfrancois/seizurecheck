@@ -1,0 +1,39 @@
+# Rules for the crates psecheck depends on, checked by `cargo deny check` in
+# ci/check.sh. docs/agents/dependencies.md says how to add a crate.
+
+[graph]
+# Check optional dependencies too, so a feature flag cannot bring in a crate
+# these rules never saw.
+all-features = true
+
+[advisories]
+yanked = "deny"
+# A crate nobody maintains gets no security fixes, wherever it sits in the
+# graph.
+unmaintained = "all"
+
+[licenses]
+# Exactly the licences the dependency graph carries today. A new one is a
+# decision about what psecheck ships, so it is added here by hand and never
+# arrives with a version bump.
+#
+# What may be added: permissive licences that let psecheck be distributed under
+# Apache-2.0 as one program statically linked with an LGPL build of FFmpeg, for
+# example BSD-2-Clause, BSD-3-Clause, ISC and Unicode-3.0. What may not: GPL and
+# AGPL, which would put the whole program under their terms, and any licence
+# that restricts use or redistribution.
+allow = ["Apache-2.0", "MIT", "Zlib"]
+unused-allowed-license = "deny"
+
+[bans]
+# Two versions of one crate mean two copies of its code in the program. Name
+# an unavoidable pair under `skip`, with the reason.
+multiple-versions = "deny"
+# `*` as a version requirement accepts anything a registry serves.
+wildcards = "deny"
+
+[sources]
+# crates.io only. A git or third-party registry source has no release date for
+# the seven-day wait and no yank.
+unknown-registry = "deny"
+unknown-git = "deny"

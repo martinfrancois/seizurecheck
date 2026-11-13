@@ -1,0 +1,3 @@
+[alias]
+# `cargo xtask <task>` runs a repository maintenance task from the xtask crate.
+xtask = "run --locked --package xtask --"

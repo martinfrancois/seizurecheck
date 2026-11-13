@@ -1,0 +1,67 @@
+# Rust style and determinism
+
+How Rust is written here. The compiler, `rustfmt` and Clippy enforce most style, so this page
+holds what they can't.
+
+## Same verdict on every platform
+
+A video must get the same verdict on x86-64 and ARM64 and on Linux, macOS and Windows. Arithmetic
+that can change a verdict follows these rules:
+
+- Keep decoded sample values as integers for as long as possible.
+- Build transfer functions as lookup tables from fixed tables of constants.
+- Use fixed-point arithmetic for colour matrices where it is exact enough, and say in a comment
+  how exact that is.
+- Where a floating-point function is needed, such as a power, a logarithm or a root other than
+  the square root, call the `libm` crate. The functions of `std`, such as `f64::powf`, use the
+  platform's own maths library and can differ in the last bit between platforms.
+- Never use fused multiply-add: no `mul_add`, and no compiler flag that contracts `a * b + c`.
+  Rust does not contract on its own.
+- Never let a result depend on iteration order that varies by platform or run: use `BTreeMap` or
+  a sorted `Vec` in place of `HashMap` where order reaches a result, and combine the results of
+  parallel work in a fixed order.
+- Avoid FFmpeg's `swscale` for converting pixel formats and sizes. Where it can't be avoided, set
+  its bit-exact flags.
+
+The proof is a fingerprint of the detailed results, compared in CI across the three platforms.
+That comparison does not exist yet. The change that adds the first analysis adds it.
+
+A module whose arithmetic decides a verdict opts into Clippy's float lint at its top with
+`#![deny(clippy::float_arithmetic)]` and allows it only at the sites that follow the rules above,
+each with a reason. The lint is off for the workspace as a whole, because reports and statistics
+may use floats freely.
+
+## One point of change
+
+- A threshold lives in one named constant, and its doc comment cites the standard, the edition and
+  the clause it comes from. No number that carries meaning appears in two places.
+- Two places that must change together are a sign that one of them should be derived from the
+  other. Do that before adding a third.
+- When goals conflict, maintainability comes first, then readability, then performance.
+
+## Safety
+
+- `psecheck-core` forbids `unsafe` with `#![forbid(unsafe_code)]`, and it never depends on FFmpeg
+  or on a crate that links it. Decoding stays behind an interface in a crate of its own.
+- The rest of the workspace denies `unsafe`. A crate that must call foreign code allows it at the
+  one site that needs it, with a comment that says why the call is sound.
+
+## Lints and warnings
+
+`ci/check.sh` builds with `-D warnings`, so a compiler or Clippy warning fails the check. The
+workspace turns on `clippy::pedantic`. When a lint is wrong for one site, allow it there with
+`#[expect(clippy::the_lint, reason = "...")]`, at the smallest scope that works. Never allow a
+lint for a whole crate to silence one finding.
+
+## Performance
+
+The tool runs on the processor only. Write plain, fast code and skip tricks that make it hard to
+follow. Keep a performance change only when a measurement shows the gain, and put the measurement
+in the pull request: what was run, on what input, the numbers before and after. A change that
+makes a verdict differ between platforms is never worth its speed.
+
+## Comments
+
+A comment explains a lasting reason: why the code is this way, what breaks if the line goes, which
+clause a number comes from. It never tells the history of a change; that belongs in the commit
+message. Public items have doc comments, and `missing_docs` reports the ones that lack them.

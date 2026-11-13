@@ -1,0 +1,54 @@
+#!/usr/bin/env bash
+# Runs ci/check.sh inside the CI container image, or the command given as
+# arguments: `ci/run` for the full check, `ci/run cargo test -p psecheck-cli`
+# for one command with the pinned tools.
+#
+# Needs podman or docker. Set PSECHECK_CONTAINER_ENGINE to choose one when both
+# are installed.
+set -euo pipefail
+
+# -P: one checkout reached through a symbolic link still gets one build volume.
+repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)"
+
+engine="${PSECHECK_CONTAINER_ENGINE:-}"
+if [ -z "$engine" ]; then
+  if command -v podman >/dev/null 2>&1; then
+    engine=podman
+  elif command -v docker >/dev/null 2>&1; then
+    engine=docker
+  else
+    echo "ci/run needs podman or docker on PATH" >&2
+    exit 1
+  fi
+fi
+
+# Built on every run: the engine's layer cache makes an unchanged image a
+# no-op, and a change to ci/Containerfile, rust-toolchain.toml or mise.toml
+# rebuilds from the first layer it touches.
+image=psecheck-ci
+"$engine" build --file "$repo_root/ci/Containerfile" --tag "$image" "$repo_root"
+
+if [ "$#" -eq 0 ]; then
+  set -- ci/check.sh
+fi
+
+# Cargo decides what to rebuild from file times and the path it builds in.
+# Every checkout mounts at /work, so two checkouts sharing one build directory
+# could each reuse output the other compiled. Each checkout therefore gets a
+# build volume of its own, named after a checksum of its path.
+target_volume="psecheck-ci-target-$(printf '%s' "$repo_root" | cksum | cut -d ' ' -f 1)"
+
+terminal=()
+if [ -t 0 ] && [ -t 1 ]; then
+  terminal=(--interactive --tty)
+fi
+
+# :z relabels the checkout so a host with SELinux lets the container read it.
+# The expansion of `terminal` is written for bash 3.2, which macOS ships and
+# which treats an empty array as unset.
+exec "$engine" run --rm ${terminal[@]+"${terminal[@]}"} \
+  --volume "$repo_root:/work:z" \
+  --volume psecheck-ci-cargo:/var/cache/psecheck/cargo \
+  --volume "$target_volume:/var/cache/psecheck/target" \
+  --env CARGO_BUILD_JOBS \
+  "$image" "$@"

@@ -1,0 +1,4 @@
+# Sources, decision records and specs are compared byte for byte by rustfmt and
+# by the checks in ci/check.sh, so every checkout gets LF whatever the host's
+# core.autocrlf says.
+* text=auto eol=lf

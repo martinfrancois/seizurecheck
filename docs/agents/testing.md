@@ -1,0 +1,53 @@
+# Testing
+
+What a test in this project must cover, and what may be used as test input.
+
+## Test first
+
+Write the test before the code. Run it and read the failure: it must fail because the behaviour is
+missing, not because of a typo or a missing import. Then write the code that makes it pass. A test
+written after the code has never been seen to fail, so nobody knows that it can.
+
+Test through the interface a user or caller has. The command is tested by running the built
+binary and reading its exit code and output, as `crates/psecheck-cli/tests/cli.rs` does. A library
+rule is tested through the library's public functions.
+
+## Every rule is tested at its threshold
+
+A rule the tool checks has tests on both sides of each limit: the largest input that still passes
+and the smallest input that fails. A limit of "more than three flashes in any one second" needs a
+test with exactly three and a test with four. A rule that says "20 cd/m2 or more" and a rule that
+says "more than 0.2" differ at the boundary value, so test the boundary value itself.
+
+The expected value in a test is written out as a literal. Never compute it with the code under
+test or a copy of that code.
+
+## Tests give the same result everywhere
+
+Verdicts must be identical on Linux, macOS and Windows and on x86-64 and ARM64, and the tests are
+how that is shown. A test must not depend on the clock, the time zone, the locale, the network,
+the order of a directory listing, the number of processor cores, or a random value without a fixed
+seed. A test that fails on one platform only is a finding about the code. Find the cause; never
+mark it as flaky and rerun it.
+
+## The reference set
+
+The reference set has three parts, and each is stored differently.
+
+- **Synthetic threshold tests** are generated when the tests run. The repository holds the
+  generator and the definitions, plus a checksum for each generated video, so every platform is
+  shown to test the same frames.
+- **Harmless real footage**, such as pans, grain, credits and distant fireworks, comes only from
+  openly licensed sources. The files live in a separate public media repository with the source,
+  the licence and a checksum for each clip. This repository downloads them by checksum.
+- **Real broadcasts known to have failed** are copyrighted. This repository holds only a list:
+  what the clip is, where its failure was documented, the time range, a checksum and the expected
+  verdict. The files stay on the owner's storage. Tests that need them run locally before each
+  release. Everywhere else they are skipped, and the skip is printed so nobody reads it as a pass.
+
+## Media in the repository
+
+Commit no video, image or audio file unless its licence is open and stated next to it. Copyrighted
+footage and footage of unknown origin never enter the repository, however short the clip. Prefer a
+generator and a definition over a stored file.
+[What must never be committed](never-commit.md) has the full list.

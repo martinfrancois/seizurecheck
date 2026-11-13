@@ -1,0 +1,139 @@
+# Specification and decision records
+
+How OpenSpec governs what the tool does, and when and how to write a decision record. The specs
+say what psecheck must do. The records say why it was decided that way and what else was weighed.
+
+## Behaviour changes go through an OpenSpec change
+
+A change in what a user can observe starts as an OpenSpec change and is archived in the pull
+request that implements it. Archiving merges the change's requirements into `openspec/specs/`, so
+`main` always holds specs that match the code.
+
+The project uses its own workflow schema, `psecheck`, set in `openspec/config.yaml` and defined in
+`openspec/schemas/psecheck/`. A change has five artifacts, written in this order:
+
+1. `proposal.md`: why the change is needed and which capabilities it adds or modifies.
+2. `specs/<capability>/spec.md`: the requirements, as a delta against `openspec/specs/`.
+3. `design.md`: how it will be built.
+4. `adr.md`: the decision review, described below.
+5. `tasks.md`: the checklist the implementation works through.
+
+### Commands
+
+`openspec` comes from `mise install`. Without mise, `ci/run openspec <arguments>` runs it in the CI
+container. `pnpm dlx @fission-ai/openspec@<version> <arguments>` works too: take the version from
+`mise.toml` and set `OPENSPEC_TELEMETRY=0` by hand.
+
+```sh
+openspec new change <name>                        # start a change; <name> is kebab-case
+openspec status --change <name>                   # which artifacts exist, which comes next
+openspec instructions <artifact> --change <name>  # what to write, with the project's rules
+openspec validate <name> --strict                 # check one change
+openspec validate --all --strict                  # check every change and spec; CI runs this
+openspec archive <name> --yes                     # merge the deltas into openspec/specs/
+openspec list --specs                             # the capabilities that exist
+openspec show <spec> --type spec                  # one spec in full
+```
+
+Coding agents can drive the same steps through the generated skills: `/openspec-propose`,
+`/openspec-apply-change` and `/openspec-archive-change` in Claude Code, and the same names with a
+`$` prefix in Codex. The skills live in `.agents/skills/`. They are generated files: after an
+OpenSpec version update, run `openspec update` and commit the result, and never edit them by hand.
+
+### Rules for specs
+
+- Each standard has its own capability, named after the standard, for example `itu-r-bt1702`.
+- A requirement that restates a rule of a standard names the standard, its edition and the clause,
+  in words of our own. [What must never be committed](never-commit.md) says why the words must be
+  ours.
+- An interpretation is a requirement plus a decision record. The requirement says that it is an
+  interpretation and names the record.
+- A requirement with a numeric limit has one scenario just inside the limit and one just outside
+  it.
+- A change that can alter any verdict against a standard raises that standard's analysis version
+  in the same change.
+
+A change with no requirement at all, such as a refactor, sets `skip_specs: true` in its
+`.openspec.yaml`. Most such work needs no OpenSpec change in the first place.
+
+## The decision review
+
+Every OpenSpec change has an `adr.md` that answers one question: does this change make a lasting
+decision? If it does, each decision becomes a record under `docs/adr/` and `adr.md` lists them. If
+it does not, `adr.md` says so in a sentence or two. The schema's `adr` step carries the full
+instruction; `openspec instructions adr --change <name>` prints it.
+
+Work without an OpenSpec change gets the same review before its pull request: go through the
+choices made and write the records they need.
+
+## When a record is required
+
+Write a record, in the same pull request, when:
+
+- a choice can't be recovered from the code, and the obvious cleanup of a line would undo it;
+- several options were weighed and one was picked, by the owner, by an agent, or by both. The
+  record names the options that lost and why. A decision must not live only in a chat, a pull
+  request or a commit message;
+- an approach, library, tool or setting was tried or seriously considered and rejected for a
+  reason that is not obvious, so the next maintainer does not try it again;
+- a measured or verified fact decided the choice. Keep the numbers with the versions and
+  conditions they were taken under;
+- a gap in a standard is filled by an interpretation. The record gives the source or the
+  measurements that settled it;
+- the code deviates from the issue or the spec that asked for it;
+- a setting outside the repository is kept on purpose, or an issue is closed because something
+  "doesn't matter";
+- a session settled several lasting decisions. Review the conversation and the commit history
+  before finishing and capture them.
+
+If someone has to ask for a record after the decision was made, add the record and sharpen the
+trigger in this list that should have fired.
+
+## How to write a record
+
+- Copy `docs/adr/adr-template.md` to `docs/adr/NNNN-short-title-in-kebab-case.md`. `NNNN` is one
+  more than the highest number on the branch the pull request targets.
+- Keep the [MADR 4](https://adr.github.io/madr/) shape: front matter with `status`, `date`,
+  `decision-makers`, `consulted` and `informed`, then the sections of the template in its order.
+  `More Information` is the only optional section.
+- Fill every section with facts of this project. No placeholder from the template survives.
+- `decision-makers` is `[martinfrancois]` for a choice the owner made. For a choice a coding agent
+  made, write `implementing coding agent`, plus how the owner approved it when he did. `consulted`
+  names only people or parties who gave input and may be `[]`.
+- Open every option under `Pros and Cons of the Options` with one or two sentences that say what
+  the option concretely is, before any Good or Bad bullet.
+- Say in `Confirmation` how to check that the decision still holds: a test name, a command, a
+  file to look at.
+- Cite issues and pull requests as full Markdown links whose text says what they point to, also
+  inside the front matter. No bare `#12` and no bare URL.
+- Point at the record from the code or configuration it protects, with a one-line comment that
+  says what breaks if the line goes, plus the record's path.
+- Write plain, short, factual sentences, for a reader on any machine.
+
+### Accepted records are superseded, not rewritten
+
+`status` is `accepted`, or `superseded by [ADR NNNN](NNNN-short-title.md)` once a later record
+replaces the decision. When a decision changes, write a new record. In the old one change only the
+`status` line and add one sentence under the title that names the new record. Everything else in
+the old record stays as it was written, so the history of the reasoning survives. Correcting a
+fact, a link or the wording without changing the decision is fine.
+
+### The shape check
+
+`cargo xtask check-adr` checks every record: file name and number, front matter, status values,
+the required sections in order and not empty, a chosen option that is one of the considered
+options, an opening sentence for each option, no leftover placeholder, link style, and no em dash.
+`ci/check.sh` runs it. The checker and its tests are in `xtask/src/adr.rs`.
+
+## The glossary
+
+`CONTEXT.md` fixes the project's terms. When a change adds a term, redefines one or retires one,
+the same change updates `CONTEXT.md`, and code, specs and docs follow the new wording. If a
+discussion needs a word the glossary lacks, add it there first.
+
+## Owner feedback
+
+When the owner or the user corrects something repeatable or states a preference for this
+repository, write it into the page under `docs/agents/` that owns the topic, in the same change.
+If a rule already covered it and was missed, sharpen the rule or move it closer to where the work
+starts. Use `AGENTS.md` only for rules that apply to every task.

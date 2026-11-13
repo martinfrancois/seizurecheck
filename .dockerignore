@@ -1,0 +1,5 @@
+# ci/Containerfile copies only the two files that pin tool versions, so nothing
+# else needs to travel to the container engine when the image is built.
+*
+!rust-toolchain.toml
+!mise.toml
