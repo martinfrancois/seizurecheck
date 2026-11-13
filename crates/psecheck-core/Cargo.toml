@@ -13,6 +13,8 @@ publish.workspace = true
 libm = { version = "=0.2.16", default-features = false }
 
 [dev-dependencies]
+# Test definitions and the Trace Center's test media, rendered to frames.
+psecheck-testgen = { version = "=0.0.0", path = "../psecheck-testgen" }
 # Digests that pin the lookup tables in the tests.
 sha3 = { version = "=0.12.0", default-features = false }
 

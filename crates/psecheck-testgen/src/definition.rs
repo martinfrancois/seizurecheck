@@ -35,6 +35,9 @@ impl Rational {
 pub enum ColourEncoding {
     /// sRGB primaries and transfer function, full range R'G'B', as IEC 61966-2-1 defines it.
     Srgb,
+    /// SDR video as R'G'B': BT.709 primaries and transfer function, narrow range, with black at
+    /// code value 16 and white at 235 of an 8-bit signal, scaled to the bit depth.
+    Bt709Video,
 }
 
 /// Which pixels a layer covers, row by row from the top left.

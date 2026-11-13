@@ -1,0 +1,75 @@
+//! ISO 9241-391, provisional: luminance flashes on SDR content.
+//!
+//! The limits come from the 2014 draft and secondary sources, because the
+//! published 2016 text has not been read. The draft is restated here in our
+//! own words and never quoted.
+
+use super::interpretation::{
+    CONSECUTIVE_FRAMES_ARE_ALWAYS_COMPARED, FAST_FLASHES_MERGE, FLASH_AREA_IS_COUNTED_PER_PIXEL,
+    RUNS_IN_A_HALF_OPEN_SECOND, SDR_VIDEO_ON_THE_OFCOM_TABLE, SRGB_CONTENT_ON_A_200_CD_M2_SCREEN,
+    THE_WHOLE_FRAME_IS_ANALYSED, TRANSITION_WITHIN_66_MS,
+};
+use super::{
+    Admission, AreaLimit, Comparison, CriticalDifference, FlashRule, Interval, Region, RuleSet,
+    RuleSetId, TRANSITION_LOOKBACK,
+};
+use crate::photometry::SdrVideoDisplay;
+
+/// 5.2.1 i of the 2014 draft: opposing changes in luminance of at least
+/// 20 cd/m2.
+const LEAST_CHANGE_CD_M2: u32 = 20;
+
+/// 5.2.1 i of the 2014 draft: the darker image is below 160 cd/m2.
+const DARKER_STATE_BELOW_CD_M2: u32 = 160;
+
+/// 5.2.1 iii of the 2014 draft: more than 3 flashes in any one second.
+const FLASH_LIMIT: u32 = 3;
+
+/// 5.2.1 iii of the 2014 draft: and fewer than 65 flashes in that second.
+/// psecheck reads the upper limit as a merge: flashes this many per second or
+/// faster count as one flash, see
+/// `docs/adr/0047-fast-flashes-merge-under-iso-and-the-trace-proposal.md`.
+const FASTEST_COUNTED_FLASHES_PER_SECOND: u32 = 65;
+
+/// 5.2.1 ii of the 2014 draft: the flashes together cover more than one
+/// quarter of the screen.
+const AREA_LIMIT: AreaLimit = AreaLimit {
+    region: Region::WholeFrame,
+    numerator: 1,
+    denominator: 4,
+    comparison: Comparison::MoreThan,
+};
+
+/// ISO 9241-391, provisional, from the 2014 draft.
+pub const ISO_9241_391: RuleSet = RuleSet {
+    id: RuleSetId::Iso9241_391,
+    standard: "ISO 9241-391",
+    edition: "provisional, from the 2014 draft ISO/DIS 9241-391",
+    provisional: true,
+    analysis_version: 1,
+    // Annex D only draws a typical curve. The limits and the 200 cd/m2 screen
+    // are Ofcom's, so the display is Ofcom's too.
+    sdr_video_display: SdrVideoDisplay::OfcomTable,
+    luminance_flash: FlashRule {
+        clause: "5.2.1",
+        critical_difference: CriticalDifference {
+            least_change_cd_m2: LEAST_CHANGE_CD_M2,
+            darker_state_below_cd_m2: DARKER_STATE_BELOW_CD_M2,
+        },
+        lookback: TRANSITION_LOOKBACK,
+        flash_limit: FLASH_LIMIT,
+        merge_interval: Some(Interval::fraction(1, FASTEST_COUNTED_FLASHES_PER_SECOND)),
+        admission: Admission::All,
+        area: AREA_LIMIT,
+    },
+    interpretations: &[
+        SRGB_CONTENT_ON_A_200_CD_M2_SCREEN,
+        SDR_VIDEO_ON_THE_OFCOM_TABLE,
+        TRANSITION_WITHIN_66_MS,
+        CONSECUTIVE_FRAMES_ARE_ALWAYS_COMPARED,
+        RUNS_IN_A_HALF_OPEN_SECOND,
+        FAST_FLASHES_MERGE,
+        FLASH_AREA_IS_COUNTED_PER_PIXEL,
+        THE_WHOLE_FRAME_IS_ANALYSED,
+    ],
+};

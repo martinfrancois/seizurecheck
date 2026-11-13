@@ -1,0 +1,527 @@
+//! The `Analyzer` itself: what it refuses, what a failure reports, and which
+//! interpretations a verdict lists.
+
+use std::path::Path;
+
+use psecheck_core::analysis::{
+    Analysis, AnalysisError, Analyzer, Bounds, Failure, FrameTime, Verdict,
+};
+use psecheck_core::colour::{ColourDescription, Matrix, Primaries, Range, Transfer};
+use psecheck_core::frame::{
+    BitDepth, ChromaSubsampling, FieldOrder, Frame, FrameError, FrameFormat, Pixels, TimeBase,
+    Timestamp,
+};
+use psecheck_core::photometry::PhotometryError;
+use psecheck_core::rule_set::{
+    FlashKind, ISO_9241_391, ITU_R_BT1702_3, OFCOM_ANNEX_1, RULE_SETS, RuleSet, RuleSetId,
+};
+use psecheck_testgen::ColourEncoding;
+
+use crate::support::{
+    ALL_FAIL, ALL_PASS, BLACK, Video, WHITE, analyse, grey, interpretation_ids, toggling,
+};
+
+fn srgb_format(width: u32, height: u32) -> FrameFormat {
+    FrameFormat {
+        width,
+        height,
+        bit_depth: BitDepth::new(8).expect("8 bits"),
+        colour: ColourDescription {
+            primaries: Primaries::Bt709,
+            transfer: Transfer::Srgb,
+            matrix: Matrix::Identity,
+            range: Range::Full,
+        },
+        field_order: FieldOrder::Progressive,
+    }
+}
+
+fn time(pts: i64, frames_per_second: u32) -> Timestamp {
+    Timestamp {
+        pts,
+        time_base: TimeBase::new(1, frames_per_second).expect("a time base"),
+    }
+}
+
+/// A two by two frame of one 8-bit sRGB grey.
+fn grey_frame(code: u16, timestamp: Timestamp) -> Frame {
+    Frame::new(
+        srgb_format(2, 2),
+        timestamp,
+        Pixels::PackedRgb(vec![code; 12]),
+    )
+    .expect("a valid frame")
+}
+
+fn analyzer() -> Analyzer {
+    Analyzer::new(&RULE_SETS, srgb_format(2, 2)).expect("sRGB content")
+}
+
+#[test]
+fn pq_and_hlg_content_is_refused_by_name() {
+    for transfer in [Transfer::Pq, Transfer::Hlg] {
+        let mut format = srgb_format(2, 2);
+        format.colour.transfer = transfer;
+        let error = Analyzer::new(&RULE_SETS, format).expect_err("no HDR model exists");
+        assert_eq!(
+            error,
+            AnalysisError::Photometry(PhotometryError::UnsupportedTransfer(transfer))
+        );
+    }
+}
+
+#[test]
+fn a_format_without_pixels_is_refused() {
+    let error = Analyzer::new(&RULE_SETS, srgb_format(0, 2)).expect_err("no pixels");
+    assert_eq!(error, AnalysisError::Format(FrameError::EmptyFrame));
+}
+
+#[test]
+fn a_video_without_frames_gets_no_verdict() {
+    assert_eq!(analyzer().finish(), Err(AnalysisError::NoFrames));
+}
+
+#[test]
+fn a_single_frame_passes() {
+    let mut analyzer = analyzer();
+    analyzer
+        .push(&grey_frame(255, time(0, 30)))
+        .expect("the first frame");
+    let analysis = analyzer.finish().expect("one frame");
+    assert_eq!(analysis.frames, 1);
+    assert_eq!(analysis.format, srgb_format(2, 2));
+    for result in &analysis.results {
+        assert_eq!(result.verdict, Verdict::Pass);
+        assert_eq!(result.failures, []);
+    }
+}
+
+#[test]
+fn a_frame_of_another_format_is_refused() {
+    let mut analyzer = analyzer();
+    analyzer
+        .push(&grey_frame(0, time(0, 30)))
+        .expect("the first frame");
+    let other = Frame::new(
+        srgb_format(4, 1),
+        time(1, 30),
+        Pixels::PackedRgb(vec![0; 12]),
+    )
+    .expect("a valid frame");
+    assert_eq!(
+        analyzer.push(&other),
+        Err(AnalysisError::FormatChanged { frame: 1 })
+    );
+}
+
+#[test]
+fn a_timestamp_that_does_not_rise_is_refused() {
+    let mut analyzer = analyzer();
+    analyzer
+        .push(&grey_frame(0, time(5, 30)))
+        .expect("the first frame");
+    assert_eq!(
+        analyzer.push(&grey_frame(0, time(5, 30))),
+        Err(AnalysisError::TimestampNotIncreasing { frame: 1 })
+    );
+    assert_eq!(
+        analyzer.push(&grey_frame(0, time(4, 30))),
+        Err(AnalysisError::TimestampNotIncreasing { frame: 1 })
+    );
+    // A refused frame changes nothing: the next frame in order is frame 1.
+    analyzer
+        .push(&grey_frame(0, time(6, 30)))
+        .expect("a later frame");
+    assert_eq!(analyzer.finish().expect("two frames").frames, 2);
+}
+
+#[test]
+fn another_time_base_is_refused() {
+    let mut analyzer = analyzer();
+    analyzer
+        .push(&grey_frame(0, time(0, 30)))
+        .expect("the first frame");
+    assert_eq!(
+        analyzer.push(&grey_frame(0, time(1, 25))),
+        Err(AnalysisError::TimeBaseChanged { frame: 1 })
+    );
+}
+
+#[test]
+fn timestamps_at_both_ends_of_their_range_are_analysed() {
+    let time_base = TimeBase::new(u32::MAX, 1).expect("a time base");
+    let mut analyzer = analyzer();
+    for (code, pts) in [(0, i64::MIN), (255, 0), (0, i64::MAX)] {
+        analyzer
+            .push(&grey_frame(code, Timestamp { pts, time_base }))
+            .expect("rising timestamps");
+    }
+    let analysis = analyzer.finish().expect("three frames");
+    assert_eq!(analysis.frames, 3);
+    assert_eq!(analysis.results[0].verdict, Verdict::Pass);
+}
+
+/// Six by five pixels at 30 frames per second. The first eight pixels, all
+/// of row 0 and two of row 1, change at the given frames.
+fn eight_of_thirty_pixels(changes: &[usize], frames: usize) -> Video {
+    Video {
+        width: 6,
+        height: 5,
+        bit_depth: 8,
+        colour_encoding: ColourEncoding::Srgb,
+        frame_rate: (30, 1),
+        background: BLACK,
+        area_pixels: 8,
+        colours: toggling(BLACK, WHITE, changes, frames),
+    }
+}
+
+fn frame_at(frame: u64) -> FrameTime {
+    FrameTime {
+        frame,
+        timestamp: time(i64::try_from(frame).expect("a small frame number"), 30),
+    }
+}
+
+#[test]
+fn a_failure_says_when_where_and_how_much() {
+    // The seventh transition is at frame 8. The first, at frame 2, is one
+    // second old at frame 32, so frame 31 is the last with seven in a second.
+    let video = eight_of_thirty_pixels(&[2, 3, 4, 5, 6, 7, 8], 60);
+    let analysis = analyse(&video.definition(), &RULE_SETS);
+    assert_eq!(analysis.frames, 60);
+    let clauses = ["Annex 1, Guideline 1", "Annex 1, paragraph 3.1.1", "5.2.1"];
+    for (result, clause) in analysis.results.iter().zip(clauses) {
+        assert_eq!(result.verdict, Verdict::Fail);
+        let [failure] = result.failures[..] else {
+            panic!("one failure expected, found {:?}", result.failures);
+        };
+        let Failure {
+            kind,
+            clause: broken,
+            start,
+            end,
+            transitions,
+            area_pixels,
+            region_pixels,
+            bounds,
+            ..
+        } = failure;
+        assert_eq!(kind, FlashKind::Luminance);
+        assert_eq!(broken, clause);
+        assert_eq!(start, frame_at(8));
+        assert_eq!(end, frame_at(31));
+        assert_eq!(transitions, 7);
+        assert_eq!(area_pixels, 8);
+        assert_eq!(region_pixels, 30);
+        assert_eq!(
+            bounds,
+            Bounds {
+                left: 0,
+                top: 0,
+                right: 6,
+                bottom: 2,
+            }
+        );
+    }
+}
+
+#[test]
+fn flashing_that_stops_and_starts_again_is_two_failures() {
+    let changes = [2, 3, 4, 5, 6, 7, 8, 102, 103, 104, 105, 106, 107, 108];
+    let video = eight_of_thirty_pixels(&changes, 150);
+    let analysis = analyse(&video.definition(), &[OFCOM_ANNEX_1]);
+    let spans: Vec<(u64, u64)> = analysis.results[0]
+        .failures
+        .iter()
+        .map(|failure| (failure.start.frame, failure.end.frame))
+        .collect();
+    assert_eq!(spans, [(8, 31), (108, 131)]);
+}
+
+#[test]
+fn a_failure_that_lasts_to_the_end_of_the_video_is_reported() {
+    let video = eight_of_thirty_pixels(&[2, 3, 4, 5, 6, 7, 8], 10);
+    let analysis = analyse(&video.definition(), &[ITU_R_BT1702_3]);
+    let [failure] = analysis.results[0].failures[..] else {
+        panic!("one failure expected");
+    };
+    assert_eq!((failure.start.frame, failure.end.frame), (8, 9));
+}
+
+#[test]
+fn results_come_in_the_order_the_rule_sets_were_selected() {
+    let video = Video::full_frame((30, 1), vec![BLACK; 3]);
+    let analysis = analyse(&video.definition(), &[ISO_9241_391, ITU_R_BT1702_3]);
+    let ids: Vec<RuleSetId> = analysis
+        .results
+        .iter()
+        .map(|result| result.rule_set.id)
+        .collect();
+    assert_eq!(ids, [RuleSetId::Iso9241_391, RuleSetId::ItuRBt1702]);
+    assert_eq!(
+        analysis
+            .result(RuleSetId::ItuRBt1702)
+            .map(|result| result.rule_set),
+        Some(ITU_R_BT1702_3)
+    );
+    assert!(analysis.result(RuleSetId::OfcomAnnex1).is_none());
+}
+
+#[test]
+fn only_the_iso_verdict_is_provisional() {
+    let video = Video::full_frame((30, 1), vec![BLACK; 3]);
+    let analysis = analyse(&video.definition(), &RULE_SETS);
+    let provisional: Vec<bool> = analysis
+        .results
+        .iter()
+        .map(|result| result.rule_set.provisional)
+        .collect();
+    assert_eq!(provisional, [false, false, true]);
+}
+
+#[test]
+fn a_verdict_lists_the_interpretations_it_relied_on() {
+    let video = Video::full_frame((30, 1), vec![BLACK; 3]);
+    assert_eq!(
+        interpretation_ids(&video, ITU_R_BT1702_3),
+        [
+            "srgb-content-on-a-200-cd-m2-screen",
+            "transition-within-66-ms",
+            "runs-in-a-half-open-second",
+            "pacing-follows-from-the-count",
+            "flash-area-is-counted-per-pixel",
+            "the-whole-frame-is-analysed",
+        ]
+    );
+    assert_eq!(
+        interpretation_ids(&video, OFCOM_ANNEX_1),
+        interpretation_ids(&video, ITU_R_BT1702_3)
+    );
+    // ISO 9241-391 has no pacing allowance.
+    assert_eq!(
+        interpretation_ids(&video, ISO_9241_391),
+        [
+            "srgb-content-on-a-200-cd-m2-screen",
+            "transition-within-66-ms",
+            "runs-in-a-half-open-second",
+            "flash-area-is-counted-per-pixel",
+            "the-whole-frame-is-analysed",
+        ]
+    );
+}
+
+#[test]
+fn sdr_video_lists_the_display_each_rule_set_assumes() {
+    let mut video = Video::full_frame((25, 1), vec![grey(16); 3]);
+    video.colour_encoding = ColourEncoding::Bt709Video;
+    assert_eq!(
+        interpretation_ids(&video, ITU_R_BT1702_3)[0],
+        "sdr-video-on-a-bt1886-display"
+    );
+    assert_eq!(
+        interpretation_ids(&video, OFCOM_ANNEX_1)[0],
+        "sdr-video-on-the-ofcom-table"
+    );
+    assert_eq!(
+        interpretation_ids(&video, ISO_9241_391)[0],
+        "sdr-video-on-the-ofcom-table"
+    );
+}
+
+#[test]
+fn frames_further_apart_than_the_lookback_are_named_in_the_interpretations() {
+    let slow = Video::full_frame((10, 1), vec![BLACK; 3]);
+    for rule_set in RULE_SETS {
+        assert!(
+            interpretation_ids(&slow, rule_set).contains(&"consecutive-frames-are-always-compared")
+        );
+    }
+}
+
+#[test]
+fn every_interpretation_names_a_decision_record_of_the_repository() {
+    let repository = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    for rule_set in RULE_SETS {
+        for interpretation in rule_set.interpretations {
+            assert!(
+                interpretation.record.starts_with("docs/adr/"),
+                "{}",
+                interpretation.record
+            );
+            assert!(
+                repository.join(interpretation.record).is_file(),
+                "{} does not exist",
+                interpretation.record
+            );
+            assert_ne!(interpretation.summary, "");
+        }
+    }
+}
+
+#[test]
+fn y_cb_cr_frames_are_converted_and_analysed() {
+    // 4:2:0 BT.709 video, narrow range: luma alternates between black and
+    // white with neutral chroma, seven changes in a row.
+    let format = FrameFormat {
+        width: 4,
+        height: 2,
+        bit_depth: BitDepth::new(8).expect("8 bits"),
+        colour: ColourDescription {
+            primaries: Primaries::Bt709,
+            transfer: Transfer::SdrVideo,
+            matrix: Matrix::Bt709,
+            range: Range::Narrow,
+        },
+        field_order: FieldOrder::Progressive,
+    };
+    let mut analyzer = Analyzer::new(&RULE_SETS, format).expect("SDR video");
+    for pts in 0..9 {
+        let luma = if pts % 2 == 0 { 16 } else { 235 };
+        let pixels = Pixels::PlanarYCbCr {
+            subsampling: ChromaSubsampling::Cs420,
+            y: vec![luma; 8],
+            cb: vec![128; 2],
+            cr: vec![128; 2],
+        };
+        let frame = Frame::new(format, time(pts, 25), pixels).expect("a valid frame");
+        analyzer.push(&frame).expect("frames in order");
+    }
+    let verdicts: Vec<Verdict> = analyzer
+        .finish()
+        .expect("nine frames")
+        .results
+        .iter()
+        .map(|result| result.verdict)
+        .collect();
+    assert_eq!(verdicts, ALL_FAIL);
+}
+
+fn sdr_video_format() -> FrameFormat {
+    FrameFormat {
+        colour: ColourDescription {
+            transfer: Transfer::SdrVideo,
+            range: Range::Narrow,
+            ..srgb_format(2, 2).colour
+        },
+        ..srgb_format(2, 2)
+    }
+}
+
+fn stage_counts(rule_sets: &[RuleSet], format: FrameFormat) -> (usize, usize, usize) {
+    let stages = Analyzer::new(rule_sets, format)
+        .expect("SDR content")
+        .stages();
+    (stages.luminance, stages.detection, stages.counting)
+}
+
+#[test]
+fn rule_sets_with_equal_limits_share_their_stages() {
+    // sRGB content has one photometric model, and the three rule sets have
+    // one critical difference and lookback. ISO counts apart, because it
+    // merges fast flashes.
+    assert_eq!(stage_counts(&RULE_SETS, srgb_format(2, 2)), (1, 1, 2));
+    assert_eq!(
+        stage_counts(&[ITU_R_BT1702_3, OFCOM_ANNEX_1], srgb_format(2, 2)),
+        (1, 1, 1)
+    );
+    assert_eq!(stage_counts(&[ISO_9241_391], srgb_format(2, 2)), (1, 1, 1));
+    assert_eq!(
+        stage_counts(&[OFCOM_ANNEX_1, OFCOM_ANNEX_1], srgb_format(2, 2)),
+        (1, 1, 1)
+    );
+}
+
+#[test]
+fn sdr_video_is_measured_once_per_assumed_display() {
+    // ITU-R assumes a BT.1886 display, Ofcom and ISO the Ofcom table. Ofcom
+    // and ISO share photometry and detection and count apart.
+    assert_eq!(stage_counts(&RULE_SETS, sdr_video_format()), (2, 2, 3));
+    assert_eq!(
+        stage_counts(&[OFCOM_ANNEX_1, ISO_9241_391], sdr_video_format()),
+        (1, 1, 2)
+    );
+}
+
+/// The analysis of two by two frames of one grey each, shown at the given
+/// milliseconds.
+fn analysis_of_frames_at(frames: &[(u16, i64)]) -> Analysis {
+    let mut analyzer = analyzer();
+    for &(code, milliseconds) in frames {
+        analyzer
+            .push(&grey_frame(code, time(milliseconds, 1_000)))
+            .expect("frames in order");
+    }
+    analyzer.finish().expect("at least one frame")
+}
+
+fn verdicts_of_frames_at(frames: &[(u16, i64)]) -> Vec<Verdict> {
+    analysis_of_frames_at(frames)
+        .results
+        .iter()
+        .map(|result| result.verdict)
+        .collect()
+}
+
+/// Four rises from grey 108 over grey 126 to grey 142, with a fall back in
+/// one frame between them. The greys are 30.0, 41.7 and 54.1 cd/m2: each
+/// step is below 20 cd/m2 and the two together are above it. A rise reaches
+/// grey 142 `rise_ms` after its start.
+fn rises_over_two_frames(rise_ms: i64) -> Vec<(u16, i64)> {
+    // The middle grey of a rise, and the start of the next rise after grey
+    // 142, each come this many ms after the frame before.
+    const FRAME_MS: i64 = 33;
+    (0..4)
+        .flat_map(|rise| {
+            let start = rise * (rise_ms + FRAME_MS);
+            [
+                (108, start),
+                (126, start + FRAME_MS),
+                (142, start + rise_ms),
+            ]
+        })
+        .collect()
+}
+
+#[test]
+fn a_rise_that_takes_exactly_66_ms_is_a_transition() {
+    // Four rises and the three falls between them, within 363 ms.
+    assert_eq!(verdicts_of_frames_at(&rises_over_two_frames(66)), ALL_FAIL);
+}
+
+#[test]
+fn a_rise_that_takes_67_ms_is_no_transition() {
+    // Only the falls are left, and falls alone are one run.
+    assert_eq!(verdicts_of_frames_at(&rises_over_two_frames(67)), ALL_PASS);
+}
+
+#[test]
+fn frames_exactly_66_ms_apart_are_inside_the_lookback() {
+    let relied_on_the_frame_before = |gap: i64| {
+        analysis_of_frames_at(&[(0, 0), (255, gap)]).results[0]
+            .interpretations
+            .iter()
+            .any(|interpretation| interpretation.id == "consecutive-frames-are-always-compared")
+    };
+    assert!(!relied_on_the_frame_before(66));
+    assert!(relied_on_the_frame_before(67));
+}
+
+#[test]
+fn a_change_after_a_pause_longer_than_the_counting_window_still_counts() {
+    // A still picture for two seconds, then a change at every frame. The
+    // change that ends the pause is the first of seven within 600 ms.
+    let seven_changes = [
+        (0, 0),
+        (255, 2_000),
+        (0, 2_100),
+        (255, 2_200),
+        (0, 2_300),
+        (255, 2_400),
+        (0, 2_500),
+        (255, 2_600),
+    ];
+    assert_eq!(verdicts_of_frames_at(&seven_changes), ALL_FAIL);
+    // Without the last frame there are six.
+    assert_eq!(verdicts_of_frames_at(&seven_changes[..7]), ALL_PASS);
+}

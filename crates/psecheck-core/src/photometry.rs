@@ -394,6 +394,14 @@ impl Photometer {
         }
     }
 
+    /// The luminance of one pixel in units of 1/65,536 cd/m2, from its R'G'B'
+    /// code values: the `luminance` of [`Self::measure`] without the rest.
+    #[must_use]
+    pub fn luminance(&self, rgb: [u16; 3]) -> u32 {
+        let light = rgb.map(|code| self.light(code));
+        luminance(&constants(self.primaries).luminance_weights, light)
+    }
+
     /// Measures every pixel of `frame` into `planes`, replacing what they
     /// held. Y'CbCr is converted to R'G'B' first.
     ///

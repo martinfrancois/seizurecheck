@@ -1,0 +1,73 @@
+//! Ofcom Guidance Notes, Section 2, Annex 1 (issue of 18 July 2017),
+//! luminance flashes on SDR content.
+
+use super::interpretation::{
+    CONSECUTIVE_FRAMES_ARE_ALWAYS_COMPARED, FLASH_AREA_IS_COUNTED_PER_PIXEL,
+    PACING_FOLLOWS_FROM_THE_COUNT, RUNS_IN_A_HALF_OPEN_SECOND, SDR_VIDEO_ON_THE_OFCOM_TABLE,
+    SRGB_CONTENT_ON_A_200_CD_M2_SCREEN, THE_WHOLE_FRAME_IS_ANALYSED, TRANSITION_WITHIN_66_MS,
+};
+use super::{
+    Admission, AreaLimit, Comparison, CriticalDifference, FlashRule, Region, RuleSet, RuleSetId,
+    TRANSITION_LOOKBACK,
+};
+use crate::photometry::SdrVideoDisplay;
+
+/// Annex 1, paragraph 3: a flash is a pair of opposing changes in luminance
+/// of 20 cd/m2 "or more".
+const LEAST_CHANGE_CD_M2: u32 = 20;
+
+/// Annex 1, paragraph 3: the rule "applies only when the screen luminance of
+/// the darker image is below 160" cd/m2.
+const DARKER_STATE_BELOW_CD_M2: u32 = 160;
+
+/// Annex 1, paragraph 3.1.1 (ii): "more than three flashes within any
+/// one-second period".
+const FLASH_LIMIT: u32 = 3;
+
+/// Annex 1, paragraph 3.1.1 (i): the combined area of concurrent flashes
+/// "occupies more than one quarter" of the displayed screen area.
+const AREA_LIMIT: AreaLimit = AreaLimit {
+    region: Region::WholeFrame,
+    numerator: 1,
+    denominator: 4,
+    comparison: Comparison::MoreThan,
+};
+
+/// Ofcom Guidance Notes, Section 2, Annex 1, issue of 18 July 2017.
+///
+/// Paragraph 3.1.1 also accepts flashes whose leading edges are 9 frames or
+/// more apart. psecheck reads them as 9 frames of the United Kingdom's 25 per
+/// second, 360 ms. That allowance needs no number here: such flashes never
+/// put seven transitions within one second.
+pub const OFCOM_ANNEX_1: RuleSet = RuleSet {
+    id: RuleSetId::OfcomAnnex1,
+    standard: "Ofcom Guidance Notes, Section 2, Annex 1",
+    edition: "issue of 18 July 2017",
+    provisional: false,
+    analysis_version: 1,
+    // Footnotes 1 and 2 and the voltage table of the annex.
+    sdr_video_display: SdrVideoDisplay::OfcomTable,
+    luminance_flash: FlashRule {
+        clause: "Annex 1, paragraph 3.1.1",
+        critical_difference: CriticalDifference {
+            least_change_cd_m2: LEAST_CHANGE_CD_M2,
+            darker_state_below_cd_m2: DARKER_STATE_BELOW_CD_M2,
+        },
+        lookback: TRANSITION_LOOKBACK,
+        flash_limit: FLASH_LIMIT,
+        // The text has no upper limit on the flash rate.
+        merge_interval: None,
+        admission: Admission::All,
+        area: AREA_LIMIT,
+    },
+    interpretations: &[
+        SRGB_CONTENT_ON_A_200_CD_M2_SCREEN,
+        SDR_VIDEO_ON_THE_OFCOM_TABLE,
+        TRANSITION_WITHIN_66_MS,
+        CONSECUTIVE_FRAMES_ARE_ALWAYS_COMPARED,
+        RUNS_IN_A_HALF_OPEN_SECOND,
+        PACING_FOLLOWS_FROM_THE_COUNT,
+        FLASH_AREA_IS_COUNTED_PER_PIXEL,
+        THE_WHOLE_FRAME_IS_ANALYSED,
+    ],
+};

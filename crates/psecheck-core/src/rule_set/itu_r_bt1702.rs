@@ -1,0 +1,72 @@
+//! ITU-R BT.1702-3 (11/2023), luminance flashes on SDR content.
+
+use super::interpretation::{
+    CONSECUTIVE_FRAMES_ARE_ALWAYS_COMPARED, FLASH_AREA_IS_COUNTED_PER_PIXEL,
+    PACING_FOLLOWS_FROM_THE_COUNT, RUNS_IN_A_HALF_OPEN_SECOND, SDR_VIDEO_ON_A_BT1886_DISPLAY,
+    SRGB_CONTENT_ON_A_200_CD_M2_SCREEN, THE_WHOLE_FRAME_IS_ANALYSED, TRANSITION_WITHIN_66_MS,
+};
+use super::{
+    Admission, AreaLimit, Comparison, CriticalDifference, FlashRule, Region, RuleSet, RuleSetId,
+    TRANSITION_LOOKBACK,
+};
+use crate::photometry::SdrVideoDisplay;
+
+/// Annex 1, Guideline 1: a flash is a pair of opposing changes in luminance
+/// "of 20 cd/m2 or more".
+const LEAST_CHANGE_CD_M2: u32 = 20;
+
+/// Annex 1, Guideline 1: the 20 cd/m2 rule applies when the darker image is
+/// "below 160 cd/m2". Above that the guideline has a contrast rule for HDR
+/// programmes only, so SDR content has no transition there.
+const DARKER_STATE_BELOW_CD_M2: u32 = 160;
+
+/// Annex 1, Guideline 1: a sequence is not permitted with "more than three
+/// flashes" within any one second.
+const FLASH_LIMIT: u32 = 3;
+
+/// Annex 1, Guideline 1: the combined area of concurrent flashes must not be
+/// "more than 25%" of the displayed screen area.
+const AREA_LIMIT: AreaLimit = AreaLimit {
+    region: Region::WholeFrame,
+    numerator: 25,
+    denominator: 100,
+    comparison: Comparison::MoreThan,
+};
+
+/// ITU-R BT.1702-3 (11/2023).
+///
+/// The guideline also accepts flashes whose leading edges are 360 ms or more
+/// apart at 50 Hz and 334 ms or more at 60 Hz. That allowance needs no number
+/// here: such flashes never put seven transitions within one second.
+pub const ITU_R_BT1702_3: RuleSet = RuleSet {
+    id: RuleSetId::ItuRBt1702,
+    standard: "ITU-R BT.1702-3",
+    edition: "11/2023",
+    provisional: false,
+    analysis_version: 1,
+    // Annex 2 Table 1 gives SDR screen luminance through BT.1886.
+    sdr_video_display: SdrVideoDisplay::Bt1886,
+    luminance_flash: FlashRule {
+        clause: "Annex 1, Guideline 1",
+        critical_difference: CriticalDifference {
+            least_change_cd_m2: LEAST_CHANGE_CD_M2,
+            darker_state_below_cd_m2: DARKER_STATE_BELOW_CD_M2,
+        },
+        lookback: TRANSITION_LOOKBACK,
+        flash_limit: FLASH_LIMIT,
+        // The text has no upper limit on the flash rate.
+        merge_interval: None,
+        admission: Admission::All,
+        area: AREA_LIMIT,
+    },
+    interpretations: &[
+        SRGB_CONTENT_ON_A_200_CD_M2_SCREEN,
+        SDR_VIDEO_ON_A_BT1886_DISPLAY,
+        TRANSITION_WITHIN_66_MS,
+        CONSECUTIVE_FRAMES_ARE_ALWAYS_COMPARED,
+        RUNS_IN_A_HALF_OPEN_SECOND,
+        PACING_FOLLOWS_FROM_THE_COUNT,
+        FLASH_AREA_IS_COUNTED_PER_PIXEL,
+        THE_WHOLE_FRAME_IS_ANALYSED,
+    ],
+};

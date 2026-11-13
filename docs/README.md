@@ -79,6 +79,9 @@ How flashes are measured, summed up in the [analysis model](architecture/analysi
 - [ADR 0058](adr/0058-convert-ycbcr-to-rgb-code-values-of-the-same-depth-and-range.md): Y'CbCr becomes R'G'B' code values of the same depth and range
 - [ADR 0056](adr/0056-repeat-subsampled-chroma-samples.md): subsampled chroma samples are repeated, not interpolated
 - [ADR 0057](adr/0057-luminance-weights-as-the-standards-print-them-and-the-chromaticity-matrix-of-wcag.md): luminance weights as the standards print them, chromaticity from the matrix WCAG prints
+- [ADR 0064](adr/0064-the-frame-before-is-always-inside-the-lookback.md): the frame before is compared also when it is more than 66 ms old
+- [ADR 0065](adr/0065-run-rings-hold-frame-numbers-in-one-plane-per-ring-place.md): how the counting stage stores its runs, with the measured memory and speed
+- [ADR 0066](adr/0066-a-failure-is-an-unbroken-span-of-frames-over-the-area-limit.md): what one failure is and which numbers it holds
 
 The program:
 

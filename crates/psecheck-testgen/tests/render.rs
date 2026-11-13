@@ -217,3 +217,21 @@ fn bit_depth_frame_rate_and_layers_are_checked() {
     definition.layers.clear();
     assert_eq!(definition.frames().err(), Some(DefinitionError::NoFrames));
 }
+
+#[test]
+fn sdr_video_code_values_reach_the_frames_as_they_are_defined() {
+    let definition = VideoDefinition {
+        colour_encoding: ColourEncoding::Bt709Video,
+        ..definition()
+    };
+    let frames: Vec<Frame> = definition.frames().expect("valid").collect();
+
+    assert!(
+        frames
+            .iter()
+            .all(|frame| frame.colour_encoding == ColourEncoding::Bt709Video)
+    );
+    // The colour encoding says how to read the code values. It never changes them.
+    assert_eq!(pixels(&frames[3]), vec![BG; 6]);
+    assert_eq!(pixels(&frames[4]), vec![B, B, BG, BG, B, BG]);
+}

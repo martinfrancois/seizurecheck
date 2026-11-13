@@ -42,6 +42,12 @@ unimplemented = "warn"
 [profile.dev.package.psecheck-testgen]
 opt-level = 3
 
+# The flash tests analyse Trace's 90 broadcast luminance videos at 1920 x 1080 and the threshold
+# videos of their own. Unoptimised, the tests of `cargo test -p psecheck-core --test flash` ran
+# for 392 s; with this override they run for 18 s. Debug assertions and overflow checks stay on.
+[profile.dev.package.psecheck-core]
+opt-level = 3
+
 [profile.dev.package.sha3]
 opt-level = 3
 

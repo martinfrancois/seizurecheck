@@ -1,17 +1,23 @@
 //! Analysis core of psecheck.
 //!
-//! This crate is where the analysis goes: it takes decoded video frames and
-//! gives, for each photosensitive epilepsy standard, a pass or fail of the
-//! video against that standard. It holds the first two stages so far:
+//! This crate takes decoded video frames and gives, for each photosensitive
+//! epilepsy standard, a pass or fail of the video against that standard:
 //!
 //! - [`frame`] and [`colour`]: the frame a decoder hands over, with its
 //!   timestamp and colour description.
 //! - [`conversion`]: `Y'CbCr` to R'G'B' code values, in integers.
 //! - [`photometry`]: R'G'B' code values to screen luminance, the
 //!   saturated-red flag and chromaticity, for SDR content.
+//! - [`rule_set`]: the limits of each standard as data.
+//! - [`analysis`]: the [`analysis::Analyzer`], which takes the frames of a
+//!   video and gives a verdict per rule set, with the failures behind it.
 //!
-//! No stage detects a flash yet, so the crate gives no verdict.
-//! `docs/architecture/analysis-model.md` in the repository is the design.
+//! The rule sets hold the luminance flash limits of ITU-R BT.1702-3, of the
+//! Ofcom Guidance Notes, Section 2, Annex 1, and of ISO 9241-391
+//! (provisional), for SDR content. Red flashes, regular patterns, HDR content
+//! and the other standards are not checked yet, so a pass is not yet a pass
+//! against a whole standard. `docs/architecture/analysis-model.md` in the
+//! repository is the design.
 //!
 //! Three rules apply to everything added here:
 //!
@@ -27,7 +33,10 @@
 
 #![forbid(unsafe_code)]
 
+pub mod analysis;
 pub mod colour;
 pub mod conversion;
+mod flash;
 pub mod frame;
 pub mod photometry;
+pub mod rule_set;

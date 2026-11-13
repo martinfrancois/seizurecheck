@@ -1,0 +1,120 @@
+//! The area limit: the flash area must be more than a quarter of the frame.
+
+use psecheck_testgen::{ColourEncoding, Layer, Mask, Rational, VideoDefinition};
+
+use crate::support::{ALL_FAIL, ALL_PASS, BLACK, Verdicts, Video, WHITE, toggling, verdicts};
+
+/// Seven transitions within a quarter of a second on the first `area_pixels`
+/// pixels of a frame.
+fn flashing_area(width: u32, height: u32, area_pixels: usize) -> Verdicts {
+    Video {
+        width,
+        height,
+        bit_depth: 8,
+        colour_encoding: ColourEncoding::Srgb,
+        frame_rate: (30, 1),
+        background: BLACK,
+        area_pixels,
+        colours: toggling(BLACK, WHITE, &[2, 3, 4, 5, 6, 7, 8], 12),
+    }
+    .verdicts()
+}
+
+#[test]
+fn exactly_a_quarter_of_the_frame_passes() {
+    assert_eq!(flashing_area(8, 8, 16), ALL_PASS);
+}
+
+#[test]
+fn one_pixel_more_than_a_quarter_of_the_frame_fails() {
+    assert_eq!(flashing_area(8, 8, 17), ALL_FAIL);
+}
+
+#[test]
+fn a_frame_without_an_exact_quarter_is_measured_in_whole_pixels() {
+    // A quarter of 30 pixels is 7.5.
+    assert_eq!(flashing_area(6, 5, 7), ALL_PASS);
+    assert_eq!(flashing_area(6, 5, 8), ALL_FAIL);
+}
+
+#[test]
+fn a_quarter_of_a_1920_by_1080_frame_is_518_400_pixels() {
+    assert_eq!(flashing_area(1920, 1080, 518_400), ALL_PASS);
+    assert_eq!(flashing_area(1920, 1080, 518_401), ALL_FAIL);
+}
+
+/// Eight by eight pixels with two areas that each show their own colours.
+/// Area one is the first `first_pixels` pixels in row order, area two the
+/// `second_pixels` after them.
+fn two_areas(
+    first_pixels: usize,
+    first_colours: Vec<[u16; 3]>,
+    second_pixels: usize,
+    second_colours: Vec<[u16; 3]>,
+) -> VideoDefinition {
+    let mask = |from: usize, count: usize| {
+        let covered = (0..64)
+            .map(|pixel| (from..from + count).contains(&pixel))
+            .collect();
+        Mask::new(8, 8, covered).expect("one value per pixel")
+    };
+    VideoDefinition {
+        width: 8,
+        height: 8,
+        bit_depth: 8,
+        colour_encoding: ColourEncoding::Srgb,
+        frame_rate: Rational {
+            numerator: 30,
+            denominator: 1,
+        },
+        lead_in: 0,
+        background: BLACK,
+        layers: vec![
+            Layer {
+                mask: mask(0, first_pixels),
+                colours: first_colours.into_iter().map(Some).collect(),
+            },
+            Layer {
+                mask: mask(first_pixels, second_pixels),
+                colours: second_colours.into_iter().map(Some).collect(),
+            },
+        ],
+    }
+}
+
+#[test]
+fn two_areas_that_flash_out_of_step_add_up() {
+    // 10 and 10 of 64 pixels. Neither area is over a quarter. Each pixel sees
+    // seven transitions, the two areas at different frames.
+    let even = toggling(BLACK, WHITE, &[2, 4, 6, 8, 10, 12, 14], 20);
+    let odd = toggling(BLACK, WHITE, &[3, 5, 7, 9, 11, 13, 15], 20);
+    assert_eq!(verdicts(&two_areas(10, even, 10, odd)), ALL_FAIL);
+}
+
+#[test]
+fn two_areas_under_a_quarter_together_pass() {
+    let even = toggling(BLACK, WHITE, &[2, 4, 6, 8, 10, 12, 14], 20);
+    let odd = toggling(BLACK, WHITE, &[3, 5, 7, 9, 11, 13, 15], 20);
+    assert_eq!(verdicts(&two_areas(8, even, 8, odd)), ALL_PASS);
+}
+
+#[test]
+fn transitions_of_different_pixels_do_not_add_up_to_a_count() {
+    // The frame as a whole changes eight times in half a second, but no
+    // pixel sees more than four transitions.
+    let first = toggling(BLACK, WHITE, &[2, 4, 6, 8], 20);
+    let second = toggling(BLACK, WHITE, &[9, 11, 13, 15], 20);
+    assert_eq!(verdicts(&two_areas(32, first, 32, second)), ALL_PASS);
+}
+
+#[test]
+fn a_flashing_area_next_to_a_slower_one_counts_alone() {
+    // 17 pixels flash seven times, 40 more only four times.
+    let fast = toggling(BLACK, WHITE, &[2, 4, 6, 8, 10, 12, 14], 20);
+    let slow = toggling(BLACK, WHITE, &[2, 4, 6, 8], 20);
+    assert_eq!(
+        verdicts(&two_areas(17, fast.clone(), 40, slow.clone())),
+        ALL_FAIL
+    );
+    assert_eq!(verdicts(&two_areas(16, fast, 40, slow)), ALL_PASS);
+}

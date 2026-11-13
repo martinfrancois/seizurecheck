@@ -9,16 +9,21 @@ means the video meets that standard's limits as psecheck measures them, and noth
 
 ## Status
 
-Pre-release. psecheck does not analyse anything yet. The `psecheck` command answers `--version`
-and exits with code 2 and the message "analysis is not implemented yet" for every other call.
+Pre-release. The `psecheck` command does not analyse anything yet. It answers `--version` and
+exits with code 2 and the message "analysis is not implemented yet" for every other call.
 
 What exists today is the project setup, with the Rust workspace, the checks, the specification
-workflow and the decision records, and the first two stages of the analysis in the `psecheck-core`
-library: the frame type the analysis reads, and photometry for SDR content. Photometry turns
-stored colour values into screen luminance, the saturated-red flag and chromaticity. Nothing
-detects a flash yet, and HDR content (PQ and HLG) is refused. The `psecheck-testgen` crate renders
-the Trace Center's 346 test videos to frames in memory, with the expected verdict of each, for the
-analysis tests to come.
+workflow and the decision records, and the first part of the analysis in the `psecheck-core`
+library. It takes decoded frames and gives a pass or a fail for luminance flashes on SDR content
+against ITU-R BT.1702-3, Ofcom's Guidance Notes Section 2 Annex 1 and, provisionally,
+ISO 9241-391, with the frames, the area and the place of every failure. Red flashes and regular
+patterns are not checked yet, so a pass is not yet a pass against a whole standard. WCAG, the
+NHK/JBA guideline and the Trace Center 2024 proposal have no rule set yet, HDR content (PQ and
+HLG) is refused, and nothing reads a video file. The `psecheck-testgen` crate renders the Trace
+Center's 346 test videos to frames in memory, with the expected verdict of each. Of the 90
+videos with luminance flashes for the three broadcast standards, the analysis gives the listed
+verdict on 87. The tests name the other three and why: two fail on red flashes alone, and the
+definition of one can't produce its listed verdict.
 The `psecheck-report` crate writes the JSON report from a result the caller fills in, with a
 published schema in `crates/psecheck-report/schema/report.schema.json`, and the HTML report as
 one file that never animates; `crates/psecheck-report/tests/data/example-report.html` shows one.

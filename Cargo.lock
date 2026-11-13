@@ -284,6 +284,7 @@ name = "psecheck-core"
 version = "0.0.0"
 dependencies = [
  "libm",
+ "psecheck-testgen",
  "sha3",
 ]
 

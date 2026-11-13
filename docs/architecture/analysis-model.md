@@ -5,7 +5,10 @@ verdict. This page is the design the analysis code in `psecheck-core` implements
 implement the analysis from it, or audit the code against it, with no other source than the
 standards themselves.
 
-Status: design, written before the analysis code. A throwaway prototype tested every choice on
+Status: design, written before the analysis code. `psecheck-core` implements the luminance
+flashes of ITU-R BT.1702-3, Ofcom and ISO 9241-391 on SDR content, with the flash area on the
+whole frame. Red flashes, the other three rule sets, HDR content, windows and warnings are
+design only. A throwaway prototype tested every choice on
 this page that Trace's test media can test. [Trace test media](../research/trace-test-media.md)
 holds the results. Regular patterns are out of scope here and get their own page; the section on
 the shape of the core says what this design leaves ready for them.
@@ -240,6 +243,13 @@ Worked examples with a critical difference of 0.1 below 0.8 (relative luminance)
 | 60 | 0.30, 0.36, 0.35, 0.41 | rising at 3 (0.11 above the low of 0.30, no brighter sample between) |
 | 60 | 0.0, 0.70, 0.58, 0.63 | rising at 1, falling at 2, none at 3 (0.05 above the low of 0.58) |
 
+Below 15.15 frames per second the frame before is more than 66 ms old, and the rule above would
+find nothing. The frame before is therefore always inside the lookback, however old it is, and no
+frame before that one is added
+([ADR 0064](../adr/0064-the-frame-before-is-always-inside-the-lookback.md), stricter reading). At
+10 frames per second a change between two consecutive frames is a transition, and a rise that
+takes two frames, 200 ms, is not.
+
 A red transition exists at frame `k` when exactly one of the two states is a saturated red and the
 two states differ by the rule set's chromaticity distance, or the other state is black. Details
 under
@@ -264,12 +274,16 @@ on transition(t, direction):
     last_direction = direction
     previous = newest run in ring with this direction
     if merge is set and previous exists and t - previous.time <= merge:
-        previous.time = t                             # fast flash, see below
+        previous.time = t                             # fast flash, see below; now the newest run
     else:
         push run(direction, time = t), dropping the oldest when the ring is full
 
 count(now) = number of runs in ring with time > now - 1 s
 ```
+
+"The oldest" is the run with the earliest time. After a merge that is not always the run that
+entered the ring first, so the code keeps a ring in the order of its runs' times and moves a
+refreshed run to the front.
 
 A pixel exceeds the limit at frame time `now` when `count(now) > limit`. With the limit of 6 that
 is seven runs whose first and last are less than one second apart.
@@ -294,7 +308,7 @@ What decided each part:
 ### Pacing allowances are consequences
 
 ITU-R Guideline 1 accepts flashes whose leading edges are 360 ms or more apart at 50 Hz, or 334 ms
-or more at 60 Hz. Ofcom paragraph 3.1 accepts leading edges 9 frames or more apart. psecheck has no
+or more at 60 Hz. Ofcom paragraph 3.1.1 accepts leading edges 9 frames or more apart. psecheck has no
 separate test for these. Any seven consecutive transitions hold two edges of the same kind three
 flashes apart. With leading edges at least 334 ms apart those two are at least 1.002 s apart, so
 such a sequence never has seven runs within one second. Ofcom's 9 frames are read as 9 frames of
@@ -520,8 +534,8 @@ content has no transition between two images that are both at 160 cd/m2 or more.
 | Item | Value | Clause |
 | --- | --- | --- |
 | Critical difference | 20 cd/m2 or more, darker state below 160 cd/m2 | paragraph 3 |
-| Count | more than 6 transitions within any one second | paragraph 3.1 |
-| Area | more than one quarter of the frame | paragraph 3.1 |
+| Count | more than 6 transitions within any one second | paragraph 3.1.1 |
+| Area | more than one quarter of the frame | paragraph 3.1.1 |
 | Red | transition to or from a saturated red | paragraph 3; owner's decision on the definition |
 | Screen | gamma 2.2 table, peak white 200 cd/m2 | footnotes 1 and 2, voltage table |
 | Longer than five seconds | warning only | paragraph 2 |
@@ -625,7 +639,7 @@ the squared chromaticity distance in units of 1/65,536.
 | ITU-R BT.1702-3, Guideline 1 | darker image "below 160 cd/m2", change "of 20 cd/m2 or more" | `lo < 160` and `hi - lo >= 20` |
 | ITU-R BT.1702-3, Guideline 1 | HDR, darker image "not less than 160 cd/m2", "more than 1/17" | `lo >= 160` and `17 * (hi - lo) > hi + lo` |
 | ITU-R BT.1702-3, Guideline 1 | "more than 25%", "more than three flashes" | `4 * area > total`, more than 6 runs |
-| Ofcom Annex 1, paragraphs 3 and 3.1 | 20 cd/m2 "or more", darker "below 160", "more than one quarter", "more than three" | the same forms |
+| Ofcom Annex 1, paragraphs 3 and 3.1.1 | 20 cd/m2 "or more", darker "below 160", "more than one quarter", "more than three" | the same forms |
 | ISO 9241-391, 5.2.1 and 5.2.3 | at least 20 cd/m2, darker below 160, more than a quarter, more than 3 and fewer than 65, more than 0.2 | the same forms; `25 * d2 > 2^32` |
 | WCAG 2.2, 2.3.1 | "10% or more", darker "below 0.80", "no more than" 25% passes, "more than 0.2" | `>=`, `<`, fail on `>`, `>` |
 | WCAG 2.2, Understanding 2.3.1 | HDR: Michelson contrast "1/17 or greater" | `17 * (hi - lo) >= hi + lo` |
@@ -711,8 +725,10 @@ A verdict must be identical on x86-64 and ARM64 and on Linux, macOS and Windows.
   with a constant frame rate. The test list holds such a file.
 - Areas are pixel counts. Integral images hold 32-bit counts, enough for 8K frames.
 - Parallel work can't change a result. Photometry, detection and counting are independent per
-  pixel and run on horizontal bands. Bands return integer sums, maxima and flags that are combined
-  in band order. No floating-point sum crosses a band, and no verdict path iterates a hash map.
+  pixel and can run on horizontal bands. Bands return integer sums, maxima and flags that are
+  combined in band order. No floating-point sum crosses a band, and no verdict path iterates a
+  hash map. The code runs on one thread today. Bands are not built, and nobody has measured what
+  they gain.
 
 ## Shape of the core
 
@@ -731,19 +747,39 @@ Detector         photometric model + critical difference + lookback + merge inte
                  admission rule;
                  owns per-pixel history and run rings; shared by rule sets with equal parameters
 Analyzer         new(rule sets, viewing condition, first frame's description)
-                 push(frame) -> ()
-                 finish() -> Analysis
+                 push(frame) -> () or an error
+                 finish() -> Analysis or an error
 Analysis         per rule set: verdict, provisional flag, analysis version,
                  failures (clause, kind, start, end, count, area in pixels and as a share,
                            window position, limit), warnings, interpretations relied on,
                  plus the viewing condition and the colour description used
 ```
 
+What the code has of this today, and where it differs:
+
+- `Analyzer::new` takes the rule sets and the format of the frames. No rule set in the code
+  needs a viewing condition yet, so the parameter comes with the first one that does.
+- `push` refuses a frame of another format, another time base or a timestamp that does not rise,
+  and leaves the analysis as it was. `finish` refuses a video without frames, which gets no
+  verdict.
+- The detector is three kinds of stage: luminance per photometric model, detection per
+  photometric model, critical difference and lookback, and counting per detection, limit, merge
+  interval and admission rule.
+- A failure is one unbroken span of frames at which the flash area is over the area limit
+  ([ADR 0066](../adr/0066-a-failure-is-an-unbroken-span-of-frames-over-the-area-limit.md)). Its
+  count is the limit plus one, because the run rings hold no more.
+- A result lists the interpretations it relied on: those of the content's kind, the merge of fast
+  flashes only when a run merged, and the rule for the frame before only when two frames were
+  more than 66 ms apart.
+
 - `psecheck-core` takes frames and knows nothing about files or FFmpeg. The decoder crate turns a
   file into frames with exact timestamps and the colour description.
 - Per-pixel state per detector: the luminance samples inside the lookback (one at 30 frames per
   second, three at 60, seven at 120), the same for the red and black flags and the chromaticity, and
-  per kind the last direction and the run ring.
+  per kind the last direction and the run ring. The code keeps one frame more than the lookback
+  reached, because the time of the next frame is not known, and stores a run as a frame number: 12 bytes
+  per pixel and photometric model at 30 frames per second, and 29 per counting stage
+  ([ADR 0065](../adr/0065-run-rings-hold-frame-numbers-in-one-plane-per-ring-place.md)).
 - Shared in one pass: colour conversion once; photometry once per photometric model; detection
   and counting once per detector, where detectors that differ only in merge interval or admission
   rule share the detection; only the area stage and the events are per rule set.

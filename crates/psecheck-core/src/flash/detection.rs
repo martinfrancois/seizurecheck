@@ -1,0 +1,72 @@
+//! Transition detection: whether a pixel's luminance reached a new high or
+//! low that differs from an earlier sample by the critical difference.
+
+use crate::rule_set::CriticalDifference;
+
+/// The direction of a transition.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Direction {
+    /// The luminance went up.
+    Rising,
+    /// The luminance went down.
+    Falling,
+}
+
+/// The transition of one pixel at the newest frame, if it has one.
+///
+/// `now` is the pixel's luminance at the newest frame and `earlier` its
+/// luminance at the frames inside the lookback, newest first. A rising
+/// transition needs an earlier sample that is darker by the critical
+/// difference, with no sample between the two brighter than `now`. Falling is
+/// the mirror image. The form is decided in
+/// `docs/adr/0043-a-transition-reaches-the-critical-difference-within-66-ms.md`.
+pub(crate) fn transition(
+    now: u32,
+    earlier: impl IntoIterator<Item = u32>,
+    critical: CriticalDifference,
+) -> Option<Direction> {
+    // At most one of the two is ever set: the search stops at the first
+    // sample on the other side of `now`. The lowest low and the highest high
+    // are enough, because a darker low and a brighter high both make the
+    // critical difference easier to reach.
+    let mut lowest: Option<u32> = None;
+    let mut highest: Option<u32> = None;
+    for sample in earlier {
+        if sample > now {
+            if lowest.is_some() {
+                break;
+            }
+            highest = Some(highest.map_or(sample, |high| high.max(sample)));
+        } else if sample < now {
+            if highest.is_some() {
+                break;
+            }
+            lowest = Some(lowest.map_or(sample, |low| low.min(sample)));
+        }
+    }
+    match (lowest, highest) {
+        (Some(low), _) if critical.is_reached(low, now) => Some(Direction::Rising),
+        (_, Some(high)) if critical.is_reached(now, high) => Some(Direction::Falling),
+        _ => None,
+    }
+}
+
+/// The transition of every pixel at the newest frame.
+///
+/// `now` holds the luminance of the newest frame and `earlier` the luminance
+/// planes of the frames inside the lookback, newest first.
+pub(crate) fn detect(
+    now: &[u32],
+    earlier: &[&[u32]],
+    critical: CriticalDifference,
+    transitions: &mut Vec<Option<Direction>>,
+) {
+    transitions.clear();
+    transitions.extend(now.iter().enumerate().map(|(pixel, &luminance)| {
+        transition(
+            luminance,
+            earlier.iter().map(|plane| plane[pixel]),
+            critical,
+        )
+    }));
+}

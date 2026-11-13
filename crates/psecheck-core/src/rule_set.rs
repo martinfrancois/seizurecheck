@@ -1,0 +1,254 @@
+//! Rule sets: the limits psecheck checks a video against for one standard, as
+//! data.
+//!
+//! A rule set holds numbers and names and no code path of its own. The
+//! analysis reads the numbers, so a new edition of a standard is a new
+//! constant here plus its tests. Each number lives in one named constant in
+//! the module of its standard, with the clause it comes from.
+//! `docs/adr/0054-one-pass-core-with-rule-sets-as-data.md` in the repository
+//! says why.
+
+// These numbers and comparisons decide verdicts.
+#![deny(clippy::float_arithmetic)]
+
+mod interpretation;
+mod iso_9241_391;
+mod itu_r_bt1702;
+mod ofcom_annex_1;
+
+use core::fmt;
+
+use crate::photometry::{LUMINANCE_UNITS_PER_CD_M2, SdrVideoDisplay};
+
+pub use interpretation::{Interpretation, ReliedOn};
+pub use iso_9241_391::ISO_9241_391;
+pub use itu_r_bt1702::ITU_R_BT1702_3;
+pub use ofcom_annex_1::OFCOM_ANNEX_1;
+
+/// Every rule set psecheck has, in the order the standards table of the
+/// README lists them.
+pub const RULE_SETS: [RuleSet; 3] = [ITU_R_BT1702_3, OFCOM_ANNEX_1, ISO_9241_391];
+
+/// A transition must reach the critical difference within 66 ms, under every
+/// rule set. The number is the qualifying transition duration of the Trace
+/// Center 2024 proposal, the only published one, see
+/// `docs/adr/0043-a-transition-reaches-the-critical-difference-within-66-ms.md`.
+pub const TRANSITION_LOOKBACK: Interval = Interval::milliseconds(66);
+
+/// The span in which flashes are counted: "any one second" in ITU-R BT.1702-3
+/// Annex 1 Guideline 1, "any one-second period" in Ofcom Annex 1 paragraph
+/// 3.1.1, and one second in ISO 9241-391 5.2.1 (2014 draft). A transition
+/// exactly one second after another is outside it, see
+/// `docs/adr/0044-count-runs-of-transitions-in-a-half-open-second.md`.
+pub const COUNTING_WINDOW: Interval = Interval::fraction(1, 1);
+
+/// A flash is a pair of opposing transitions, in every rule set's text.
+pub const TRANSITIONS_PER_FLASH: u32 = 2;
+
+/// Which rule set a result belongs to.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[non_exhaustive]
+pub enum RuleSetId {
+    /// ITU-R BT.1702.
+    ItuRBt1702,
+    /// Ofcom Guidance Notes, Section 2, Annex 1.
+    OfcomAnnex1,
+    /// ISO 9241-391, provisional.
+    Iso9241_391,
+}
+
+/// A span of time as an exact fraction of a second.
+///
+/// Time comparisons use whole numbers only, so a frame can't move across the
+/// edge of a span through rounding.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Interval {
+    numerator: u32,
+    denominator: u32,
+}
+
+impl Interval {
+    /// `numerator / denominator` seconds.
+    ///
+    /// # Panics
+    ///
+    /// When `denominator` is 0. In a constant that is a compile error.
+    #[must_use]
+    pub const fn fraction(numerator: u32, denominator: u32) -> Self {
+        assert!(denominator != 0, "an interval needs a denominator above 0");
+        Self {
+            numerator,
+            denominator,
+        }
+    }
+
+    /// A whole number of milliseconds.
+    #[must_use]
+    pub const fn milliseconds(milliseconds: u32) -> Self {
+        Self::fraction(milliseconds, 1_000)
+    }
+
+    /// The numerator of the seconds.
+    #[must_use]
+    pub const fn numerator(self) -> u32 {
+        self.numerator
+    }
+
+    /// The denominator of the seconds.
+    #[must_use]
+    pub const fn denominator(self) -> u32 {
+        self.denominator
+    }
+
+    /// Whether this span is longer than `other`.
+    pub(crate) fn is_longer_than(self, other: Self) -> bool {
+        u64::from(self.numerator) * u64::from(other.denominator)
+            > u64::from(other.numerator) * u64::from(self.denominator)
+    }
+}
+
+/// The least change between a darker and a brighter state that counts as a
+/// transition, on SDR content.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct CriticalDifference {
+    /// The brighter state must exceed the darker one by this many cd/m2 or
+    /// more.
+    pub least_change_cd_m2: u32,
+    /// The darker state must be below this many cd/m2.
+    pub darker_state_below_cd_m2: u32,
+}
+
+impl CriticalDifference {
+    /// Whether the change between two luminances, both in units of 1/65,536
+    /// cd/m2, reaches the critical difference. `brighter` must not be below
+    /// `darker`.
+    #[must_use]
+    pub fn is_reached(self, darker: u32, brighter: u32) -> bool {
+        let units = u64::from(LUMINANCE_UNITS_PER_CD_M2);
+        u64::from(darker) < u64::from(self.darker_state_below_cd_m2) * units
+            && u64::from(brighter.saturating_sub(darker))
+                >= u64::from(self.least_change_cd_m2) * units
+    }
+}
+
+/// Which transitions reach the count.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum Admission {
+    /// Every transition counts.
+    All,
+}
+
+/// The part of the frame an area limit is measured in.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum Region {
+    /// The whole frame, with no border trimmed, see
+    /// `docs/adr/0036-analyse-the-whole-frame.md`.
+    WholeFrame,
+}
+
+/// How a measured area is compared with the limit.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum Comparison {
+    /// The rule set fails when the area is more than the limit. An area of
+    /// exactly the limit passes.
+    MoreThan,
+}
+
+/// The largest flash area a rule set allows.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct AreaLimit {
+    /// Where the area is measured.
+    pub region: Region,
+    /// The numerator of the share of the region.
+    pub numerator: u32,
+    /// The denominator of the share of the region.
+    pub denominator: u32,
+    /// Which side of the limit the limit itself is on.
+    pub comparison: Comparison,
+}
+
+impl AreaLimit {
+    /// Whether `pixels` out of `region_pixels` break the limit.
+    #[must_use]
+    pub fn is_exceeded(&self, pixels: u64, region_pixels: u64) -> bool {
+        let area = u128::from(pixels) * u128::from(self.denominator);
+        let limit = u128::from(region_pixels) * u128::from(self.numerator);
+        match self.comparison {
+            Comparison::MoreThan => area > limit,
+        }
+    }
+}
+
+/// The kind of flash a rule or a failure is about.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum FlashKind {
+    /// A pair of opposing luminance transitions.
+    Luminance,
+}
+
+impl fmt::Display for FlashKind {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str(match self {
+            Self::Luminance => "luminance flash",
+        })
+    }
+}
+
+/// The limits of one kind of flash under one rule set.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct FlashRule {
+    /// The clause a failure of this rule breaks.
+    pub clause: &'static str,
+    /// The least change that counts as a transition.
+    pub critical_difference: CriticalDifference,
+    /// How long a change may take to reach the critical difference.
+    pub lookback: Interval,
+    /// More flashes than this within [`COUNTING_WINDOW`] break the rule.
+    pub flash_limit: u32,
+    /// Flashes whose same-direction transitions are this close or closer
+    /// merge into one flash. `None` when the text has no upper limit.
+    pub merge_interval: Option<Interval>,
+    /// Which transitions reach the count.
+    pub admission: Admission,
+    /// The largest flash area the rule allows.
+    pub area: AreaLimit,
+}
+
+impl FlashRule {
+    /// The most transitions a pixel may see within [`COUNTING_WINDOW`]
+    /// without joining the flash area.
+    #[must_use]
+    pub const fn transition_limit(&self) -> u32 {
+        self.flash_limit * TRANSITIONS_PER_FLASH
+    }
+}
+
+/// The limits psecheck checks a video against for one standard.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct RuleSet {
+    /// Which rule set this is.
+    pub id: RuleSetId,
+    /// The standard's name with its version, as a report prints it.
+    pub standard: &'static str,
+    /// The edition of the text the limits come from.
+    pub edition: &'static str,
+    /// Whether verdicts are provisional: built from a draft and secondary
+    /// sources, because the published text has not been read.
+    pub provisional: bool,
+    /// Goes up with every change that could alter a verdict against this
+    /// standard, see
+    /// `docs/adr/0032-tool-version-and-analysis-version-per-standard.md`.
+    pub analysis_version: u32,
+    /// The display the rule set assumes for SDR video.
+    pub sdr_video_display: SdrVideoDisplay,
+    /// The limits for luminance flashes.
+    pub luminance_flash: FlashRule,
+    /// The interpretations a verdict under this rule set can rely on.
+    pub interpretations: &'static [Interpretation],
+}
