@@ -93,8 +93,16 @@ _Avoid_: Caveat, disclaimer, warning
 
 **Viewing condition**:
 The screen size and viewing distance a verdict assumes. A check needs one when it measures flash
-area as a part of the viewer's vision, and when it looks for regular patterns.
+area as a part of the viewer's vision, and when it looks for regular patterns. It is the default,
+a display of 1920 by 1080 CSS pixels that the video fills as far as its shape allows, or a stated
+one: the screen's width and height and the viewing distance in millimetres.
 _Avoid_: Display profile, screen setup
+
+**Window**:
+A rectangle of the frame that stands for a 10 degree field of the viewer's vision under the
+viewing condition. A rule set that limits flashes to a share of that field measures the share at
+every position of the window.
+_Avoid_: Region of interest, tile, field
 
 **Photometric model**:
 The mapping from a file's stored colour values to luminance in cd/m2 and to chromaticity, on the

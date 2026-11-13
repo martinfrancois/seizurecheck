@@ -200,6 +200,21 @@ impl Counter {
         }
     }
 
+    /// The oldest place of every pixel's ring. The places of a ring are in
+    /// the order of their frames, so when the oldest run is inside the
+    /// counting window, all of them are.
+    fn oldest_runs(&self) -> &[Run] {
+        self.places.last().expect("a ring has at least one place")
+    }
+
+    /// For every pixel in row order, whether it has more runs than the
+    /// transition limit among the frames from `window_from` on.
+    pub(crate) fn over_the_limit(&self, window_from: FrameNumber) -> impl Iterator<Item = bool> {
+        self.oldest_runs()
+            .iter()
+            .map(move |run| run.frame() >= window_from)
+    }
+
     /// The pixels with more runs than the transition limit among the frames
     /// from `window_from` on, the oldest frame inside the counting window.
     pub(crate) fn flash_area(&self, window_from: FrameNumber) -> FlashArea {
@@ -207,12 +222,10 @@ impl Counter {
         if self.newest_in_last_place < window_from {
             return area;
         }
-        let oldest = self.places.last().expect("a ring has at least one place");
+        let oldest = self.oldest_runs();
         let width = usize::try_from(self.width).expect("a width fits in usize");
         for (row, runs) in (0_u32..).zip(oldest.chunks_exact(width)) {
             for (column, run) in (0_u32..).zip(runs) {
-                // The places of a ring are in the order of their frames, so
-                // when the oldest run is inside the window, all of them are.
                 if run.frame() >= window_from {
                     area.include(column, row);
                 }

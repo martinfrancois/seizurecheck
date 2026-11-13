@@ -59,6 +59,9 @@ pub const ITU_R_BT1702_3: RuleSet = RuleSet {
         critical_difference: CriticalDifference {
             least_change_cd_m2: LEAST_CHANGE_CD_M2,
             darker_state_below_cd_m2: DARKER_STATE_BELOW_CD_M2,
+            // Guideline 1 has a contrast rule for brighter images, for HDR
+            // programmes only.
+            bright_state_contrast: None,
         },
         lookback: TRANSITION_LOOKBACK,
         flash_limit: FLASH_LIMIT,

@@ -1,8 +1,8 @@
 //! Red flashes on SDR video. The red share and the chromaticity come from
 //! linear light, so they depend on the display a rule set assumes: ITU-R
-//! BT.1702-3 measures on a BT.1886 display, whose black gives no light, and
-//! Ofcom and ISO 9241-391 with the curve of Ofcom's voltage table, whose
-//! black gives 0.07 cd/m2.
+//! BT.1702-3, WCAG 2.3.1 and the Trace Center 2024 proposal measure on a
+//! BT.1886 display, whose black gives no light, and Ofcom and ISO 9241-391
+//! with the curve of Ofcom's voltage table, whose black gives 0.07 cd/m2.
 
 use psecheck_core::analysis::{Analysis, Analyzer, Bounds};
 use psecheck_core::colour::{ColourDescription, Matrix, Primaries, Range, Transfer};
@@ -10,12 +10,18 @@ use psecheck_core::frame::{
     BitDepth, ChromaSubsampling, FieldOrder, Frame, FrameFormat, Pixels, TimeBase, Timestamp,
 };
 use psecheck_core::rule_set::FlashKind::Red;
-use psecheck_core::rule_set::{ISO_9241_391, ITU_R_BT1702_3, OFCOM_ANNEX_1, RULE_SETS};
+use psecheck_core::rule_set::{ISO_9241_391, ITU_R_BT1702_3, OFCOM_ANNEX_1};
+use psecheck_core::viewing_condition::ViewingCondition;
 use psecheck_testgen::ColourEncoding;
 
 use crate::support::{
-    ALL_FAIL, ALL_PASS, Fail, Pass, Verdicts, Video, all_fail_for, interpretation_ids, toggling,
+    ALL_FAIL, BROADCAST, BroadcastVerdicts, Fail, Pass, Verdicts, Video, all_fail_for,
+    interpretation_ids, toggling,
 };
+
+/// The rule sets that assume a BT.1886 display fail: ITU-R BT.1702-3, WCAG
+/// 2.3.1 and the Trace Center 2024 proposal.
+const ONLY_BT1886: Verdicts = [Fail, Pass, Fail, Pass, Fail];
 
 /// Seven changes between two narrow-range 8-bit colours within a quarter of
 /// a second, over the whole frame.
@@ -38,10 +44,7 @@ fn a_dark_red_is_a_saturated_red_on_a_bt1886_display_only() {
     // (25, 16, 16): on a BT.1886 display green and blue give no light, the
     // red share is 1, and the cyan is 0.3195 away. On Ofcom's table the
     // light of black leaves a red share of 0.7917.
-    assert_eq!(
-        flashing([25, 16, 16], DARK_CYAN).verdicts(),
-        [Fail, Pass, Pass]
-    );
+    assert_eq!(flashing([25, 16, 16], DARK_CYAN).verdicts(), ONLY_BT1886);
 }
 
 #[test]
@@ -59,13 +62,13 @@ fn video_black_is_black_on_a_bt1886_display_only() {
     // and the change counts. On Ofcom's table black is a grey of 0.07 cd/m2,
     // 0.1543 from this red.
     let video = flashing([26, 16, 16], VIDEO_BLACK);
-    assert_eq!(video.verdicts(), [Fail, Pass, Pass]);
+    assert_eq!(video.verdicts(), ONLY_BT1886);
     assert!(interpretation_ids(&video, ITU_R_BT1702_3).contains(&"red-against-black-counts"));
     assert!(!interpretation_ids(&video, OFCOM_ANNEX_1).contains(&"red-against-black-counts"));
 }
 
 #[test]
-fn a_brighter_red_against_video_black_fails_under_all_three() {
+fn a_brighter_red_against_video_black_fails_under_every_rule_set() {
     // (40, 16, 16) is 0.2241 from the grey that black is on Ofcom's table.
     // Only the BT.1886 display needs the rule for black.
     let video = flashing([40, 16, 16], VIDEO_BLACK);
@@ -121,9 +124,12 @@ fn frame_420(luma: [u16; 16], chroma: [(u16, u16); 4], pts: i64) -> Frame {
 
 /// Forty frames in which the chroma of the two upper blocks changes between
 /// grey and red at each of the frames 2 to 8, seven times within a quarter
-/// of a second. The luma never changes.
+/// of a second. The luma never changes. The analysis is against the three
+/// rule sets that measure the whole frame: on four by four pixels the
+/// windows of the other two are one pixel.
 fn upper_blocks_flashing_red(luma: [u16; 16]) -> Analysis {
-    let mut analyzer = Analyzer::new(&RULE_SETS, format_420()).expect("SDR video");
+    let mut analyzer =
+        Analyzer::new(&BROADCAST, ViewingCondition::Default, format_420()).expect("SDR video");
     for pts in 0..40_i64 {
         let changes_so_far = pts.clamp(1, 8) - 1;
         let upper = if changes_so_far % 2 == 1 {
@@ -137,8 +143,8 @@ fn upper_blocks_flashing_red(luma: [u16; 16]) -> Analysis {
     analyzer.finish().expect("forty frames")
 }
 
-fn verdicts_of(analysis: &Analysis) -> Verdicts {
-    [0, 1, 2].map(|rule_set| analysis.results[rule_set].verdict)
+fn verdicts_of(analysis: &Analysis) -> BroadcastVerdicts {
+    core::array::from_fn(|rule_set| analysis.results[rule_set].verdict)
 }
 
 /// A luma of 60 everywhere but in the upper right block, whose four pixels
@@ -156,7 +162,7 @@ fn the_four_pixels_of_a_block_share_its_chroma_sample() {
     // Four of sixteen pixels are a quarter of the frame, which passes. They
     // are four because every pixel of the block takes the block's sample.
     let analysis = upper_blocks_flashing_red(UPPER_LEFT_BLOCK_DARK);
-    assert_eq!(verdicts_of(&analysis), ALL_PASS);
+    assert_eq!(verdicts_of(&analysis), [Pass; 3]);
 }
 
 #[test]
@@ -167,7 +173,7 @@ fn a_fifth_pixel_with_a_luma_of_its_own_turns_red_and_fails() {
     let mut luma = UPPER_LEFT_BLOCK_DARK;
     luma[7] = 60;
     let analysis = upper_blocks_flashing_red(luma);
-    assert_eq!(verdicts_of(&analysis), ALL_FAIL);
+    assert_eq!(verdicts_of(&analysis), [Fail; 3]);
     for result in &analysis.results {
         let [failure] = result.failures[..] else {
             panic!("one failure expected, found {:?}", result.failures);

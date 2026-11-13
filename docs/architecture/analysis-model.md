@@ -6,9 +6,9 @@ implement the analysis from it, or audit the code against it, with no other sour
 standards themselves.
 
 Status: design, written before the analysis code. `psecheck-core` implements the luminance
-flashes and the red flashes of ITU-R BT.1702-3, Ofcom and ISO 9241-391 on SDR content, with the
-flash area on the whole frame. The other three rule sets, HDR content, windows and warnings are
-design only. A throwaway prototype tested every choice on
+flashes and the red flashes of ITU-R BT.1702-3, Ofcom, ISO 9241-391, WCAG 2.3.1 and the Trace
+Center 2024 proposal on SDR content, with the viewing condition and the windows. The NHK/JBA rule
+set, HDR content and warnings are design only. A throwaway prototype tested every choice on
 this page that Trace's test media can test. [Trace test media](../research/trace-test-media.md)
 holds the results. Regular patterns are out of scope here and get their own page; the section on
 the shape of the core says what this design leaves ready for them.
@@ -185,13 +185,17 @@ Decision record: [ADR
 A luminance transition exists at frame `k` of a pixel when the luminance reaches a new high or low
 that differs from an earlier sample by at least the critical difference, and that earlier sample
 is at most 66 ms old. "New high" means no sample between the two is brighter than the current
-one. The rule is the same for every rule set. Only the critical difference differs.
+one. "Reaches" means the pixel changes at frame `k`: a level that was reached at an earlier frame
+and only holds has no transition
+([ADR 0071](../adr/0071-a-transition-is-dated-at-the-frames-in-which-the-pixel-changes.md)). The
+rule is the same for every rule set. Only the critical difference differs.
 
 ```text
 lookback = 66 ms
 
 function luminance_transition(samples, k):
     # samples: this pixel's luminance per frame, with exact timestamps t[]
+    if L[k-1] == L[k]: return none      # the pixel did not change at this frame
     lo = none; hi = none
     for j = k-1 down to the oldest sample with t[k] - t[j] <= lookback:
         if L[j] > L[k]:
@@ -401,7 +405,10 @@ the rule set fails at f when any pixel has count > limit
 
 Below 50 frames per second, frames are more than 20 ms apart and `S` holds one frame's
 transitions. At 50 and above, `S` spans neighbouring frames, so the admission of frame `f` is
-decided once the frames within 20 ms after it have arrived.
+decided once the frames within 20 ms after it have arrived, or the video has ended. A failure is
+still reported at the frame's own position and time. A transition is dated at the frames in which
+its pixel changes (ADR 0071), so an area that changed 33 ms before another is not in step with it
+at any frame rate.
 
 Evidence (step 1b): `trace24_30fps_sync01` pairs two sub-areas that together reach the threshold.
 In step they fail. With one transition one frame late (33 ms) the video passes. The per-pixel
@@ -435,7 +442,16 @@ Decision record: [ADR 0049](../adr/0049-flash-area-windows-scale-with-the-frame.
 - A stated viewing condition replaces the window by a square with the pixel area of a
   10 degree circle at that screen size and distance, which is how the Trace proposal derives 416
   from 0.0213 degrees per CSS pixel (step 1a). If the square is larger than the frame, the window
-  is clipped to the frame and the limit stays a quarter of the unclipped square.
+  is clipped to the frame and the limit stays a quarter of the unclipped square. The same holds
+  for a default window on a frame that is narrower or lower than it.
+- The stated values are the width and height of the screen's picture area and the viewing
+  distance in whole millimetres
+  ([ADR 0070](../adr/0070-a-stated-viewing-condition-is-a-screen-in-millimetres-seen-head-on.md)).
+  The video fills the screen as far as its shape allows, so a millimetre holds
+  `s = max(width / screen width, height / screen height)` pixels. Seen head-on from the distance
+  `d`, the circle is `2 * tan(5 degrees) * d` across, and the square is
+  `floor(sqrt(pi) * tan(5 degrees) * d * s)` pixels a side, at least 1. A screen of 509 by 286 mm
+  seen from 711 mm gives 416 pixels on a 1920 x 1080 frame.
 - The 416 x 416 window belongs to the Trace 2024 rule set only (ADR 0017). It is the proposal's
   limit for a screen of unknown type and size, and Trace's own lists expect it (step 1b). A stated
   viewing condition selects the proposal's limit for a known screen. The proposal's limit of 25%
@@ -468,6 +484,8 @@ diagram, is the owner's decision for ITU-R, Ofcom and NHK/JBA, whose texts give 
 
 ```text
 function red_transition(samples, k):
+    if code values[k] == code values[k-1]:
+        return none                                  # the pixel did not change at k, ADR 0071
     for j = k-1 down to the oldest sample with t[k] - t[j] <= lookback:
         if red[j] != red[k] and far(j, k):
             return INTO_RED if red[k] else OUT_OF_RED
@@ -500,7 +518,15 @@ far(j, k), with du = u[k] - u[j] and dv = v[k] - v[j]:
   the white point's chromaticity, so the rule has a step at black. That step belongs to the open
   point on very dark pixels.
 - Red transitions use the same 66 ms lookback, the same runs, the same window and the same area
-  models as luminance transitions.
+  models as luminance transitions: under WCAG the fine pattern test drops red transitions like
+  luminance transitions, and under the Trace proposal a red transition goes through the
+  synchrony gate with the red transitions of its direction. The two kinds never add up to one
+  area.
+- A red transition is dated at the frames in which the pixel's code values change, as a
+  luminance transition is dated at the frames in which the luminance changes
+  ([ADR 0071](../adr/0071-a-transition-is-dated-at-the-frames-in-which-the-pixel-changes.md)).
+  Without that, a pixel that turned red would still count as changing for as long as the far
+  colour is inside the 66 ms, and the gate would add it to an area that changes later.
 
 Worked example: (139, 50, 50) is a saturated red (share 0.8019). Against (60, 132, 132) the
 distance is 0.1955, no red transition. (101, 34, 34), share 0.8027, against (9, 63, 63) is 0.2058
@@ -670,6 +696,10 @@ WCAG exempts flashing that is a fine, balanced pattern, such as white noise or a
 squares smaller than 0.1 degree. A 10 degree field is 341 pixels wide in WCAG's own estimate, so
 0.1 degree is 3.41 pixels at 1920 x 1080.
 
+Under a stated viewing condition 0.1 degree is a hundredth of the diameter of the 10 degree
+circle (ADR 0070), and `3.41 * k` and `6.82 * k` below are that length and twice that length in
+pixels.
+
 psecheck drops a transition from the WCAG flash area when it is fine and balanced. Two tests
 decide, for a pixel with a transition at frame `f`:
 
@@ -723,7 +753,8 @@ A verdict must be identical on x86-64 and ARM64 and on Linux, macOS and Windows.
   at 30 frames per second 66 ms apart in some places and 67 ms in others, which would move
   frames in and out of the lookback. The decoder must hand over exact frame times for a stream
   with a constant frame rate. The test list holds such a file.
-- Areas are pixel counts. Integral images hold 32-bit counts, enough for 8K frames.
+- Areas are pixel counts. Integral images hold 32-bit counts, enough for 8K frames. A frame of
+  2^32 pixels or more is refused when a selected rule set measures windows.
 - Parallel work can't change a result. Photometry, detection and counting are independent per
   pixel and can run on horizontal bands. Bands return integer sums, maxima and flags that are
   combined in band order. No floating-point sum crosses a band, and no verdict path iterates a
@@ -757,8 +788,12 @@ Analysis         per rule set: verdict, provisional flag, analysis version,
 
 What the code has of this today, and where it differs:
 
-- `Analyzer::new` takes the rule sets and the format of the frames. No rule set in the code
-  needs a viewing condition yet, so the parameter comes with the first one that does.
+- `Analyzer::new` takes the rule sets, the viewing condition and the format of the frames. The
+  viewing condition is the default or a stated screen (ADR 0070). The result carries it, and per
+  rule set the window it measured in, in pixels of the frame.
+- The area test follows from the admission rule: a rule set with the synchrony gate applies its
+  area limit to each transition and fails on any pixel over the count, every other rule set
+  compares the flash area with its limit, on the whole frame or in every window.
 - `push` refuses a frame of another format, another time base or a timestamp that does not rise,
   and leaves the analysis as it was. `finish` refuses a video without frames, which gets no
   verdict.
@@ -772,17 +807,22 @@ What the code has of this today, and where it differs:
   chromaticity is the black of this page
   ([ADR 0067](../adr/0067-red-detection-keeps-code-values-and-measures-chromaticity-on-demand.md)).
 - A red flash rule holds its clause, its chromaticity distance and a note on the evidence for
-  it, and takes the lookback, the count, the merge interval and the area limit from the
-  luminance rule
+  it, and takes the lookback, the count, the merge interval, the admission rule and the area
+  limit with its window from the luminance rule
   ([ADR 0068](../adr/0068-a-red-flash-rule-holds-what-differs-from-the-luminance-rule.md)).
 - A failure is one unbroken span of frames at which the flash area is over the area limit
   ([ADR 0066](../adr/0066-a-failure-is-an-unbroken-span-of-frames-over-the-area-limit.md)). Its
-  count is the limit plus one, because the run rings hold no more.
+  count is the limit plus one, because the run rings hold no more. Where the limit is measured
+  in a window, the failure's area is the most a single window holds, and the failure names the
+  first such window in row order. Under the Trace proposal the area is every pixel over the
+  count, and no window is named.
 - A result lists the interpretations it relied on: those of the content's kind, the merge of fast
   flashes only when a run merged, the rule for the frame before only when two frames were
-  more than 66 ms apart, and the rule for red against black only when a red transition against
+  more than 66 ms apart, the rule for red against black only when a red transition against
   black was found
-  ([ADR 0069](../adr/0069-a-result-names-what-the-red-rule-rests-on.md)).
+  ([ADR 0069](../adr/0069-a-result-names-what-the-red-rule-rests-on.md)), the scaled window or
+  the square of a stated screen, whichever sized the window, and the fine pattern test only when
+  it dropped a transition.
 
 - `psecheck-core` takes frames and knows nothing about files or FFmpeg. The decoder crate turns a
   file into frames with exact timestamps and the colour description.
@@ -792,9 +832,26 @@ What the code has of this today, and where it differs:
   reached, because the time of the next frame is not known, keeps the R'G'B' code values in place
   of the chromaticity, and stores a run as a frame number. At 30 frames per second that is 18
   bytes per pixel for the code values, 15 per photometric model for luminance and the
-  saturated-red flag, and 29 per counting stage
+  saturated-red flag, 1 per detection stage and 29 per counting stage
   ([ADR 0065](../adr/0065-run-rings-hold-frame-numbers-in-one-plane-per-ring-place.md),
   [ADR 0067](../adr/0067-red-detection-keeps-code-values-and-measures-chromaticity-on-demand.md)).
+- Admission and windows add to that: 1 byte per pixel and counting stage for the admitted
+  transitions of a frame, 1 byte per pixel for each frame a synchrony gate holds, two at 30
+  frames per second for each of the two kinds, and 12 bytes per pixel for three integral images
+  that all stages share. With all five rule sets, sRGB content has one photometric model and,
+  per kind of flash, two detection stages and four counting stages: 293 bytes per pixel or
+  608 MB for 1920 by 1080. SDR video has two models, three detection stages and five counting
+  stages per kind: 370 bytes per pixel or 767 MB. Eight tenths of that are the run rings, which
+  exist for both kinds in every video.
+- Time per 1920 by 1080 frame with all five rule sets, measured like the table in ADR 0065 with
+  `cargo run --release -p psecheck-core --example analysis_speed` on one core of a shared x86-64
+  machine: 27 ms for a still picture, 129 ms when the whole frame flashes between black and
+  white, 279 ms between black and red and 302 ms for new noise in every frame, on sRGB content.
+  SDR video takes 25, 85, 224 and 305 ms. The machine ran other work at the time: the same run
+  measured ITU-R, Ofcom and ISO together at 15, 56, 128 and 126 ms, about twice their figures in
+  ADR 0067, so the five rule sets take 1.8 to 2.4 times as long as those three. The peak memory
+  was 609 MB and 765 MB. On noise every pixel goes through the fine pattern test or the gate at
+  every frame.
 - Shared in one pass: colour conversion once; photometry once per photometric model; detection
   and counting once per detector, where detectors that differ only in merge interval or admission
   rule share the detection; only the area stage and the events are per rule set.
@@ -863,6 +920,7 @@ The test generator needs definitions for each, on both sides of the limit:
 | SDR video: BT.1886 under ITU-R, the table model under Ofcom and ISO | the standards' own tables; step 1a for ISO | [ADR 0042](../adr/0042-photometric-model-per-standard-and-content-type.md) |
 | A transition must reach the critical difference within 66 ms, under every rule set | step 1a (the Trace proposal's number), step 1b | [ADR 0043](../adr/0043-a-transition-reaches-the-critical-difference-within-66-ms.md) |
 | A transition is a new extreme inside the lookback | stricter reading; not testable at 30 frames per second | [ADR 0043](../adr/0043-a-transition-reaches-the-critical-difference-within-66-ms.md) |
+| A transition is dated at the frames in which the pixel changes | step 1b (Trace's synchrony set), kept at every frame rate | [ADR 0071](../adr/0071-a-transition-is-dated-at-the-frames-in-which-the-pixel-changes.md) |
 | Runs count once, dated by their first member, in a half-open second | step 1b | [ADR 0044](../adr/0044-count-runs-of-transitions-in-a-half-open-second.md) |
 | Pacing allowances need no test of their own; Ofcom's 9 frames are 360 ms | follows from the count; step 1a | [ADR 0044](../adr/0044-count-runs-of-transitions-in-a-half-open-second.md) |
 | Flash area is the pixels that each exceed the limit | step 1b, step 1c (Harding FPA) | [ADR 0045](../adr/0045-flash-area-is-the-pixels-that-each-exceed-the-limit.md) |
@@ -870,6 +928,7 @@ The test generator needs definitions for each, on both sides of the limit:
 | ISO's upper limit of 65 is a merge of fast flashes | step 1a (the Trace proposal), stricter than counting | [ADR 0047](../adr/0047-fast-flashes-merge-under-iso-and-the-trace-proposal.md) |
 | Red: linear share in content primaries, counted apart from luminance, own boundary per rule set; a change between saturated red and black counts | step 1b; the texts; stricter reading for black | [ADR 0048](../adr/0048-red-flashes-use-linear-light-and-count-apart-from-luminance.md) |
 | Windows scale with the frame and round down; a stated viewing condition gives an equal-area square | owner's decision on the viewing condition; stricter reading; step 1a | [ADR 0049](../adr/0049-flash-area-windows-scale-with-the-frame.md) |
+| A stated viewing condition is a screen in millimetres seen head-on | geometry of a flat screen; the smallest field is the stricter reading | [ADR 0070](../adr/0070-a-stated-viewing-condition-is-a-screen-in-millimetres-seen-head-on.md) |
 | NHK/JBA percentages are 20 and 40 cd/m2; tiers; scene changes at 80% of the frame | the guideline's HDR reading; step 1c | [ADR 0050](../adr/0050-nhk-jba-limits-in-candela-with-a-relaxed-tier-and-scene-changes.md) |
 | The extended-flashing warning needs 4 runs a second for 80% of five seconds | step 1c (IRIS for the level; Harding FPA and PEAT for the span); step 2 pending | [ADR 0051](../adr/0051-extended-flashing-warning-at-four-runs-for-80-percent-of-five-seconds.md) |
 | The whole frame is analysed | agent choice; no published tool trims a border | [ADR 0036](../adr/0036-analyse-the-whole-frame.md) |

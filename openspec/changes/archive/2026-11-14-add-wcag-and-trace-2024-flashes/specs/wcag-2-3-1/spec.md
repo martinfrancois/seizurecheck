@@ -1,0 +1,261 @@
+# Spec Delta
+
+## Purpose
+
+The limits of WCAG Success Criterion 2.3.1, "Three Flashes or Below Threshold", that psecheck
+checks a video against. The criterion reads the same in WCAG 2.0, 2.1 and 2.2, so one rule set
+covers the three. Today these are the limits for luminance flashes and red flashes on SDR
+content.
+
+## ADDED Requirements
+
+### Requirement: One rule set covers WCAG 2.0, 2.1 and 2.2
+
+The rule set SHALL name its standard as "WCAG 2.0, 2.1 and 2.2, Success Criterion 2.3.1" and SHALL
+say that it follows the text of WCAG 2.2 with the current definition of a red flash. Its verdicts
+SHALL not be provisional. Its analysis version SHALL be 1 and SHALL go up with every change that
+could alter a verdict against this criterion, as ADR 0032 records. The single choice is recorded
+in ADR 0010.
+
+#### Scenario: The label of the rule set
+
+- **WHEN** a video is analysed against WCAG 2.3.1
+- **THEN** the result names WCAG 2.0, 2.1 and 2.2 and is not provisional
+
+### Requirement: A luminance transition is a change of 10% of white or more below 80% of white
+
+Under WCAG 2.2, in the definition of general flash and red flash thresholds, a change in relative
+luminance SHALL count as a transition when the brighter state exceeds the darker one by 10% or
+more of the maximum relative luminance and the darker state is below 0.80. psecheck measures SDR
+content on a screen with white at 200 cd/m2, so the limits are 20 cd/m2 and 160 cd/m2, compared
+in units of 1/65,536 cd/m2.
+
+#### Scenario: A change of exactly 10% of white
+
+- **WHEN** a frame of 16-bit sRGB content flashes between grey 60 and grey 22,892, exactly
+  20 cd/m2 apart
+- **THEN** each change is a transition
+
+#### Scenario: A change one unit below 10% of white
+
+- **WHEN** a frame of 16-bit sRGB content flashes between grey 14 and grey 22,886, which are
+  1,310,719 units apart
+- **THEN** no change is a transition
+
+#### Scenario: A darker state one unit below 0.80
+
+- **WHEN** a frame of 16-bit sRGB content flashes between (59,557, 59,353, 59,353), one unit
+  below 160 cd/m2, and white
+- **THEN** each change is a transition
+
+#### Scenario: A darker state of exactly 0.80
+
+- **WHEN** a frame of 16-bit sRGB content flashes between (60,084, 59,209, 59,209), exactly
+  160 cd/m2, and white
+- **THEN** no change is a transition
+
+### Requirement: More than three flashes within any one second break the limit
+
+Under WCAG 2.2, in the definition of general flash and red flash thresholds, a pixel SHALL belong
+to the flash area when it has more than three flashes, counted as more than six transitions,
+within any one second. The text has no upper limit on the flash rate, so every transition counts.
+
+#### Scenario: Six transitions within one second
+
+- **WHEN** the whole frame has six transitions within one second
+- **THEN** the rule set passes
+
+#### Scenario: Seven transitions within one second
+
+- **WHEN** the whole frame has seven transitions within one second
+- **THEN** the rule set fails
+
+#### Scenario: Alternating frames at 240 frames per second
+
+- **WHEN** the whole frame alternates between black and white at 240 frames per second
+- **THEN** the rule set fails, where ISO 9241-391 and the Trace Center 2024 proposal merge the
+  flashes and pass
+
+### Requirement: The flash area may cover no more than 25% of any window of 341 by 256 CSS pixels
+
+Under WCAG 2.2, definition of general flash and red flash thresholds with its note 1, the rule
+set SHALL fail at a frame when the flash area is more than 25% of a window that stands for a 10
+degree field of view, at any position. Exactly 25% passes. Under the default viewing condition
+the window is 341 by 256 CSS pixels, scaled to the frame. The failure SHALL name the clause
+"general flash and red flash thresholds".
+
+#### Scenario: Exactly 25% of the window on a 1920 by 1080 frame
+
+- **WHEN** 21,824 pixels inside one window of 341 by 256 pixels have seven transitions within one
+  second
+- **THEN** the rule set passes
+
+#### Scenario: One pixel more
+
+- **WHEN** 21,825 pixels inside one window have seven transitions within one second
+- **THEN** the rule set fails
+
+#### Scenario: The same area spread over two windows
+
+- **WHEN** two blocks of 21,824 pixels each, 800 columns apart, have seven transitions within one
+  second
+- **THEN** the rule set passes, because no window holds more than 21,824 of them
+
+#### Scenario: An area that passes on the whole frame
+
+- **WHEN** 43,264 pixels in one block of a 1920 by 1080 frame have seven transitions within one
+  second, 2.1% of the frame
+- **THEN** the rule set fails, and ITU-R BT.1702-3, Ofcom and ISO 9241-391 pass
+
+### Requirement: Fine, balanced patterns do not count
+
+WCAG 2.2 excepts fine, balanced patterns with squares smaller than 0.1 degree. psecheck SHALL drop
+a transition under this rule set when no square of 0.1 degree around its pixel changes in one
+direction at that frame, and the rising and falling transitions in a box of 0.2 degree around it
+differ by a quarter of their number or less. A verdict SHALL list this interpretation only when a
+transition was dropped. This is an interpretation, recorded in ADR 0055.
+
+#### Scenario: Checkerboards with squares of 1, 2 and 3 pixels
+
+- **WHEN** a checkerboard with squares of 1, 2 or 3 pixels over a 1920 by 1080 frame, where
+  0.1 degree is 3.41 pixels under the default viewing condition, swaps its black and white
+  squares seven times within one second
+- **THEN** the rule set passes
+- **AND** ITU-R BT.1702-3 fails
+
+#### Scenario: Checkerboards with squares of 4 and 5 pixels
+
+- **WHEN** the squares are 4 or 5 pixels a side
+- **THEN** the rule set fails
+
+#### Scenario: The interpretation is listed when it decided something
+
+- **WHEN** a checkerboard with squares of 2 pixels is analysed
+- **THEN** the verdict lists the interpretation
+- **AND** with squares of 4 pixels it does not
+
+#### Scenario: White noise
+
+- **WHEN** every pixel of a 1920 by 1080 frame is black or white at random, new in every frame,
+  for 40 frames
+- **THEN** the rule set passes
+- **AND** ITU-R BT.1702-3 fails
+
+#### Scenario: A uniform block inside a fine pattern
+
+- **WHEN** a block of 341 by 65 pixels changes as one inside a checkerboard with squares of 2
+  pixels
+- **THEN** the rule set fails
+
+#### Scenario: Bars that alternate in direction
+
+- **WHEN** vertical bars over a 1920 by 1080 frame swap black and white seven times within one
+  second
+- **THEN** the rule set passes for bars of 1 and 3 pixels and fails for bars of 2 and 4 pixels
+
+### Requirement: SDR video is measured on a BT.1886 display
+
+For SDR video, the rule set SHALL use the photometric model of a BT.1886 display with white at
+200 cd/m2, because WCAG's guidance sends content outside sRGB to the limits of ITU-R BT.1702. This
+is an interpretation, recorded in ADR 0042.
+
+#### Scenario: 8-bit code value 100
+
+- **WHEN** a frame of 8-bit narrow-range SDR video flashes between code value 16 and code value
+  100, which is 20.06 cd/m2 on a BT.1886 display
+- **THEN** each change is a transition
+- **AND** with code value 99, 19.49 cd/m2, none is
+
+### Requirement: A red transition needs a chromaticity distance of more than 0.2
+
+Under WCAG 2.2, note 3 of the definition of general flash and red flash thresholds, a change
+SHALL count as a red transition when exactly one of the two colours is a saturated red, with a
+red share of 0.8 or more, and the two are more than 0.2 apart on the CIE 1976 u'v' diagram. The
+rule set uses this definition for WCAG 2.0 and 2.1 too, as ADR 0010 records.
+
+#### Scenario: The nearest distance above 0.2
+
+- **WHEN** a frame of 8-bit sRGB content flashes between (197, 96, 37), a saturated red, and
+  (194, 66, 217), which are 171,798,692 square units apart and differ by 0.01 cd/m2
+- **THEN** each change is a red transition
+
+#### Scenario: The nearest distance below 0.2
+
+- **WHEN** a frame of 8-bit sRGB content flashes between (210, 96, 56), a saturated red, and
+  (197, 73, 230), which are 171,798,688 square units apart
+- **THEN** no change is a red transition
+
+#### Scenario: A distance of exactly the limit
+
+- **WHEN** the distance of the rule set is set to 12,165 units of 1/65,536 and a frame flashes
+  between (246, 20, 54), a saturated red, and (160, 115, 83), which are exactly 12,165 units
+  apart
+- **THEN** no change is a red transition, because the text asks for more than the limit
+- **AND** with a distance of 12,164 units, each change is one
+
+### Requirement: More than three red flashes within any one second break the limit
+
+Under WCAG 2.2, in the definition of general flash and red flash thresholds, a pixel SHALL belong
+to the red flash area when it has more than three red flashes, counted as more than six red
+transitions, within any one second. Red transitions are counted apart from luminance
+transitions. This is an interpretation, recorded in ADR 0048.
+
+#### Scenario: Six red transitions within one second
+
+- **WHEN** the whole frame has six red transitions within one second
+- **THEN** the rule set passes
+
+#### Scenario: Seven red transitions within one second
+
+- **WHEN** the whole frame has seven red transitions within one second
+- **THEN** the rule set fails, and the failure is a red flash that names the clause "general
+  flash and red flash thresholds"
+
+#### Scenario: Alternating frames at 144 frames per second
+
+- **WHEN** the whole frame alternates between grey 127 and the red primary at 144 frames per
+  second
+- **THEN** the rule set fails, where ISO 9241-391 and the Trace Center 2024 proposal merge the
+  red flashes and pass
+
+### Requirement: The red flash area may cover no more than 25% of any window of 341 by 256 CSS pixels
+
+The rule set SHALL fail at a frame when the red flash area is more than 25% of the window that
+its luminance flash area is measured in, at any position. Exactly 25% passes. The exception for
+fine, balanced patterns SHALL apply to red transitions as it does to luminance transitions,
+because the text excepts such patterns from both thresholds.
+
+#### Scenario: Exactly 25% of the window on a 1920 by 1080 frame
+
+- **WHEN** 21,824 pixels inside one window of 341 by 256 pixels have seven red transitions
+  within one second
+- **THEN** the rule set passes
+
+#### Scenario: One pixel more
+
+- **WHEN** 21,825 pixels inside one window have seven red transitions within one second
+- **THEN** the rule set fails with a red flash failure that names the window
+
+#### Scenario: A fine checkerboard of grey and red
+
+- **WHEN** a checkerboard of grey 127 and the red primary with squares of 2 pixels over a 1920
+  by 1080 frame swaps its colours seven times within one second
+- **THEN** the rule set passes, and ITU-R BT.1702-3 fails
+- **AND** with squares of 4 pixels the rule set fails
+
+### Requirement: Red in SDR video is measured on the BT.1886 display
+
+For SDR video, the red share and the chromaticity SHALL come from the light of the BT.1886
+photometric model that the rule set uses for luminance, where video black gives no light.
+
+#### Scenario: A dark red against a dark cyan
+
+- **WHEN** a frame of 8-bit narrow-range SDR video flashes between (25, 16, 16) and
+  (16, 30, 30)
+- **THEN** each change is a red transition: the first colour has a red share of 1 on this
+  display and the two are 0.3195 apart
+
+#### Scenario: A dark red against video black
+
+- **WHEN** the frame flashes between (26, 16, 16) and (16, 16, 16)
+- **THEN** each change is a red transition, because video black gives no light on this display

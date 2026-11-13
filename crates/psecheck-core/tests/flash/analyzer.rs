@@ -14,11 +14,13 @@ use psecheck_core::frame::{
 use psecheck_core::photometry::PhotometryError;
 use psecheck_core::rule_set::{
     FlashKind, ISO_9241_391, ITU_R_BT1702_3, OFCOM_ANNEX_1, RULE_SETS, RuleSet, RuleSetId,
+    TRACE_2024, WCAG_2_3_1,
 };
+use psecheck_core::viewing_condition::ViewingCondition;
 use psecheck_testgen::ColourEncoding;
 
 use crate::support::{
-    ALL_FAIL, ALL_PASS, BLACK, Video, WHITE, analyse, grey, interpretation_ids, toggling,
+    ALL_FAIL, ALL_PASS, BLACK, BROADCAST, Video, WHITE, analyse, grey, interpretation_ids, toggling,
 };
 
 fn srgb_format(width: u32, height: u32) -> FrameFormat {
@@ -54,7 +56,7 @@ fn grey_frame(code: u16, timestamp: Timestamp) -> Frame {
 }
 
 fn analyzer() -> Analyzer {
-    Analyzer::new(&RULE_SETS, srgb_format(2, 2)).expect("sRGB content")
+    Analyzer::new(&RULE_SETS, ViewingCondition::Default, srgb_format(2, 2)).expect("sRGB content")
 }
 
 #[test]
@@ -62,7 +64,8 @@ fn pq_and_hlg_content_is_refused_by_name() {
     for transfer in [Transfer::Pq, Transfer::Hlg] {
         let mut format = srgb_format(2, 2);
         format.colour.transfer = transfer;
-        let error = Analyzer::new(&RULE_SETS, format).expect_err("no HDR model exists");
+        let error = Analyzer::new(&RULE_SETS, ViewingCondition::Default, format)
+            .expect_err("no HDR model exists");
         assert_eq!(
             error,
             AnalysisError::Photometry(PhotometryError::UnsupportedTransfer(transfer))
@@ -72,7 +75,8 @@ fn pq_and_hlg_content_is_refused_by_name() {
 
 #[test]
 fn a_format_without_pixels_is_refused() {
-    let error = Analyzer::new(&RULE_SETS, srgb_format(0, 2)).expect_err("no pixels");
+    let error = Analyzer::new(&RULE_SETS, ViewingCondition::Default, srgb_format(0, 2))
+        .expect_err("no pixels");
     assert_eq!(error, AnalysisError::Format(FrameError::EmptyFrame));
 }
 
@@ -188,7 +192,7 @@ fn a_failure_says_when_where_and_how_much() {
     // The seventh transition is at frame 8. The first, at frame 2, is one
     // second old at frame 32, so frame 31 is the last with seven in a second.
     let video = eight_of_thirty_pixels(&[2, 3, 4, 5, 6, 7, 8], 60);
-    let analysis = analyse(&video.definition(), &RULE_SETS);
+    let analysis = analyse(&video.definition(), &BROADCAST);
     assert_eq!(analysis.frames, 60);
     let clauses = ["Annex 1, Guideline 1", "Annex 1, paragraph 3.1.1", "5.2.1"];
     for (result, clause) in analysis.results.iter().zip(clauses) {
@@ -205,6 +209,7 @@ fn a_failure_says_when_where_and_how_much() {
             area_pixels,
             region_pixels,
             bounds,
+            window,
             ..
         } = failure;
         assert_eq!(kind, FlashKind::Luminance);
@@ -223,6 +228,9 @@ fn a_failure_says_when_where_and_how_much() {
                 bottom: 2,
             }
         );
+        // These rule sets measure the whole frame.
+        assert_eq!(window, None);
+        assert_eq!(result.window, None);
     }
 }
 
@@ -270,6 +278,7 @@ fn results_come_in_the_order_the_rule_sets_were_selected() {
 
 #[test]
 fn only_the_iso_verdict_is_provisional() {
+    // In the order of `RULE_SETS`, ISO 9241-391 is the fourth.
     let video = Video::full_frame((30, 1), vec![BLACK; 3]);
     let analysis = analyse(&video.definition(), &RULE_SETS);
     let provisional: Vec<bool> = analysis
@@ -277,7 +286,7 @@ fn only_the_iso_verdict_is_provisional() {
         .iter()
         .map(|result| result.rule_set.provisional)
         .collect();
-    assert_eq!(provisional, [false, false, true]);
+    assert_eq!(provisional, [false, false, false, true, false]);
 }
 
 #[test]
@@ -313,6 +322,28 @@ fn a_verdict_lists_the_interpretations_it_relied_on() {
             "red-on-linear-light-counted-apart",
         ]
     );
+    // WCAG and the Trace Center 2024 proposal define their limits on sRGB
+    // content and measure windows of the frame.
+    assert_eq!(
+        interpretation_ids(&video, WCAG_2_3_1),
+        [
+            "transition-within-66-ms",
+            "runs-in-a-half-open-second",
+            "flash-area-is-counted-per-pixel",
+            "window-scales-with-the-frame",
+            "red-on-linear-light-counted-apart",
+        ]
+    );
+    assert_eq!(
+        interpretation_ids(&video, TRACE_2024),
+        [
+            "transition-within-66-ms",
+            "runs-in-a-half-open-second",
+            "transitions-pass-a-synchrony-gate",
+            "window-scales-with-the-frame",
+            "red-on-linear-light-counted-apart",
+        ]
+    );
 }
 
 #[test]
@@ -330,6 +361,15 @@ fn sdr_video_lists_the_display_each_rule_set_assumes() {
     assert_eq!(
         interpretation_ids(&video, ISO_9241_391)[0],
         "sdr-video-on-the-ofcom-table"
+    );
+    assert_eq!(
+        interpretation_ids(&video, WCAG_2_3_1)[0],
+        "sdr-video-on-a-bt1886-display"
+    );
+    // The proposal names the BT.1886 display itself, so nothing is assumed.
+    assert_eq!(
+        interpretation_ids(&video, TRACE_2024)[0],
+        "transition-within-66-ms"
     );
 }
 
@@ -379,7 +419,8 @@ fn y_cb_cr_frames_are_converted_and_analysed() {
         },
         field_order: FieldOrder::Progressive,
     };
-    let mut analyzer = Analyzer::new(&RULE_SETS, format).expect("SDR video");
+    let mut analyzer =
+        Analyzer::new(&RULE_SETS, ViewingCondition::Default, format).expect("SDR video");
     for pts in 0..9 {
         let luma = if pts % 2 == 0 { 16 } else { 235 };
         let pixels = Pixels::PlanarYCbCr {
@@ -415,7 +456,7 @@ fn sdr_video_format() -> FrameFormat {
 /// The photometry stages, then the detection and counting stages for
 /// luminance transitions.
 fn stage_counts(rule_sets: &[RuleSet], format: FrameFormat) -> (usize, usize, usize) {
-    let stages = Analyzer::new(rule_sets, format)
+    let stages = Analyzer::new(rule_sets, ViewingCondition::Default, format)
         .expect("SDR content")
         .stages();
     (stages.luminance, stages.detection, stages.counting)
@@ -423,7 +464,7 @@ fn stage_counts(rule_sets: &[RuleSet], format: FrameFormat) -> (usize, usize, us
 
 /// The detection and counting stages for red transitions.
 fn red_stage_counts(rule_sets: &[RuleSet], format: FrameFormat) -> (usize, usize) {
-    let stages = Analyzer::new(rule_sets, format)
+    let stages = Analyzer::new(rule_sets, ViewingCondition::Default, format)
         .expect("SDR content")
         .stages();
     (stages.red_detection, stages.red_counting)
@@ -431,10 +472,17 @@ fn red_stage_counts(rule_sets: &[RuleSet], format: FrameFormat) -> (usize, usize
 
 #[test]
 fn rule_sets_with_equal_limits_share_their_stages() {
-    // sRGB content has one photometric model, and the three rule sets have
-    // one critical difference and lookback. ISO counts apart, because it
-    // merges fast flashes.
-    assert_eq!(stage_counts(&RULE_SETS, srgb_format(2, 2)), (1, 1, 2));
+    // sRGB content has one photometric model. ITU-R, Ofcom, ISO and WCAG
+    // have one critical difference and lookback, and the Trace Center 2024
+    // proposal adds a contrast rule for bright states. ITU-R and Ofcom count
+    // together. ISO and the proposal each merge fast flashes at their own
+    // interval, WCAG drops fine patterns, and the proposal has its gate.
+    assert_eq!(stage_counts(&RULE_SETS, srgb_format(2, 2)), (1, 2, 4));
+    assert_eq!(stage_counts(&BROADCAST, srgb_format(2, 2)), (1, 1, 2));
+    assert_eq!(
+        stage_counts(&[ITU_R_BT1702_3, WCAG_2_3_1], srgb_format(2, 2)),
+        (1, 1, 2)
+    );
     assert_eq!(
         stage_counts(&[ITU_R_BT1702_3, OFCOM_ANNEX_1], srgb_format(2, 2)),
         (1, 1, 1)
@@ -448,9 +496,11 @@ fn rule_sets_with_equal_limits_share_their_stages() {
 
 #[test]
 fn sdr_video_is_measured_once_per_assumed_display() {
-    // ITU-R assumes a BT.1886 display, Ofcom and ISO the Ofcom table. Ofcom
-    // and ISO share photometry and detection and count apart.
-    assert_eq!(stage_counts(&RULE_SETS, sdr_video_format()), (2, 2, 3));
+    // ITU-R, WCAG and the Trace Center 2024 proposal assume a BT.1886
+    // display, Ofcom and ISO the Ofcom table. Ofcom and ISO share photometry
+    // and detection and count apart, and so do ITU-R and WCAG.
+    assert_eq!(stage_counts(&RULE_SETS, sdr_video_format()), (2, 3, 5));
+    assert_eq!(stage_counts(&BROADCAST, sdr_video_format()), (2, 2, 3));
     assert_eq!(
         stage_counts(&[OFCOM_ANNEX_1, ISO_9241_391], sdr_video_format()),
         (1, 1, 2)
@@ -459,16 +509,24 @@ fn sdr_video_is_measured_once_per_assumed_display() {
 
 #[test]
 fn red_transitions_share_their_stages_like_luminance_transitions() {
-    // The three rule sets have one chromaticity distance. ISO counts apart,
-    // because it merges fast flashes.
-    assert_eq!(red_stage_counts(&RULE_SETS, srgb_format(2, 2)), (1, 2));
+    // ITU-R, Ofcom, ISO and WCAG have one chromaticity distance, more than
+    // 0.2. The Trace Center 2024 proposal counts 0.2 itself. Red transitions
+    // are counted under the merge and admission rules of luminance
+    // transitions, so the counting stages split the same way.
+    assert_eq!(red_stage_counts(&RULE_SETS, srgb_format(2, 2)), (2, 4));
+    assert_eq!(red_stage_counts(&BROADCAST, srgb_format(2, 2)), (1, 2));
+    assert_eq!(
+        red_stage_counts(&[ITU_R_BT1702_3, WCAG_2_3_1], srgb_format(2, 2)),
+        (1, 2)
+    );
     assert_eq!(
         red_stage_counts(&[ITU_R_BT1702_3, OFCOM_ANNEX_1], srgb_format(2, 2)),
         (1, 1)
     );
     assert_eq!(red_stage_counts(&[ISO_9241_391], srgb_format(2, 2)), (1, 1));
     // The red share and the chromaticity depend on the assumed display.
-    assert_eq!(red_stage_counts(&RULE_SETS, sdr_video_format()), (2, 3));
+    assert_eq!(red_stage_counts(&RULE_SETS, sdr_video_format()), (3, 5));
+    assert_eq!(red_stage_counts(&BROADCAST, sdr_video_format()), (2, 3));
     assert_eq!(
         red_stage_counts(&[OFCOM_ANNEX_1, ISO_9241_391], sdr_video_format()),
         (1, 2)

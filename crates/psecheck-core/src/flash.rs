@@ -1,5 +1,5 @@
 //! The stages between photometry and a verdict: transition detection,
-//! counting and flash area.
+//! admission, counting and flash area.
 //!
 //! `docs/architecture/analysis-model.md` in the repository is the design.
 //! Every stage here works on whole numbers: luminance in units of 1/65,536
@@ -10,8 +10,10 @@
 // Every comparison in these stages decides a verdict.
 #![deny(clippy::float_arithmetic)]
 
+pub(crate) mod admission;
 pub(crate) mod clock;
 pub(crate) mod counting;
 pub(crate) mod detection;
 pub(crate) mod history;
 pub(crate) mod red;
+pub(crate) mod window;

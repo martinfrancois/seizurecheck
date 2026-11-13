@@ -1,13 +1,20 @@
-//! The area limit: the flash area must be more than a quarter of the frame.
+//! The area limit of ITU-R BT.1702-3, Ofcom and ISO 9241-391: the flash area
+//! must be more than a quarter of the frame. `windows.rs` has the area limits
+//! of WCAG 2.3.1 and the Trace Center 2024 proposal.
 
 use psecheck_testgen::{ColourEncoding, Layer, Mask, Rational, VideoDefinition};
 
-use crate::support::{ALL_FAIL, ALL_PASS, BLACK, Verdicts, Video, WHITE, toggling, verdicts};
+use crate::support::{
+    BLACK, BroadcastVerdicts, Fail, Pass, Video, WHITE, broadcast_verdicts, toggling,
+};
+
+const ALL_PASS: BroadcastVerdicts = [Pass; 3];
+const ALL_FAIL: BroadcastVerdicts = [Fail; 3];
 
 /// Seven transitions within a quarter of a second on the first `area_pixels`
 /// pixels of a frame.
-fn flashing_area(width: u32, height: u32, area_pixels: usize) -> Verdicts {
-    Video {
+fn flashing_area(width: u32, height: u32, area_pixels: usize) -> BroadcastVerdicts {
+    let video = Video {
         width,
         height,
         bit_depth: 8,
@@ -16,8 +23,8 @@ fn flashing_area(width: u32, height: u32, area_pixels: usize) -> Verdicts {
         background: BLACK,
         area_pixels,
         colours: toggling(BLACK, WHITE, &[2, 3, 4, 5, 6, 7, 8], 12),
-    }
-    .verdicts()
+    };
+    broadcast_verdicts(&video.definition())
 }
 
 #[test]
@@ -88,14 +95,14 @@ fn two_areas_that_flash_out_of_step_add_up() {
     // seven transitions, the two areas at different frames.
     let even = toggling(BLACK, WHITE, &[2, 4, 6, 8, 10, 12, 14], 20);
     let odd = toggling(BLACK, WHITE, &[3, 5, 7, 9, 11, 13, 15], 20);
-    assert_eq!(verdicts(&two_areas(10, even, 10, odd)), ALL_FAIL);
+    assert_eq!(broadcast_verdicts(&two_areas(10, even, 10, odd)), ALL_FAIL);
 }
 
 #[test]
 fn two_areas_under_a_quarter_together_pass() {
     let even = toggling(BLACK, WHITE, &[2, 4, 6, 8, 10, 12, 14], 20);
     let odd = toggling(BLACK, WHITE, &[3, 5, 7, 9, 11, 13, 15], 20);
-    assert_eq!(verdicts(&two_areas(8, even, 8, odd)), ALL_PASS);
+    assert_eq!(broadcast_verdicts(&two_areas(8, even, 8, odd)), ALL_PASS);
 }
 
 #[test]
@@ -104,7 +111,10 @@ fn transitions_of_different_pixels_do_not_add_up_to_a_count() {
     // pixel sees more than four transitions.
     let first = toggling(BLACK, WHITE, &[2, 4, 6, 8], 20);
     let second = toggling(BLACK, WHITE, &[9, 11, 13, 15], 20);
-    assert_eq!(verdicts(&two_areas(32, first, 32, second)), ALL_PASS);
+    assert_eq!(
+        broadcast_verdicts(&two_areas(32, first, 32, second)),
+        ALL_PASS
+    );
 }
 
 #[test]
@@ -113,8 +123,8 @@ fn a_flashing_area_next_to_a_slower_one_counts_alone() {
     let fast = toggling(BLACK, WHITE, &[2, 4, 6, 8, 10, 12, 14], 20);
     let slow = toggling(BLACK, WHITE, &[2, 4, 6, 8], 20);
     assert_eq!(
-        verdicts(&two_areas(17, fast.clone(), 40, slow.clone())),
+        broadcast_verdicts(&two_areas(17, fast.clone(), 40, slow.clone())),
         ALL_FAIL
     );
-    assert_eq!(verdicts(&two_areas(16, fast, 40, slow)), ALL_PASS);
+    assert_eq!(broadcast_verdicts(&two_areas(16, fast, 40, slow)), ALL_PASS);
 }

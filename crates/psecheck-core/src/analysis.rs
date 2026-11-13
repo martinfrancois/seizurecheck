@@ -4,8 +4,8 @@
 //! selected rule set in the same pass. Rule sets whose limits are equal share
 //! the work: photometry runs once per photometric model, transition detection
 //! once per critical difference or chromaticity distance, and counting once
-//! per kind of flash, transition limit and merge rule. Only the area test and
-//! the failures are kept per rule set.
+//! per kind of flash, transition limit, merge rule and admission rule. Only
+//! the area test and the failures are kept per rule set.
 //! `docs/adr/0054-one-pass-core-with-rule-sets-as-data.md` in the repository
 //! says why.
 //!
@@ -20,6 +20,7 @@ use core::fmt;
 
 use crate::colour::Transfer;
 use crate::conversion::rgb_row;
+use crate::flash::admission::{FinePatternFilter, FrameSize, Scratch, SynchronyGate};
 use crate::flash::clock::{Clock, ClockError, Edge, FrameNumber};
 use crate::flash::counting::{Counter, FlashArea};
 use crate::flash::detection::{Direction, detect};
@@ -28,11 +29,13 @@ use crate::flash::red::{self, RedPlanes};
 use crate::frame::{Frame, FrameError, FrameFormat, Timestamp};
 use crate::photometry::{Photometer, PhotometricModel, PhotometryError};
 use crate::rule_set::{
-    Admission, COUNTING_WINDOW, ChromaticityDistance, CriticalDifference, FlashKind, FlashRule,
-    Interpretation, Interval, ReliedOn, RuleSet, RuleSetId,
+    Admission, AreaLimit, AreaTest, COUNTING_WINDOW, ChromaticityDistance, CriticalDifference,
+    FlashKind, FlashRule, Interpretation, Interval, Region, ReliedOn, RuleSet, RuleSetId,
 };
+use crate::viewing_condition::ViewingCondition;
 
 pub use crate::flash::counting::Bounds;
+pub use crate::viewing_condition::Window;
 
 /// A pass or a fail of one video against one rule set.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -71,13 +74,25 @@ pub struct Failure {
     /// saw: one more than the rule allows. Counting stops there, because a
     /// verdict needs no more.
     pub transitions: u32,
-    /// The largest flash area of the span, in pixels.
+    /// The largest flash area of the span, in pixels. Where the area limit
+    /// is measured in a window, these are the pixels of the flash area
+    /// inside the one window that holds the most of them.
     pub area_pixels: u64,
-    /// The pixels of the region the area limit applies to: the whole frame.
+    /// The pixels of the region the area limit is a share of: the whole
+    /// frame, or one window. A window can be larger than the frame, see
+    /// [`RuleSetResult::window`]. Where the area limit applies to each
+    /// transition, as under the Trace Center 2024 proposal, the flash area
+    /// was not compared with it, and `area_pixels` can be any share of this
+    /// number.
     pub region_pixels: u64,
     /// The smallest rectangle around the flash area of every frame of the
     /// span.
     pub bounds: Bounds,
+    /// The window that held the most pixels of the flash area, at the frame
+    /// with the largest `area_pixels`: the first such window in row order,
+    /// clipped to the frame. `None` where the flash area is measured on the
+    /// whole frame, and where the area limit applies to each transition.
+    pub window: Option<Bounds>,
 }
 
 /// The result of one rule set.
@@ -94,6 +109,10 @@ pub struct RuleSetResult {
     pub failures: Vec<Failure>,
     /// The interpretations this verdict relied on.
     pub interpretations: Vec<Interpretation>,
+    /// The window the area limit was measured in, in pixels of the frame,
+    /// under the viewing condition of the analysis. `None` for a rule set
+    /// that measures the whole frame.
+    pub window: Option<Window>,
 }
 
 /// What the analysis found, per rule set.
@@ -105,6 +124,8 @@ pub struct Analysis {
     pub format: FrameFormat,
     /// The number of frames analysed.
     pub frames: u64,
+    /// The viewing condition the windows of the area limits were sized for.
+    pub viewing_condition: ViewingCondition,
     /// One result per selected rule set, in the order they were selected.
     pub results: Vec<RuleSetResult>,
 }
@@ -144,6 +165,9 @@ pub struct Stages {
 pub enum AnalysisError {
     /// The format has no pixels, or more than this platform can address.
     Format(FrameError),
+    /// The format has 2^32 pixels or more, and a selected rule set measures
+    /// windows, whose pixels are counted in 32 bits.
+    TooManyPixels,
     /// The content can't be measured, for example PQ or HLG content.
     Photometry(PhotometryError),
     /// A frame's size, bit depth, colour description or field order differs
@@ -172,6 +196,11 @@ impl fmt::Display for AnalysisError {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Format(error) => write!(formatter, "the format can't be analysed: {error}"),
+            Self::TooManyPixels => write!(
+                formatter,
+                "the frame has more than {} pixels, the most a rule set that measures windows can count",
+                u32::MAX
+            ),
             Self::Photometry(error) => error.fmt(formatter),
             Self::FormatChanged { frame } => write!(
                 formatter,
@@ -271,17 +300,238 @@ enum Detection {
     Red(usize),
 }
 
-/// The run rings for one kind of transition, transition limit and merge
-/// rule.
+/// The transitions a detection stage found at the newest frame.
+#[derive(Clone, Copy, Debug)]
+struct FrameTransitions<'a> {
+    of_pixels: &'a [Option<Direction>],
+    /// Whether any pixel has a transition.
+    any: bool,
+}
+
+impl DetectionStage {
+    fn frame_transitions(&self) -> FrameTransitions<'_> {
+        FrameTransitions {
+            of_pixels: &self.transitions,
+            any: self.any_transition,
+        }
+    }
+}
+
+impl RedDetectionStage {
+    fn frame_transitions(&self) -> FrameTransitions<'_> {
+        FrameTransitions {
+            of_pixels: &self.transitions,
+            any: self.any_transition,
+        }
+    }
+}
+
+/// The frame a counting stage counts next, under an admission rule that
+/// decides a frame as it arrives.
+#[derive(Clone, Copy, Debug)]
+struct Waiting {
+    number: FrameNumber,
+    arrival: Arrival,
+    /// Whether the frame has a transition, which the stage's `admitted`
+    /// then holds.
+    has_transitions: bool,
+}
+
+/// What the counting stage needs to know about a frame. It travels with the
+/// frame while the synchrony gate holds the frame back.
+#[derive(Clone, Copy, Debug)]
+struct Arrival {
+    at: FrameTime,
+    /// The oldest frame inside the counting window that ends at this frame.
+    window_from: FrameNumber,
+    /// The oldest frame within the merge interval before this frame, when
+    /// the stage merges fast flashes.
+    merge_from: Option<FrameNumber>,
+}
+
+/// An admission rule in pixels of the frame. Two rule sets share a counting
+/// stage only when theirs are equal.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum AdmissionRule {
+    All,
+    FinePattern(FinePatternFilter),
+    SynchronyGate {
+        within: Interval,
+        window: Window,
+        limit: AreaLimit,
+    },
+}
+
+impl AdmissionRule {
+    /// The admission rule of `rule` for frames of `format` under
+    /// `viewing_condition`.
+    fn of(rule: &FlashRule, viewing_condition: ViewingCondition, format: &FrameFormat) -> Self {
+        match rule.admission {
+            Admission::All => Self::All,
+            Admission::FinePattern(test) => {
+                let pixels = |angle| {
+                    viewing_condition.pixels_of_angle(
+                        angle,
+                        test.field_width_css_pixels,
+                        format.width,
+                        format.height,
+                    )
+                };
+                // The smallest square that is not fine has the angle rounded
+                // up to whole pixels. The balance box is rounded down and
+                // holds at least two pixels a side, so that it can hold both
+                // directions.
+                let (_, block) = pixels(test.coarse_from);
+                let (balance_box, _) = pixels(test.balance_box);
+                Self::FinePattern(FinePatternFilter {
+                    block,
+                    balance_box: balance_box.max(2),
+                    balance: test.balance,
+                })
+            }
+            Admission::SynchronyGate(within) => Self::SynchronyGate {
+                within,
+                // On the whole frame the gate has one window, the frame.
+                window: window_of(rule.area.region, viewing_condition, format).unwrap_or(Window {
+                    width: format.width,
+                    height: format.height,
+                }),
+                limit: rule.area,
+            },
+        }
+    }
+
+    /// The span of time the rule asks the clock about, when it has one.
+    fn interval(self) -> Option<Interval> {
+        match self {
+            Self::All | Self::FinePattern(_) => None,
+            Self::SynchronyGate { within, .. } => Some(within),
+        }
+    }
+}
+
+/// The window `region` stands for on frames of `format`, or `None` for the
+/// whole frame.
+fn window_of(
+    region: Region,
+    viewing_condition: ViewingCondition,
+    format: &FrameFormat,
+) -> Option<Window> {
+    match region {
+        Region::WholeFrame => None,
+        Region::Window { width, height } => {
+            Some(viewing_condition.window(width, height, format.width, format.height))
+        }
+    }
+}
+
+/// The state an admission rule keeps between frames.
+#[derive(Debug)]
+enum Admitter {
+    All,
+    FinePattern {
+        filter: FinePatternFilter,
+        /// Whether the filter dropped any transition so far.
+        dropped: bool,
+    },
+    SynchronyGate(SynchronyGate<Arrival>),
+}
+
+/// The run rings for one kind of transition, transition limit, merge rule
+/// and admission rule.
 #[derive(Debug)]
 struct CountingStage {
     detection: Detection,
     transition_limit: u32,
     merge_interval: Option<Interval>,
-    admission: Admission,
+    admission: AdmissionRule,
+    admitter: Admitter,
+    /// The admitted transitions of the frame that is counted next.
+    admitted: Vec<Option<Direction>>,
+    /// The frame that is counted next, under an admission rule that decides
+    /// a frame as it arrives.
+    waiting: Option<Waiting>,
     counter: Counter,
-    /// The flash area at the newest frame.
-    area: FlashArea,
+}
+
+impl CountingStage {
+    /// Takes the transitions of the frame `number`. `synchronised_from` is
+    /// the oldest frame within the synchrony interval before it, under an
+    /// admission rule with such an interval.
+    fn offer(
+        &mut self,
+        found: FrameTransitions<'_>,
+        number: FrameNumber,
+        arrival: Arrival,
+        synchronised_from: Option<FrameNumber>,
+        frame: FrameSize,
+        scratch: &mut Scratch,
+    ) {
+        let waiting = Waiting {
+            number,
+            arrival,
+            has_transitions: found.any,
+        };
+        match &mut self.admitter {
+            Admitter::All => {
+                if found.any {
+                    self.admitted.clear();
+                    self.admitted.extend_from_slice(found.of_pixels);
+                }
+                self.waiting = Some(waiting);
+            }
+            Admitter::FinePattern { filter, dropped } => {
+                if found.any {
+                    *dropped |= filter.admit(found.of_pixels, frame, scratch, &mut self.admitted);
+                }
+                self.waiting = Some(waiting);
+            }
+            Admitter::SynchronyGate(gate) => gate.push(
+                number,
+                synchronised_from.expect("the gate has a synchrony interval"),
+                arrival,
+                found.of_pixels,
+            ),
+        }
+    }
+
+    /// Counts the admitted transitions of the next frame whose admission is
+    /// decided, and returns that frame with its flash area. The synchrony
+    /// gate decides a frame when later frames have arrived, or when the
+    /// video has `ended`.
+    fn count_next(
+        &mut self,
+        ended: bool,
+        frame: FrameSize,
+        scratch: &mut Scratch,
+    ) -> Option<(Arrival, FlashArea)> {
+        let Waiting {
+            number,
+            arrival,
+            has_transitions,
+        } = match &mut self.admitter {
+            Admitter::All | Admitter::FinePattern { .. } => self.waiting.take(),
+            Admitter::SynchronyGate(gate) => gate
+                .next_decided(ended, frame, scratch, &mut self.admitted)
+                .map(|(number, arrival)| Waiting {
+                    number,
+                    arrival,
+                    has_transitions: true,
+                }),
+        }?;
+        // A frame without a transition changes no run.
+        if has_transitions {
+            self.counter
+                .record(&self.admitted, number, arrival.merge_from);
+        }
+        Some((arrival, self.counter.flash_area(arrival.window_from)))
+    }
+
+    /// Whether the admission rule dropped a transition as part of a fine,
+    /// balanced pattern.
+    fn dropped_a_fine_pattern(&self) -> bool {
+        matches!(self.admitter, Admitter::FinePattern { dropped: true, .. })
+    }
 }
 
 /// One kind of flash under one rule set, with the failures found so far.
@@ -292,7 +542,7 @@ struct KindState {
     clause: &'static str,
     /// The index of the counting stage it reads.
     counting: usize,
-    /// The failure that includes the newest frame.
+    /// The failure that includes the newest counted frame.
     open: Option<Failure>,
     failures: Vec<Failure>,
 }
@@ -307,6 +557,42 @@ impl KindState {
             failures: Vec::new(),
         }
     }
+
+    /// Opens, extends or closes the failure with what the frame at `at`
+    /// shows. A failure that opens reports `transitions` and
+    /// `region_pixels`.
+    fn track(
+        &mut self,
+        found: Option<OverTheLimit>,
+        at: FrameTime,
+        transitions: u32,
+        region_pixels: u64,
+    ) {
+        let Some(found) = found else {
+            self.failures.extend(self.open.take());
+            return;
+        };
+        if let Some(failure) = &mut self.open {
+            failure.end = at;
+            failure.bounds = failure.bounds.union(found.bounds);
+            if found.area_pixels > failure.area_pixels {
+                failure.area_pixels = found.area_pixels;
+                failure.window = found.window;
+            }
+        } else {
+            self.open = Some(Failure {
+                kind: self.kind,
+                clause: self.clause,
+                start: at,
+                end: at,
+                transitions,
+                area_pixels: found.area_pixels,
+                region_pixels,
+                bounds: found.bounds,
+                window: found.window,
+            });
+        }
+    }
 }
 
 /// One rule set with what was found so far.
@@ -317,16 +603,91 @@ struct RuleState {
     detection: usize,
     /// The index of the detection stage of its red transitions.
     red_detection: usize,
+    /// The window its area limit is measured in, or `None` for the whole
+    /// frame.
+    window: Option<Window>,
     /// Luminance flashes, then red flashes: the order of two failures that
     /// begin at the same frame.
     kinds: [KindState; 2],
+}
+
+/// A flash area that breaks a rule set's limits at one frame.
+#[derive(Clone, Copy, Debug)]
+struct OverTheLimit {
+    area_pixels: u64,
+    bounds: Bounds,
+    window: Option<Bounds>,
+}
+
+impl RuleState {
+    /// The pixels of the region the area limit is a share of.
+    fn region_pixels(&self, frame_pixels: u64) -> u64 {
+        self.window.map_or(frame_pixels, Window::pixels)
+    }
+
+    /// Whether the flash area `area` of a frame breaks the limits, and with
+    /// how many pixels. `counter` holds the counts the area was taken from.
+    fn measure(
+        &self,
+        area: FlashArea,
+        counter: &Counter,
+        arrival: &Arrival,
+        frame: FrameSize,
+        scratch: &mut Scratch,
+    ) -> Option<OverTheLimit> {
+        // A red flash has the area limit of the luminance flash.
+        let flash = &self.rule_set.luminance_flash;
+        let bounds = area.bounds?;
+        let whole_area = OverTheLimit {
+            area_pixels: area.pixels,
+            bounds,
+            window: None,
+        };
+        match (flash.area_test(), self.window) {
+            // Every counted transition has passed the area limit already.
+            (AreaTest::EachTransition, _) => Some(whole_area),
+            (AreaTest::FlashArea, None) => flash
+                .area
+                .is_exceeded(area.pixels, frame_pixels(frame))
+                .then_some(whole_area),
+            (AreaTest::FlashArea, Some(window)) => {
+                // Where the whole flash area is within the limit, no window
+                // holds more of it.
+                if !flash.area.is_exceeded(area.pixels, window.pixels()) {
+                    return None;
+                }
+                let set = &mut scratch.set;
+                set.fill(
+                    frame.width,
+                    frame.height,
+                    counter.over_the_limit(arrival.window_from),
+                );
+                let (pixels, place) = set.densest_window(window.width, window.height);
+                flash
+                    .area
+                    .is_exceeded(u64::from(pixels), window.pixels())
+                    .then_some(OverTheLimit {
+                        area_pixels: u64::from(pixels),
+                        bounds,
+                        window: Some(place),
+                    })
+            }
+        }
+    }
+}
+
+/// The pixels of a frame of this size.
+fn frame_pixels(frame: FrameSize) -> u64 {
+    u64::try_from(frame.width).expect("a width fits in 64 bits")
+        * u64::try_from(frame.height).expect("a height fits in 64 bits")
 }
 
 /// Checks the frames of one video against the selected rule sets.
 #[derive(Debug)]
 pub struct Analyzer {
     format: FrameFormat,
-    frame_pixels: u64,
+    frame: FrameSize,
+    viewing_condition: ViewingCondition,
     clock: Clock,
     frames: u64,
     /// The R'G'B' code values of the newest frames. A red transition reads
@@ -340,22 +701,41 @@ pub struct Analyzer {
     countings: Vec<CountingStage>,
     rules: Vec<RuleState>,
     row: Vec<[u16; 3]>,
+    scratch: Scratch,
 }
 
 impl Analyzer {
-    /// Sets up the analysis of a video whose frames all have `format`. An
-    /// empty selection of rule sets is analysed too and gives no result.
+    /// Sets up the analysis of a video whose frames all have `format`, seen
+    /// under `viewing_condition`. An empty selection of rule sets is
+    /// analysed too and gives no result.
+    ///
+    /// The viewing condition sizes the windows of the rule sets that limit
+    /// flashes to a share of the viewer's field of view. The other rule sets
+    /// do not depend on it.
     ///
     /// # Errors
     ///
     /// [`AnalysisError::Photometry`] when no photometric model exists for
     /// the content, as for PQ and HLG. [`AnalysisError::Format`] when the
-    /// format has no pixels or too many.
-    pub fn new(rule_sets: &[RuleSet], format: FrameFormat) -> Result<Self, AnalysisError> {
-        let pixels = pixel_count(&format).map_err(AnalysisError::Format)?;
+    /// format has no pixels or more than the platform can address.
+    /// [`AnalysisError::TooManyPixels`] when it has 2^32 pixels or more and
+    /// a selected rule set measures windows.
+    pub fn new(
+        rule_sets: &[RuleSet],
+        viewing_condition: ViewingCondition,
+        format: FrameFormat,
+    ) -> Result<Self, AnalysisError> {
+        let frame = frame_size(&format).map_err(AnalysisError::Format)?;
+        // The windows are counted in 32 bits. This is checked before any
+        // stage reserves memory for the frame.
+        if rule_sets.iter().any(measures_windows) && u32::try_from(frame_pixels(frame)).is_err() {
+            return Err(AnalysisError::TooManyPixels);
+        }
+        let pixels = frame.width * frame.height;
         let mut analyzer = Self {
             format,
-            frame_pixels: u64::from(format.width) * u64::from(format.height),
+            frame,
+            viewing_condition,
             clock: Clock::new(longest_interval(rule_sets)),
             frames: 0,
             code_values: History::new(pixels),
@@ -365,6 +745,7 @@ impl Analyzer {
             countings: Vec::new(),
             rules: Vec::new(),
             row: Vec::new(),
+            scratch: Scratch::default(),
         };
         for rule_set in rule_sets {
             let model =
@@ -383,6 +764,7 @@ impl Analyzer {
                 red_rule.chromaticity_distance,
                 rule.lookback,
             );
+            let admission = AdmissionRule::of(rule, viewing_condition, &format);
             let kinds = [
                 (
                     FlashKind::Luminance,
@@ -396,13 +778,14 @@ impl Analyzer {
                 ),
             ]
             .map(|(kind, clause, detection)| {
-                let counting = analyzer.counting_stage(detection, rule, pixels);
+                let counting = analyzer.counting_stage(detection, rule, admission, pixels);
                 KindState::new(kind, clause, counting)
             });
             analyzer.rules.push(RuleState {
                 rule_set: *rule_set,
                 detection,
                 red_detection,
+                window: window_of(rule.area.region, viewing_condition, &format),
                 kinds,
             });
         }
@@ -487,15 +870,21 @@ impl Analyzer {
     }
 
     /// The index of the counting stage that counts the transitions of
-    /// `detection` within the limits of `rule`, added when no rule set
-    /// before asked for it.
-    fn counting_stage(&mut self, detection: Detection, rule: &FlashRule, pixels: usize) -> usize {
+    /// `detection` within the limits of `rule` and under `admission`, added
+    /// when no rule set before asked for it.
+    fn counting_stage(
+        &mut self,
+        detection: Detection,
+        rule: &FlashRule,
+        admission: AdmissionRule,
+        pixels: usize,
+    ) -> usize {
         let transition_limit = rule.transition_limit();
         if let Some(index) = self.countings.iter().position(|stage| {
             stage.detection == detection
                 && stage.transition_limit == transition_limit
                 && stage.merge_interval == rule.merge_interval
-                && stage.admission == rule.admission
+                && stage.admission == admission
         }) {
             return index;
         }
@@ -503,9 +892,20 @@ impl Analyzer {
             detection,
             transition_limit,
             merge_interval: rule.merge_interval,
-            admission: rule.admission,
+            admission,
+            admitter: match admission {
+                AdmissionRule::All => Admitter::All,
+                AdmissionRule::FinePattern(filter) => Admitter::FinePattern {
+                    filter,
+                    dropped: false,
+                },
+                AdmissionRule::SynchronyGate { window, limit, .. } => {
+                    Admitter::SynchronyGate(SynchronyGate::new(window, limit))
+                }
+            },
+            admitted: Vec::new(),
+            waiting: None,
             counter: Counter::new(self.format.width, pixels, transition_limit),
-            area: FlashArea::default(),
         });
         self.countings.len() - 1
     }
@@ -531,10 +931,10 @@ impl Analyzer {
     /// Takes the next frame of the video.
     ///
     /// The stages run in the order of the analysis model: photometry,
-    /// transition detection, counting, flash area, failures. De-interlacing,
-    /// a spatial filter and motion compensation would come before photometry.
-    /// They are open points of the analysis model and do nothing: a frame is
-    /// measured as it was decoded.
+    /// transition detection, admission, counting, flash area, failures.
+    /// De-interlacing, a spatial filter and motion compensation would come
+    /// before photometry. They are open points of the analysis model and do
+    /// nothing: a frame is measured as it was decoded.
     ///
     /// # Errors
     ///
@@ -562,11 +962,14 @@ impl Analyzer {
 
         self.measure(frame);
         let keep_from = self.detect_transitions(number);
-        self.count_runs(number);
-        self.track_failures(FrameTime {
-            frame: position,
-            timestamp: frame.timestamp(),
-        });
+        self.admit_transitions(
+            number,
+            FrameTime {
+                frame: position,
+                timestamp: frame.timestamp(),
+            },
+        );
+        self.count_runs(false);
         self.code_values.keep(number, keep_from);
         for stage in &mut self.photometries {
             stage.keep(number, keep_from);
@@ -638,65 +1041,55 @@ impl Analyzer {
         keep_from
     }
 
-    /// Adds the transitions of frame `number` to the run rings and measures
-    /// the flash area of every counting stage.
-    fn count_runs(&mut self, number: FrameNumber) {
+    /// Hands the transitions of frame `number`, shown at `at`, to the
+    /// admission rule of every counting stage.
+    fn admit_transitions(&mut self, number: FrameNumber, at: FrameTime) {
         let window_from = self.clock.oldest_within(COUNTING_WINDOW, Edge::Outside);
         for stage in &mut self.countings {
-            let merge_from = stage
-                .merge_interval
-                .map(|interval| self.clock.oldest_within(interval, Edge::Inside));
-            let (transitions, any_transition) = match stage.detection {
-                Detection::Luminance(index) => {
-                    let detection = &self.detections[index];
-                    (&detection.transitions, detection.any_transition)
-                }
-                Detection::Red(index) => {
-                    let detection = &self.red_detections[index];
-                    (&detection.transitions, detection.any_transition)
-                }
+            let within = |interval| self.clock.oldest_within(interval, Edge::Inside);
+            let arrival = Arrival {
+                at,
+                window_from,
+                merge_from: stage.merge_interval.map(within),
             };
-            // A frame without a transition changes no run.
-            if any_transition {
-                match stage.admission {
-                    Admission::All => stage.counter.record(transitions, number, merge_from),
-                }
-            }
-            stage.area = stage.counter.flash_area(window_from);
+            let found = match stage.detection {
+                Detection::Luminance(index) => self.detections[index].frame_transitions(),
+                Detection::Red(index) => self.red_detections[index].frame_transitions(),
+            };
+            stage.offer(
+                found,
+                number,
+                arrival,
+                stage.admission.interval().map(within),
+                self.frame,
+                &mut self.scratch,
+            );
         }
     }
 
-    /// Applies every rule set's area limit to the flash area of each kind at
-    /// the newest frame, and opens, extends or closes its failure.
-    fn track_failures(&mut self, at: FrameTime) {
-        for rule in &mut self.rules {
-            let flash = &rule.rule_set.luminance_flash;
-            for state in &mut rule.kinds {
-                let area = self.countings[state.counting].area;
-                let over_the_limit = area
-                    .bounds
-                    .filter(|_| flash.area.is_exceeded(area.pixels, self.frame_pixels));
-                let Some(bounds) = over_the_limit else {
-                    state.failures.extend(state.open.take());
-                    continue;
-                };
-                match &mut state.open {
-                    Some(failure) => {
-                        failure.end = at;
-                        failure.area_pixels = failure.area_pixels.max(area.pixels);
-                        failure.bounds = failure.bounds.union(bounds);
-                    }
-                    None => {
-                        state.open = Some(Failure {
-                            kind: state.kind,
-                            clause: state.clause,
-                            start: at,
-                            end: at,
-                            transitions: flash.transition_limit() + 1,
-                            area_pixels: area.pixels,
-                            region_pixels: self.frame_pixels,
-                            bounds,
-                        });
+    /// Counts the runs of every frame whose admission is decided, measures
+    /// its flash area, and opens, extends or closes the failures of every
+    /// rule set. Once the video has `ended`, every frame is decided.
+    fn count_runs(&mut self, ended: bool) {
+        let frame_pixels = frame_pixels(self.frame);
+        for (index, stage) in self.countings.iter_mut().enumerate() {
+            while let Some((arrival, area)) = stage.count_next(ended, self.frame, &mut self.scratch)
+            {
+                for rule in &mut self.rules {
+                    for kind in 0..rule.kinds.len() {
+                        if rule.kinds[kind].counting != index {
+                            continue;
+                        }
+                        let found = rule.measure(
+                            area,
+                            &stage.counter,
+                            &arrival,
+                            self.frame,
+                            &mut self.scratch,
+                        );
+                        let transitions = rule.rule_set.luminance_flash.transition_limit() + 1;
+                        let region_pixels = rule.region_pixels(frame_pixels);
+                        rule.kinds[kind].track(found, arrival.at, transitions, region_pixels);
                     }
                 }
             }
@@ -708,27 +1101,36 @@ impl Analyzer {
     /// # Errors
     ///
     /// [`AnalysisError::NoFrames`] when no frame was pushed.
-    pub fn finish(self) -> Result<Analysis, AnalysisError> {
+    pub fn finish(mut self) -> Result<Analysis, AnalysisError> {
         if self.frames == 0 {
             return Err(AnalysisError::NoFrames);
         }
+        self.count_runs(true);
         let countings = &self.countings;
         let detections = &self.detections;
         let red_detections = &self.red_detections;
         let transfer = self.format.colour.transfer;
+        let viewing_condition = self.viewing_condition;
         let results = self
             .rules
             .into_iter()
             .map(|rule| {
+                let stages = || rule.kinds.iter().map(|state| &countings[state.counting]);
                 let seen = Seen {
                     transfer,
                     gap_above_lookback: detections[rule.detection].gap_above_lookback,
-                    merged: rule
-                        .kinds
-                        .iter()
-                        .any(|state| countings[state.counting].counter.has_merged()),
+                    merged: stages().any(|stage| stage.counter.has_merged()),
                     red_against_black: red_detections[rule.red_detection].against_black,
+                    viewing_condition,
+                    fine_pattern_dropped: stages().any(CountingStage::dropped_a_fine_pattern),
                 };
+                let interpretations = rule
+                    .rule_set
+                    .interpretations
+                    .iter()
+                    .filter(|interpretation| interpretation.relied_on.holds(&seen))
+                    .copied()
+                    .collect();
                 let mut failures: Vec<Failure> = rule
                     .kinds
                     .into_iter()
@@ -745,32 +1147,36 @@ impl Analyzer {
                         Verdict::Fail
                     },
                     failures,
-                    interpretations: rule
-                        .rule_set
-                        .interpretations
-                        .iter()
-                        .filter(|interpretation| interpretation.relied_on.holds(&seen))
-                        .copied()
-                        .collect(),
+                    interpretations,
+                    window: rule.window,
                 }
             })
             .collect();
         Ok(Analysis {
             format: self.format,
             frames: self.frames,
+            viewing_condition,
             results,
         })
     }
 }
 
-/// The number of pixels of a frame with `format`.
-fn pixel_count(format: &FrameFormat) -> Result<usize, FrameError> {
+/// The size of a frame with `format`.
+fn frame_size(format: &FrameFormat) -> Result<FrameSize, FrameError> {
     if format.width == 0 || format.height == 0 {
         return Err(FrameError::EmptyFrame);
     }
     let width = usize::try_from(format.width).map_err(|_| FrameError::TooLarge)?;
     let height = usize::try_from(format.height).map_err(|_| FrameError::TooLarge)?;
-    width.checked_mul(height).ok_or(FrameError::TooLarge)
+    width.checked_mul(height).ok_or(FrameError::TooLarge)?;
+    Ok(FrameSize { width, height })
+}
+
+/// Whether the rule set counts pixels in windows of the frame: for its area
+/// limit, or to decide which transitions it admits.
+fn measures_windows(rule_set: &RuleSet) -> bool {
+    let rule = &rule_set.luminance_flash;
+    matches!(rule.area.region, Region::Window { .. }) || rule.admission != Admission::All
 }
 
 /// The longest span of time any of the rule sets asks the clock about.
@@ -779,7 +1185,11 @@ fn longest_interval(rule_sets: &[RuleSet]) -> Interval {
         .iter()
         .flat_map(|rule_set| {
             let rule = &rule_set.luminance_flash;
-            [Some(rule.lookback), rule.merge_interval]
+            let synchrony = match rule.admission {
+                Admission::All | Admission::FinePattern(_) => None,
+                Admission::SynchronyGate(within) => Some(within),
+            };
+            [Some(rule.lookback), rule.merge_interval, synchrony]
         })
         .flatten()
         .fold(COUNTING_WINDOW, |longest, interval| {
@@ -814,6 +1224,10 @@ impl Reach {
 }
 
 /// What an analysis saw of the things an interpretation can depend on.
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "each flag is one fact about the video, and no two exclude each other"
+)]
 struct Seen {
     transfer: Transfer,
     /// Whether two consecutive frames were further apart than the lookback.
@@ -822,6 +1236,9 @@ struct Seen {
     merged: bool,
     /// Whether some pixel changed between a saturated red and black.
     red_against_black: bool,
+    viewing_condition: ViewingCondition,
+    /// Whether a transition was dropped as part of a fine, balanced pattern.
+    fine_pattern_dropped: bool,
 }
 
 impl ReliedOn {
@@ -834,6 +1251,9 @@ impl ReliedOn {
             Self::FrameGapAboveLookback => seen.gap_above_lookback,
             Self::FastFlashesMerged => seen.merged,
             Self::RedAgainstBlack => seen.red_against_black,
+            Self::DefaultViewingCondition => !seen.viewing_condition.is_stated(),
+            Self::StatedViewingCondition => seen.viewing_condition.is_stated(),
+            Self::FinePatternDropped => seen.fine_pattern_dropped,
         }
     }
 }

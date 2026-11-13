@@ -3,30 +3,59 @@
 use psecheck_core::analysis::{Analysis, Analyzer, Verdict};
 use psecheck_core::colour::{ColourDescription, Matrix, Primaries, Range, Transfer};
 use psecheck_core::frame::{BitDepth, FieldOrder, Frame, FrameFormat, Pixels, TimeBase, Timestamp};
-use psecheck_core::rule_set::{FlashKind, RULE_SETS, RuleSet};
+use psecheck_core::rule_set::{
+    FlashKind, ISO_9241_391, ITU_R_BT1702_3, OFCOM_ANNEX_1, RULE_SETS, RuleSet, TRACE_2024,
+    WCAG_2_3_1,
+};
+use psecheck_core::viewing_condition::ViewingCondition;
 use psecheck_testgen::{ColourEncoding, Layer, Mask, Rational, Samples, VideoDefinition};
 
 pub use psecheck_core::analysis::Verdict::{Fail, Pass};
 
+/// The verdicts of the five rule sets in the order of `RULE_SETS`: ITU-R
+/// BT.1702-3, Ofcom, WCAG 2.3.1, ISO 9241-391 and the Trace Center 2024
+/// proposal.
+pub type Verdicts = [Verdict; 5];
+
+pub const ALL_PASS: Verdicts = [Pass; 5];
+pub const ALL_FAIL: Verdicts = [Fail; 5];
+
+/// The rule sets that measure the flash area on the whole frame.
+pub const BROADCAST: [RuleSet; 3] = [ITU_R_BT1702_3, OFCOM_ANNEX_1, ISO_9241_391];
+
 /// The verdicts of ITU-R BT.1702-3, Ofcom and ISO 9241-391, in that order.
-pub type Verdicts = [Verdict; 3];
+pub type BroadcastVerdicts = [Verdict; 3];
 
-pub const ALL_PASS: Verdicts = [Pass, Pass, Pass];
-pub const ALL_FAIL: Verdicts = [Fail, Fail, Fail];
+/// The rule sets that measure windows of the frame: WCAG 2.3.1 and the
+/// Trace Center 2024 proposal.
+pub const WINDOWED: [RuleSet; 2] = [WCAG_2_3_1, TRACE_2024];
 
-/// The kinds of flash that the failures of ITU-R BT.1702-3, Ofcom and ISO
-/// 9241-391 have, in that order.
-pub type Kinds = [Vec<FlashKind>; 3];
+/// The verdicts of WCAG 2.3.1 and of the Trace Center 2024 proposal, in that
+/// order.
+pub type WindowedVerdicts = [Verdict; 2];
 
-/// The same kinds of flash under each of the three rule sets.
+pub const BOTH_PASS: WindowedVerdicts = [Pass, Pass];
+/// WCAG 2.3.1 fails and the Trace Center 2024 proposal passes.
+pub const ONLY_WCAG_FAILS: WindowedVerdicts = [Fail, Pass];
+pub const BOTH_FAIL: WindowedVerdicts = [Fail, Fail];
+
+/// The kinds of flash that the failures of the five rule sets have, in the
+/// order of `RULE_SETS`.
+pub type Kinds = [Vec<FlashKind>; 5];
+
+/// The same kinds of flash under each of the five rule sets.
 pub fn all_fail_for(kinds: &[FlashKind]) -> Kinds {
-    [kinds.to_vec(), kinds.to_vec(), kinds.to_vec()]
+    core::array::from_fn(|_| kinds.to_vec())
 }
 
 pub const BLACK: [u16; 3] = [0, 0, 0];
 pub const WHITE: [u16; 3] = [255, 255, 255];
 /// The red primary of 8-bit sRGB: 42.52 cd/m2, a red share of 1.
 pub const RED: [u16; 3] = [255, 0, 0];
+/// Grey 127 is 42.45 cd/m2, 0.07 from the 42.52 of the red primary, and
+/// 0.2587 away from it on the diagram: a change between the two is a red
+/// transition and no luminance transition.
+pub const GREY: [u16; 3] = [127, 127, 127];
 
 pub fn grey(code: u16) -> [u16; 3] {
     [code, code, code]
@@ -84,15 +113,127 @@ impl Video {
         }
     }
 
-    /// The verdicts of the three rule sets.
+    /// The verdicts of the five rule sets.
     pub fn verdicts(&self) -> Verdicts {
         verdicts(&self.definition())
     }
 
-    /// The kinds of flash the three rule sets fail for.
+    /// The kinds of flash the five rule sets fail for.
     pub fn kinds(&self) -> Kinds {
         kinds(&self.definition())
     }
+}
+
+/// A mask of a `width` by `height` frame that covers the pixels `covered`
+/// names by column and row.
+pub fn mask(width: u32, height: u32, covered: impl Fn(u32, u32) -> bool) -> Mask {
+    let cells = (0..height)
+        .flat_map(|row| (0..width).map(move |column| (column, row)))
+        .map(|(column, row)| covered(column, row))
+        .collect();
+    Mask::new(width, height, cells).expect("one value per pixel")
+}
+
+/// Whether the pixel at `column` and `row` is one of the first `pixels`
+/// pixels, in row order, of a block that starts at `left` and `top` and has
+/// rows of `row_width` pixels.
+pub fn in_block(
+    (left, top): (u32, u32),
+    row_width: u32,
+    pixels: u32,
+    column: u32,
+    row: u32,
+) -> bool {
+    column >= left
+        && column < left + row_width
+        && row >= top
+        && (row - top) * row_width + (column - left) < pixels
+}
+
+/// A video at 8-bit sRGB on a black background. Each layer shows its colours,
+/// one per frame, on the pixels of its mask.
+pub fn layered(frame_rate: (u32, u32), layers: Vec<(Mask, Vec<[u16; 3]>)>) -> VideoDefinition {
+    let first = &layers.first().expect("at least one layer").0;
+    VideoDefinition {
+        width: first.width(),
+        height: first.height(),
+        bit_depth: 8,
+        colour_encoding: ColourEncoding::Srgb,
+        frame_rate: Rational {
+            numerator: frame_rate.0,
+            denominator: frame_rate.1,
+        },
+        lead_in: 0,
+        background: BLACK,
+        layers: layers
+            .into_iter()
+            .map(|(mask, colours)| Layer {
+                mask,
+                colours: colours.into_iter().map(Some).collect(),
+            })
+            .collect(),
+    }
+}
+
+/// A frame of `size` at 30 frames per second on which a block shows
+/// `colours`, one per frame, on a black background. The block starts at the
+/// column and row `at`, has rows of `row_width` pixels and holds `pixels`
+/// pixels, filled in row order.
+pub fn block_showing(
+    size: (u32, u32),
+    at: (u32, u32),
+    row_width: u32,
+    pixels: u32,
+    colours: Vec<[u16; 3]>,
+) -> VideoDefinition {
+    let block = mask(size.0, size.1, |column, row| {
+        in_block(at, row_width, pixels, column, row)
+    });
+    layered((30, 1), vec![(block, colours)])
+}
+
+/// Such a block that flashes between black and white, with seven
+/// transitions within a quarter of a second.
+pub fn flashing_block(
+    size: (u32, u32),
+    at: (u32, u32),
+    row_width: u32,
+    pixels: u32,
+) -> VideoDefinition {
+    block_showing(size, at, row_width, pixels, seven_transitions())
+}
+
+/// A 1920 by 1080 frame split in two sets of pixels that swap the colours
+/// `one` and `other` seven times within a quarter of a second. `first` says
+/// which pixels start at `one`.
+pub fn swapping(
+    one: [u16; 3],
+    other: [u16; 3],
+    first: impl Fn(u32, u32) -> bool,
+) -> VideoDefinition {
+    let changes = [2, 3, 4, 5, 6, 7, 8];
+    let starts_at_one = mask(1920, 1080, &first);
+    let starts_at_other = mask(1920, 1080, |column, row| !first(column, row));
+    layered(
+        (30, 1),
+        vec![
+            (starts_at_one, toggling(one, other, &changes, 12)),
+            (starts_at_other, toggling(other, one, &changes, 12)),
+        ],
+    )
+}
+
+/// A checkerboard with squares of `side` pixels that swap `one` and `other`.
+pub fn checkerboard(one: [u16; 3], other: [u16; 3], side: u32) -> VideoDefinition {
+    swapping(one, other, move |column, row| {
+        (column / side + row / side).is_multiple_of(2)
+    })
+}
+
+/// Seven changes between black and white, one per frame from frame 2 on,
+/// and then four still frames.
+pub fn seven_transitions() -> Vec<[u16; 3]> {
+    toggling(BLACK, WHITE, &[2, 3, 4, 5, 6, 7, 8], 12)
 }
 
 /// One colour per frame for a pixel that starts at `first` and changes to the
@@ -151,15 +292,27 @@ pub fn core_frame(frame: psecheck_testgen::Frame) -> Frame {
     Frame::new(format, timestamp, Pixels::PackedRgb(samples)).expect("a rendered frame is valid")
 }
 
-/// Renders `definition` and analyses it against `rule_sets`.
+/// Renders `definition` and analyses it against `rule_sets` under the
+/// default viewing condition.
 pub fn analyse(definition: &VideoDefinition, rule_sets: &[RuleSet]) -> Analysis {
+    analyse_under(ViewingCondition::Default, definition, rule_sets)
+}
+
+/// Renders `definition` and analyses it against `rule_sets` under
+/// `viewing_condition`.
+pub fn analyse_under(
+    viewing_condition: ViewingCondition,
+    definition: &VideoDefinition,
+    rule_sets: &[RuleSet],
+) -> Analysis {
     let mut frames = definition
         .frames()
         .expect("a definition that renders")
         .map(core_frame)
         .peekable();
     let format = *frames.peek().expect("at least one frame").format();
-    let mut analyzer = Analyzer::new(rule_sets, format).expect("content the rule sets can measure");
+    let mut analyzer = Analyzer::new(rule_sets, viewing_condition, format)
+        .expect("content the rule sets can measure");
     for frame in frames {
         analyzer.push(&frame).expect("frames in order");
     }
@@ -176,35 +329,59 @@ pub fn interpretation_ids(video: &Video, rule_set: RuleSet) -> Vec<&'static str>
         .collect()
 }
 
-/// The verdicts of the three rule sets on `definition`.
+/// The verdicts of `rule_sets` on `definition` under `viewing_condition`.
 ///
 /// The rule sets are analysed together, where they share work, and each on
 /// its own. Both must give the same result, or the sharing is wrong.
-pub fn verdicts(definition: &VideoDefinition) -> Verdicts {
-    let together = analyse(definition, &RULE_SETS);
-    for (rule_set, shared) in RULE_SETS.iter().zip(&together.results) {
-        let alone = analyse(definition, &[*rule_set]);
+pub fn verdicts_of<const N: usize>(
+    viewing_condition: ViewingCondition,
+    definition: &VideoDefinition,
+    rule_sets: &[RuleSet; N],
+) -> [Verdict; N] {
+    let together = analyse_under(viewing_condition, definition, rule_sets);
+    for (rule_set, shared) in rule_sets.iter().zip(&together.results) {
+        let alone = analyse_under(viewing_condition, definition, &[*rule_set]);
         assert_eq!(
             &alone.results[0], shared,
             "{} gives another result on its own than together with the other rule sets",
             rule_set.standard
         );
     }
-    [
-        together.results[0].verdict,
-        together.results[1].verdict,
-        together.results[2].verdict,
-    ]
+    core::array::from_fn(|index| together.results[index].verdict)
 }
 
-/// The kinds of flash each of the three rule sets fails for on `definition`,
+/// The verdicts of the five rule sets on `definition`.
+pub fn verdicts(definition: &VideoDefinition) -> Verdicts {
+    verdicts_of(ViewingCondition::Default, definition, &RULE_SETS)
+}
+
+/// The verdicts of the three rule sets that measure the whole frame.
+pub fn broadcast_verdicts(definition: &VideoDefinition) -> BroadcastVerdicts {
+    verdicts_of(ViewingCondition::Default, definition, &BROADCAST)
+}
+
+/// The verdicts of the two rule sets that measure windows.
+pub fn windowed_verdicts(definition: &VideoDefinition) -> WindowedVerdicts {
+    verdicts_of(ViewingCondition::Default, definition, &WINDOWED)
+}
+
+/// The kind of each failure of `rule_set` on `definition`.
+pub fn kinds_under(definition: &VideoDefinition, rule_set: RuleSet) -> Vec<FlashKind> {
+    analyse(definition, &[rule_set]).results[0]
+        .failures
+        .iter()
+        .map(|failure| failure.kind)
+        .collect()
+}
+
+/// The kinds of flash each of the five rule sets fails for on `definition`,
 /// in the order of the failures and each kind once. A rule set that passes
 /// has none.
 pub fn kinds(definition: &VideoDefinition) -> Kinds {
     // Analysed together and alone, like the verdicts.
     verdicts(definition);
     let analysis = analyse(definition, &RULE_SETS);
-    [0, 1, 2].map(|rule_set| {
+    core::array::from_fn(|rule_set| {
         let mut kinds: Vec<FlashKind> = Vec::new();
         for failure in &analysis.results[rule_set].failures {
             if !kinds.contains(&failure.kind) {

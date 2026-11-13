@@ -11,8 +11,9 @@ it refuses. The limits themselves belong to the capability of each standard.
 
 The analysis core SHALL take the frames of one video in presentation order and return one result
 per selected rule set, in the order the rule sets were selected. A result SHALL hold the rule set
-with its analysis version and provisional flag, the verdict, the failures and the interpretations
-the verdict relied on. The verdict SHALL be a fail exactly when the result has a failure.
+with its analysis version and provisional flag, the verdict, the failures, the interpretations
+the verdict relied on, and the rule set's window when it has one. The verdict SHALL be a fail
+exactly when the result has a failure. The analysis SHALL also return its viewing condition.
 
 #### Scenario: Results in the order of selection
 
@@ -25,6 +26,12 @@ the verdict relied on. The verdict SHALL be a fail exactly when the result has a
 - **WHEN** every frame of a video shows the same picture
 - **THEN** every selected rule set passes with no failure
 
+#### Scenario: A rule set with a window
+
+- **WHEN** a 1920 by 1080 video is analysed against WCAG 2.3.1 under the default viewing
+  condition
+- **THEN** the result names a window of 341 by 256 pixels
+
 ### Requirement: A rule set gets the same result alone and together with others
 
 A rule set SHALL get the same result when it is selected alone as when it is selected together
@@ -34,6 +41,13 @@ with other rule sets that share work with it.
 
 - **WHEN** a video is analysed against ITU-R BT.1702-3, Ofcom and ISO 9241-391 together
 - **THEN** each of the three results equals the result of analysing the video against that rule
+  set alone
+
+#### Scenario: Five rule sets in one pass
+
+- **WHEN** a video is analysed against ITU-R BT.1702-3, Ofcom, WCAG 2.3.1, ISO 9241-391 and the
+  Trace Center 2024 proposal together
+- **THEN** each of the five results equals the result of analysing the video against that rule
   set alone
 
 ### Requirement: Rule sets with equal limits share their work
@@ -56,12 +70,27 @@ This is recorded in ADR 0054.
 - **THEN** two photometry stages run, and per kind of flash two detection stages and three
   counting stages
 
+#### Scenario: sRGB content under five rule sets
+
+- **WHEN** sRGB content is analysed against the five rule sets
+- **THEN** one photometry stage runs, and per kind of flash two detection stages and four
+  counting stages: WCAG 2.3.1 finds the same transitions as ITU-R BT.1702-3 and counts apart,
+  and the Trace Center 2024 proposal has a critical difference and a chromaticity distance of
+  its own
+
+#### Scenario: SDR video under five rule sets
+
+- **WHEN** SDR video is analysed against the five rule sets
+- **THEN** two photometry stages run, and per kind of flash three detection stages and five
+  counting stages
+
 ### Requirement: A transition reaches the critical difference within 66 ms
 
-A pixel SHALL have a luminance transition at a frame when its luminance is a new high or low that
-differs from an earlier sample by at least the rule set's critical difference, the earlier sample
-is at most 66 ms old, and no sample between the two lies on the other side of the current one.
-This is an interpretation, recorded in ADR 0043.
+A pixel SHALL have a luminance transition at a frame when its luminance differs from the frame
+before and is a new high or low that differs from an earlier sample by at least the rule set's
+critical difference, the earlier sample is at most 66 ms old, and no sample between the two lies
+on the other side of the current one. A pixel that holds a level it reached at an earlier frame
+has no transition. This is an interpretation, recorded in ADR 0043 and ADR 0071.
 
 #### Scenario: A rise within 66 ms at 60 frames per second
 
@@ -93,6 +122,13 @@ This is an interpretation, recorded in ADR 0043.
 
 - **WHEN** a pixel rises, dips by less than the critical difference and rises further
 - **THEN** the dip does not hide the rise, and the pixel has one run
+
+#### Scenario: A level that holds after a step
+
+- **WHEN** an area steps from black to white at one frame of a video at 60 frames per second and
+  stays white, and a second area steps two frames later, 33.3 ms
+- **THEN** the first area has no transition in the frame in which the second one steps, and the
+  two are not in step under the Trace Center 2024 proposal
 
 ### Requirement: The frame before is always compared
 
@@ -164,33 +200,40 @@ ADR 0045 and ADR 0036.
 
 ### Requirement: A failure is an unbroken span of frames
 
-A failure SHALL cover one unbroken span of frames at which the flash area is larger than the rule
-set's area limit. It SHALL hold the kind of flash, the clause, the position and timestamp of its
-first and last frame, the transition limit plus one, the largest flash area of the span in
-pixels, the pixel count of the frame, and the smallest rectangle around the flash area of the
-span. This is recorded in ADR 0066.
+A failure SHALL cover one unbroken span of frames at which the rule set's limits are broken. It
+SHALL hold the kind of flash, the clause, the position and timestamp of its first and last frame,
+the transition limit plus one, the largest flash area of the span in pixels, the pixel count of
+the region the area limit is a share of, and the smallest rectangle around that area. A failure
+SHALL be dated by its frames also when the rule set decides them later. This is recorded in
+ADR 0066.
 
 #### Scenario: One stretch of flashing
 
 - **WHEN** 8 of the 30 pixels of a 6 by 5 frame, the top row and the first two pixels of the
   second row, change between black and white at each of the frames 2 to 8 of a video at 30 frames
   per second
-- **THEN** each rule set has one failure from frame 8 to frame 31
-- **AND** it reports 7 transitions, an area of 8 of 30 pixels, and the bounds of columns 0 to 5
-  and rows 0 to 1
+- **THEN** each rule set that measures the whole frame has one failure from frame 8 to frame 31
+- **AND** it reports 7 transitions, an area of 8 of 30 pixels, the bounds of columns 0 to 5
+  and rows 0 to 1, and no window
 
 #### Scenario: Flashing that stops and starts again
 
 - **WHEN** the same flashing happens again 100 frames later
 - **THEN** a rule set has two failures, from frame 8 to 31 and from frame 108 to 131
 
+#### Scenario: A seventh transition in the last frame
+
+- **WHEN** a video ends with the frame of its seventh transition
+- **THEN** every rule set fails with a failure at that frame
+
 ### Requirement: Input the analysis refuses
 
 The analysis core SHALL refuse content without a photometric model, such as PQ and HLG, with an
-error that names the transfer function, when the analysis is set up. It SHALL refuse a frame
-whose format differs from the format the analysis was set up with, whose time base differs from
-the first frame's, or whose timestamp is not after the one before, and a refused frame SHALL
-change nothing. A video without frames SHALL get no verdict.
+error that names the transfer function, when the analysis is set up. It SHALL refuse a format of
+2^32 pixels or more for a rule set that measures windows. It SHALL refuse a frame whose format
+differs from the analysis's, whose time base differs from the first frame's, or whose timestamp
+is not after the one before, and a refused frame SHALL change nothing. A video without frames
+SHALL get no verdict.
 
 #### Scenario: PQ content
 
@@ -207,27 +250,41 @@ change nothing. A video without frames SHALL get no verdict.
 - **WHEN** an analysis ends before any frame was given
 - **THEN** it returns an error and no verdict
 
+#### Scenario: A frame of 65,536 by 65,536 pixels
+
+- **WHEN** an analysis against WCAG 2.3.1 or the Trace Center 2024 proposal is set up for frames
+  of 65,536 by 65,536 pixels
+- **THEN** it is refused as too large
+
 ### Requirement: Results are identical on every platform
 
 Every comparison that decides a verdict SHALL use integers: luminance in units of 1/65,536 cd/m2,
-chromaticity in units of 1/65,536 on the CIE 1976 u'v' diagram, areas in pixels, time as products
-of timestamps and the time base. A test SHALL pin, per rule set, a SHA3-256 digest of the
-verdicts, failures and interpretations on the 138 Trace Center test videos for the broadcast
-standards, next to the rule set's analysis version. This is recorded in ADR 0053 and ADR 0032.
+chromaticity in units of 1/65,536 on the CIE 1976 u'v' diagram, areas in pixels, window sizes
+from whole millimetres or CSS pixels, time as products of timestamps and the time base. A test
+SHALL pin, per rule set, a SHA3-256 digest of its verdicts, failures, windows and
+interpretations on the Trace Center test videos of its sets, next to its analysis version. See
+ADR 0053 and ADR 0032.
 
 #### Scenario: A result changes
 
-- **WHEN** a change alters any verdict, failure or interpretation on those videos
+- **WHEN** a change alters any verdict, failure, window or interpretation on those videos
 - **THEN** the digest test fails until the analysis version of the rule set is raised and the new
   digest is pinned with it
 
+#### Scenario: The videos behind each digest
+
+- **WHEN** the digests are computed
+- **THEN** those of ITU-R BT.1702-3, Ofcom and ISO 9241-391 cover 138 videos, the one of
+  WCAG 2.3.1 covers 52 and the one of the Trace Center 2024 proposal 176
+
 ### Requirement: A red transition is a change between a saturated red and a far colour
 
-A pixel SHALL have a red transition at a frame when exactly one of its colours at that frame and
-at an earlier sample inside the lookback is a saturated red, and the two are further apart on
-the CIE 1976 u'v' diagram than the rule set's chromaticity distance. The lookback SHALL be the
-one of luminance transitions. The newest such sample decides the direction, into red or out of
-red. This is an interpretation, recorded in ADR 0048.
+A pixel SHALL have a red transition at a frame when its code values differ from the frame before,
+exactly one of its colours at that frame and at an earlier sample inside the lookback is a
+saturated red, and the two are as far apart on the CIE 1976 u'v' diagram as the rule set's
+chromaticity distance asks. The lookback SHALL be the one of luminance transitions. The newest
+such sample decides the direction, into red or out of red. This is an interpretation, recorded
+in ADR 0048 and ADR 0071.
 
 #### Scenario: A red share just above 0.8
 
@@ -264,9 +321,16 @@ red. This is an interpretation, recorded in ADR 0048.
   seven times within one second between grey and a red, with a luma of 60 under the left sample
   and of 180 under the right one, where the colour is a saturated red only with the luma of 60
 - **THEN** exactly the four pixels under the left sample have red transitions, a quarter of the
-  frame, and the rule sets pass
-- **AND** with a luma of 60 at one pixel under the right sample, five pixels have them and the
+  frame, and the rule sets that measure the whole frame pass
+- **AND** with a luma of 60 at one pixel under the right sample, five pixels have them and those
   rule sets fail with a red flash area of 5 pixels
+
+#### Scenario: A red that holds after a change
+
+- **WHEN** an area changes from grey 127 to the red primary at one frame of a video at 60 frames
+  per second and stays red, and a second area changes two frames later, 33.3 ms
+- **THEN** the first area has no red transition in the frame in which the second one changes,
+  and the two are not in step under the Trace Center 2024 proposal
 
 ### Requirement: Black is far from every colour
 
@@ -327,8 +391,9 @@ ADR 0068.
 
 Red transitions and luminance transitions SHALL each form their own runs and be counted on their
 own, against the same transition limit, in the same half-open second, with the same merge
-interval and the same area limit. The transitions of the two kinds SHALL never add up to one
-count. This is an interpretation, recorded in ADR 0048.
+interval, the same admission rule, and the same area limit in the same window. The transitions
+of the two kinds SHALL never add up to one count or to one area. This is an interpretation,
+recorded in ADR 0048.
 
 #### Scenario: A red flash without a luminance change
 
@@ -361,6 +426,16 @@ count. This is an interpretation, recorded in ADR 0048.
   change into red is a red transition and no change out of red is one
 - **THEN** the transitions form one run and the rule sets pass
 
+#### Scenario: A luminance area and a red area in step
+
+- **WHEN** 21,632 pixels of a 1920 by 1080 frame change between black and white and 21,632
+  pixels next to them between grey 127 and the red primary, in the same frames, seven times
+  within one second
+- **THEN** WCAG 2.3.1 and the Trace Center 2024 proposal pass, because neither kind fills a
+  quarter of a window
+- **AND** with both areas changing between black and the red primary, both fail with a luminance
+  flash failure and a red flash failure
+
 ### Requirement: Failures of both kinds are listed in the order they began
 
 A failure SHALL name its kind, luminance flash or red flash, and the clause of that kind. A
@@ -378,8 +453,8 @@ flash before a red flash that begins at the same frame.
 
 - **WHEN** 8 of the 30 pixels of a 6 by 5 frame change between grey 127 and the red primary at
   each of the frames 2 to 8 of a video at 30 frames per second
-- **THEN** each rule set has one red flash failure from frame 8 to frame 31, with the clause of
-  its red rule, 7 transitions and an area of 8 of 30 pixels
+- **THEN** each rule set that measures the whole frame has one red flash failure from frame 8 to
+  frame 31, with the clause of its red rule, 7 transitions and an area of 8 of 30 pixels
 
 ### Requirement: A rule set says what its red rule rests on
 
@@ -393,3 +468,86 @@ ADR 0016 and ADR 0069.
 - **WHEN** a caller reads the red flash rule of ITU-R BT.1702-3, Ofcom or ISO 9241-391
 - **THEN** it finds the note, whose sentence names 0.2 and thin evidence and whose record is
   ADR 0016
+
+### Requirement: A window is measured at every position
+
+Where a rule set limits the flash area to a share of a window, the analysis core SHALL compare
+the flash area inside the window with that share at every position the window can take on the
+frame, so that no position is missed. This is recorded in ADR 0049.
+
+#### Scenario: A window at the edge of the frame
+
+- **WHEN** a block that fails WCAG 2.3.1 by one pixel ends in the last column and row of a 1920
+  by 1080 frame
+- **THEN** the rule set fails
+
+#### Scenario: An area spread over two windows
+
+- **WHEN** two blocks that each fill exactly a quarter of a window of WCAG 2.3.1 flash 800
+  columns apart
+- **THEN** the rule set passes
+
+### Requirement: A rule set can apply its area limit to each transition
+
+Where a rule set counts a transition only when enough of a window changes in step with it, the
+analysis core SHALL count the admitted transitions per pixel and fail the rule set when any pixel
+exceeds the transition limit, whatever the size of the area over the limit. This is recorded in
+ADR 0046.
+
+#### Scenario: The same pixels under two rule sets with windows
+
+- **WHEN** every fourth row of a square of 416 by 416 pixels has seven transitions within one
+  second, 43,264 pixels in step
+- **THEN** the Trace Center 2024 proposal fails
+- **AND** WCAG 2.3.1 passes, because no window of 341 by 256 pixels holds more than 21,824 of them
+
+### Requirement: A failure says where its area was measured
+
+Where the area limit is measured in a window, the area of a failure SHALL be the most pixels of
+the flash area that one window holds, the region SHALL be the whole window, and the failure SHALL
+name the first window in row order that holds that many. Where the area limit applies to each
+transition, the area SHALL be every pixel over the count, and the failure SHALL name no window.
+This holds for failures of both kinds.
+
+#### Scenario: A failure in a window
+
+- **WHEN** a block of 64 rows of 341 pixels and one pixel more, from column 700 and row 500 of a
+  1920 by 1080 frame, changes at each of the frames 2 to 8 of a video at 30 frames per second
+- **THEN** WCAG 2.3.1 has one failure from frame 8 to frame 31 with an area of 21,825 of 87,296
+  pixels
+- **AND** it names the window of columns 700 to 1040 and rows 309 to 564
+
+#### Scenario: A failure of a rule set that tests each transition
+
+- **WHEN** a block of 104 rows of 416 pixels changes at each of the frames 2 to 8
+- **THEN** the Trace Center 2024 proposal has one failure from frame 8 to frame 31 with an area
+  of 43,264 pixels, a region of 173,056 pixels and no window
+
+#### Scenario: Red flash failures
+
+- **WHEN** the two blocks change between grey 127 and the red primary
+- **THEN** the failures are red flash failures with the same frames, areas, regions and windows
+
+### Requirement: The Trace Center test videos get their listed verdict
+
+Every Trace Center test video SHALL get the verdict its list states under every rule set its set
+applies to, for luminance flashes and for red flashes, apart from expectations that a test lists
+one by one with the reason. The reasons SHALL be limited to an error in the media or in the list
+that `docs/research/trace-test-media.md` describes.
+
+#### Scenario: Agreement per rule set
+
+- **WHEN** the 334 videos of the seventeen sets are analysed
+- **THEN** ITU-R BT.1702-3, Ofcom and ISO 9241-391 each agree with 137 of 138 lists, WCAG 2.3.1
+  with 48 of 52 and the Trace Center 2024 proposal with 172 of 176
+
+#### Scenario: The kind of flash
+
+- **WHEN** a video of a set whose list names the kind of flash is analysed
+- **THEN** the failures are of the kinds the list names: the videos of the red sets fail for red
+  flashes alone, and those of the combined sets for the kinds their lists give
+
+#### Scenario: An expectation that starts to agree
+
+- **WHEN** a verdict that is listed as not met agrees with its list
+- **THEN** the test fails until the entry is removed

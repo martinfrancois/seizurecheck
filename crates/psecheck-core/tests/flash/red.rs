@@ -2,26 +2,26 @@
 //! colour far enough from it on the CIE 1976 u'v' diagram, counted apart from
 //! luminance flashes within the same limits.
 //!
-//! The three rule sets share one definition: a red share of at least 0.8 of
-//! the linear light, and a distance of more than 0.2. In the units of the
-//! analysis the distance limit is a squared distance of 171,798,691.84.
+//! The rule sets share one definition: a red share of at least 0.8 of the
+//! linear light, and a distance of more than 0.2, or of 0.2 or more under
+//! the Trace Center 2024 proposal. In the units of the analysis the distance
+//! limit is a squared distance of 171,798,691.84.
 
 use psecheck_core::analysis::{Bounds, Failure, FrameTime, Verdict};
 use psecheck_core::frame::{TimeBase, Timestamp};
 use psecheck_core::rule_set::FlashKind::{Luminance, Red};
-use psecheck_core::rule_set::{ISO_9241_391, ITU_R_BT1702_3, OFCOM_ANNEX_1, RULE_SETS};
+use psecheck_core::rule_set::{
+    FlashKind, ISO_9241_391, ITU_R_BT1702_3, OFCOM_ANNEX_1, RULE_SETS, RuleSet, TRACE_2024,
+    WCAG_2_3_1,
+};
 use psecheck_testgen::ColourEncoding;
 
 use crate::support::{
-    ALL_FAIL, ALL_PASS, BLACK, Fail, Pass, RED, Video, WHITE, all_fail_for, analyse,
-    interpretation_ids, repeated, toggling,
+    ALL_FAIL, ALL_PASS, BLACK, BROADCAST, Fail, GREY, Pass, RED, Video, WHITE, all_fail_for,
+    analyse, broadcast_verdicts, interpretation_ids, kinds_under, repeated, toggling,
 };
 
 const THIRTY: (u32, u32) = (30, 1);
-
-/// Grey 127 is 42.45 cd/m2, 0.07 from the 42.52 of the red primary, and
-/// 0.2587 away from it on the diagram.
-const GREY: [u16; 3] = [127, 127, 127];
 
 /// (25, 134, 134) is 37.96 cd/m2 and 0.3165 from the red primary.
 const CYAN: [u16; 3] = [25, 134, 134];
@@ -76,7 +76,9 @@ fn a_red_share_one_code_value_below_0_8_is_no_saturated_red() {
 // apart: the limit is a squared distance of 171,798,691.84 units, and
 // 171,798,689 to 171,798,691 are no sum of two squares. So 171,798,688 and
 // 171,798,692 are the nearest squared distances on each side at any bit
-// depth, and both are found among the 8-bit colours.
+// depth, and both are found among the 8-bit colours. "More than 0.2" and
+// the "0.2 or more" of the Trace Center 2024 proposal therefore give the
+// same verdict on every video, and the two tests below hold both to it.
 
 #[test]
 fn a_distance_just_above_0_2_is_a_red_transition() {
@@ -95,6 +97,28 @@ fn a_distance_just_below_0_2_is_no_red_transition() {
         flashing(8, [210, 96, 56], [197, 73, 230]).verdicts(),
         ALL_PASS
     );
+}
+
+/// The kinds of flash `rule_set` fails for with a chromaticity distance of
+/// `units` units of 1/65,536 in place of 0.2, compared the way its own text
+/// says. The whole frame changes seven times between (246, 20, 54), a
+/// saturated red at (28,304, 33,319) on the diagram, and (160, 115, 83) at
+/// (16,139, 33,319): exactly 12,165 units apart, and both 40.72 cd/m2.
+fn kinds_at_a_distance_of(mut rule_set: RuleSet, units: u32) -> Vec<FlashKind> {
+    rule_set.red_flash.chromaticity_distance.numerator = units;
+    rule_set.red_flash.chromaticity_distance.denominator = 65_536;
+    let video = flashing(8, [246, 20, 54], [160, 115, 83]);
+    kinds_under(&video.definition(), rule_set)
+}
+
+#[test]
+fn a_distance_of_exactly_the_limit_is_far_enough_under_the_proposal_alone() {
+    // The comparisons of the two texts differ only at a limit that two
+    // colours can be apart by, which 0.2 is not.
+    assert_eq!(kinds_at_a_distance_of(TRACE_2024, 12_165), [Red]);
+    assert_eq!(kinds_at_a_distance_of(TRACE_2024, 12_166), []);
+    assert_eq!(kinds_at_a_distance_of(WCAG_2_3_1, 12_165), []);
+    assert_eq!(kinds_at_a_distance_of(WCAG_2_3_1, 12_164), [Red]);
 }
 
 // Black.
@@ -201,7 +225,12 @@ fn red_flashing_area(area_pixels: usize) -> Video {
 
 #[test]
 fn a_red_flash_area_of_exactly_a_quarter_of_the_frame_passes() {
-    assert_eq!(red_flashing_area(16).verdicts(), ALL_PASS);
+    // Under the rule sets that measure the whole frame. `red_windows.rs` has
+    // the area limits of the two that measure windows.
+    assert_eq!(
+        broadcast_verdicts(&red_flashing_area(16).definition()),
+        [Pass; 3]
+    );
 }
 
 #[test]
@@ -314,14 +343,27 @@ fn at_10_frames_per_second_the_frame_before_is_still_compared() {
 // Fast flashes.
 
 #[test]
-fn fast_red_flashes_merge_under_iso_only() {
+fn fast_red_flashes_merge_under_iso_and_the_proposal() {
     // Red and grey frames in turn at 144 frames per second for a second and
     // a half: same-direction transitions are 13.9 ms apart.
     let changes: Vec<usize> = (1..216).collect();
     let video = Video::full_frame((144, 1), toggling(GREY, RED, &changes, 216));
-    assert_eq!(video.verdicts(), [Fail, Fail, Pass]);
+    // ISO merges within 1/65 s and the Trace Center 2024 proposal within
+    // 15 ms.
+    assert_eq!(video.verdicts(), [Fail, Fail, Fail, Pass, Pass]);
     assert!(interpretation_ids(&video, ISO_9241_391).contains(&"fast-flashes-merge"));
     assert!(!interpretation_ids(&video, OFCOM_ANNEX_1).contains(&"fast-flashes-merge"));
+}
+
+#[test]
+fn red_flashes_at_120_frames_per_second_do_not_merge() {
+    // Same-direction transitions are 16.7 ms apart, more than the 15 ms of
+    // the proposal and the 15.4 ms of ISO.
+    let changes: Vec<usize> = (1..180).collect();
+    let video = Video::full_frame((120, 1), toggling(GREY, RED, &changes, 180));
+    assert_eq!(video.kinds(), all_fail_for(&[Red]));
+    assert!(!interpretation_ids(&video, ISO_9241_391).contains(&"fast-flashes-merge"));
+    assert!(!interpretation_ids(&video, TRACE_2024).contains(&"fast-flashes-within-15-ms-merge"));
 }
 
 // What a failure reports.
@@ -351,7 +393,7 @@ fn a_red_failure_says_when_where_and_how_much() {
         area_pixels: 8,
         colours: toggling(GREY, RED, &[2, 3, 4, 5, 6, 7, 8], 60),
     };
-    let analysis = analyse(&video.definition(), &RULE_SETS);
+    let analysis = analyse(&video.definition(), &BROADCAST);
     let clauses = ["Annex 1, Guideline 1", "Annex 1, paragraph 3", "5.2.3"];
     for (result, clause) in analysis.results.iter().zip(clauses) {
         assert_eq!(result.verdict, Verdict::Fail);

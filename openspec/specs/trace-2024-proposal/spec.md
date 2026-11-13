@@ -1,0 +1,268 @@
+# trace-2024-proposal Specification
+
+## Purpose
+The limits of the Trace Center 2024 proposal that psecheck checks a video against. It is a
+proposal by the Trace Center, read in its text of 17 December 2024, and not a standard. Today
+these are the limits for luminance flashes and red flashes on SDR content.
+
+## Requirements
+
+### Requirement: The rule set is labelled as a proposal
+
+The rule set SHALL name itself "Trace Center 2024 proposal" and SHALL say in its edition that it
+is the proposal of 17 December 2024 and not a standard. Its analysis version SHALL be 1 and SHALL
+go up with every change that could alter a verdict against the proposal, as ADR 0032 records.
+
+#### Scenario: The label of the rule set
+
+- **WHEN** a video is analysed against the Trace Center 2024 proposal
+- **THEN** the result names the proposal and says that it is not a standard
+
+### Requirement: A luminance transition is a change of 10% of the reference luminance, or a contrast of 1/17 for bright states
+
+Under the Trace Center 2024 proposal, definition of the critical transition difference for
+luminance, a change SHALL count as a transition when the darker state is below 80% of the
+reference luminance and the brighter state exceeds it by 10% of it or more. With the darker state
+at 80% or above, it SHALL count when the Michelson contrast of the two states is 1/17 or more, on
+SDR content too. The reference luminance of SDR content is 200 cd/m2.
+
+#### Scenario: A change of exactly 10% of the reference luminance
+
+- **WHEN** a frame of 16-bit sRGB content flashes between grey 60 and grey 22,892, exactly
+  20 cd/m2 apart
+- **THEN** each change is a transition
+
+#### Scenario: A change one unit below 10% of the reference luminance
+
+- **WHEN** a frame of 16-bit sRGB content flashes between grey 14 and grey 22,886, which are
+  1,310,719 units apart
+- **THEN** no change is a transition
+
+#### Scenario: A contrast of exactly 1/17
+
+- **WHEN** a frame of 16-bit sRGB content flashes between (60,084, 59,209, 59,209), exactly
+  160 cd/m2, and (63,952, 62,184, 62,184), exactly 180 cd/m2
+- **THEN** each change is a transition under this rule set, and under no other
+
+#### Scenario: A contrast one unit below 1/17
+
+- **WHEN** the brighter state is (63,927, 62,191, 62,191), one unit below 180 cd/m2
+- **THEN** no change is a transition
+
+#### Scenario: A darker state below 80% with a high contrast
+
+- **WHEN** a frame of 8-bit sRGB content flashes between grey 100 and grey 120, 12.08 cd/m2 apart
+  at a Michelson contrast of 0.19
+- **THEN** no change is a transition, because below 80% the difference decides
+
+### Requirement: More than six transitions within any one second break the limit
+
+Under the main provision of the Trace Center 2024 proposal, the rule set SHALL fail at a frame
+when any pixel has more than six counted transitions, which are three flashes, within any one
+second.
+
+#### Scenario: Six transitions within one second
+
+- **WHEN** the whole frame has six transitions within one second
+- **THEN** the rule set passes
+
+#### Scenario: Seven transitions within one second
+
+- **WHEN** the whole frame has seven transitions within one second
+- **THEN** the rule set fails, and the failure names the clause "main provision, luminance
+  transitions"
+
+### Requirement: A transition counts when 25% or more of a window changes in step with it
+
+Under the Trace Center 2024 proposal, definitions of the potentially hazardous area threshold
+and of sufficiently synchronized transitions, a transition of a pixel SHALL be counted only when
+the pixels with a transition in the same direction within 20 ms of it fill 25% or more of a
+window that holds the pixel. Under the default viewing condition the window is 416 by 416 CSS
+pixels, scaled to the frame. This is an interpretation, recorded in ADR 0046 and ADR 0049.
+
+#### Scenario: Exactly 25% of the window on a 1920 by 1080 frame
+
+- **WHEN** 43,264 pixels inside one window of 416 by 416 pixels have seven transitions within one
+  second, all in step
+- **THEN** the rule set fails
+
+#### Scenario: One pixel less
+
+- **WHEN** 43,263 pixels have them
+- **THEN** the rule set passes
+
+#### Scenario: Two areas in step
+
+- **WHEN** two areas of 21,632 pixels each, inside one window, change in the same frames seven
+  times within one second
+- **THEN** the rule set fails
+
+#### Scenario: Two areas 33.3 ms apart
+
+- **WHEN** the second area changes one frame after the first at 30 frames per second, or two
+  frames after it at 60 frames per second
+- **THEN** the rule set passes, and WCAG 2.3.1 fails
+
+#### Scenario: Two areas exactly 20 ms apart
+
+- **WHEN** the second area changes one frame after the first at 50 frames per second
+- **THEN** the rule set fails
+- **AND** at 49 frames per second, 20.4 ms apart, it passes
+
+#### Scenario: Opposite directions in the same frame
+
+- **WHEN** one area rises in the frames in which the other falls
+- **THEN** the two do not add up and the rule set passes
+
+#### Scenario: A small area in step with two large areas in turn
+
+- **WHEN** two areas of 45,760 pixels each change four times within one second at frames of
+  their own, and an area of 100 pixels between them changes in each of those eight frames in the
+  direction of the large area that changes with it
+- **THEN** the rule set fails with a flash area of 100 pixels
+- **AND** every other rule set passes
+- **AND** the small area alone passes, and the two large areas alone pass
+
+### Requirement: Transitions in the same direction within 15 ms merge
+
+Under the Trace Center 2024 proposal, definition of fast flashes, a run that starts 15 ms or less
+after the newest run of the same direction SHALL add no run and move that run to its own time. A
+verdict SHALL list this interpretation only when a run merged. This is an interpretation,
+recorded in ADR 0047.
+
+#### Scenario: Exactly 15 ms
+
+- **WHEN** the whole frame alternates between black and white at 400/3 frames per second, so that
+  transitions in the same direction are exactly 15 ms apart
+- **THEN** the rule set passes
+
+#### Scenario: Just over 15 ms
+
+- **WHEN** the whole frame alternates at 133 frames per second, 15.04 ms apart
+- **THEN** the rule set fails
+
+#### Scenario: 144 and 240 frames per second
+
+- **WHEN** the whole frame alternates between black and white at 144 or at 240 frames per second
+- **THEN** the rule set passes and lists the interpretation
+- **AND** at 120 frames per second it fails
+
+### Requirement: SDR video is measured on a BT.1886 display
+
+For SDR video, the rule set SHALL use the photometric model of a BT.1886 display with white at
+200 cd/m2 and black at 0, which the proposal names in its definition of the reference luminance.
+
+#### Scenario: 8-bit code value 100
+
+- **WHEN** a frame of 8-bit narrow-range SDR video flashes between code value 16 and code value
+  100, which is 20.06 cd/m2 on a BT.1886 display
+- **THEN** each change is a transition
+- **AND** with code value 99, 19.49 cd/m2, none is
+
+#### Scenario: A darker state above 160 cd/m2
+
+- **WHEN** a frame of 8-bit narrow-range SDR video flashes between code value 216, 160.86 cd/m2,
+  and white
+- **THEN** each change is a transition under this rule set by its contrast rule, and under no
+  other
+
+### Requirement: A red transition needs a chromaticity distance of 0.2 or more
+
+Under the Trace Center 2024 proposal, definition of the critical transition difference for red,
+a change SHALL count as a red transition when exactly one of the two colours is a saturated red,
+with a red share of 0.8 or more, and the two are 0.2 or more apart on the CIE 1976 u'v' diagram.
+The limit itself counts, which is this text's own boundary, as ADR 0017 records. No two colours
+are exactly 0.2 apart in the units of the analysis.
+
+#### Scenario: The nearest distance above 0.2
+
+- **WHEN** a frame of 8-bit sRGB content flashes between (197, 96, 37), a saturated red, and
+  (194, 66, 217), which are 171,798,692 square units apart and differ by 0.01 cd/m2
+- **THEN** each change is a red transition
+
+#### Scenario: The nearest distance below 0.2
+
+- **WHEN** a frame of 8-bit sRGB content flashes between (210, 96, 56), a saturated red, and
+  (197, 73, 230), which are 171,798,688 square units apart
+- **THEN** no change is a red transition
+
+#### Scenario: A distance of exactly the limit
+
+- **WHEN** the distance of the rule set is set to 12,165 units of 1/65,536 and a frame flashes
+  between (246, 20, 54), a saturated red, and (160, 115, 83), which are exactly 12,165 units
+  apart
+- **THEN** each change is a red transition, because the limit itself counts
+- **AND** with a distance of 12,166 units, none is
+
+### Requirement: More than six red transitions within any one second break the limit
+
+Under the main provision of the Trace Center 2024 proposal, the rule set SHALL fail at a frame
+when any pixel has more than six counted red transitions within any one second. Red transitions
+are counted apart from luminance transitions. This is an interpretation, recorded in ADR 0048.
+
+#### Scenario: Six red transitions within one second
+
+- **WHEN** the whole frame has six red transitions within one second
+- **THEN** the rule set passes
+
+#### Scenario: Seven red transitions within one second
+
+- **WHEN** the whole frame has seven red transitions within one second
+- **THEN** the rule set fails, and the failure is a red flash that names the clause "main
+  provision, red transitions"
+
+### Requirement: A red transition counts when 25% or more of a window changes in step with it
+
+A red transition of a pixel SHALL be counted only when the pixels with a red transition in the
+same direction within 20 ms of it fill 25% or more of the window of the rule set. Red
+transitions in the same direction within 15 ms SHALL merge like luminance transitions. Red
+transitions and luminance transitions SHALL not add up to one area.
+
+#### Scenario: Exactly 25% of the window on a 1920 by 1080 frame
+
+- **WHEN** 43,264 pixels inside one window of 416 by 416 pixels have seven red transitions
+  within one second, all in step
+- **THEN** the rule set fails with a red flash failure that names no window
+
+#### Scenario: One pixel less
+
+- **WHEN** 43,263 pixels have them
+- **THEN** the rule set passes
+
+#### Scenario: Two red areas in step
+
+- **WHEN** two areas of 21,632 pixels each, inside one window, change between grey 127 and the
+  red primary in the same frames seven times within one second
+- **THEN** the rule set fails
+- **AND** with the second area one frame late at 30 frames per second, or two frames late at 60
+  frames per second, 33.3 ms, it passes
+
+#### Scenario: A luminance area and a red area in step
+
+- **WHEN** one of the two areas changes between black and white and the other between grey 127
+  and the red primary, in the same frames
+- **THEN** the rule set passes
+
+#### Scenario: Alternating frames at 144 frames per second
+
+- **WHEN** the whole frame alternates between grey 127 and the red primary at 144 frames per
+  second
+- **THEN** the rule set passes, because the red transitions merge
+- **AND** at 120 frames per second it fails
+
+### Requirement: Red in SDR video is measured on the BT.1886 display
+
+For SDR video, the red share and the chromaticity SHALL come from the light of the BT.1886
+photometric model that the rule set uses for luminance, where video black gives no light.
+
+#### Scenario: A dark red against a dark cyan
+
+- **WHEN** a frame of 8-bit narrow-range SDR video flashes between (25, 16, 16) and
+  (16, 30, 30)
+- **THEN** each change is a red transition: the first colour has a red share of 1 on this
+  display and the two are 0.3195 apart
+
+#### Scenario: A dark red against video black
+
+- **WHEN** the frame flashes between (26, 16, 16) and (16, 16, 16)
+- **THEN** each change is a red transition, because video black gives no light on this display

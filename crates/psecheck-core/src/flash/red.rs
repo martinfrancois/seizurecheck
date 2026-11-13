@@ -34,6 +34,14 @@ struct RedTransition {
 /// colour now. The newest such frame decides. Chromaticity is measured only
 /// once the saturated-red flags differ, which is rare, so a frame without red
 /// costs one comparison per pixel and earlier frame.
+///
+/// A pixel whose code values are the same as in the frame before has no
+/// transition at this frame, although the earlier frame is still inside the
+/// lookback. The transition is dated at the frames in which the pixel
+/// changes, which is what the admission rules compare between pixels:
+/// without this, the synchrony gate adds a pixel that turned red up to 66 ms
+/// ago to an area that changes now. See
+/// `docs/adr/0071-a-transition-is-dated-at-the-frames-in-which-the-pixel-changes.md`.
 fn transition(
     pixel: usize,
     now: RedPlanes<'_>,
@@ -42,6 +50,10 @@ fn transition(
     distance: ChromaticityDistance,
 ) -> Option<RedTransition> {
     let red = now.saturated_red[pixel];
+    let before = earlier.first()?;
+    if before.code_values[pixel] == now.code_values[pixel] {
+        return None;
+    }
     let mut colour_now = None;
     for frame in earlier {
         if frame.saturated_red[pixel] == red {

@@ -15,7 +15,10 @@ use std::time::{Duration, Instant};
 use psecheck_core::analysis::{Analyzer, Verdict};
 use psecheck_core::colour::{ColourDescription, Matrix, Primaries, Range, Transfer};
 use psecheck_core::frame::{BitDepth, FieldOrder, Frame, FrameFormat, Pixels, TimeBase, Timestamp};
-use psecheck_core::rule_set::{ISO_9241_391, ITU_R_BT1702_3, OFCOM_ANNEX_1, RULE_SETS, RuleSet};
+use psecheck_core::rule_set::{
+    ISO_9241_391, ITU_R_BT1702_3, OFCOM_ANNEX_1, RULE_SETS, RuleSet, TRACE_2024, WCAG_2_3_1,
+};
+use psecheck_core::viewing_condition::ViewingCondition;
 
 const WIDTH: u32 = 1920;
 const HEIGHT: u32 = 1080;
@@ -105,7 +108,8 @@ fn samples(picture: Picture, frame: i64, range: Range, random: &mut Random) -> V
 fn run(picture: Picture, format: FrameFormat, rule_sets: &[RuleSet]) -> (Duration, usize) {
     let time_base = TimeBase::new(1, FRAMES_PER_SECOND).expect("a frame rate above zero");
     let mut random = Random(0x9E37_79B9_7F4A_7C15);
-    let mut analyzer = Analyzer::new(rule_sets, format).expect("SDR content");
+    let mut analyzer =
+        Analyzer::new(rule_sets, ViewingCondition::Default, format).expect("SDR content");
     let mut spent = Duration::ZERO;
     for pts in (0..FRAMES).map(i64::from) {
         let pixels = Pixels::PackedRgb(samples(picture, pts, format.colour.range, &mut random));
@@ -142,7 +146,8 @@ fn peak_memory() -> String {
 fn main() {
     let srgb = format(Transfer::Srgb, Range::Full);
     let video = format(Transfer::SdrVideo, Range::Narrow);
-    let runs: [(&str, FrameFormat, &str, &[RuleSet]); 5] = [
+    let broadcast = [ITU_R_BT1702_3, OFCOM_ANNEX_1, ISO_9241_391];
+    let runs: [(&str, FrameFormat, &str, &[RuleSet]); 9] = [
         ("sRGB", srgb, "ITU-R", &[ITU_R_BT1702_3]),
         (
             "sRGB",
@@ -151,8 +156,12 @@ fn main() {
             &[ITU_R_BT1702_3, OFCOM_ANNEX_1],
         ),
         ("sRGB", srgb, "ISO", &[ISO_9241_391]),
-        ("sRGB", srgb, "all three", &RULE_SETS),
-        ("SDR video", video, "all three", &RULE_SETS),
+        ("sRGB", srgb, "ITU-R, Ofcom and ISO", &broadcast),
+        ("sRGB", srgb, "WCAG", &[WCAG_2_3_1]),
+        ("sRGB", srgb, "Trace 2024", &[TRACE_2024]),
+        ("sRGB", srgb, "all five", &RULE_SETS),
+        ("SDR video", video, "ITU-R, Ofcom and ISO", &broadcast),
+        ("SDR video", video, "all five", &RULE_SETS),
     ];
     // Smallest first, so the peak memory printed on a line belongs to it or
     // to a run that held no more.

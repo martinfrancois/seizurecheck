@@ -65,6 +65,8 @@ pub const ISO_9241_391: RuleSet = RuleSet {
         critical_difference: CriticalDifference {
             least_change_cd_m2: LEAST_CHANGE_CD_M2,
             darker_state_below_cd_m2: DARKER_STATE_BELOW_CD_M2,
+            // 5.2.1 i has no rule for a darker image at 160 cd/m2 or above.
+            bright_state_contrast: None,
         },
         lookback: TRANSITION_LOOKBACK,
         flash_limit: FLASH_LIMIT,

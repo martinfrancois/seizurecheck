@@ -1,0 +1,123 @@
+//! The Trace Center 2024 proposal, "Proposed Photosensitive Epilepsy Hazard
+//! guidance" by Jordan and Vanderheiden: luminance and red flashes on SDR
+//! content.
+//!
+//! This is a proposal and not a standard. Its text is `pseGuidelines.md` in
+//! <https://github.com/traceRERC/pseGuidelines>, read at the commit of
+//! 17 December 2024. The names in quotes below are the headings of its
+//! definitions.
+
+use super::interpretation::{
+    CONSECUTIVE_FRAMES_ARE_ALWAYS_COMPARED, FAST_FLASHES_WITHIN_15_MS_MERGE,
+    RED_AGAINST_BLACK_COUNTS, RED_DISTANCE_HAS_THIN_EVIDENCE, RED_ON_LINEAR_LIGHT_COUNTED_APART,
+    RUNS_IN_A_HALF_OPEN_SECOND, TEN_DEGREE_FIELD_AS_A_SQUARE, TRANSITION_WITHIN_66_MS,
+    TRANSITIONS_PASS_A_SYNCHRONY_GATE, WINDOW_SCALES_WITH_THE_FRAME,
+};
+use super::{
+    Admission, AreaLimit, ChromaticityDistance, Comparison, CriticalDifference, FlashRule,
+    Interval, MichelsonContrast, RedFlashRule, Region, RuleSet, RuleSetId, TRANSITION_LOOKBACK,
+};
+use crate::photometry::{SDR_WHITE_CD_M2, SdrVideoDisplay};
+
+/// "Critical transition difference", luminance: a difference of 10% of the
+/// reference luminance, which the main provision asks transitions to "equal
+/// or exceed".
+const LEAST_CHANGE_PERCENT: u32 = 10;
+
+/// "Critical transition difference", luminance: the 10% rule applies when
+/// the lower state is below 80% of the reference luminance.
+const DARKER_STATE_BELOW_PERCENT: u32 = 80;
+
+/// "Critical transition difference", luminance: with the lower state at 80%
+/// of the reference luminance or above, a Michelson contrast of 1/17, which
+/// transitions "equal or exceed".
+const BRIGHT_STATE_CONTRAST: MichelsonContrast = MichelsonContrast {
+    numerator: 1,
+    denominator: 17,
+    comparison: Comparison::OrMore,
+};
+
+/// The main provision: no one-second span with "more than 6" transition
+/// counts, which are three flashes.
+const FLASH_LIMIT: u32 = 3;
+
+/// "Fast flashes": transitions in the same direction "separated by 15 ms or
+/// less" merge into one.
+const FAST_FLASH_MILLISECONDS: u32 = 15;
+
+/// "Sufficiently synchronized": areas that change in the same direction
+/// "within 20 ms of each other" are added together.
+const SYNCHRONY_MILLISECONDS: u32 = 20;
+
+/// "Potentially hazardous area threshold", screens of unknown type and size:
+/// any subarea of 416 by 416 CSS pixels.
+const WINDOW_SIDE_CSS_PIXELS: u32 = 416;
+
+/// "Potentially hazardous area threshold": a combined area that "equals or
+/// exceeds" 25% of the window. A file does not say where it is shown, so
+/// the limit for screens of unknown type and size applies, see
+/// `docs/adr/0049-flash-area-windows-scale-with-the-frame.md`.
+const AREA_LIMIT: AreaLimit = AreaLimit {
+    region: Region::Window {
+        width: WINDOW_SIDE_CSS_PIXELS,
+        height: WINDOW_SIDE_CSS_PIXELS,
+    },
+    numerator: 25,
+    denominator: 100,
+    comparison: Comparison::OrMore,
+};
+
+/// "Critical transition difference", red: a change between a saturated red
+/// and a state "0.2 units or greater" away on the CIE 1976 UCS diagram. The
+/// limit itself counts, which is this text's own boundary, see
+/// `docs/adr/0017-each-rule-set-keeps-its-own-boundaries.md`.
+const RED_CHROMATICITY_DISTANCE: ChromaticityDistance = ChromaticityDistance {
+    numerator: 1,
+    denominator: 5,
+    comparison: Comparison::OrMore,
+};
+
+/// The Trace Center 2024 proposal.
+pub const TRACE_2024: RuleSet = RuleSet {
+    id: RuleSetId::Trace2024,
+    standard: "Trace Center 2024 proposal",
+    edition: "proposal of 17 December 2024, not a standard",
+    provisional: false,
+    analysis_version: 1,
+    // "Reference luminance": SDR television is measured with the BT.1886
+    // EOTF, with white at 200 cd/m2 and black at 0.
+    sdr_video_display: SdrVideoDisplay::Bt1886,
+    luminance_flash: FlashRule {
+        clause: "main provision, luminance transitions",
+        // The reference luminance is relative luminance 1.0 for sRGB and
+        // 200 cd/m2 for SDR television: the white of the SDR screen.
+        critical_difference: CriticalDifference {
+            least_change_cd_m2: SDR_WHITE_CD_M2 * LEAST_CHANGE_PERCENT / 100,
+            darker_state_below_cd_m2: SDR_WHITE_CD_M2 * DARKER_STATE_BELOW_PERCENT / 100,
+            bright_state_contrast: Some(BRIGHT_STATE_CONTRAST),
+        },
+        // "Qualifying duration": 66 ms or less to reach the critical
+        // difference.
+        lookback: TRANSITION_LOOKBACK,
+        flash_limit: FLASH_LIMIT,
+        merge_interval: Some(Interval::milliseconds(FAST_FLASH_MILLISECONDS)),
+        admission: Admission::SynchronyGate(Interval::milliseconds(SYNCHRONY_MILLISECONDS)),
+        area: AREA_LIMIT,
+    },
+    red_flash: RedFlashRule {
+        clause: "main provision, red transitions",
+        chromaticity_distance: RED_CHROMATICITY_DISTANCE,
+        distance_evidence: RED_DISTANCE_HAS_THIN_EVIDENCE,
+    },
+    interpretations: &[
+        TRANSITION_WITHIN_66_MS,
+        CONSECUTIVE_FRAMES_ARE_ALWAYS_COMPARED,
+        RUNS_IN_A_HALF_OPEN_SECOND,
+        FAST_FLASHES_WITHIN_15_MS_MERGE,
+        TRANSITIONS_PASS_A_SYNCHRONY_GATE,
+        WINDOW_SCALES_WITH_THE_FRAME,
+        TEN_DEGREE_FIELD_AS_A_SQUARE,
+        RED_ON_LINEAR_LIGHT_COUNTED_APART,
+        RED_AGAINST_BLACK_COUNTS,
+    ],
+};

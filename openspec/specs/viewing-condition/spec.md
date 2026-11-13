@@ -1,0 +1,154 @@
+# viewing-condition Specification
+
+## Purpose
+The viewing condition: the screen size and viewing distance a verdict assumes, and the window of
+the frame that stands for a 10 degree field of the viewer's vision under it. WCAG 2.3.1 and the
+Trace Center 2024 proposal limit flashes to a share of that field. The other rule sets measure
+the whole frame and do not depend on it.
+
+## Requirements
+
+### Requirement: An analysis takes a viewing condition and records it
+
+An analysis SHALL take a viewing condition: the default, or a stated one. The result SHALL hold
+the viewing condition, and for each rule set that measures windows the size of its window in
+pixels of the frame. A rule set that measures the whole frame SHALL get the same result under
+every viewing condition and SHALL have no window. The default with an override is recorded in
+ADR 0021.
+
+#### Scenario: The default
+
+- **WHEN** a video is analysed without a stated screen
+- **THEN** the result says that the default viewing condition was used
+
+#### Scenario: A stated screen
+
+- **WHEN** a video is analysed for a screen of 509 by 286 mm seen from 711 mm
+- **THEN** the result holds those three values
+
+#### Scenario: A rule set that measures the whole frame
+
+- **WHEN** a video is analysed against ITU-R BT.1702-3, Ofcom and ISO 9241-391 under the default
+  and under a stated viewing condition
+- **THEN** the results are equal and name no window
+
+### Requirement: By default a window scales with the frame
+
+Under the default viewing condition the video SHALL be taken to fill a display of 1920 by 1080
+CSS pixels as far as its shape allows. A rule set's window of `w` by `h` CSS pixels SHALL then
+measure `floor(w * k)` by `floor(h * k)` pixels of the frame, each at least 1, with `k` the larger
+of width / 1920 and height / 1080. A verdict of a rule set with a window SHALL list this
+interpretation under the default viewing condition. This is an interpretation, recorded in
+ADR 0049.
+
+#### Scenario: 1920 by 1080
+
+- **WHEN** a frame has 1920 by 1080 pixels
+- **THEN** the window of WCAG 2.3.1 is 341 by 256 pixels and the window of the Trace Center 2024
+  proposal 416 by 416
+
+#### Scenario: 1280 by 720
+
+- **WHEN** a frame has 1280 by 720 pixels
+- **THEN** the windows are 227 by 170 and 277 by 277 pixels
+- **AND** WCAG 2.3.1 passes a flash area of 9,647 pixels in one window and fails 9,648
+- **AND** the Trace Center 2024 proposal passes 19,182 pixels in step and fails 19,183
+
+#### Scenario: 3840 by 2160
+
+- **WHEN** a frame has 3840 by 2160 pixels
+- **THEN** the windows are 682 by 512 and 832 by 832 pixels
+- **AND** WCAG 2.3.1 passes 87,296 pixels and fails 87,297
+- **AND** the Trace Center 2024 proposal passes 173,055 pixels and fails 173,056
+
+#### Scenario: A 4:3 frame of 640 by 480
+
+- **WHEN** a frame has 640 by 480 pixels, so that its height decides the scale
+- **THEN** the windows are 151 by 113 and 184 by 184 pixels
+- **AND** WCAG 2.3.1 passes 4,265 pixels and fails 4,266
+- **AND** the Trace Center 2024 proposal passes 8,463 pixels and fails 8,464
+
+#### Scenario: A portrait frame of 1080 by 1920
+
+- **WHEN** a frame has 1080 by 1920 pixels
+- **THEN** the windows are 606 by 455 and 739 by 739 pixels
+- **AND** WCAG 2.3.1 passes 68,932 pixels and fails 68,933
+- **AND** the Trace Center 2024 proposal passes 136,530 pixels and fails 136,531
+
+#### Scenario: A frame of 4 by 4 pixels
+
+- **WHEN** a frame has 4 by 4 pixels
+- **THEN** both windows are one pixel, and one flashing pixel fails both rule sets
+
+### Requirement: A stated viewing condition is a screen in millimetres seen head-on
+
+A stated viewing condition SHALL be the width and height of the screen's picture area and the
+viewing distance, in whole millimetres above 0. The video SHALL be taken to fill the screen as
+far as its shape allows. The window of every rule set SHALL be the square with the area of a 10
+degree circle seen head-on, rounded down to pixels, at least 1. A verdict of a rule set with a
+window SHALL list this interpretation. This is an interpretation, recorded in ADR 0070.
+
+#### Scenario: The screen of the Trace Center 2024 proposal
+
+- **WHEN** a 1920 by 1080 frame is analysed for a screen of 509 by 286 mm seen from 711 mm
+- **THEN** the window of both rule sets is 416 by 416 pixels
+- **AND** WCAG 2.3.1 passes a flash area of 43,264 pixels in one window and fails 43,265
+- **AND** the Trace Center 2024 proposal passes 43,263 pixels and fails 43,264
+
+#### Scenario: A square metre seen from two metres
+
+- **WHEN** a frame of 1000 by 1000 pixels is analysed for a screen of 1000 by 1000 mm seen from
+  2000 mm
+- **THEN** the window is 310 by 310 pixels
+- **AND** WCAG 2.3.1 passes 24,025 pixels and fails 24,026
+- **AND** the Trace Center 2024 proposal passes 24,024 pixels and fails 24,025
+
+#### Scenario: The same video from further away
+
+- **WHEN** 96,099 pixels in one block flash on that screen
+- **THEN** both rule sets fail from 2000 mm and pass from 4000 mm, where the window is 620 by 620
+  pixels
+
+#### Scenario: A screen without a width
+
+- **WHEN** a viewing condition is stated with a width, a height or a distance of 0 mm
+- **THEN** it is refused with an error that says which value is missing
+
+### Requirement: An angle on a stated screen follows the circle's diameter
+
+Under a stated viewing condition, 0.1 degree SHALL be a hundredth of the diameter of the 10
+degree circle seen head-on, which is `2 * tan(5 degrees)` times the viewing distance. The fine
+pattern test of WCAG 2.3.1 SHALL take its sizes from it. This is an interpretation, recorded in
+ADR 0070.
+
+#### Scenario: What counts as a fine pattern
+
+- **WHEN** a checkerboard with squares of 4 pixels on a 1920 by 1080 frame is analysed against
+  WCAG 2.3.1 for a screen of 509 by 286 mm seen from 711 mm, where 0.1 degree is 4.7 pixels
+- **THEN** the rule set passes, and with squares of 5 pixels it fails
+- **AND** under the default viewing condition squares of 4 pixels fail
+
+### Requirement: A window larger than the frame keeps its size for the limit
+
+When a window is wider or higher than the frame, the flash area SHALL be measured on the part of
+the window that the frame fills, and the area limit SHALL stay a share of the whole window. This
+is recorded in ADR 0049.
+
+#### Scenario: A strip of 100 by 1080 pixels under the default viewing condition
+
+- **WHEN** 21,824 pixels of the strip have seven transitions within one second
+- **THEN** WCAG 2.3.1 passes, and with 21,825 pixels it fails
+
+#### Scenario: A frame that fills less than a quarter of the window
+
+- **WHEN** the whole strip flashes
+- **THEN** the Trace Center 2024 proposal passes, because its window holds 41,600 pixels of the
+  strip and a quarter of the window is 43,264
+- **AND** every other rule set fails
+
+#### Scenario: A field larger than the frame under a stated viewing condition
+
+- **WHEN** a frame of 320 by 180 pixels is analysed for a screen of 509 by 286 mm seen from
+  4000 mm, where the window is 390 by 390 pixels
+- **THEN** WCAG 2.3.1 passes a flash area of 38,025 pixels and fails 38,026
+- **AND** the Trace Center 2024 proposal passes 38,024 pixels and fails 38,025

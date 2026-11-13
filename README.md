@@ -15,14 +15,17 @@ exits with code 2 and the message "analysis is not implemented yet" for every ot
 What exists today is the project setup, with the Rust workspace, the checks, the specification
 workflow and the decision records, and the first part of the analysis in the `psecheck-core`
 library. It takes decoded frames and gives a pass or a fail for luminance flashes and red flashes
-on SDR content against ITU-R BT.1702-3, Ofcom's Guidance Notes Section 2 Annex 1 and,
-provisionally, ISO 9241-391, with the kind, the frames, the area and the place of every failure.
-Regular patterns are not checked yet, so a pass is not yet a pass against a whole standard. WCAG,
-the NHK/JBA guideline and the Trace Center 2024 proposal have no rule set yet, HDR content (PQ and
-HLG) is refused, and nothing reads a video file. The `psecheck-testgen` crate renders the Trace
-Center's 346 test videos to frames in memory, with the expected verdict of each. Of the 138
-videos for the three broadcast standards, the analysis gives the listed verdict on 137. The tests
-name the other one and why: its definition can't produce its listed verdict.
+on SDR content against ITU-R BT.1702-3, Ofcom's Guidance Notes Section 2 Annex 1, WCAG Success
+Criterion 2.3.1, the Trace Center 2024 proposal and, provisionally, ISO 9241-391, with the kind,
+the frames, the area and the place of every failure. WCAG and the proposal limit flashes to a
+quarter of a 10 degree field of view, so their verdicts assume a viewing condition: by default
+the video fills a display of 1920 by 1080 CSS pixels, and a caller can state the screen size and
+the viewing distance instead. Regular patterns are not checked yet, so a pass is not yet a pass
+against a whole standard. The NHK/JBA guideline has no rule set yet, HDR content (PQ and HLG) is
+refused, and nothing reads a video file. The `psecheck-testgen` crate renders the Trace Center's
+346 test videos to frames in memory, with the expected verdict of each. Of the 334 videos for
+these five rule sets, the analysis gives the listed verdict on 325. The tests name the other nine
+and why: their definitions or lists can't produce their listed verdict.
 The `psecheck-report` crate writes the JSON report from a result the caller fills in, with a
 published schema in `crates/psecheck-report/schema/report.schema.json`, and the HTML report as
 one file that never animates; `crates/psecheck-report/tests/data/example-report.html` shows one.

@@ -20,6 +20,12 @@ pub enum ReliedOn {
     FastFlashesMerged,
     /// When some pixel changed between a saturated red and black.
     RedAgainstBlack,
+    /// When no viewing condition was stated.
+    DefaultViewingCondition,
+    /// When the caller stated a viewing condition.
+    StatedViewingCondition,
+    /// When a transition was dropped as part of a fine, balanced pattern.
+    FinePatternDropped,
 }
 
 /// A documented choice of how to measure what a standard leaves open.
@@ -147,4 +153,39 @@ pub(super) const RED_AGAINST_BLACK_COUNTS: Interpretation = Interpretation {
     summary: "Black has no chromaticity, so a change between a saturated red and black is a red transition whatever the colours.",
     record: "docs/adr/0048-red-flashes-use-linear-light-and-count-apart-from-luminance.md",
     relied_on: ReliedOn::RedAgainstBlack,
+};
+
+pub(super) const FAST_FLASHES_WITHIN_15_MS_MERGE: Interpretation = Interpretation {
+    id: "fast-flashes-within-15-ms-merge",
+    summary: "A transition 15 ms or less after the newest counted one in the same direction adds no transition and takes that one's place, so fast flashes count as two transitions together with slower flashes around them.",
+    record: "docs/adr/0047-fast-flashes-merge-under-iso-and-the-trace-proposal.md",
+    relied_on: ReliedOn::FastFlashesMerged,
+};
+
+pub(super) const TRANSITIONS_PASS_A_SYNCHRONY_GATE: Interpretation = Interpretation {
+    id: "transitions-pass-a-synchrony-gate",
+    summary: "A transition counts at its pixel when the pixels that change in the same direction within 20 ms of it reach the area threshold in some window around that pixel, and the video fails when any pixel then counts more transitions within one second than the limit.",
+    record: "docs/adr/0046-trace-2024-admits-transitions-through-a-synchrony-gate.md",
+    relied_on: ReliedOn::Always,
+};
+
+pub(super) const WINDOW_SCALES_WITH_THE_FRAME: Interpretation = Interpretation {
+    id: "window-scales-with-the-frame",
+    summary: "Without a stated viewing condition the video is taken to fill a display of 1920 by 1080 CSS pixels: the window of the area limit is scaled to the frame and rounded down, and every position of it is measured.",
+    record: "docs/adr/0049-flash-area-windows-scale-with-the-frame.md",
+    relied_on: ReliedOn::DefaultViewingCondition,
+};
+
+pub(super) const TEN_DEGREE_FIELD_AS_A_SQUARE: Interpretation = Interpretation {
+    id: "ten-degree-field-as-a-square",
+    summary: "With a stated viewing condition the window of the area limit is a square with the pixel area of a circle of 10 degrees, seen head-on at the stated distance on the stated screen, which the video fills as far as its shape allows.",
+    record: "docs/adr/0070-a-stated-viewing-condition-is-a-screen-in-millimetres-seen-head-on.md",
+    relied_on: ReliedOn::StatedViewingCondition,
+};
+
+pub(super) const FINE_BALANCED_PATTERNS_DO_NOT_COUNT: Interpretation = Interpretation {
+    id: "fine-balanced-patterns-do-not-count",
+    summary: "A transition did not count because it lies in no square of 0.1 degree that changes in one direction and the rising and falling transitions within 0.2 degree around it differ by a quarter of their number or less. The limit of a quarter has no published source: with every transition counted the verdict could be a fail.",
+    record: "docs/adr/0055-wcag-fine-balanced-patterns-by-a-block-and-balance-test.md",
+    relied_on: ReliedOn::FinePatternDropped,
 };

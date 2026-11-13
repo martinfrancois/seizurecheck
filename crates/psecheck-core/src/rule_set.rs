@@ -15,6 +15,8 @@ mod interpretation;
 mod iso_9241_391;
 mod itu_r_bt1702;
 mod ofcom_annex_1;
+mod trace_2024;
+mod wcag_2_3_1;
 
 use core::fmt;
 
@@ -26,10 +28,18 @@ pub use interpretation::{EvidenceNote, Interpretation, ReliedOn};
 pub use iso_9241_391::ISO_9241_391;
 pub use itu_r_bt1702::ITU_R_BT1702_3;
 pub use ofcom_annex_1::OFCOM_ANNEX_1;
+pub use trace_2024::TRACE_2024;
+pub use wcag_2_3_1::WCAG_2_3_1;
 
 /// Every rule set psecheck has, in the order the standards table of the
 /// README lists them.
-pub const RULE_SETS: [RuleSet; 3] = [ITU_R_BT1702_3, OFCOM_ANNEX_1, ISO_9241_391];
+pub const RULE_SETS: [RuleSet; 5] = [
+    ITU_R_BT1702_3,
+    OFCOM_ANNEX_1,
+    WCAG_2_3_1,
+    ISO_9241_391,
+    TRACE_2024,
+];
 
 /// A transition must reach the critical difference within 66 ms, under every
 /// rule set. The number is the qualifying transition duration of the Trace
@@ -39,8 +49,10 @@ pub const TRANSITION_LOOKBACK: Interval = Interval::milliseconds(66);
 
 /// The span in which flashes are counted: "any one second" in ITU-R BT.1702-3
 /// Annex 1 Guideline 1, "any one-second period" in Ofcom Annex 1 paragraph
-/// 3.1.1, and one second in ISO 9241-391 5.2.1 (2014 draft). A transition
-/// exactly one second after another is outside it, see
+/// 3.1.1 and in the WCAG 2.2 definition of the flash thresholds, one second
+/// in ISO 9241-391 5.2.1 (2014 draft), and a "one-second span" in the Trace
+/// Center 2024 proposal. A transition exactly one second after another is
+/// outside it, see
 /// `docs/adr/0044-count-runs-of-transitions-in-a-half-open-second.md`.
 pub const COUNTING_WINDOW: Interval = Interval::fraction(1, 1);
 
@@ -57,6 +69,10 @@ pub enum RuleSetId {
     OfcomAnnex1,
     /// ISO 9241-391, provisional.
     Iso9241_391,
+    /// WCAG Success Criterion 2.3.1, one rule set for WCAG 2.0, 2.1 and 2.2.
+    Wcag2_3_1,
+    /// The Trace Center 2024 proposal, which is not a standard.
+    Trace2024,
 }
 
 /// A span of time as an exact fraction of a second.
@@ -109,6 +125,32 @@ impl Interval {
     }
 }
 
+/// A Michelson contrast, `(brighter - darker) / (brighter + darker)`, that
+/// makes a change between two bright states a transition.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct MichelsonContrast {
+    /// The numerator of the contrast.
+    pub numerator: u32,
+    /// The denominator of the contrast.
+    pub denominator: u32,
+    /// Whether a contrast of exactly this value is a transition.
+    pub comparison: Comparison,
+}
+
+impl MichelsonContrast {
+    /// Whether the contrast between two luminances reaches this one.
+    /// `brighter` must not be below `darker`.
+    #[must_use]
+    pub fn is_reached(self, darker: u32, brighter: u32) -> bool {
+        let difference = u128::from(brighter.saturating_sub(darker));
+        let sum = u128::from(brighter) + u128::from(darker);
+        self.comparison.is_broken(
+            difference * u128::from(self.denominator),
+            sum * u128::from(self.numerator),
+        )
+    }
+}
+
 /// The least change between a darker and a brighter state that counts as a
 /// transition, on SDR content.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -116,8 +158,12 @@ pub struct CriticalDifference {
     /// The brighter state must exceed the darker one by this many cd/m2 or
     /// more.
     pub least_change_cd_m2: u32,
-    /// The darker state must be below this many cd/m2.
+    /// That rule applies when the darker state is below this many cd/m2.
     pub darker_state_below_cd_m2: u32,
+    /// The contrast that makes a transition when the darker state is not
+    /// below that level. `None` when the text has no rule for such states
+    /// on SDR content, so that they have no transition.
+    pub bright_state_contrast: Option<MichelsonContrast>,
 }
 
 impl CriticalDifference {
@@ -127,10 +173,105 @@ impl CriticalDifference {
     #[must_use]
     pub fn is_reached(self, darker: u32, brighter: u32) -> bool {
         let units = u64::from(LUMINANCE_UNITS_PER_CD_M2);
-        u64::from(darker) < u64::from(self.darker_state_below_cd_m2) * units
-            && u64::from(brighter.saturating_sub(darker))
-                >= u64::from(self.least_change_cd_m2) * units
+        if u64::from(darker) < u64::from(self.darker_state_below_cd_m2) * units {
+            u64::from(brighter.saturating_sub(darker)) >= u64::from(self.least_change_cd_m2) * units
+        } else {
+            self.bright_state_contrast
+                .is_some_and(|contrast| contrast.is_reached(darker, brighter))
+        }
     }
+}
+
+/// An angle of the viewer's field of view, as an exact fraction of a degree.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct VisualAngle {
+    numerator: u32,
+    denominator: u32,
+}
+
+impl VisualAngle {
+    /// `numerator / denominator` degrees.
+    ///
+    /// # Panics
+    ///
+    /// When `denominator` is 0. In a constant that is a compile error.
+    #[must_use]
+    pub const fn degrees(numerator: u32, denominator: u32) -> Self {
+        assert!(denominator != 0, "an angle needs a denominator above 0");
+        Self {
+            numerator,
+            denominator,
+        }
+    }
+
+    /// The numerator of the degrees.
+    #[must_use]
+    pub const fn numerator(self) -> u32 {
+        self.numerator
+    }
+
+    /// The denominator of the degrees.
+    #[must_use]
+    pub const fn denominator(self) -> u32 {
+        self.denominator
+    }
+}
+
+/// How far rising and falling transitions may be out of balance in a
+/// pattern that still counts as balanced: `|rising - falling|` is at most
+/// this share of `rising + falling`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct BalanceLimit {
+    numerator: u32,
+    denominator: u32,
+}
+
+impl BalanceLimit {
+    /// A limit of `numerator / denominator`.
+    ///
+    /// # Panics
+    ///
+    /// When the share is not below 1. A limit of 1 would call an area that
+    /// flashes in one direction balanced. In a constant that is a compile
+    /// error.
+    #[must_use]
+    pub const fn share(numerator: u32, denominator: u32) -> Self {
+        assert!(numerator < denominator, "a balance limit is below 1");
+        Self {
+            numerator,
+            denominator,
+        }
+    }
+
+    /// Whether `rising` and `falling` transitions are in balance.
+    #[must_use]
+    pub fn is_balanced(self, rising: u32, falling: u32) -> bool {
+        u64::from(rising.abs_diff(falling)) * u64::from(self.denominator)
+            <= (u64::from(rising) + u64::from(falling)) * u64::from(self.numerator)
+    }
+}
+
+/// The test for a fine, balanced pattern, whose transitions do not count.
+///
+/// A transition is dropped when it lies in no square block of
+/// `coarse_from` a side in which every pixel has a transition in the same
+/// direction at that frame, and the rising and falling transitions in the
+/// box of `balance_box` a side around it are in balance. The test is decided
+/// in
+/// `docs/adr/0055-wcag-fine-balanced-patterns-by-a-block-and-balance-test.md`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct FinePatternTest {
+    /// How many CSS pixels a 10 degree field of view is wide on the display
+    /// the default viewing condition assumes. It turns the two angles into
+    /// pixels when no viewing condition is stated.
+    pub field_width_css_pixels: u32,
+    /// A square of this side or more is not fine.
+    pub coarse_from: VisualAngle,
+    /// The side of the box in which rising and falling transitions are
+    /// compared.
+    pub balance_box: VisualAngle,
+    /// How far out of balance the box may be.
+    pub balance: BalanceLimit,
 }
 
 /// Which transitions reach the count.
@@ -139,6 +280,26 @@ impl CriticalDifference {
 pub enum Admission {
     /// Every transition counts.
     All,
+    /// A transition that belongs to a fine, balanced pattern does not count.
+    FinePattern(FinePatternTest),
+    /// A transition counts when the pixels that make a transition in the
+    /// same direction within this interval of it reach the rule's area limit
+    /// in some window around the pixel. The area limit then applies to each
+    /// transition and not to the flash area, see
+    /// `docs/adr/0046-trace-2024-admits-transitions-through-a-synchrony-gate.md`.
+    SynchronyGate(Interval),
+}
+
+/// What a rule's area limit is applied to.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum AreaTest {
+    /// The flash area: the pixels that each saw more transitions than the
+    /// limit. The rule is broken when the flash area breaks the area limit.
+    FlashArea,
+    /// Each transition, before it is counted. The rule is broken when any
+    /// pixel then saw more transitions than the limit.
+    EachTransition,
 }
 
 /// The part of the frame an area limit is measured in.
@@ -148,6 +309,17 @@ pub enum Region {
     /// The whole frame, with no border trimmed, see
     /// `docs/adr/0036-analyse-the-whole-frame.md`.
     WholeFrame,
+    /// Any window of this size, at every position in the frame. The size is
+    /// the rule set's estimate of a 10 degree field of view, in CSS pixels
+    /// of the display the default viewing condition assumes. The analysis
+    /// scales it to the frame, and a stated viewing condition replaces it,
+    /// see `docs/adr/0049-flash-area-windows-scale-with-the-frame.md`.
+    Window {
+        /// The width in CSS pixels.
+        width: u32,
+        /// The height in CSS pixels.
+        height: u32,
+    },
 }
 
 /// How a measured value is compared with a limit. Each rule set keeps the
@@ -280,6 +452,16 @@ impl FlashRule {
     #[must_use]
     pub const fn transition_limit(&self) -> u32 {
         self.flash_limit * TRANSITIONS_PER_FLASH
+    }
+
+    /// What the area limit is applied to. Under a synchrony gate the limit
+    /// is spent on admitting each transition.
+    #[must_use]
+    pub const fn area_test(&self) -> AreaTest {
+        match self.admission {
+            Admission::All | Admission::FinePattern(_) => AreaTest::FlashArea,
+            Admission::SynchronyGate(_) => AreaTest::EachTransition,
+        }
     }
 }
 

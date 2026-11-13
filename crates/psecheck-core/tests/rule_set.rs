@@ -5,27 +5,45 @@ use std::path::Path;
 
 use psecheck_core::photometry::{Chromaticity, SdrVideoDisplay};
 use psecheck_core::rule_set::{
-    Admission, AreaLimit, COUNTING_WINDOW, ChromaticityDistance, Comparison, ISO_9241_391,
-    ITU_R_BT1702_3, Interval, OFCOM_ANNEX_1, RULE_SETS, Region, RuleSetId, TRANSITION_LOOKBACK,
+    Admission, AreaLimit, AreaTest, BalanceLimit, COUNTING_WINDOW, ChromaticityDistance,
+    Comparison, FinePatternTest, ISO_9241_391, ITU_R_BT1702_3, Interval, MichelsonContrast,
+    OFCOM_ANNEX_1, RULE_SETS, Region, RuleSet, RuleSetId, TRACE_2024, TRANSITION_LOOKBACK,
+    VisualAngle, WCAG_2_3_1,
 };
+
+/// The three rule sets that measure the flash area on the whole frame.
+const BROADCAST: [RuleSet; 3] = [ITU_R_BT1702_3, OFCOM_ANNEX_1, ISO_9241_391];
 
 /// 20 cd/m2 in units of 1/65,536 cd/m2.
 const CD_M2_20: u32 = 1_310_720;
 /// 160 cd/m2 in units of 1/65,536 cd/m2.
 const CD_M2_160: u32 = 10_485_760;
+/// 180 cd/m2 in units of 1/65,536 cd/m2.
+const CD_M2_180: u32 = 11_796_480;
 
 #[test]
-fn the_rule_sets_are_itu_r_ofcom_and_iso() {
+fn the_rule_sets_come_in_the_order_of_the_readme() {
     let ids: Vec<RuleSetId> = RULE_SETS.iter().map(|rule_set| rule_set.id).collect();
     assert_eq!(
         ids,
         [
             RuleSetId::ItuRBt1702,
             RuleSetId::OfcomAnnex1,
-            RuleSetId::Iso9241_391
+            RuleSetId::Wcag2_3_1,
+            RuleSetId::Iso9241_391,
+            RuleSetId::Trace2024,
         ]
     );
-    assert_eq!(RULE_SETS, [ITU_R_BT1702_3, OFCOM_ANNEX_1, ISO_9241_391]);
+    assert_eq!(
+        RULE_SETS,
+        [
+            ITU_R_BT1702_3,
+            OFCOM_ANNEX_1,
+            WCAG_2_3_1,
+            ISO_9241_391,
+            TRACE_2024
+        ]
+    );
 }
 
 #[test]
@@ -45,19 +63,42 @@ fn each_rule_set_names_its_standard_and_edition() {
 }
 
 #[test]
+fn the_wcag_rule_set_is_one_choice_for_wcag_2_0_to_2_2() {
+    assert_eq!(
+        WCAG_2_3_1.standard,
+        "WCAG 2.0, 2.1 and 2.2, Success Criterion 2.3.1"
+    );
+    assert_eq!(
+        WCAG_2_3_1.edition,
+        "text of WCAG 2.2, measured with the current red definition"
+    );
+}
+
+#[test]
+fn the_trace_rule_set_is_labelled_a_proposal() {
+    assert_eq!(TRACE_2024.standard, "Trace Center 2024 proposal");
+    assert_eq!(
+        TRACE_2024.edition,
+        "proposal of 17 December 2024, not a standard"
+    );
+}
+
+#[test]
 fn only_iso_9241_391_is_provisional() {
     let provisional: Vec<bool> = RULE_SETS
         .iter()
         .map(|rule_set| rule_set.provisional)
         .collect();
-    assert_eq!(provisional, [false, false, true]);
+    assert_eq!(provisional, [false, false, false, true, false]);
 }
 
 #[test]
-fn every_rule_set_is_at_analysis_version_2() {
-    for rule_set in RULE_SETS {
+fn the_broadcast_rule_sets_are_at_analysis_version_2_and_the_new_ones_at_1() {
+    for rule_set in BROADCAST {
         assert_eq!(rule_set.analysis_version, 2, "{}", rule_set.standard);
     }
+    assert_eq!(WCAG_2_3_1.analysis_version, 1);
+    assert_eq!(TRACE_2024.analysis_version, 1);
 }
 
 #[test]
@@ -65,6 +106,12 @@ fn itu_r_assumes_a_bt1886_display_and_the_others_ofcoms_table() {
     assert_eq!(ITU_R_BT1702_3.sdr_video_display, SdrVideoDisplay::Bt1886);
     assert_eq!(OFCOM_ANNEX_1.sdr_video_display, SdrVideoDisplay::OfcomTable);
     assert_eq!(ISO_9241_391.sdr_video_display, SdrVideoDisplay::OfcomTable);
+}
+
+#[test]
+fn wcag_and_the_trace_proposal_assume_a_bt1886_display_as_itu_r_does() {
+    assert_eq!(WCAG_2_3_1.sdr_video_display, SdrVideoDisplay::Bt1886);
+    assert_eq!(TRACE_2024.sdr_video_display, SdrVideoDisplay::Bt1886);
 }
 
 #[test]
@@ -78,6 +125,14 @@ fn a_failure_cites_the_clause_of_the_flash_limits() {
         "Annex 1, paragraph 3.1.1"
     );
     assert_eq!(ISO_9241_391.luminance_flash.clause, "5.2.1");
+    assert_eq!(
+        WCAG_2_3_1.luminance_flash.clause,
+        "general flash and red flash thresholds"
+    );
+    assert_eq!(
+        TRACE_2024.luminance_flash.clause,
+        "main provision, luminance transitions"
+    );
 }
 
 #[test]
@@ -107,12 +162,52 @@ fn a_darker_state_one_unit_below_160_cd_m2_can_reach_it() {
 }
 
 #[test]
-fn a_darker_state_of_exactly_160_cd_m2_never_reaches_it() {
-    for rule_set in RULE_SETS {
+fn a_darker_state_of_exactly_160_cd_m2_never_reaches_it_outside_the_trace_proposal() {
+    for rule_set in [ITU_R_BT1702_3, OFCOM_ANNEX_1, WCAG_2_3_1, ISO_9241_391] {
         let difference = rule_set.luminance_flash.critical_difference;
+        assert_eq!(difference.bright_state_contrast, None);
         assert!(!difference.is_reached(CD_M2_160, CD_M2_160 + CD_M2_20));
         assert!(!difference.is_reached(CD_M2_160, u32::MAX));
     }
+}
+
+#[test]
+fn the_trace_proposal_asks_bright_states_for_a_michelson_contrast_of_1_17_or_more() {
+    let difference = TRACE_2024.luminance_flash.critical_difference;
+    assert_eq!(
+        difference.bright_state_contrast,
+        Some(MichelsonContrast {
+            numerator: 1,
+            denominator: 17,
+            comparison: Comparison::OrMore,
+        })
+    );
+    // 160 and 180 cd/m2: 20 / 340 is exactly 1/17.
+    assert!(difference.is_reached(CD_M2_160, CD_M2_180));
+    assert!(!difference.is_reached(CD_M2_160, CD_M2_180 - 1));
+    // One unit below 160 cd/m2 the rule of 20 cd/m2 applies.
+    assert!(difference.is_reached(CD_M2_160 - 1, CD_M2_160 - 1 + CD_M2_20));
+    assert!(!difference.is_reached(CD_M2_160 - 1, CD_M2_160 - 2 + CD_M2_20));
+}
+
+#[test]
+fn a_michelson_contrast_is_compared_as_its_text_words_it() {
+    let at_least = MichelsonContrast {
+        numerator: 1,
+        denominator: 17,
+        comparison: Comparison::OrMore,
+    };
+    let more_than = MichelsonContrast {
+        comparison: Comparison::MoreThan,
+        ..at_least
+    };
+    // 16 and 18 are exactly 1/17 apart: 2 / 34.
+    assert!(at_least.is_reached(16, 18));
+    assert!(!more_than.is_reached(16, 18));
+    assert!(more_than.is_reached(16, 19));
+    assert!(!at_least.is_reached(17, 19));
+    assert!(at_least.is_reached(0, u32::MAX));
+    assert!(!at_least.is_reached(u32::MAX, u32::MAX));
 }
 
 #[test]
@@ -124,8 +219,47 @@ fn every_rule_set_allows_three_flashes_which_are_six_transitions() {
 }
 
 #[test]
+fn wcag_measures_more_than_a_quarter_of_a_341_by_256_window() {
+    let rule = WCAG_2_3_1.luminance_flash;
+    assert_eq!(
+        rule.area.region,
+        Region::Window {
+            width: 341,
+            height: 256
+        }
+    );
+    assert_eq!(rule.area.comparison, Comparison::MoreThan);
+    assert_eq!(rule.area_test(), AreaTest::FlashArea);
+    // A quarter of 341 x 256 pixels is 21,824.
+    assert!(!rule.area.is_exceeded(21_824, 87_296));
+    assert!(rule.area.is_exceeded(21_825, 87_296));
+}
+
+#[test]
+fn the_trace_proposal_measures_a_quarter_or_more_of_a_416_by_416_window_per_transition() {
+    let rule = TRACE_2024.luminance_flash;
+    assert_eq!(
+        rule.area.region,
+        Region::Window {
+            width: 416,
+            height: 416
+        }
+    );
+    assert_eq!(rule.area.comparison, Comparison::OrMore);
+    assert_eq!(rule.area_test(), AreaTest::EachTransition);
+    // A quarter of 416 x 416 pixels is 43,264.
+    assert!(!rule.area.is_exceeded(43_263, 173_056));
+    assert!(rule.area.is_exceeded(43_264, 173_056));
+    // A window without an exact quarter: 277 x 277 pixels are 76,729, and a
+    // quarter of them 19,182.25.
+    assert!(!rule.area.is_exceeded(19_182, 76_729));
+    assert!(rule.area.is_exceeded(19_183, 76_729));
+}
+
+#[test]
 fn the_area_limit_is_more_than_a_quarter_of_the_whole_frame() {
-    for rule_set in RULE_SETS {
+    for rule_set in BROADCAST {
+        assert_eq!(rule_set.luminance_flash.area_test(), AreaTest::FlashArea);
         let area = rule_set.luminance_flash.area;
         assert_eq!(area.region, Region::WholeFrame);
         assert_eq!(area.comparison, Comparison::MoreThan);
@@ -147,19 +281,65 @@ fn an_area_limit_holds_for_the_largest_counts() {
 }
 
 #[test]
-fn only_iso_merges_fast_flashes_at_65_per_second() {
+fn iso_merges_fast_flashes_at_65_per_second_and_the_trace_proposal_within_15_ms() {
     assert_eq!(ITU_R_BT1702_3.luminance_flash.merge_interval, None);
     assert_eq!(OFCOM_ANNEX_1.luminance_flash.merge_interval, None);
+    assert_eq!(WCAG_2_3_1.luminance_flash.merge_interval, None);
     assert_eq!(
         ISO_9241_391.luminance_flash.merge_interval,
         Some(Interval::fraction(1, 65))
+    );
+    assert_eq!(
+        TRACE_2024.luminance_flash.merge_interval,
+        Some(Interval::milliseconds(15))
+    );
+}
+
+#[test]
+fn the_broadcast_rule_sets_count_every_transition() {
+    for rule_set in BROADCAST {
+        assert_eq!(rule_set.luminance_flash.admission, Admission::All);
+    }
+}
+
+#[test]
+fn wcag_drops_fine_balanced_patterns() {
+    assert_eq!(
+        WCAG_2_3_1.luminance_flash.admission,
+        Admission::FinePattern(FinePatternTest {
+            field_width_css_pixels: 341,
+            coarse_from: VisualAngle::degrees(1, 10),
+            balance_box: VisualAngle::degrees(2, 10),
+            balance: BalanceLimit::share(1, 4),
+        })
+    );
+}
+
+#[test]
+fn a_pattern_is_balanced_up_to_a_quarter_of_its_transitions() {
+    let balance = BalanceLimit::share(1, 4);
+    // 5 against 3: the difference of 2 is a quarter of 8.
+    assert!(balance.is_balanced(5, 3));
+    assert!(balance.is_balanced(3, 5));
+    // 13 against 7: the difference of 6 is more than a quarter of 20.
+    assert!(!balance.is_balanced(13, 7));
+    assert!(balance.is_balanced(18, 18));
+    // An area that changes in one direction is never balanced.
+    assert!(!balance.is_balanced(1, 0));
+    assert!(!balance.is_balanced(0, 36));
+}
+
+#[test]
+fn the_trace_proposal_admits_transitions_in_step_within_20_ms() {
+    assert_eq!(
+        TRACE_2024.luminance_flash.admission,
+        Admission::SynchronyGate(Interval::milliseconds(20))
     );
 }
 
 #[test]
 fn every_transition_counts_within_66_ms_and_one_second() {
     for rule_set in RULE_SETS {
-        assert_eq!(rule_set.luminance_flash.admission, Admission::All);
         assert_eq!(rule_set.luminance_flash.lookback, TRANSITION_LOOKBACK);
     }
     assert_eq!(TRANSITION_LOOKBACK, Interval::milliseconds(66));
@@ -197,18 +377,33 @@ fn a_red_failure_cites_the_clause_on_red() {
     assert_eq!(ITU_R_BT1702_3.red_flash.clause, "Annex 1, Guideline 1");
     assert_eq!(OFCOM_ANNEX_1.red_flash.clause, "Annex 1, paragraph 3");
     assert_eq!(ISO_9241_391.red_flash.clause, "5.2.3");
+    assert_eq!(
+        WCAG_2_3_1.red_flash.clause,
+        "general flash and red flash thresholds"
+    );
+    assert_eq!(
+        TRACE_2024.red_flash.clause,
+        "main provision, red transitions"
+    );
 }
 
 #[test]
-fn a_red_transition_needs_a_distance_of_more_than_0_2() {
+fn a_red_transition_needs_a_distance_of_0_2_compared_as_each_text_words_it() {
     for rule_set in RULE_SETS {
         let distance = rule_set.red_flash.chromaticity_distance;
+        // The Trace Center 2024 proposal writes "0.2 units or greater", the
+        // others more than 0.2.
+        let comparison = if rule_set.id == RuleSetId::Trace2024 {
+            Comparison::OrMore
+        } else {
+            Comparison::MoreThan
+        };
         assert_eq!(
             distance,
             ChromaticityDistance {
                 numerator: 1,
                 denominator: 5,
-                comparison: Comparison::MoreThan,
+                comparison,
             },
             "{}",
             rule_set.standard

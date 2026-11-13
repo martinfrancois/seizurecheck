@@ -16,11 +16,12 @@ use crate::trace::results;
 
 /// The analysis version and the SHA3-256 digest of the results, per rule set.
 ///
-/// When a digest changes, some verdict, failure or list of interpretations
-/// changed on the 138 Trace videos. If that is intended, raise
+/// A digest covers the Trace videos whose set applies to the rule set. When
+/// a digest changes, some verdict, failure, window or list of
+/// interpretations changed on them. If that is intended, raise
 /// `analysis_version` of the rule set, and put the new version and the new
 /// digest here in the same change.
-const PINNED: [(RuleSetId, u32, &str); 3] = [
+const PINNED: [(RuleSetId, u32, &str); 5] = [
     (
         RuleSetId::ItuRBt1702,
         2,
@@ -32,9 +33,19 @@ const PINNED: [(RuleSetId, u32, &str); 3] = [
         "5806ab83cebd1ed5d000fa3da2c582ddc7f563b61c49924fb7e2101e6bde0059",
     ),
     (
+        RuleSetId::Wcag2_3_1,
+        1,
+        "9feda3210fa362c965b5995da5b6a6ed482fe8e3efcfc0f9bf23ffe977ba9f31",
+    ),
+    (
         RuleSetId::Iso9241_391,
         2,
         "1492d1e8f1e4e34ff19d80a6ba76bf31ad36eaa1238c4d396c5b17320643678f",
+    ),
+    (
+        RuleSetId::Trace2024,
+        1,
+        "6eee32b46fee116a11b168e4b136b675119fd66f94a8cb164d76d09cef1b89df",
     ),
 ];
 
@@ -48,11 +59,20 @@ fn failure_line(failure: &Failure) -> String {
         area_pixels,
         region_pixels,
         bounds,
+        window,
         ..
     } = failure;
+    // A rule set that measures the whole frame names no window, and its
+    // line ends after the bounds.
+    let window = window.map_or_else(String::new, |window| {
+        format!(
+            "; window columns {}..{}, rows {}..{}",
+            window.left, window.right, window.top, window.bottom
+        )
+    });
     format!(
         "  {kind}; {clause}; frames {}..={}; pts {}..={} x {}/{} s; {transitions} transitions; \
-         {area_pixels}/{region_pixels} pixels; columns {}..{}, rows {}..{}\n",
+         {area_pixels}/{region_pixels} pixels; columns {}..{}, rows {}..{}{window}\n",
         start.frame,
         end.frame,
         start.timestamp.pts,
@@ -77,8 +97,13 @@ fn result_text(set: &str, test: &str, frames: u64, result: &RuleSetResult) -> St
         .iter()
         .map(|interpretation| interpretation.id)
         .collect();
+    // The window a rule set measures in is part of its result. A rule set
+    // that measures the whole frame has none, and its line names none.
+    let window = result.window.map_or_else(String::new, |window| {
+        format!("; window {} x {}", window.width, window.height)
+    });
     let mut lines = format!(
-        "{set}/{test}: {verdict}; {frames} frames; {}\n",
+        "{set}/{test}: {verdict}; {frames} frames; {}{window}\n",
         interpretations.join(", ")
     );
     for failure in &result.failures {
@@ -89,8 +114,11 @@ fn result_text(set: &str, test: &str, frames: u64, result: &RuleSetResult) -> St
 
 fn digest(id: RuleSetId) -> String {
     let mut hasher = Sha3_256::new();
+    // The videos of the sets that apply to the rule set.
     for trace in results() {
-        let result = trace.analysis.result(id).expect("a selected rule set");
+        let Some(result) = trace.analysis.result(id) else {
+            continue;
+        };
         hasher.update(result_text(
             &trace.set,
             &trace.test,
@@ -109,11 +137,13 @@ fn digest(id: RuleSetId) -> String {
 
 #[test]
 fn the_results_on_the_trace_media_have_not_changed_without_a_new_analysis_version() {
-    let first = &results()[0].analysis;
     let found: Vec<(RuleSetId, u32, String)> = PINNED
         .iter()
         .map(|&(id, _, _)| {
-            let result = first.result(id).expect("a selected rule set");
+            let result = results()
+                .iter()
+                .find_map(|trace| trace.analysis.result(id))
+                .expect("a set that applies to the rule set");
             (id, result.rule_set.analysis_version, digest(id))
         })
         .collect();
