@@ -8,17 +8,22 @@
 //! [`SCHEMA_VERSION`], the repository holds the JSON Schema that [`json_schema`] generates, and
 //! `docs/adr/` records what counts as a breaking change.
 //!
+//! [`Report::to_html`] writes one HTML file for people, with the still frames the caller decoded.
+//! It holds no script and nothing that moves.
+//!
 //! The report gives one verdict per rule set and never one across rule sets. It never calls a
 //! video safe: a pass means the video meets that rule set's limits as psecheck measures them.
 
 #![forbid(unsafe_code)]
 
 mod error;
+mod html;
 mod model;
 
 pub use error::ReportError;
+pub use html::{Still, StillImage};
 pub use model::{
-    Area, ColourDescription, Comparison, CountStretch, Failure, FailureKind, InputFile,
+    Area, ColourDescription, Comparison, CountLimit, CountStretch, Failure, FailureKind, InputFile,
     Interpretation, Measurement, Number, Quantity, Region, Report, RuleSetKind, RuleSetResult,
     SCHEMA_VERSION, Sha3Digest, Time, Verdict, Video, ViewingCondition, Warning, WarningKind,
     Window,

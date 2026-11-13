@@ -1,0 +1,450 @@
+//! The HTML report, tested through the crate's public interface.
+
+mod support;
+
+use base64::Engine as _;
+use psecheck_report::{CountStretch, FailureKind, Report, ReportError, Still, ViewingCondition};
+use support::{default_viewing_condition, input, iso, itu, nhk, still, time, video, wcag};
+
+fn example() -> Report {
+    Report::new(
+        "0.1.0",
+        input(),
+        video(),
+        default_viewing_condition(),
+        vec![itu(), wcag(), nhk()],
+    )
+    .expect("the example report is consistent")
+}
+
+fn stills() -> Vec<Still> {
+    vec![still("itu-r-bt1702-3", 0), still("wcag-2-3-1", 0)]
+}
+
+fn html() -> String {
+    example()
+        .to_html(&stills())
+        .expect("the stills match failures")
+}
+
+/// The text of every attribute `name="..."` in `html`.
+fn attribute_values<'html>(html: &'html str, name: &str) -> Vec<&'html str> {
+    let marker = format!(" {name}=\"");
+    html.match_indices(&marker)
+        .map(|(start, _)| {
+            let value = &html[start + marker.len()..];
+            &value[..value.find('"').expect("a closed attribute")]
+        })
+        .collect()
+}
+
+#[test]
+fn is_one_file_that_loads_nothing() {
+    let html = html();
+
+    for element in [
+        "<script", "<link", "<video", "<audio", "<iframe", "<object", "<embed", "<img",
+    ] {
+        assert!(!html.contains(element), "found {element}");
+    }
+    assert!(!html.contains("url("));
+    assert!(!html.contains("@import"));
+    let sources = attribute_values(&html, "href");
+    assert_ne!(sources, Vec::<&str>::new(), "the report links its records");
+    for source in sources {
+        assert!(
+            source.starts_with("data:image/png;base64,")
+                || source.starts_with('#')
+                || source
+                    .starts_with("https://github.com/martinfrancois/psecheck/blob/main/docs/adr/"),
+            "unexpected address {source}"
+        );
+    }
+}
+
+#[test]
+fn links_are_only_in_anchors_and_images_only_in_data() {
+    let html = html();
+    for (start, _) in html.match_indices(" href=\"https://") {
+        let tag_start = html[..start].rfind('<').expect("inside a tag");
+        assert!(html[tag_start..].starts_with("<a "), "a link outside <a>");
+    }
+    for (start, _) in html.match_indices(" href=\"data:") {
+        let tag_start = html[..start].rfind('<').expect("inside a tag");
+        assert!(
+            html[tag_start..].starts_with("<image "),
+            "data outside <image>"
+        );
+    }
+}
+
+#[test]
+fn never_animates() {
+    let html = html();
+    let style_start = html.find("<style>").expect("a style element");
+    let style = &html[style_start..html.find("</style>").expect("a closed style element")];
+
+    assert_eq!(html.matches("<style").count(), 1);
+    assert!(!html.contains(" style=\""));
+    for marker in ["@keyframes", "animation", "transition"] {
+        assert!(!style.contains(marker), "found {marker} in the styles");
+    }
+    for marker in ["<animate", "<set", "http-equiv", "<marquee"] {
+        assert!(!html.contains(marker), "found {marker}");
+    }
+    let images: Vec<&str> = attribute_values(&html, "href")
+        .into_iter()
+        .filter_map(|source| source.strip_prefix("data:image/png;base64,"))
+        .collect();
+    assert_eq!(images.len(), 2);
+    for image in images {
+        let bytes = base64::engine::general_purpose::STANDARD
+            .decode(image)
+            .expect("base64");
+        assert!(bytes.starts_with(b"\x89PNG\r\n\x1a\n"), "a PNG");
+        assert!(
+            !bytes.windows(4).any(|window| window == b"acTL"),
+            "an animated PNG"
+        );
+    }
+}
+
+#[test]
+fn opens_with_what_failed_and_why() {
+    let html = html();
+    let summary = html
+        .find("3 rule sets checked: 2 fail, 1 passes.")
+        .expect("counts");
+    let first_detail = html
+        .find("id=\"rule-set-itu-r-bt1702-3\"")
+        .expect("details");
+
+    assert!(summary < first_detail);
+    let itu_line = html.find(
+        "Luminance flashes: 8 transitions in one second (limit: more than 6), over 25.2% of \
+         the frame (limit: more than 25%), from 0:02.23 to 0:03.50.",
+    );
+    assert!(itu_line.is_some_and(|line| line < first_detail));
+}
+
+#[test]
+fn shows_a_failure_inside_a_wcag_window() {
+    assert!(html().contains(
+        "25.7% of a 341 x 256 pixel window at column 800, row 400 (limit: more than 25%)"
+    ));
+}
+
+#[test]
+fn shows_each_failure_with_its_clause() {
+    let html = html();
+
+    assert!(html.contains("Clause: Annex 1, Guideline 1"));
+    assert!(html.contains("Clause: Success Criterion 2.3.1, general flash threshold"));
+    assert!(html.contains("Red flashes, 0:05.00 to 0:06.00"));
+    assert!(html.contains(
+        "Relaxed tier, 0:02.23 to 0:03.50: the video passes only under the tier of this rule set \
+         that allows more flashes for a short time. Clause: rule 1 (3)."
+    ));
+}
+
+#[test]
+fn marks_a_failure_that_rests_on_an_interpretation_alone() {
+    assert!(html().contains(
+        "This failure rests on an interpretation alone: Saturated red has a red share of at least \
+         0.8. Under the lenient interpretation the video would pass here."
+    ));
+}
+
+#[test]
+fn links_each_interpretation_to_its_record() {
+    assert!(html().contains(
+        "<a href=\"https://github.com/martinfrancois/psecheck/blob/main/docs/adr/\
+         0045-flash-area-is-the-pixels-that-each-exceed-the-limit.md\">Flash area is the pixels \
+         that each exceed the limit</a>"
+    ));
+}
+
+#[test]
+fn says_when_a_verdict_is_provisional_or_a_rule_set_is_a_proposal() {
+    let mut trace = nhk();
+    trace.id = "trace-2024".to_owned();
+    trace.name = "Trace Center 2024 proposal".to_owned();
+    trace.kind = psecheck_report::RuleSetKind::Proposal;
+    let html = Report::new(
+        "0.1.0",
+        input(),
+        video(),
+        default_viewing_condition(),
+        vec![iso(), trace],
+    )
+    .expect("consistent")
+    .to_html(&[])
+    .expect("no stills");
+
+    assert!(html.contains("Provisional verdict"));
+    assert!(html.contains("A proposal, not a standard."));
+}
+
+#[test]
+fn draws_a_timeline_and_a_count_chart_per_rule_set() {
+    let html = html();
+
+    assert_eq!(html.matches("<svg class=\"timeline\"").count(), 3);
+    assert_eq!(html.matches("<svg class=\"count-chart\"").count(), 3);
+    assert!(html.contains("Limit for luminance flashes and red flashes: more than 6"));
+    assert!(html.contains("Limit for scene changes: more than 3"));
+    // NHK/JBA has two limits; each line has its own dash pattern, in the chart and the legend.
+    assert_eq!(html.matches("class=\"limit limit-second\"").count(), 2);
+    assert!(html.contains("Highest count: 8 transitions in one second, from 0:01.23 to 0:03.50."));
+}
+
+#[test]
+fn shows_still_frames_with_the_area_outlined() {
+    let html = html();
+    let failure = html
+        .find("Luminance flashes, 0:02.23 to 0:03.50")
+        .expect("failure");
+    let still = html[failure..]
+        .find("data:image/png;base64,")
+        .expect("a still after the failure");
+    let next_failure = html[failure..].find("Red flashes, 0:05.00").expect("next");
+
+    assert!(still < next_failure);
+    assert!(html.contains("Frame at 0:02.33, flash area outlined"));
+    assert!(
+        html.contains("<rect class=\"outline-outer\" x=\"8\" y=\"4\" width=\"32\" height=\"20\"")
+    );
+}
+
+#[test]
+fn refuses_a_still_for_a_failure_that_does_not_exist() {
+    let error = example()
+        .to_html(&[still("itu-r-bt1702-3", 2)])
+        .expect_err("ITU-R has two failures");
+
+    assert_eq!(
+        error,
+        ReportError::StillForUnknownFailure {
+            rule_set: "itu-r-bt1702-3".to_owned(),
+            failure: 2
+        }
+    );
+    let error = example()
+        .to_html(&[still("ofcom-2017", 0)])
+        .expect_err("no such rule set");
+    assert_eq!(
+        error,
+        ReportError::StillForUnknownFailure {
+            rule_set: "ofcom-2017".to_owned(),
+            failure: 0
+        }
+    );
+}
+
+#[test]
+fn refuses_a_still_whose_pixels_do_not_match_its_size() {
+    let mut wrong = still("wcag-2-3-1", 0);
+    wrong.image.rgb.pop();
+
+    let error = example().to_html(&[wrong]).expect_err("size mismatch");
+
+    assert_eq!(
+        error,
+        ReportError::StillSizeMismatch {
+            rule_set: "wcag-2-3-1".to_owned(),
+            failure: 0
+        }
+    );
+}
+
+#[test]
+fn refuses_an_outline_outside_the_still() {
+    let mut wrong = still("wcag-2-3-1", 0);
+    let outline = wrong.outline.as_mut().expect("the fixture has an outline");
+    // The still is 64 pixels wide: 40 + 32 reaches past it.
+    outline.x = 40;
+
+    let error = example().to_html(&[wrong]).expect_err("outline outside");
+
+    assert_eq!(
+        error,
+        ReportError::OutlineOutsideStill {
+            rule_set: "wcag-2-3-1".to_owned(),
+            failure: 0
+        }
+    );
+}
+
+#[test]
+fn steps_between_touching_stretches_without_dropping_to_zero() {
+    let mut rule_set = itu();
+    // Given out of order, and touching at 3 s written two ways.
+    rule_set.transition_counts = vec![
+        CountStretch {
+            kind: FailureKind::LuminanceFlash,
+            start: time(6, 2),
+            end: time(4, 1),
+            count: 5,
+        },
+        CountStretch {
+            kind: FailureKind::LuminanceFlash,
+            start: time(2, 1),
+            end: time(3, 1),
+            count: 4,
+        },
+    ];
+    let html = Report::new(
+        "0.1.0",
+        input(),
+        video(),
+        default_viewing_condition(),
+        vec![rule_set],
+    )
+    .expect("consistent")
+    .to_html(&[])
+    .expect("no stills");
+
+    // 10 s over 1000 units; counts up to 7 (the limit 6 plus 1) over 190 units below y 200.
+    assert!(html.contains(
+        "<polyline class=\"series-luminance\" points=\"0.0,200.0 200.0,200.0 200.0,91.4 \
+         300.0,91.4 300.0,64.3 400.0,64.3 400.0,200.0 1000.0,200.0\"/>"
+    ));
+}
+
+#[test]
+fn names_scene_changes_in_the_chart_title() {
+    let html = html();
+
+    assert!(html.contains("<h3>Transition count over time</h3>"));
+    assert!(html.contains("<h3>Transition and scene change counts over time</h3>"));
+    assert!(html.contains("aria-label=\"Transitions and scene changes in the last second"));
+}
+
+#[test]
+fn warns_about_the_default_viewing_condition() {
+    let html = html();
+    let warning = html
+        .find(
+            "These verdicts assume a 1920 x 1080 CSS-pixel display that the video fills, with \
+             patterns seen from 3.2 picture heights.",
+        )
+        .expect("warning");
+
+    // Above the verdicts, so it stays on the first screen however many rule sets there are.
+    assert!(warning < html.find("class=\"summary\"").expect("verdicts"));
+    assert!(html.contains("class=\"viewing-warning\""));
+}
+
+#[test]
+fn shows_a_stated_viewing_condition_without_a_warning() {
+    let stated = ViewingCondition::Stated {
+        screen_width_mm: 1210,
+        screen_height_mm: 680,
+        viewing_distance_mm: 2500,
+    };
+    let html = Report::new("0.1.0", input(), video(), stated, vec![itu()])
+        .expect("consistent")
+        .to_html(&[])
+        .expect("no stills");
+
+    assert!(html.contains("a 1,210 x 680 mm screen seen from 2,500 mm, as you stated"));
+    assert!(!html.contains("class=\"viewing-warning\""));
+}
+
+#[test]
+fn explains_why_rule_sets_disagree() {
+    assert!(html().contains("A video can pass one rule set and fail another"));
+}
+
+#[test]
+fn escapes_values_from_the_file() {
+    let mut file = input();
+    // A name can't hold `/`, which Report::new refuses as a directory.
+    file.name = "<script>alert(1)&\".mp4".to_owned();
+    let mut colour = video();
+    colour.colour.primaries = "<b>bt709</b>".to_owned();
+    let html = Report::new(
+        "0.1.0",
+        file,
+        colour,
+        default_viewing_condition(),
+        vec![itu()],
+    )
+    .expect("consistent")
+    .to_html(&[])
+    .expect("no stills");
+
+    assert!(html.contains("&#60;script&#62;alert(1)&#38;&#34;.mp4"));
+    assert!(html.contains("&#60;b&#62;bt709&#60;/b&#62;"));
+    assert!(!html.contains("<script"));
+    assert!(!html.contains("<b>"));
+}
+
+#[test]
+fn equal_input_gives_identical_html() {
+    assert_eq!(html(), html());
+}
+
+/// Set this variable to rewrite the checked-in example from the fixtures.
+const WRITE_VARIABLE: &str = "PSECHECK_WRITE_EXAMPLE_HTML";
+
+/// The example is checked in so a reviewer can open it in a browser and see what a template
+/// change does to the page.
+#[test]
+fn checked_in_example_matches_the_template() {
+    let path =
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/data/example-report.html");
+    let generated = html();
+    if std::env::var_os(WRITE_VARIABLE).is_some() {
+        std::fs::write(&path, &generated).expect("the example file is writable");
+    }
+    let checked_in = std::fs::read_to_string(&path).unwrap_or_default();
+
+    assert!(
+        checked_in == generated,
+        "{} differs from the HTML the template writes. If the change is intended, run \
+         `{WRITE_VARIABLE}=1 cargo test -p psecheck-report --test html`, open the file in a \
+         browser in light and dark mode, and commit it.",
+        path.display()
+    );
+}
+
+#[test]
+fn never_calls_a_video_safe() {
+    let mut passing = itu();
+    passing.verdict = psecheck_report::Verdict::Pass;
+    passing.failures.clear();
+    let passing = Report::new(
+        "0.1.0",
+        input(),
+        video(),
+        default_viewing_condition(),
+        vec![passing, nhk(), iso()],
+    )
+    .expect("consistent")
+    .to_html(&[])
+    .expect("no stills");
+
+    for text in [passing, html()] {
+        assert!(!text.to_lowercase().contains("safe"));
+    }
+}
+
+#[test]
+fn shows_the_versions_and_the_fingerprint() {
+    let html = html();
+
+    assert!(html.contains("psecheck 0.1.0"));
+    assert!(html.contains("JSON schema version 1.1"));
+    assert!(html.contains("analysis version 3"));
+    assert!(html.contains("000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f"));
+    assert!(html.contains("1,048,576 bytes"));
+}
+
+#[test]
+fn follows_the_readers_light_or_dark_setting_and_underlines_links() {
+    let html = html();
+
+    assert!(html.contains("@media (prefers-color-scheme: dark)"));
+    assert!(html.contains("text-decoration: underline"));
+}

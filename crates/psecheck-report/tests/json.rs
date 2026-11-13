@@ -1,10 +1,14 @@
 //! The JSON report, tested through the crate's public interface.
 
+#[expect(
+    dead_code,
+    reason = "the shared fixtures also serve tests in other files"
+)]
 mod support;
 
 use psecheck_report::{
-    CountStretch, FailureKind, Report, ReportError, RuleSetKind, Verdict, ViewingCondition,
-    Warning, WarningKind,
+    CountLimit, CountStretch, FailureKind, Report, ReportError, RuleSetKind, Verdict,
+    ViewingCondition, Warning, WarningKind,
 };
 use support::{default_viewing_condition, input, iso, itu, nhk, number, time, video, wcag};
 
@@ -113,6 +117,29 @@ fn records_a_stated_viewing_condition() {
             "screen_height_mm": 680,
             "viewing_distance_mm": 2500
         })
+    );
+}
+
+#[test]
+fn gives_the_count_limits_of_a_passing_rule_set() {
+    let mut rule_set = itu();
+    rule_set.verdict = Verdict::Pass;
+    rule_set.failures.clear();
+    let report = Report::new(
+        "0.1.0",
+        input(),
+        video(),
+        default_viewing_condition(),
+        vec![rule_set],
+    )
+    .expect("consistent");
+
+    assert_eq!(
+        json_value(&report)["rule_sets"][0]["count_limits"],
+        serde_json::json!([
+            { "kind": "luminance_flash", "limit": 6 },
+            { "kind": "red_flash", "limit": 6 }
+        ])
     );
 }
 
@@ -382,6 +409,72 @@ fn refuses_a_rule_set_given_twice() {
     assert_eq!(
         error,
         ReportError::DuplicateRuleSet {
+            rule_set: "itu-r-bt1702-3".to_owned()
+        }
+    );
+}
+
+#[test]
+fn refuses_overlapping_stretches_of_one_kind() {
+    let mut overlapping = itu();
+    overlapping.transition_counts = vec![
+        CountStretch {
+            kind: FailureKind::LuminanceFlash,
+            start: time(2, 1),
+            end: time(4, 1),
+            count: 7,
+        },
+        CountStretch {
+            kind: FailureKind::RedFlash,
+            start: time(2, 1),
+            end: time(4, 1),
+            count: 3,
+        },
+        CountStretch {
+            kind: FailureKind::LuminanceFlash,
+            start: time(1, 1),
+            end: time(5, 2),
+            count: 4,
+        },
+    ];
+
+    let error = Report::new(
+        "0.1.0",
+        input(),
+        video(),
+        default_viewing_condition(),
+        vec![overlapping],
+    )
+    .expect_err("one count per kind at a time");
+
+    assert_eq!(
+        error,
+        ReportError::OverlappingStretches {
+            rule_set: "itu-r-bt1702-3".to_owned()
+        }
+    );
+}
+
+#[test]
+fn refuses_two_count_limits_for_one_kind() {
+    let mut contradictory = itu();
+    contradictory.count_limits.push(CountLimit {
+        kind: FailureKind::LuminanceFlash,
+        limit: 3,
+    });
+
+    let error = Report::new(
+        "0.1.0",
+        input(),
+        video(),
+        default_viewing_condition(),
+        vec![contradictory],
+    )
+    .expect_err("one limit per kind");
+
+    assert_eq!(
+        error,
+        ReportError::DuplicateCountLimit {
             rule_set: "itu-r-bt1702-3".to_owned()
         }
     );

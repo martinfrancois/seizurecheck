@@ -89,6 +89,10 @@ The program:
   report's generated schema and what counts as a breaking change
 - [ADR 0061](adr/0061-report-crate-has-its-own-input-model.md): the report's own input model, which
   refuses contradictions
+- [ADR 0062](adr/0062-html-report-is-one-templated-file-with-stills-from-the-caller.md): the HTML
+  report as one templated file, with still frames from the caller and charts in SVG
+- [ADR 0063](adr/0063-still-frame-outline-is-a-white-and-a-black-stroke.md): the outline on a
+  still frame, a white and a black stroke
 - [ADR 0032](adr/0032-tool-version-and-analysis-version-per-standard.md): a tool version plus an analysis version per
   standard
 - [ADR 0033](adr/0033-no-telemetry.md): no telemetry

@@ -5,6 +5,10 @@
 //! covers the keywords the generated schema uses; see
 //! `docs/adr/0060-json-report-is-a-versioned-contract-with-a-generated-schema.md`.
 
+#[expect(
+    dead_code,
+    reason = "the shared fixtures also serve tests in other files"
+)]
 mod support;
 
 use std::path::PathBuf;
@@ -48,7 +52,7 @@ fn schema_version_in_the_schema_is_the_one_reports_carry() {
         schema["properties"]["schema_version"]["const"],
         psecheck_report::SCHEMA_VERSION
     );
-    assert_eq!(psecheck_report::SCHEMA_VERSION, "1.0");
+    assert_eq!(psecheck_report::SCHEMA_VERSION, "1.1");
 }
 
 #[test]

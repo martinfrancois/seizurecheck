@@ -1,0 +1,173 @@
+//! Numbers and times as the HTML report writes them. Times are formatted from their exact integer
+//! parts, and other numbers are rounded by Rust's exact decimal formatting, so every platform
+//! writes the same digits.
+
+use crate::model::{Comparison, Number, Time};
+
+/// `m:ss.hh`, or `h:mm:ss.hh` from one hour on, rounded down to the hundredth of a second so a
+/// time is never shown later than it is.
+pub(crate) fn time(time: Time) -> String {
+    let hundredths = time.hundredths();
+    let (seconds, hundredths) = (hundredths / 100, hundredths % 100);
+    let (minutes, seconds) = (seconds / 60, seconds % 60);
+    let (hours, minutes) = (minutes / 60, minutes % 60);
+    if hours > 0 {
+        format!("{hours}:{minutes:02}:{seconds:02}.{hundredths:02}")
+    } else {
+        format!("{minutes}:{seconds:02}.{hundredths:02}")
+    }
+}
+
+/// Decimals of a number to read, such as a measured count or duration.
+pub(crate) const NUMBER_PLACES: usize = 2;
+
+/// Decimals of a share in percent, such as `25.2`.
+pub(crate) const PERCENT_PLACES: usize = 1;
+
+/// Decimals of a limit. A rule set's limits are short decimals such as 1.05% or 0.333 s, so six
+/// decimals show them whole and drop only float noise such as the 1e-15 in 0.07 x 100.
+const LIMIT_PLACES: usize = 6;
+
+/// The most decimals [`against`] gives a measured value: far past where a measurement and a
+/// limit that differ could still read the same.
+const MOST_PLACES: usize = 17;
+
+/// A number to read, for example `8` or `0.17`. The JSON keeps the full value.
+pub(crate) fn number(value: Number) -> String {
+    decimal(value.value(), NUMBER_PLACES)
+}
+
+/// A measured value rounded to `places` decimals, and its limit as the rule set states it. The
+/// measured value gets more decimals until the text sits on the same side of the limit as the
+/// value: 5.004 s against a limit of 5 s reads `5.004`, not `5`, and 0.334 s against 0.333 s
+/// reads `0.334`, not `0.33`.
+pub(crate) fn against(measured: f64, limit: f64, places: usize) -> (String, String) {
+    // The side comes from the unrounded values, so a share equal to its limit stays equal even
+    // when both carry the same float noise, as 7 / 100 x 100 and 0.07 x 100 do.
+    let side = measured.total_cmp(&limit);
+    let limit = decimal(limit, LIMIT_PLACES);
+    let stated = read_back(&limit);
+    let mut places = places;
+    loop {
+        let text = decimal(measured, places);
+        if read_back(&text).total_cmp(&stated) == side || places >= MOST_PLACES {
+            return (text, limit);
+        }
+        places += 1;
+    }
+}
+
+/// The value a text from [`decimal`] stands for.
+fn read_back(text: &str) -> f64 {
+    text.parse()
+        .expect("decimal writes digits, at most one point and an optional sign")
+}
+
+/// `value` rounded to `places` decimals, without trailing zeros, so that float noise such as
+/// `7.000000000000001` reads `7`.
+fn decimal(value: f64, places: usize) -> String {
+    let text = format!("{value:.places$}");
+    if text.contains('.') {
+        text.trim_end_matches('0').trim_end_matches('.').to_owned()
+    } else {
+        text
+    }
+}
+
+/// An integer with a comma between groups of three digits, for example `1,048,576`.
+pub(crate) fn grouped(value: u64) -> String {
+    let digits = value.to_string();
+    let mut text = String::with_capacity(digits.len() + digits.len() / 3);
+    for (index, digit) in digits.chars().enumerate() {
+        if index > 0 && (digits.len() - index).is_multiple_of(3) {
+            text.push(',');
+        }
+        text.push(digit);
+    }
+    text
+}
+
+/// How a limit reads: `more than 6` or `6 or more`.
+pub(crate) fn limit(comparison: Comparison, limit: &str) -> String {
+    match comparison {
+        Comparison::MoreThan => format!("more than {limit}"),
+        Comparison::AtLeast => format!("{limit} or more"),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::num::NonZeroU64;
+
+    use super::{against, grouped, number, time};
+    use crate::model::{Number, Time};
+
+    fn at(numerator: u64, denominator: u64) -> Time {
+        Time::new(numerator, NonZeroU64::new(denominator).expect("non-zero"))
+    }
+
+    #[test]
+    fn times() {
+        assert_eq!(time(at(0, 1)), "0:00.00");
+        assert_eq!(time(at(67, 30)), "0:02.23");
+        assert_eq!(time(at(3_599_999, 1000)), "59:59.99");
+        assert_eq!(time(at(3600, 1)), "1:00:00.00");
+    }
+
+    fn pair(measured: &str, limit: &str) -> (String, String) {
+        (measured.to_owned(), limit.to_owned())
+    }
+
+    #[test]
+    fn a_value_never_reads_the_same_as_a_different_limit() {
+        assert_eq!(against(8.0, 6.0, 2), pair("8", "6"));
+        assert_eq!(against(6.0, 6.0, 2), pair("6", "6"));
+        assert_eq!(against(5.004, 5.0, 2), pair("5.004", "5"));
+        assert_eq!(
+            against(522_340.0 / 2_073_600.0 * 100.0, 25.0, 1),
+            pair("25.2", "25")
+        );
+        assert_eq!(against(25.04, 0.25 * 100.0, 1), pair("25.04", "25"));
+        assert_eq!(against(50.0, 0.07 * 100.0, 1), pair("50", "7"));
+        assert_eq!(against(1.2, 0.0105 * 100.0, 1), pair("1.2", "1.05"));
+        assert_eq!(against(0.4, 0.333, 2), pair("0.4", "0.333"));
+        assert_eq!(against(7.0, 0.07 * 100.0, 1), pair("7", "7"));
+    }
+
+    #[test]
+    fn rounding_keeps_a_value_on_its_side_of_the_limit() {
+        assert_eq!(against(0.334, 0.333, 2), pair("0.334", "0.333"));
+        assert_eq!(against(1.04, 1.03, 1), pair("1.04", "1.03"));
+        assert_eq!(against(1.046, 1.048, 2), pair("1.046", "1.048"));
+    }
+
+    #[test]
+    fn a_share_equal_to_its_limit_reads_equal() {
+        assert_eq!(
+            against(7.0 / 100.0 * 100.0, 0.07 * 100.0, 1),
+            pair("7", "7")
+        );
+        assert_eq!(
+            against(29.0 / 100.0 * 100.0, 0.29 * 100.0, 1),
+            pair("29", "29")
+        );
+    }
+
+    #[test]
+    fn numbers_drop_float_noise() {
+        let of = |value: f64| Number::new(value).expect("finite");
+        assert_eq!(number(of(8.0)), "8");
+        assert_eq!(number(of(3.2)), "3.2");
+        assert_eq!(number(of(1.0 / 6.0)), "0.17");
+        assert_eq!(number(of(0.07 * 100.0)), "7");
+        assert_eq!(number(of(0.29 * 100.0)), "29");
+    }
+
+    #[test]
+    fn groups_digits() {
+        assert_eq!(grouped(7), "7");
+        assert_eq!(grouped(1210), "1,210");
+        assert_eq!(grouped(1_048_576), "1,048,576");
+        assert_eq!(grouped(100_000), "100,000");
+    }
+}

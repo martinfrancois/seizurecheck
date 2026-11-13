@@ -2,7 +2,7 @@
 //! doc comments become the descriptions in the published schema.
 
 use std::borrow::Cow;
-use std::fmt::Write as _;
+use std::cmp::Ordering;
 use std::num::{NonZeroU32, NonZeroU64};
 
 use schemars::{JsonSchema, Schema, SchemaGenerator, json_schema};
@@ -13,7 +13,7 @@ use crate::ReportError;
 /// The version of the JSON report's schema, `MAJOR.MINOR`. A breaking change raises the major
 /// number and an addition the minor number; the rule is in
 /// `docs/adr/0060-json-report-is-a-versioned-contract-with-a-generated-schema.md`.
-pub const SCHEMA_VERSION: &str = "1.0";
+pub const SCHEMA_VERSION: &str = "1.1";
 
 /// The report of one analysis of one video file: one entry per analysed rule set, and no verdict
 /// across rule sets.
@@ -22,12 +22,12 @@ pub const SCHEMA_VERSION: &str = "1.0";
 pub struct Report {
     schema_version: SchemaVersion,
     /// The version of psecheck that wrote the report.
-    tool_version: String,
-    input: InputFile,
-    video: Video,
-    viewing_condition: ViewingCondition,
+    pub(crate) tool_version: String,
+    pub(crate) input: InputFile,
+    pub(crate) video: Video,
+    pub(crate) viewing_condition: ViewingCondition,
     /// One entry per analysed rule set, in the order they were analysed.
-    rule_sets: Vec<RuleSetResult>,
+    pub(crate) rule_sets: Vec<RuleSetResult>,
 }
 
 impl Report {
@@ -40,7 +40,8 @@ impl Report {
     /// Returns a [`ReportError`] when the input file's name holds a directory, a verdict
     /// contradicts its failures, a span ends before it starts, a failure or warning relies on an
     /// interpretation its rule set does not list, a failure rests on an interpretation alone but
-    /// names none, or a rule set appears twice.
+    /// names none, two stretches of one kind overlap, a rule set gives two count limits for one
+    /// kind, or a rule set appears twice.
     pub fn new(
         tool_version: impl Into<String>,
         input: InputFile,
@@ -122,13 +123,18 @@ pub struct InputFile {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Sha3Digest(pub [u8; 32]);
 
+impl std::fmt::Display for Sha3Digest {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        for byte in self.0 {
+            write!(formatter, "{byte:02x}")?;
+        }
+        Ok(())
+    }
+}
+
 impl Serialize for Sha3Digest {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        let mut hex = String::with_capacity(2 * self.0.len());
-        for byte in self.0 {
-            write!(hex, "{byte:02x}").expect("writing to a String can't fail");
-        }
-        serializer.serialize_str(&hex)
+        serializer.collect_str(self)
     }
 }
 
@@ -227,6 +233,9 @@ pub struct RuleSetResult {
     /// was above zero. The count is the number of transitions within the last second that the
     /// rule set's flash area reached. Stretches where it was zero are left out.
     pub transition_counts: Vec<CountStretch>,
+    /// Per kind the rule set counts, the count above which it fails when the flash area is large
+    /// enough, at most one per kind. Added in schema version 1.1.
+    pub count_limits: Vec<CountLimit>,
 }
 
 impl RuleSetResult {
@@ -243,6 +252,11 @@ impl RuleSetResult {
             .any(|failure| failure.rests_on_interpretation && failure.interpretations.is_empty())
         {
             return Err(ReportError::RestsOnNoInterpretation {
+                rule_set: self.id.clone(),
+            });
+        }
+        if self.has_two_limits_for_one_kind() {
+            return Err(ReportError::DuplicateCountLimit {
                 rule_set: self.id.clone(),
             });
         }
@@ -267,6 +281,11 @@ impl RuleSetResult {
                 });
             }
         }
+        if self.has_overlapping_stretches() {
+            return Err(ReportError::OverlappingStretches {
+                rule_set: self.id.clone(),
+            });
+        }
         let relied_on = self
             .failures
             .iter()
@@ -289,6 +308,33 @@ impl RuleSetResult {
             }
         }
         Ok(())
+    }
+
+    /// Whether two stretches of one kind overlap, which would give two counts at one time.
+    fn has_overlapping_stretches(&self) -> bool {
+        let mut stretches: Vec<&CountStretch> = self.transition_counts.iter().collect();
+        stretches.sort_by(|first, second| {
+            first
+                .kind
+                .cmp(&second.kind)
+                .then_with(|| first.start.cmp_exact(second.start))
+                .then_with(|| first.end.cmp_exact(second.end))
+        });
+        stretches
+            .windows(2)
+            .any(|pair| pair[0].kind == pair[1].kind && pair[0].end.is_after(pair[1].start))
+    }
+
+    fn has_two_limits_for_one_kind(&self) -> bool {
+        for (index, limit) in self.count_limits.iter().enumerate() {
+            if self.count_limits[..index]
+                .iter()
+                .any(|earlier| earlier.kind == limit.kind)
+            {
+                return true;
+            }
+        }
+        false
     }
 }
 
@@ -335,7 +381,8 @@ pub struct Failure {
 }
 
 /// What a failure or a stretch of the transition count is about.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, JsonSchema)]
+// The order of the variants is the order the HTML report draws the kinds in.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum FailureKind {
     /// Flashes of luminance.
@@ -386,18 +433,18 @@ pub enum Comparison {
 #[derive(Debug, Clone, PartialEq, Serialize, JsonSchema)]
 pub struct Area {
     /// Pixels in the flash area inside the region.
-    pixels: u32,
+    pub(crate) pixels: u32,
     /// Where the area was measured.
-    region: Region,
+    pub(crate) region: Region,
     /// Pixels in the region.
-    region_pixels: u64,
+    pub(crate) region_pixels: u64,
     /// `pixels` divided by `region_pixels`.
-    share: Number,
+    pub(crate) share: Number,
     /// The rule set's limit as a share of the region. A rule set that fails when any pixel
     /// exceeds its count, such as the Trace 2024 proposal, has the limit 0 with `more_than`.
-    limit: Number,
+    pub(crate) limit: Number,
     /// How the share breaks the limit.
-    comparison: Comparison,
+    pub(crate) comparison: Comparison,
 }
 
 impl Area {
@@ -524,6 +571,15 @@ pub struct CountStretch {
     pub count: u32,
 }
 
+/// The count above which a rule set fails, for one kind of count.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, JsonSchema)]
+pub struct CountLimit {
+    /// What is counted.
+    pub kind: FailureKind,
+    /// A count above this value fails when the flash area is large enough.
+    pub limit: u32,
+}
+
 /// A time from the start of the video, exact as a fraction of seconds and also in seconds.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, JsonSchema)]
 pub struct Time {
@@ -547,10 +603,27 @@ impl Time {
         }
     }
 
+    /// The time in whole hundredths of a second, rounded down.
+    pub(crate) fn hundredths(self) -> u64 {
+        let hundredths = u128::from(self.numerator) * 100 / u128::from(self.denominator.get());
+        u64::try_from(hundredths).unwrap_or(u64::MAX)
+    }
+
+    /// The time in seconds, for drawing.
+    pub(crate) fn seconds(self) -> f64 {
+        self.seconds.0
+    }
+
     /// Whether `self` is a later time than `other`, compared exactly.
     pub(crate) fn is_after(self, other: Self) -> bool {
-        u128::from(self.numerator) * u128::from(other.denominator.get())
-            > u128::from(other.numerator) * u128::from(self.denominator.get())
+        self.cmp_exact(other) == Ordering::Greater
+    }
+
+    /// Orders two times exactly, so that 1/2 s and 2/4 s are the same time. The derived
+    /// equality compares the fractions' parts, so `Time` has no `Ord`.
+    pub(crate) fn cmp_exact(self, other: Self) -> Ordering {
+        (u128::from(self.numerator) * u128::from(other.denominator.get()))
+            .cmp(&(u128::from(other.numerator) * u128::from(self.denominator.get())))
     }
 }
 
@@ -577,6 +650,26 @@ impl Number {
     }
 }
 
+impl Number {
+    /// The value, for formatting it to read.
+    pub(crate) fn value(self) -> f64 {
+        self.0
+    }
+
+    /// The value as an integer when it is whole and converts exactly.
+    fn as_whole(self) -> Option<i64> {
+        if self.0.fract() == 0.0 && self.0.abs() < LARGEST_EXACT_INTEGER {
+            #[expect(
+                clippy::cast_possible_truncation,
+                reason = "the value is whole and below 2^53, so the conversion is exact"
+            )]
+            Some(self.0 as i64)
+        } else {
+            None
+        }
+    }
+}
+
 impl From<u32> for Number {
     fn from(value: u32) -> Self {
         Self(f64::from(value))
@@ -588,14 +681,9 @@ const LARGEST_EXACT_INTEGER: f64 = 9_007_199_254_740_992.0;
 
 impl Serialize for Number {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        if self.0.fract() == 0.0 && self.0.abs() < LARGEST_EXACT_INTEGER {
-            #[expect(
-                clippy::cast_possible_truncation,
-                reason = "the value is whole and below 2^53, so the conversion is exact"
-            )]
-            serializer.serialize_i64(self.0 as i64)
-        } else {
-            serializer.serialize_f64(self.0)
+        match self.as_whole() {
+            Some(whole) => serializer.serialize_i64(whole),
+            None => serializer.serialize_f64(self.0),
         }
     }
 }

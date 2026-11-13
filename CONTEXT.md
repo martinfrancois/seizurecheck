@@ -142,3 +142,8 @@ _Avoid_: Checksum, hash (for the input file)
 The result of one analysis of one video, written as JSON for programs or as one HTML file for
 people. Both forms hold the same facts.
 _Avoid_: Certificate, result file
+
+**Still frame**:
+One decoded frame from a failure, shown in the HTML report as a single image with the flash area
+outlined. The report never shows motion.
+_Avoid_: Screenshot, thumbnail, preview

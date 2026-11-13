@@ -20,6 +20,11 @@ pub enum ReportError {
         /// The rule set's identifier.
         rule_set: String,
     },
+    /// Two stretches of the transition count of one kind overlap.
+    OverlappingStretches {
+        /// The rule set's identifier.
+        rule_set: String,
+    },
     /// A failure or a warning names an interpretation that its rule set does not list.
     UnlistedInterpretation {
         /// The rule set's identifier.
@@ -32,8 +37,34 @@ pub enum ReportError {
         /// The rule set's identifier.
         rule_set: String,
     },
+    /// A still frame names a rule set or a failure that the report does not have.
+    StillForUnknownFailure {
+        /// The rule set's identifier, as the still frame names it.
+        rule_set: String,
+        /// The failure's position in the rule set's list, from 0.
+        failure: usize,
+    },
+    /// A still frame's pixel data does not hold three bytes for each pixel of its size.
+    StillSizeMismatch {
+        /// The rule set's identifier.
+        rule_set: String,
+        /// The failure's position in the rule set's list, from 0.
+        failure: usize,
+    },
+    /// A still frame's outline reaches outside the still.
+    OutlineOutsideStill {
+        /// The rule set's identifier.
+        rule_set: String,
+        /// The failure's position in the rule set's list, from 0.
+        failure: usize,
+    },
     /// Two entries have the same rule set.
     DuplicateRuleSet {
+        /// The rule set's identifier.
+        rule_set: String,
+    },
+    /// A rule set gives two count limits for one kind of flash or for scene changes.
+    DuplicateCountLimit {
         /// The rule set's identifier.
         rule_set: String,
     },
@@ -54,6 +85,10 @@ impl fmt::Display for ReportError {
                 formatter,
                 "rule set {rule_set} has a failure, warning or count that ends before it starts"
             ),
+            Self::OverlappingStretches { rule_set } => write!(
+                formatter,
+                "rule set {rule_set} has two stretches of one kind that overlap"
+            ),
             Self::UnlistedInterpretation {
                 rule_set,
                 interpretation,
@@ -67,9 +102,28 @@ impl fmt::Display for ReportError {
                 "rule set {rule_set} has a failure that rests on an interpretation alone but names \
                  none"
             ),
+            Self::StillForUnknownFailure { rule_set, failure } => write!(
+                formatter,
+                "a still frame names failure {failure} of rule set {rule_set}, which the report \
+                 does not have"
+            ),
+            Self::StillSizeMismatch { rule_set, failure } => write!(
+                formatter,
+                "the still frame of failure {failure} of rule set {rule_set} has pixel data that \
+                 does not match its size"
+            ),
+            Self::OutlineOutsideStill { rule_set, failure } => write!(
+                formatter,
+                "the still frame of failure {failure} of rule set {rule_set} has an outline that \
+                 reaches outside it"
+            ),
             Self::DuplicateRuleSet { rule_set } => {
                 write!(formatter, "rule set {rule_set} appears more than once")
             }
+            Self::DuplicateCountLimit { rule_set } => write!(
+                formatter,
+                "rule set {rule_set} gives more than one count limit for one kind"
+            ),
         }
     }
 }

@@ -17,7 +17,7 @@
     "schema_version": {
       "description": "The version of this schema, MAJOR.MINOR. The major number goes up with a breaking change, the minor number with an addition.",
       "type": "string",
-      "const": "1.0"
+      "const": "1.1"
     },
     "tool_version": {
       "description": "The version of psecheck that wrote the report.",
@@ -122,6 +122,26 @@
           "type": "string",
           "const": "at_least"
         }
+      ]
+    },
+    "CountLimit": {
+      "description": "The count above which a rule set fails, for one kind of count.",
+      "type": "object",
+      "properties": {
+        "kind": {
+          "description": "What is counted.",
+          "$ref": "#/$defs/FailureKind"
+        },
+        "limit": {
+          "description": "A count above this value fails when the flash area is large enough.",
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "kind",
+        "limit"
       ]
     },
     "CountStretch": {
@@ -381,6 +401,13 @@
           "format": "uint32",
           "minimum": 0
         },
+        "count_limits": {
+          "description": "Per kind the rule set counts, the count above which it fails when the flash area is large\nenough, at most one per kind. Added in schema version 1.1.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/CountLimit"
+          }
+        },
         "failures": {
           "description": "Where and why the video broke the rule set's limits.",
           "type": "array",
@@ -440,7 +467,8 @@
         "failures",
         "warnings",
         "interpretations",
-        "transition_counts"
+        "transition_counts",
+        "count_limits"
       ]
     },
     "Sha3Digest": {

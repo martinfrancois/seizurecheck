@@ -5,9 +5,9 @@
 use std::num::{NonZeroU32, NonZeroU64};
 
 use psecheck_report::{
-    Area, ColourDescription, Comparison, CountStretch, Failure, FailureKind, InputFile,
-    Interpretation, Measurement, Number, Quantity, RuleSetKind, RuleSetResult, Sha3Digest, Time,
-    Verdict, Video, ViewingCondition, Warning, WarningKind, Window,
+    Area, ColourDescription, Comparison, CountLimit, CountStretch, Failure, FailureKind, InputFile,
+    Interpretation, Measurement, Number, Quantity, RuleSetKind, RuleSetResult, Sha3Digest, Still,
+    StillImage, Time, Verdict, Video, ViewingCondition, Warning, WarningKind, Window,
 };
 
 pub fn time(numerator: u64, denominator: u64) -> Time {
@@ -53,6 +53,17 @@ pub fn default_viewing_condition() -> ViewingCondition {
         display_height_css_px: 1080,
         pattern_viewing_distance_picture_heights: number(3.2),
     }
+}
+
+pub fn limits(kinds: &[(FailureKind, u32)]) -> Vec<CountLimit> {
+    kinds
+        .iter()
+        .map(|&(kind, limit)| CountLimit { kind, limit })
+        .collect()
+}
+
+fn broadcast_limits() -> Vec<CountLimit> {
+    limits(&[(FailureKind::LuminanceFlash, 6), (FailureKind::RedFlash, 6)])
 }
 
 fn transitions(measured: u32) -> Measurement {
@@ -143,6 +154,7 @@ pub fn itu() -> RuleSetResult {
                 count: 7,
             },
         ],
+        count_limits: broadcast_limits(),
     }
 }
 
@@ -182,6 +194,7 @@ pub fn wcag() -> RuleSetResult {
             end: time(105, 30),
             count: 8,
         }],
+        count_limits: broadcast_limits(),
     }
 }
 
@@ -208,6 +221,11 @@ pub fn nhk() -> RuleSetResult {
             end: time(105, 30),
             count: 8,
         }],
+        count_limits: limits(&[
+            (FailureKind::LuminanceFlash, 6),
+            (FailureKind::RedFlash, 6),
+            (FailureKind::SceneChange, 3),
+        ]),
     }
 }
 
@@ -235,5 +253,36 @@ pub fn iso() -> RuleSetResult {
             end: time(6, 1),
             count: 4,
         }],
+        count_limits: broadcast_limits(),
+    }
+}
+
+/// A still frame of vertical black and white stripes, 64 x 36 pixels, made in code so that no
+/// image file enters the repository.
+pub fn still(rule_set: &str, failure: usize) -> Still {
+    let width = 64_u32;
+    let height = 36_u32;
+    let mut rgb = Vec::new();
+    for _row in 0..height {
+        for column in 0..width {
+            let value = if (column / 4) % 2 == 0 { 0 } else { 255 };
+            rgb.extend([value, value, value]);
+        }
+    }
+    Still {
+        rule_set: rule_set.to_owned(),
+        failure,
+        time: time(70, 30),
+        image: StillImage {
+            width: NonZeroU32::new(width).expect("non-zero"),
+            height: NonZeroU32::new(height).expect("non-zero"),
+            rgb,
+        },
+        outline: Some(Window {
+            x: 8,
+            y: 4,
+            width: NonZeroU32::new(32).expect("non-zero"),
+            height: NonZeroU32::new(20).expect("non-zero"),
+        }),
     }
 }

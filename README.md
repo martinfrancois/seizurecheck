@@ -20,8 +20,9 @@ detects a flash yet, and HDR content (PQ and HLG) is refused. The `psecheck-test
 the Trace Center's 346 test videos to frames in memory, with the expected verdict of each, for the
 analysis tests to come.
 The `psecheck-report` crate writes the JSON report from a result the caller fills in, with a
-published schema in `crates/psecheck-report/schema/report.schema.json`; the command does not
-write reports yet.
+published schema in `crates/psecheck-report/schema/report.schema.json`, and the HTML report as
+one file that never animates; `crates/psecheck-report/tests/data/example-report.html` shows one.
+The command does not write reports yet.
 
 ## Standards it will check
 
