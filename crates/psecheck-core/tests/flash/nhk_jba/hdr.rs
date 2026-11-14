@@ -270,7 +270,7 @@ fn pq_red_flashes_fail_without_a_tier() {
 }
 
 #[test]
-fn on_hdr_content_the_rule_set_detects_transitions_together_with_itu_r() {
+fn on_hdr_content_the_rule_set_detects_and_counts_transitions_together_with_itu_r() {
     // More than 1/8 of the darker state is a Michelson contrast of more
     // than 1/17, the rule of ITU-R BT.1702-3 Guideline 1, and the level of
     // 160 cd/m2 and the 20 cd/m2 below it are the same too.
@@ -278,12 +278,21 @@ fn on_hdr_content_the_rule_set_detects_transitions_together_with_itu_r() {
         NHK_JBA_2020.luminance_flash.hdr_critical_difference,
         ITU_R_BT1702_3.luminance_flash.hdr_critical_difference
     );
+    // The two find the same transitions under the same transition limit. The
+    // rings of eleven places of NHK/JBA hold the seven of ITU-R in their
+    // first seven places, so one set of rings serves both, in either order
+    // of selection.
     for encoding in [PQ, HLG] {
         let still = video(encoding, 100, (grey(64), grey(64)), &[]);
-        let stages = super::results::stage_counts(&[ITU_R_BT1702_3, NHK_JBA_2020], &still);
-        assert_eq!(stages, [1, 1, 2, 1, 1]);
+        for rule_sets in [
+            [ITU_R_BT1702_3, NHK_JBA_2020],
+            [NHK_JBA_2020, ITU_R_BT1702_3],
+        ] {
+            let stages = super::results::stage_counts(&rule_sets, &still);
+            assert_eq!(stages, [1, 1, 1, 1, 1]);
+        }
         let stages = super::results::stage_counts(&RULE_SETS, &still);
-        assert_eq!(stages, [1, 3, 6, 2, 4]);
+        assert_eq!(stages, [1, 3, 4, 2, 3]);
     }
 }
 

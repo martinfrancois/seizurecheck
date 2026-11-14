@@ -532,7 +532,7 @@ fn window_of(
 }
 
 /// The state an admission rule keeps between frames.
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 enum Admitter {
     All,
     FinePattern {
@@ -561,9 +561,10 @@ struct Counted {
 struct CountingStage {
     detection: Detection,
     transition_limit: u32,
-    /// The highest transition limit a rule set asks the rings about: the
-    /// transition limit itself, or the one of a relaxed tier.
-    highest_limit: u32,
+    /// Every transition limit a rule set counting here asks the rings about:
+    /// the transition limit itself, and the one of a relaxed tier. Sorted,
+    /// each once.
+    limits: Vec<u32>,
     merge_interval: Option<Interval>,
     admission: AdmissionRule,
     admitter: Admitter,
@@ -573,6 +574,13 @@ struct CountingStage {
     /// a frame as it arrives.
     waiting: Option<Waiting>,
     counter: Counter,
+    /// The stage that counts in place of this one, which merges fast
+    /// flashes, while no two frames have come within its merge interval:
+    /// until then no run can merge, and the stage named here, the same but
+    /// without a merge interval, has the same runs. `None` once this stage
+    /// counts on its own. See
+    /// `docs/adr/0123-rule-sets-share-a-counting-stage-while-their-runs-are-the-same.md`.
+    stand_in: Option<usize>,
 }
 
 impl CountingStage {
@@ -659,6 +667,20 @@ impl CountingStage {
     /// balanced pattern.
     fn dropped_a_fine_pattern(&self) -> bool {
         matches!(self.admitter, Admitter::FinePattern { dropped: true, .. })
+    }
+
+    /// Whether this stage can count in place of `merging` while no run of
+    /// `merging` can merge: it is the same stage without a merge interval.
+    /// The admission rule decides a frame as it arrives, so that this stage
+    /// has counted every frame before the first one that can merge.
+    fn can_stand_in_for(&self, merging: &Self) -> bool {
+        self.merge_interval.is_none()
+            && merging.merge_interval.is_some()
+            && merging.admission.interval().is_none()
+            && self.detection == merging.detection
+            && self.transition_limit == merging.transition_limit
+            && self.limits == merging.limits
+            && self.admission == merging.admission
     }
 }
 
@@ -1169,6 +1191,7 @@ impl Analyzer {
                 }),
             });
         }
+        analyzer.stand_in_for_merging_stages();
         Ok(analyzer)
     }
 
@@ -1253,8 +1276,8 @@ impl Analyzer {
 
     /// The index of the counting stage that counts the transitions of
     /// `detection` within the limits of `rule` and under `admission`, in
-    /// rings that can tell when a pixel has more than `highest_limit` runs,
-    /// added when no rule set before asked for it.
+    /// rings that can also tell when a pixel has more than `highest_limit`
+    /// runs, added when no rule set before asked for it.
     fn counting_stage(
         &mut self,
         detection: Detection,
@@ -1267,16 +1290,25 @@ impl Analyzer {
         if let Some(index) = self.countings.iter().position(|stage| {
             stage.detection == detection
                 && stage.transition_limit == transition_limit
-                && stage.highest_limit == highest_limit
                 && stage.merge_interval == rule.merge_interval
                 && stage.admission == admission
         }) {
+            // The first places of a larger ring hold the same runs as a
+            // smaller ring, so one ring serves every limit of every rule set
+            // that counts here. The rings are still empty here.
+            let stage = &mut self.countings[index];
+            if let Err(at) = stage.limits.binary_search(&highest_limit) {
+                stage.limits.insert(at, highest_limit);
+                stage.counter = Counter::new(self.format.width, pixels, &stage.limits);
+            }
             return index;
         }
+        let mut limits = vec![transition_limit, highest_limit];
+        limits.sort_unstable();
+        limits.dedup();
         self.countings.push(CountingStage {
             detection,
             transition_limit,
-            highest_limit,
             merge_interval: rule.merge_interval,
             admission,
             admitter: match admission {
@@ -1291,22 +1323,51 @@ impl Analyzer {
             },
             admitted: Vec::new(),
             waiting: None,
-            counter: Counter::new(
-                self.format.width,
-                pixels,
-                &[transition_limit, highest_limit],
-            ),
+            counter: Counter::new(self.format.width, pixels, &limits),
+            limits,
+            stand_in: None,
         });
         self.countings.len() - 1
     }
 
-    /// How many stages run per frame for the selected rule sets.
+    /// Lets a stage without a merge interval count in place of each stage
+    /// that is the same apart from its merge interval. This runs once every
+    /// stage is set up, so that it does not depend on the order of the rule
+    /// sets.
+    fn stand_in_for_merging_stages(&mut self) {
+        for index in 0..self.countings.len() {
+            let merging = &self.countings[index];
+            let stand_in = self
+                .countings
+                .iter()
+                .position(|stage| stage.can_stand_in_for(merging));
+            self.countings[index].stand_in = stand_in;
+        }
+    }
+
+    /// The index of the counting stage that counts in place of the stage at
+    /// `index`: the stand-in while it has one, else the stage itself.
+    fn counting_for(&self, index: usize) -> usize {
+        self.countings[index].stand_in.unwrap_or(index)
+    }
+
+    /// [`Self::counting_for`] of every counting stage, in their order.
+    fn countings_for(&self) -> Vec<usize> {
+        (0..self.countings.len())
+            .map(|index| self.counting_for(index))
+            .collect()
+    }
+
+    /// How many stages run per frame for the selected rule sets, after the
+    /// frames pushed so far. A counting stage that counts through another
+    /// one counts once it runs on its own, so the number can grow as frames
+    /// arrive.
     #[must_use]
     pub fn stages(&self) -> Stages {
         let counting = |kind: fn(&Detection) -> bool| {
             self.countings
                 .iter()
-                .filter(|stage| kind(&stage.detection))
+                .filter(|stage| stage.stand_in.is_none() && kind(&stage.detection))
                 .count()
         };
         Stages {
@@ -1496,10 +1557,14 @@ impl Analyzer {
     }
 
     /// Hands the transitions of frame `number`, shown at `at`, to the
-    /// admission rule of every counting stage.
+    /// admission rule of every counting stage that counts on its own.
     fn admit_transitions(&mut self, number: FrameNumber, at: FrameTime) {
+        self.part_from_stand_ins(number);
         let window_from = self.clock.oldest_within(COUNTING_WINDOW, Edge::Outside);
         for stage in &mut self.countings {
+            if stage.stand_in.is_some() {
+                continue;
+            }
             let within = |interval| self.clock.oldest_within(interval, Edge::Inside);
             let arrival = Arrival {
                 at,
@@ -1521,6 +1586,29 @@ impl Analyzer {
         }
     }
 
+    /// Lets every stage whose runs can merge from frame `number` on count on
+    /// its own, from the runs its stand-in counted up to the frame before.
+    /// A run of frame `number` can merge when an earlier frame is within the
+    /// stage's merge interval.
+    fn part_from_stand_ins(&mut self, number: FrameNumber) {
+        for index in 0..self.countings.len() {
+            let stage = &self.countings[index];
+            let (Some(stand_in), Some(merge_interval)) = (stage.stand_in, stage.merge_interval)
+            else {
+                continue;
+            };
+            if self.clock.oldest_within(merge_interval, Edge::Inside) == number {
+                continue;
+            }
+            let stand_in = &self.countings[stand_in];
+            let (counter, admitter) = (stand_in.counter.clone(), stand_in.admitter.clone());
+            let stage = &mut self.countings[index];
+            stage.counter = counter;
+            stage.admitter = admitter;
+            stage.stand_in = None;
+        }
+    }
+
     /// Counts the runs of every frame whose admission is decided, measures
     /// its flash area, and opens, extends or closes the failures and
     /// warnings of every rule set. Once the video has `ended`, every frame
@@ -1531,6 +1619,7 @@ impl Analyzer {
     /// in place of the flash limit.
     fn count_runs(&mut self, ended: bool) {
         let frame_pixels = frame_pixels(self.frame);
+        let counting_for = self.countings_for();
         for (index, stage) in self.countings.iter_mut().enumerate() {
             while let Some(counted) = stage.count_next(ended, self.frame, &mut self.scratch) {
                 let Counted { arrival, area, .. } = counted;
@@ -1538,7 +1627,7 @@ impl Analyzer {
                     let flash = &rule.rule_set.luminance_flash;
                     for kind in 0..rule.kinds.len() {
                         let state = &rule.kinds[kind];
-                        if state.counting != index {
+                        if counting_for[state.counting] != index {
                             continue;
                         }
                         if let (FlashKind::Luminance, Some(tier)) = (state.kind, &mut rule.tier) {
@@ -1597,6 +1686,7 @@ impl Analyzer {
             return Err(AnalysisError::NoFrames);
         }
         self.count_runs(true);
+        let counting_for = self.countings_for();
         let countings = &self.countings;
         let detections = &self.detections;
         let red_detections = &self.red_detections;
@@ -1606,7 +1696,11 @@ impl Analyzer {
             .rules
             .into_iter()
             .map(|rule| {
-                let stages = || rule.kinds.iter().map(|state| &countings[state.counting]);
+                let stages = || {
+                    rule.kinds
+                        .iter()
+                        .map(|state| &countings[counting_for[state.counting]])
+                };
                 let seen = Seen {
                     transfer,
                     gap_above_lookback: detections[rule.detection].gap_above_lookback,

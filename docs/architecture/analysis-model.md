@@ -70,11 +70,14 @@ which transitions reach the count: all of them, those that pass WCAG's fine-patt
 that pass the Trace synchrony gate. Rule sets with equal detector parameters share one detector
 and its per-pixel state. For sRGB content, ITU-R and Ofcom share one detector. ISO differs by its
 merge interval and WCAG by its fine-pattern test. Both find the same transitions as ITU-R and
-Ofcom, share that step with them, and keep their own counts. NHK/JBA has its own critical
-difference on SDR content, because its SDR rule names no limit for the darker state, and adds its
-strength and scene-change tests. On PQ and HLG content its critical difference is the one of
-ITU-R, so the two find their transitions in one step there. The Trace proposal has its own
-critical difference and its synchrony gate.
+Ofcom, share that step with them, and keep their own counts. ISO's count is the one of ITU-R and
+Ofcom until a frame comes within its merge interval of the frame before, so it counts on its own
+only from that frame on. NHK/JBA has its own critical difference on SDR content, because its SDR
+rule names no limit for the darker state, and adds its strength and scene-change tests. On PQ and
+HLG content its critical difference is the one of ITU-R, so the two find their transitions in one
+step there and count them in one set of rings. The Trace proposal has its own critical difference
+and its synchrony gate. [ADR 0123](../adr/0123-rule-sets-share-a-counting-stage-while-their-runs-are-the-same.md)
+says when two rule sets share a count.
 
 ## Photometric model
 

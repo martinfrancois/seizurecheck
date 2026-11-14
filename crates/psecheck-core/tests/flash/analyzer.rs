@@ -538,10 +538,11 @@ fn rule_sets_with_equal_limits_share_their_stages() {
     // sRGB content has one photometric model. ITU-R, Ofcom, ISO and WCAG
     // have one critical difference and lookback, and the Trace Center 2024
     // proposal adds a contrast rule for bright states. ITU-R and Ofcom count
-    // together. ISO and the proposal each merge fast flashes at their own
-    // interval, WCAG drops fine patterns, and the proposal has its gate.
-    assert_eq!(stage_counts(&WITHOUT_A_TIER, srgb_format(2, 2)), (1, 2, 4));
-    assert_eq!(stage_counts(&BROADCAST, srgb_format(2, 2)), (1, 1, 2));
+    // together, and ISO with them until frames come closer together than
+    // its merge interval. The proposal merges fast flashes at its own
+    // interval and has its gate, and WCAG drops fine patterns.
+    assert_eq!(stage_counts(&WITHOUT_A_TIER, srgb_format(2, 2)), (1, 2, 3));
+    assert_eq!(stage_counts(&BROADCAST, srgb_format(2, 2)), (1, 1, 1));
     assert_eq!(
         stage_counts(&[ITU_R_BT1702_3, WCAG_2_3_1], srgb_format(2, 2)),
         (1, 1, 2)
@@ -560,13 +561,14 @@ fn rule_sets_with_equal_limits_share_their_stages() {
 #[test]
 fn sdr_video_is_measured_once_per_assumed_display() {
     // ITU-R, WCAG and the Trace Center 2024 proposal assume a BT.1886
-    // display, Ofcom and ISO the Ofcom table. Ofcom and ISO share photometry
-    // and detection and count apart, and so do ITU-R and WCAG.
-    assert_eq!(stage_counts(&WITHOUT_A_TIER, sdr_video_format()), (2, 3, 5));
-    assert_eq!(stage_counts(&BROADCAST, sdr_video_format()), (2, 2, 3));
+    // display, Ofcom and ISO the Ofcom table. Ofcom and ISO share photometry,
+    // detection and, until fast flashes can merge, counting. ITU-R and WCAG
+    // share photometry and detection and count apart.
+    assert_eq!(stage_counts(&WITHOUT_A_TIER, sdr_video_format()), (2, 3, 4));
+    assert_eq!(stage_counts(&BROADCAST, sdr_video_format()), (2, 2, 2));
     assert_eq!(
         stage_counts(&[OFCOM_ANNEX_1, ISO_9241_391], sdr_video_format()),
-        (1, 1, 2)
+        (1, 1, 1)
     );
 }
 
@@ -593,16 +595,16 @@ fn hdr_content_is_measured_once_and_detected_per_contrast_rule() {
     for transfer in [Transfer::Pq, Transfer::Hlg] {
         assert_eq!(
             stage_counts(&WITHOUT_A_TIER, hdr_format(transfer)),
-            (1, 3, 5)
+            (1, 3, 4)
         );
-        assert_eq!(stage_counts(&BROADCAST, hdr_format(transfer)), (1, 2, 3));
+        assert_eq!(stage_counts(&BROADCAST, hdr_format(transfer)), (1, 2, 2));
         assert_eq!(
             stage_counts(&[WCAG_2_3_1, TRACE_2024], hdr_format(transfer)),
             (1, 1, 2)
         );
         assert_eq!(
             red_stage_counts(&WITHOUT_A_TIER, hdr_format(transfer)),
-            (2, 4)
+            (2, 3)
         );
     }
 }
@@ -613,8 +615,8 @@ fn red_transitions_share_their_stages_like_luminance_transitions() {
     // 0.2. The Trace Center 2024 proposal counts 0.2 itself. Red transitions
     // are counted under the merge and admission rules of luminance
     // transitions, so the counting stages split the same way.
-    assert_eq!(red_stage_counts(&WITHOUT_A_TIER, srgb_format(2, 2)), (2, 4));
-    assert_eq!(red_stage_counts(&BROADCAST, srgb_format(2, 2)), (1, 2));
+    assert_eq!(red_stage_counts(&WITHOUT_A_TIER, srgb_format(2, 2)), (2, 3));
+    assert_eq!(red_stage_counts(&BROADCAST, srgb_format(2, 2)), (1, 1));
     assert_eq!(
         red_stage_counts(&[ITU_R_BT1702_3, WCAG_2_3_1], srgb_format(2, 2)),
         (1, 2)
@@ -627,12 +629,75 @@ fn red_transitions_share_their_stages_like_luminance_transitions() {
     // The red share and the chromaticity depend on the assumed display.
     assert_eq!(
         red_stage_counts(&WITHOUT_A_TIER, sdr_video_format()),
-        (3, 5)
+        (3, 4)
     );
-    assert_eq!(red_stage_counts(&BROADCAST, sdr_video_format()), (2, 3));
+    assert_eq!(red_stage_counts(&BROADCAST, sdr_video_format()), (2, 2));
     assert_eq!(
         red_stage_counts(&[OFCOM_ANNEX_1, ISO_9241_391], sdr_video_format()),
-        (1, 2)
+        (1, 1)
+    );
+}
+
+/// The counting stages for luminance and for red transitions of an
+/// analysis of ITU-R, Ofcom and ISO after frames of one grey shown at the
+/// given milliseconds.
+fn counting_stages_after_frames_at(milliseconds: &[i64]) -> (usize, usize) {
+    let mut analyzer = Analyzer::new(&BROADCAST, ViewingCondition::Default, srgb_format(2, 2))
+        .expect("sRGB content");
+    for &at in milliseconds {
+        analyzer
+            .push(&grey_frame(100, time(at, 1_000)))
+            .expect("frames in order");
+    }
+    let stages = analyzer.stages();
+    (stages.counting, stages.red_counting)
+}
+
+#[test]
+fn iso_counts_apart_from_the_first_frame_that_comes_within_its_merge_interval() {
+    // ISO merges fast flashes within 1/65 s, 15.4 ms. A run can only merge
+    // into one at least that recent, so while frames are further apart than
+    // that, ISO's runs are those of ITU-R and Ofcom, and the three count
+    // together.
+    assert_eq!(counting_stages_after_frames_at(&[0, 16, 32, 48]), (1, 1));
+    // From the first frame within 15.4 ms of the one before, ISO counts on
+    // its own, starting from the runs counted together so far.
+    assert_eq!(counting_stages_after_frames_at(&[0, 16, 31]), (2, 2));
+    assert_eq!(counting_stages_after_frames_at(&[0, 15]), (2, 2));
+}
+
+#[test]
+fn iso_finds_what_it_finds_alone_also_when_it_starts_to_count_apart_late() {
+    // Black and white frames 16 ms apart, then three 5 ms apart: ISO merges
+    // the fast ones, ITU-R and Ofcom count each of them.
+    let mut at = 0;
+    let frames: Vec<(u16, i64)> = (0..14)
+        .map(|frame| {
+            at += if (8..11).contains(&frame) { 5 } else { 16 };
+            (if frame % 2 == 0 { 0 } else { 255 }, at)
+        })
+        .collect();
+    let results_of = |rule_sets: &[RuleSet]| {
+        let mut analyzer = Analyzer::new(rule_sets, ViewingCondition::Default, srgb_format(2, 2))
+            .expect("sRGB content");
+        for &(code, at) in &frames {
+            analyzer
+                .push(&grey_frame(code, time(at, 1_000)))
+                .expect("frames in order");
+        }
+        analyzer.finish().expect("frames")
+    };
+    let together = results_of(&BROADCAST);
+    for (index, rule_set) in BROADCAST.iter().enumerate() {
+        assert_eq!(together.results[index], results_of(&[*rule_set]).results[0]);
+    }
+    let iso = &together.results[2];
+    assert!(
+        iso.interpretations
+            .iter()
+            .any(|interpretation| interpretation.id == "fast-flashes-merge"),
+        "{:?}",
+        iso.interpretations
     );
 }
 
