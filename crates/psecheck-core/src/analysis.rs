@@ -345,27 +345,21 @@ struct PhotometryStage {
 }
 
 impl PhotometryStage {
-    /// Empties the newest frame, before the rows of the next one arrive.
-    fn start_frame(&mut self) {
-        self.luminance.start_frame();
-        self.saturated_red.start_frame();
+    /// Adds frame `number` as the newest, before its rows arrive, and drops
+    /// the frames older than `keep_from`.
+    fn start_frame(&mut self, number: FrameNumber, keep_from: FrameNumber) {
+        self.luminance.start_frame(number, keep_from);
+        self.saturated_red.start_frame(number, keep_from);
     }
 
-    /// Adds the luminance and the saturated-red flag of one row of R'G'B'
-    /// code values to the newest frame.
-    fn measure_row(&mut self, row: &[[u16; 3]]) {
-        for &rgb in row {
-            let (luminance, saturated_red) = self.photometer.luminance_and_saturated_red(rgb);
-            self.luminance.push(luminance);
-            self.saturated_red.push(saturated_red);
+    /// Sets the luminance and the saturated-red flag of the newest frame's
+    /// pixels from `first` on, from one row of R'G'B' code values.
+    fn measure_row(&mut self, row: &[[u16; 3]], first: usize) {
+        let luminance = &mut self.luminance.now_mut()[first..][..row.len()];
+        let saturated_red = &mut self.saturated_red.now_mut()[first..][..row.len()];
+        for ((&rgb, luminance), saturated_red) in row.iter().zip(luminance).zip(saturated_red) {
+            (*luminance, *saturated_red) = self.photometer.luminance_and_saturated_red(rgb);
         }
-    }
-
-    /// Files the newest frame as `number` and drops the frames older than
-    /// `keep_from`.
-    fn keep(&mut self, number: FrameNumber, keep_from: FrameNumber) {
-        self.luminance.keep(number, keep_from);
-        self.saturated_red.keep(number, keep_from);
     }
 }
 
@@ -1357,8 +1351,9 @@ impl Analyzer {
                 ClockError::TooManyFrames => AnalysisError::TooManyFrames,
             })?;
 
-        self.measure(frame);
-        let keep_from = self.detect_transitions(number);
+        let keep_from = self.oldest_frame_reached();
+        self.measure(frame, number, keep_from);
+        self.detect_transitions();
         let at = FrameTime {
             frame: position,
             timestamp: frame.timestamp(),
@@ -1366,38 +1361,47 @@ impl Analyzer {
         self.track_scene_changes(number, at);
         self.admit_transitions(number, at);
         self.count_runs(false);
-        self.code_values.keep(number, keep_from);
-        for stage in &mut self.photometries {
-            stage.keep(number, keep_from);
-        }
         self.frames += 1;
         Ok(())
     }
 
-    /// Converts each row of `frame` to R'G'B' once, keeps the code values,
+    /// The oldest frame the newest frame is compared with by any detection
+    /// stage. The frames before it are no longer needed.
+    fn oldest_frame_reached(&self) -> FrameNumber {
+        let lookbacks = self.detections.iter().map(|stage| stage.lookback);
+        let red_lookbacks = self.red_detections.iter().map(|stage| stage.lookback);
+        lookbacks
+            .chain(red_lookbacks)
+            .map(|lookback| Reach::of(&self.clock, lookback).from)
+            .min()
+            .unwrap_or(FrameNumber::MAX)
+    }
+
+    /// Adds frame `number` as the newest to the code values and to every
+    /// photometry stage, dropping the frames older than `keep_from`. Then
+    /// converts each row of `frame` to R'G'B' once, keeps the code values,
     /// and measures luminance and the saturated-red flag under every
     /// photometric model.
-    fn measure(&mut self, frame: &Frame) {
-        self.code_values.start_frame();
+    fn measure(&mut self, frame: &Frame, number: FrameNumber, keep_from: FrameNumber) {
+        self.code_values.start_frame(number, keep_from);
         for stage in &mut self.photometries {
-            stage.start_frame();
+            stage.start_frame(number, keep_from);
         }
+        let width = frame.width();
         for index in 0..frame.height() {
             rgb_row(frame, index, &mut self.row);
-            self.code_values.extend_from_slice(&self.row);
+            let first = index * width;
+            self.code_values.now_mut()[first..][..width].copy_from_slice(&self.row);
             for stage in &mut self.photometries {
-                stage.measure_row(&self.row);
+                stage.measure_row(&self.row, first);
             }
         }
     }
 
-    /// Finds the luminance and the red transitions of frame `number` and
-    /// returns the oldest frame a lookback of a later frame can still reach.
-    fn detect_transitions(&mut self, number: FrameNumber) -> FrameNumber {
-        let mut keep_from = number;
+    /// Finds the luminance and the red transitions of the newest frame.
+    fn detect_transitions(&mut self) {
         for stage in &mut self.detections {
             let reach = Reach::of(&self.clock, stage.lookback);
-            keep_from = keep_from.min(reach.within);
             stage.gap_above_lookback |= reach.from < reach.within;
             let luminance = &self.photometries[stage.photometry].luminance;
             let earlier: Vec<&[u32]> = luminance.since(reach.from).collect();
@@ -1420,7 +1424,6 @@ impl Analyzer {
         }
         for stage in &mut self.red_detections {
             let reach = Reach::of(&self.clock, stage.lookback);
-            keep_from = keep_from.min(reach.within);
             let photometry = &self.photometries[stage.photometry];
             let earlier: Vec<RedPlanes<'_>> = photometry
                 .saturated_red
@@ -1444,7 +1447,6 @@ impl Analyzer {
             stage.any_transition = detected.any;
             stage.against_black |= detected.against_black;
         }
-        keep_from
     }
 
     /// Counts the scene changes of frame `number`, shown at `at`, and opens,
