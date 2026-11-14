@@ -1,0 +1,494 @@
+//! Runs the built `psecheck` binary and checks the JSON and HTML reports it writes.
+
+#[path = "../../psecheck-report/tests/schema_check/mod.rs"]
+mod schema_check;
+mod support;
+
+use std::fs;
+use std::path::{Path, PathBuf};
+
+use base64::Engine as _;
+use serde_json::Value;
+
+use support::{
+    BLACK, GREY, Picture, WHITE, alternating, fixture, interpretation_ids, json, json_file,
+    psecheck, rule_set, rule_set_ids, scratch, stderr, stdout, write_apng,
+};
+
+/// The whole frame of 64 by 36 pixels switches between black and white on every frame at 20
+/// frames per second.
+fn flashing_video(directory: &Path) -> PathBuf {
+    let path = directory.join("flashing.apng");
+    let frames = alternating(
+        &Picture::filled(64, 36, BLACK),
+        &Picture::filled(64, 36, WHITE),
+        20,
+    );
+    write_apng(&path, 20, frames.iter());
+    path
+}
+
+fn schema_errors(report: &Value) -> Vec<String> {
+    let schema: Value =
+        serde_json::from_str(&psecheck_report::json_schema()).expect("the schema is JSON");
+    let mut errors = Vec::new();
+    schema_check::check(&schema, &schema, report, "", &mut errors);
+    errors
+}
+
+#[test]
+fn json_to_standard_output_replaces_the_summary() {
+    let directory = scratch("json_to_standard_output_replaces_the_summary");
+    let video = flashing_video(&directory);
+
+    let output = psecheck(["--json".as_ref(), "-".as_ref(), video.as_os_str()]);
+
+    assert_eq!(output.status.code(), Some(1), "{}", stderr(&output));
+    assert_eq!(stderr(&output), "");
+    let report = json(&output);
+    assert_eq!(report["schema_version"], "1.2");
+    assert_eq!(schema_errors(&report), Vec::<String>::new());
+    assert_eq!(report["video"]["width"], 64);
+    assert_eq!(report["video"]["height"], 36);
+    assert_eq!(
+        report["not_checked"],
+        serde_json::json!(["regular patterns"])
+    );
+}
+
+#[test]
+fn the_reports_identify_the_file_by_name_size_and_sha3_256() {
+    let output = psecheck([
+        "--json".as_ref(),
+        "-".as_ref(),
+        fixture("h264-420-8-bt709.mp4").as_os_str(),
+    ]);
+
+    assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
+    let input = &json(&output)["input"];
+    assert_eq!(input["name"], "h264-420-8-bt709.mp4");
+    assert_eq!(input["size_bytes"], 3695);
+    assert_eq!(
+        input["sha3_256"],
+        "ce4661e160b913cba3597035371e7276bb0cd64acd73cdd8acd4ef6958192c85"
+    );
+    assert_eq!(
+        json(&output)["video"]["colour"],
+        serde_json::json!({
+            "primaries": "bt709",
+            "transfer": "bt709",
+            "matrix": "bt709",
+            "range": "limited",
+        })
+    );
+}
+
+#[test]
+fn each_entry_names_the_photometric_model_its_verdict_measured_with() {
+    let tagged = json(&psecheck([
+        "--json".as_ref(),
+        "-".as_ref(),
+        fixture("h264-420-8-bt709.mp4").as_os_str(),
+    ]));
+    let model = |id| rule_set(&tagged, id)["photometric_model"].clone();
+
+    // The core picks the model from the content and the rule set; every SDR model has white at
+    // 200 cd/m2.
+    assert_eq!(
+        model("itu-r-bt1702-3"),
+        serde_json::json!({ "curve": "bt1886", "peak_cd_m2": 200 })
+    );
+    assert_eq!(
+        model("ofcom-annex-1"),
+        serde_json::json!({ "curve": "ofcom_table", "peak_cd_m2": 200 })
+    );
+}
+
+#[test]
+fn every_rule_set_is_reported_in_psecheck_s_order_once() {
+    let directory = scratch("every_rule_set_is_reported_in_psecheck_s_order_once");
+    let video = flashing_video(&directory);
+
+    let all = psecheck(["--json".as_ref(), "-".as_ref(), video.as_os_str()]);
+    let two = psecheck([
+        "--json".as_ref(),
+        "-".as_ref(),
+        "--standard".as_ref(),
+        "ofcom-annex-1,itu-r-bt1702-3".as_ref(),
+        "--standard".as_ref(),
+        "ofcom-annex-1".as_ref(),
+        video.as_os_str(),
+    ]);
+
+    assert_eq!(
+        rule_set_ids(&json(&all)),
+        [
+            "itu-r-bt1702-3",
+            "ofcom-annex-1",
+            "wcag-2-3-1",
+            "iso-9241-391",
+            "trace-2024"
+        ]
+    );
+    assert_eq!(
+        rule_set_ids(&json(&two)),
+        ["itu-r-bt1702-3", "ofcom-annex-1"]
+    );
+}
+
+#[test]
+fn a_failure_carries_its_measurements_area_and_the_lower_bound() {
+    let directory = scratch("a_failure_carries_its_measurements_area_and_the_lower_bound");
+    let video = flashing_video(&directory);
+
+    let output = psecheck(["--json".as_ref(), "-".as_ref(), video.as_os_str()]);
+
+    let report = json(&output);
+    let itu = rule_set(&report, "itu-r-bt1702-3");
+    assert_eq!(itu["name"], "ITU-R BT.1702-3");
+    assert_eq!(itu["kind"], "standard");
+    assert_eq!(itu["verdict"], "fail");
+    assert_eq!(itu["provisional"], false);
+    assert_eq!(itu["window"], Value::Null);
+    assert_eq!(itu["transition_counts_scope"], "failures_only");
+    assert_eq!(
+        itu["count_limits"],
+        serde_json::json!([
+            { "kind": "luminance_flash", "limit": 6 },
+            { "kind": "red_flash", "limit": 6 },
+        ])
+    );
+    let failure = &itu["failures"][0];
+    assert_eq!(failure["kind"], "luminance_flash");
+    assert_eq!(failure["clause"], "Annex 1, Guideline 1");
+    assert_eq!(
+        failure["measurements"],
+        serde_json::json!([{
+            "quantity": "transitions_in_one_second",
+            "measured": 7,
+            "lower_bound": true,
+            "limit": 6,
+            "comparison": "more_than",
+        }])
+    );
+    assert_eq!(failure["area"]["pixels"], 2304);
+    assert_eq!(
+        failure["area"]["region"],
+        serde_json::json!({ "type": "whole_frame" })
+    );
+    assert_eq!(failure["area"]["region_pixels"], 2304);
+    assert_eq!(failure["area"]["share"], 1);
+    assert_eq!(failure["area"]["limit"], 0.25);
+    assert_eq!(failure["area"]["comparison"], "more_than");
+    assert_eq!(failure["rests_on_interpretation"], false);
+    let stretches = itu["transition_counts"].as_array().expect("a list");
+    assert_eq!(stretches.len(), 1);
+    assert_eq!(stretches[0]["kind"], "luminance_flash");
+    assert_eq!(stretches[0]["count"], 7);
+    assert_eq!(stretches[0]["start"], failure["start"]);
+    assert_eq!(stretches[0]["end"], failure["end"]);
+
+    let trace = rule_set(&report, "trace-2024");
+    assert_eq!(trace["kind"], "proposal");
+    assert_eq!(trace["failures"][0]["area"]["limit"], 0);
+    let iso = rule_set(&report, "iso-9241-391");
+    assert_eq!(iso["provisional"], true);
+}
+
+#[test]
+fn a_rule_set_with_windows_gives_its_window_and_the_share_of_it() {
+    let directory = scratch("a_rule_set_with_windows_gives_its_window_and_the_share_of_it");
+    let video = flashing_video(&directory);
+
+    let output = psecheck([
+        "--json".as_ref(),
+        "-".as_ref(),
+        "--standard".as_ref(),
+        "wcag-2-3-1".as_ref(),
+        video.as_os_str(),
+    ]);
+
+    let report = json(&output);
+    let wcag = rule_set(&report, "wcag-2-3-1");
+    // 341 by 256 CSS pixels on a 1920 by 1080 display, scaled to a frame of 64 by 36 by 1/30
+    // and rounded down.
+    assert_eq!(
+        wcag["window"],
+        serde_json::json!({ "width": 11, "height": 8 })
+    );
+    let area = &wcag["failures"][0]["area"];
+    assert_eq!(area["region"]["type"], "window");
+    assert_eq!(area["region_pixels"], 88);
+    assert_eq!(area["pixels"], 88);
+    assert_eq!(area["share"], 1);
+}
+
+#[test]
+fn every_rule_set_lists_its_evidence_notes() {
+    let directory = scratch("every_rule_set_lists_its_evidence_notes");
+    let video = flashing_video(&directory);
+
+    let report = json(&psecheck([
+        "--json".as_ref(),
+        "-".as_ref(),
+        video.as_os_str(),
+    ]));
+
+    for entry in report["rule_sets"].as_array().expect("a list") {
+        assert_eq!(
+            entry["evidence_notes"][0]["id"], "red-distance-has-thin-evidence",
+            "{}",
+            entry["id"]
+        );
+    }
+}
+
+#[test]
+fn a_stated_viewing_condition_is_recorded() {
+    let directory = scratch("a_stated_viewing_condition_is_recorded");
+    let video = flashing_video(&directory);
+
+    let output = psecheck([
+        "--json".as_ref(),
+        "-".as_ref(),
+        "--screen-mm".as_ref(),
+        "509x286".as_ref(),
+        "--viewing-distance-mm".as_ref(),
+        "711".as_ref(),
+        video.as_os_str(),
+    ]);
+    let default = psecheck(["--json".as_ref(), "-".as_ref(), video.as_os_str()]);
+
+    assert_eq!(
+        json(&output)["viewing_condition"],
+        serde_json::json!({
+            "source": "stated",
+            "screen_width_mm": 509,
+            "screen_height_mm": 286,
+            "viewing_distance_mm": 711,
+        })
+    );
+    assert_eq!(
+        json(&default)["viewing_condition"],
+        serde_json::json!({
+            "source": "default",
+            "display_width_css_px": 1920,
+            "display_height_css_px": 1080,
+            "pattern_viewing_distance_picture_heights": 3.2,
+        })
+    );
+}
+
+#[test]
+fn what_the_decoder_decided_is_listed_as_an_interpretation() {
+    for (file, interpretation) in [
+        ("apng-rgb-8.apng", "animated-image-repeated-as-a-loop"),
+        ("apng-rgb-8.apng", "colour-without-a-tag"),
+        (
+            "gif-transparent.gif",
+            "transparent-pixels-on-a-white-backdrop",
+        ),
+        ("h264-no-timestamps.h264", "frames-without-a-stored-time"),
+        ("field-order-changes.m2v", "frames-in-another-field-order"),
+        ("two-video-streams.mkv", "one-of-several-video-streams"),
+        (
+            "h264-rotated-90-sar-4-3.mp4",
+            "rotation-and-pixel-shape-not-applied",
+        ),
+    ] {
+        let output = psecheck(["--json".as_ref(), "-".as_ref(), fixture(file).as_os_str()]);
+
+        assert!(
+            matches!(output.status.code(), Some(0 | 1)),
+            "{file}: {}",
+            stderr(&output)
+        );
+        let report = json(&output);
+        for entry in report["rule_sets"].as_array().expect("a list") {
+            assert!(
+                interpretation_ids(entry).contains(&interpretation.to_owned()),
+                "{file}: {} lacks {interpretation}",
+                entry["id"]
+            );
+        }
+    }
+    let tagged = json(&psecheck([
+        "--json".as_ref(),
+        "-".as_ref(),
+        fixture("h264-420-8-bt709.mp4").as_os_str(),
+    ]));
+    for entry in tagged["rule_sets"].as_array().expect("a list") {
+        let ids = interpretation_ids(entry);
+        assert!(!ids.contains(&"colour-without-a-tag".to_owned()), "{ids:?}");
+        assert!(
+            !ids.contains(&"animated-image-repeated-as-a-loop".to_owned()),
+            "{ids:?}"
+        );
+    }
+}
+
+#[test]
+fn the_summary_names_a_second_video_stream() {
+    let output = psecheck([fixture("two-video-streams.mkv").as_os_str()]);
+
+    assert!(
+        stdout(&output).contains("The file has 2 video streams"),
+        "{}",
+        stdout(&output)
+    );
+}
+
+#[test]
+fn json_and_html_go_to_files_and_the_summary_to_standard_output() {
+    let directory = scratch("json_and_html_go_to_files_and_the_summary_to_standard_output");
+    let video = flashing_video(&directory);
+    let json_path = directory.join("report.json");
+    let html_path = directory.join("report.html");
+
+    let output = psecheck([
+        "--json".as_ref(),
+        json_path.as_os_str(),
+        "--html".as_ref(),
+        html_path.as_os_str(),
+        video.as_os_str(),
+    ]);
+
+    assert_eq!(output.status.code(), Some(1), "{}", stderr(&output));
+    assert!(stdout(&output).contains("ITU-R BT.1702-3"));
+    let report = json_file(&json_path);
+    assert_eq!(schema_errors(&report), Vec::<String>::new());
+    let html = fs::read_to_string(&html_path).expect("the HTML report exists");
+    assert!(html.starts_with("<!DOCTYPE html>"), "{}", &html[..40]);
+    for forbidden in [
+        "<script",
+        "<video",
+        "<audio",
+        "@keyframes",
+        "animation",
+        "<iframe",
+    ] {
+        assert!(
+            !html.contains(forbidden),
+            "the HTML report holds {forbidden}"
+        );
+    }
+    let failures: usize = report["rule_sets"]
+        .as_array()
+        .expect("a list")
+        .iter()
+        .map(|entry| entry["failures"].as_array().expect("a list").len())
+        .sum();
+    assert_eq!(html.matches("data:image/png;base64,").count(), failures);
+}
+
+#[test]
+fn a_still_frame_is_scaled_to_960_pixels_and_outlines_the_flash_area() {
+    let directory = scratch("a_still_frame_is_scaled_to_960_pixels_and_outlines_the_flash_area");
+    let video = directory.join("square.apng");
+    // 1000 by 600 of 1920 by 1080 pixels: 28.9% of the frame flashes.
+    let grey = Picture::filled(1920, 1080, GREY);
+    let frames = alternating(
+        &grey.clone().with_rectangle((400, 200, 1000, 600), BLACK),
+        &grey.with_rectangle((400, 200, 1000, 600), WHITE),
+        20,
+    );
+    write_apng(&video, 20, frames.iter());
+    drop(frames);
+    let html_path = directory.join("report.html");
+
+    let output = psecheck([
+        "--standard".as_ref(),
+        "itu-r-bt1702-3".as_ref(),
+        "--html".as_ref(),
+        html_path.as_os_str(),
+        video.as_os_str(),
+    ]);
+
+    assert_eq!(output.status.code(), Some(1), "{}", stderr(&output));
+    let html = fs::read_to_string(&html_path).expect("the HTML report exists");
+    assert_eq!(html.matches("data:image/png;base64,").count(), 1);
+    assert!(
+        html.contains(r#"<svg viewBox="0 0 960 540""#),
+        "no 960 x 540 still"
+    );
+    assert!(
+        html.contains(r#"<rect class="outline-outer" x="200" y="100" width="500" height="300"/>"#),
+        "the outline is not around the square"
+    );
+    let still = decode_still(&html);
+    assert_eq!((still.width, still.height), (960, 540));
+    // The first frame of the failure, inside the square and outside it.
+    let inside = still.pixel(500, 270);
+    assert!(inside == BLACK || inside == WHITE, "{inside:?}");
+    assert_eq!(still.pixel(100, 50), GREY);
+}
+
+fn decode_still(html: &str) -> Picture {
+    let start = html.find("data:image/png;base64,").expect("a still") + 22;
+    let end = start + html[start..].find('"').expect("the end of the address");
+    let bytes = base64::engine::general_purpose::STANDARD
+        .decode(&html[start..end])
+        .expect("base64");
+    let mut reader = png::Decoder::new(std::io::Cursor::new(bytes))
+        .read_info()
+        .expect("a PNG");
+    let mut rgb = vec![0; reader.output_buffer_size().expect("a size")];
+    let info = reader.next_frame(&mut rgb).expect("one frame");
+    assert_eq!(info.color_type, png::ColorType::Rgb);
+    rgb.truncate(info.buffer_size());
+    Picture {
+        width: info.width,
+        height: info.height,
+        rgb,
+    }
+}
+
+impl Picture {
+    fn pixel(&self, column: u32, row: u32) -> [u8; 3] {
+        let at = usize::try_from((row * self.width + column) * 3).expect("in the picture");
+        [self.rgb[at], self.rgb[at + 1], self.rgb[at + 2]]
+    }
+}
+
+#[test]
+fn the_test_inputs_decode_to_the_samples_they_were_written_with() {
+    let directory = scratch("the_test_inputs_decode_to_the_samples_they_were_written_with");
+    let path = directory.join("pattern.apng");
+    let pictures: Vec<Picture> = (0u8..3)
+        .map(|index| {
+            let rgb = (0..16 * 8 * 3)
+                .map(|sample: u32| {
+                    u8::try_from((sample * 7 + u32::from(index) * 50) % 256).expect("a byte")
+                })
+                .collect();
+            Picture {
+                width: 16,
+                height: 8,
+                rgb,
+            }
+        })
+        .collect();
+    write_apng(&path, 20, pictures.iter());
+
+    let options = psecheck_decode::Options {
+        loop_tail: std::time::Duration::ZERO,
+        ..psecheck_decode::Options::default()
+    };
+    let video = psecheck_decode::VideoFile::open_with(&path, &options).expect("the file opens");
+    let mut row = Vec::new();
+    let mut decoded = 0;
+    for (frame, picture) in video.zip(&pictures) {
+        let frame = frame.expect("a frame");
+        let mut samples = Vec::new();
+        for index in 0..8 {
+            psecheck_core::conversion::rgb_row(&frame, index, &mut row);
+            samples.extend(
+                row.iter()
+                    .flat_map(|pixel| pixel.map(|value| u8::try_from(value).expect("8 bits"))),
+            );
+        }
+        assert_eq!(samples, picture.rgb);
+        decoded += 1;
+    }
+    assert_eq!(decoded, 3);
+}

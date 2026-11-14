@@ -11,5 +11,27 @@ publish.workspace = true
 name = "psecheck"
 path = "src/main.rs"
 
+[dependencies]
+psecheck-core = { version = "=0.0.0", path = "../psecheck-core" }
+psecheck-decode = { version = "=0.0.0", path = "../psecheck-decode" }
+psecheck-report = { version = "=0.0.0", path = "../psecheck-report" }
+# Colours of the summary on a terminal. clap depends on it already.
+anstyle = { version = "=1.0.14", default-features = false, features = ["std"] }
+# Parses the options. Its own --help and --version are switched off, see
+# docs/adr/0106-the-command-takes-one-file-and-options-for-rule-sets-viewing-and-reports.md
+clap = { version = "=4.6.7", default-features = false, features = ["derive", "error-context", "help", "std", "usage"] }
+# The fingerprint of the input file.
+sha3 = { version = "=0.12.0", default-features = false }
+
+[dev-dependencies]
+# Reads the still frames out of the HTML report.
+base64 = { version = "=0.23.1", default-features = false, features = ["alloc"] }
+# Writes the animated PNG files the tests check, and reads the still frames back.
+png = { version = "=0.18.1", default-features = false }
+# Renders the Trace Center's test videos.
+psecheck-testgen = { version = "=0.0.0", path = "../psecheck-testgen" }
+# Reads the JSON report.
+serde_json = { version = "=1.0.154", default-features = false, features = ["std"] }
+
 [lints]
 workspace = true

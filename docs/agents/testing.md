@@ -12,6 +12,22 @@ Test through the interface a user or caller has. The command is tested by runnin
 binary and reading its exit code and output, as `crates/psecheck-cli/tests/cli.rs` does. A library
 rule is tested through the library's public functions.
 
+## Command tests
+
+The tests of `psecheck-cli` write their inputs as animated PNG files with
+`crates/psecheck-cli/tests/support/mod.rs`, which keeps the frame times on the exact grid, and use
+the decoder's fixtures for damaged files and for what the decoder decides. Why:
+[ADR 0109](../adr/0109-command-tests-write-animated-png-inputs.md).
+
+- A new exit-code case gets a test that asserts the code, an empty standard output and the
+  reason on standard error. `assert_no_verdict` does all three for code 2.
+- A new field in the core's result fails `every_field_of_the_core_s_result_is_mapped_or_left_out`
+  in `crates/psecheck-cli/src/mapping.rs`. Map the field, or list it there with the reason it is
+  left out.
+- `tests/trace.rs` runs a sample of Trace's videos at 1920 by 1080 through the binary, one at a
+  time, about 600 MB each. Keep it to one test function so that the videos never run in
+  parallel.
+
 ## Every rule is tested at its threshold
 
 A rule the tool checks has tests on both sides of each limit: the largest input that still passes

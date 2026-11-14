@@ -1,0 +1,397 @@
+//! One run of the command: read the arguments, check the file, write the reports and the
+//! summary, and give the exit code.
+//!
+//! Every output is built in memory first. The reports are written only once the whole file was
+//! analysed and every report was built, and a failure while writing removes what this run wrote,
+//! so a run with exit code 2 leaves no report behind.
+
+use std::ffi::OsString;
+use std::fs::File;
+use std::io::{self, IsTerminal as _, Read as _, Write as _};
+use std::path::{Path, PathBuf};
+
+use psecheck_core::analysis::{Analysis, Analyzer, NOT_CHECKED_YET};
+use psecheck_decode::{Options, VideoFile};
+use psecheck_report::{InputFile, Report, Sha3Digest, Verdict};
+use sha3::{Digest as _, Sha3_256};
+
+use crate::arguments::{self, Check, Destination, Request};
+use crate::decoder;
+use crate::mapping::{self, Clock, Entry};
+use crate::no_verdict::{EXIT_FAIL, EXIT_NO_VERDICT, EXIT_PASS, NoVerdict};
+use crate::progress::Progress;
+use crate::stills::{self, Wanted};
+use crate::summary;
+
+/// Runs the command with the arguments that follow the program name and gives the exit code.
+pub fn main(arguments: Vec<OsString>) -> u8 {
+    match arguments::parse(arguments) {
+        Request::Help => print(&arguments::help(&psecheck_decode::ffmpeg_version())),
+        Request::Version => print(&format!(
+            "{} {}\n",
+            env!("CARGO_BIN_NAME"),
+            env!("CARGO_PKG_VERSION")
+        )),
+        Request::Refused(message) => {
+            let _ = io::stderr().write_all(message.as_bytes());
+            EXIT_NO_VERDICT
+        }
+        Request::Check(check) => match self::check(&check) {
+            Ok(code) => code,
+            Err(no_verdict) => {
+                let _ = writeln!(io::stderr(), "{no_verdict}");
+                EXIT_NO_VERDICT
+            }
+        },
+    }
+}
+
+/// Prints help or the version: exit code 0 once all of it is out, else 2.
+fn print(text: &str) -> u8 {
+    let mut out = io::stdout().lock();
+    match out.write_all(text.as_bytes()).and_then(|()| out.flush()) {
+        Ok(()) => EXIT_PASS,
+        Err(error) => {
+            let _ = writeln!(
+                io::stderr(),
+                "psecheck: cannot write to standard output: {error}"
+            );
+            EXIT_NO_VERDICT
+        }
+    }
+}
+
+/// How the decoder reads the file, the same in both passes.
+fn decoder_options() -> Options {
+    Options::default()
+}
+
+/// Checks the file and gives exit code 0 or 1, or why there is no verdict.
+fn check(check: &Check) -> Result<u8, NoVerdict> {
+    let path = &check.file;
+    refuse_clashing_report_paths(check)?;
+    let input = input_file(path)?;
+    let options = decoder_options();
+    let mut video =
+        VideoFile::open_with(path, &options).map_err(|error| NoVerdict::file(path, error))?;
+    let info = video.info().clone();
+    // An animated image is read as a loop, so its frame count is not the count analysed.
+    let mut progress = Progress::new(
+        &input.name,
+        info.frame_count.filter(|_| !info.animated_image),
+    );
+    let mut analyzer = Analyzer::new(&check.rule_sets, check.viewing_condition, info.format)
+        .map_err(|error| NoVerdict::file(path, error))?;
+    let mut first = None;
+    let mut last = None;
+    let mut frames: u64 = 0;
+    for frame in video.by_ref() {
+        let frame = frame.map_err(|error| NoVerdict::file(path, error))?;
+        analyzer
+            .push(&frame)
+            .map_err(|error| NoVerdict::file(path, error))?;
+        first.get_or_insert(frame.timestamp());
+        last = Some(frame.timestamp());
+        frames += 1;
+        progress.analysed(frames);
+    }
+    let (Some(first), Some(last)) = (first, last) else {
+        return Err(NoVerdict::file(path, "the file has no frames"));
+    };
+    if frames < 2 {
+        return Err(NoVerdict::still(path));
+    }
+    let notes = video.notes();
+    let end = video.end().unwrap_or(last);
+    drop(video);
+    let analysis = analyzer
+        .finish()
+        .map_err(|error| NoVerdict::file(path, error))?;
+    let clock = Clock { first };
+    let decided = decoder::interpretations(&info, &notes, &options);
+    let entries = mapping::entries(&analysis, clock, &decided).map_err(NoVerdict::run)?;
+    let viewing_condition =
+        mapping::viewing_condition(analysis.viewing_condition).map_err(NoVerdict::run)?;
+    let duration = clock.time(end).map_err(NoVerdict::run)?;
+    let not_checked: Vec<String> = NOT_CHECKED_YET
+        .iter()
+        .map(|&item| item.to_owned())
+        .collect();
+    let report = Report::new(
+        env!("CARGO_PKG_VERSION"),
+        input.clone(),
+        mapping::video(&analysis.format, duration),
+        viewing_condition.clone(),
+        not_checked.clone(),
+        entries.iter().map(|entry| entry.result.clone()).collect(),
+    )
+    .map_err(|error| NoVerdict::run(format!("the report is inconsistent: {error}")))?;
+
+    let mut outputs: Vec<(PathBuf, String)> = Vec::new();
+    let mut standard_output = None;
+    match &check.json {
+        Some(Destination::StandardOutput) => standard_output = Some(report.to_json()),
+        Some(Destination::File(json)) => outputs.push((json.clone(), report.to_json())),
+        None => {}
+    }
+    if let Some(html) = &check.html {
+        progress.step("reading the still frames");
+        let wanted = wanted_stills(&analysis, &entries, clock).map_err(NoVerdict::run)?;
+        let stills = stills::read(path, &options, &wanted)?;
+        let page = report
+            .to_html(&stills)
+            .map_err(|error| NoVerdict::run(format!("the HTML report can't be built: {error}")))?;
+        outputs.push((html.clone(), page));
+    }
+    unchanged(path, &input)?;
+    progress.clear();
+    let summary = standard_output.unwrap_or_else(|| {
+        summary::text(
+            &entries,
+            &summary::Context {
+                viewing_condition: &viewing_condition,
+                notices: decoder::several_streams_notice(&info).into_iter().collect(),
+                not_checked: &not_checked,
+            },
+            colour(),
+        )
+    });
+    write_everything(&outputs, &summary)?;
+    Ok(
+        if entries
+            .iter()
+            .any(|entry| entry.result.verdict == Verdict::Fail)
+        {
+            EXIT_FAIL
+        } else {
+            EXIT_PASS
+        },
+    )
+}
+
+/// A report written over the input file, or both reports into one file, would destroy what the
+/// user has, so the run refuses it before it reads anything.
+fn refuse_clashing_report_paths(check: &Check) -> Result<(), NoVerdict> {
+    let json = match &check.json {
+        Some(Destination::File(path)) => Some(path),
+        _ => None,
+    };
+    for report in json.into_iter().chain(&check.html) {
+        if same_file(report, &check.file) {
+            return Err(NoVerdict::run(format!(
+                "{}: a report would be written over the file to check",
+                report.display()
+            )));
+        }
+    }
+    if let (Some(json), Some(html)) = (json, &check.html)
+        && (json == html || same_file(json, html))
+    {
+        return Err(NoVerdict::run(format!(
+            "{}: the JSON and the HTML report would be written to one file",
+            html.display()
+        )));
+    }
+    Ok(())
+}
+
+fn same_file(one: &Path, other: &Path) -> bool {
+    match (resolved(one), resolved(other)) {
+        (Some(one), Some(other)) => one == other,
+        _ => false,
+    }
+}
+
+/// The canonical form of `path`, or for a file that does not exist yet, of its directory with
+/// its name. `None` when neither exists.
+fn resolved(path: &Path) -> Option<PathBuf> {
+    if let Ok(canonical) = path.canonicalize() {
+        return Some(canonical);
+    }
+    let directory = match path.parent() {
+        Some(parent) if !parent.as_os_str().is_empty() => parent,
+        _ => Path::new("."),
+    };
+    Some(directory.canonicalize().ok()?.join(path.file_name()?))
+}
+
+/// Reads the file again and gives no verdict when its bytes are no longer the ones the
+/// fingerprint was taken of: the analysis or the still frames may then have read another file.
+fn unchanged(path: &Path, input: &InputFile) -> Result<(), NoVerdict> {
+    let again = input_file(path)?;
+    if again.size_bytes == input.size_bytes && again.sha3_256 == input.sha3_256 {
+        Ok(())
+    } else {
+        Err(NoVerdict::file(
+            path,
+            "the file changed while psecheck read it",
+        ))
+    }
+}
+
+/// The input file by its name, size and SHA3-256 fingerprint.
+fn input_file(path: &Path) -> Result<InputFile, NoVerdict> {
+    let name = path
+        .file_name()
+        .ok_or_else(|| NoVerdict::file(path, "the path names no file"))?
+        .to_string_lossy()
+        .into_owned();
+    let mut file = File::open(path).map_err(|error| NoVerdict::file(path, error))?;
+    let mut hasher = Sha3_256::new();
+    let mut buffer = vec![0; 1 << 20];
+    let mut size: u64 = 0;
+    loop {
+        let read = match file.read(&mut buffer) {
+            Ok(0) => break,
+            Ok(read) => read,
+            Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
+            Err(error) => return Err(NoVerdict::file(path, error)),
+        };
+        hasher.update(&buffer[..read]);
+        size += u64::try_from(read).expect("a read fits in 64 bits");
+    }
+    Ok(InputFile {
+        name,
+        size_bytes: size,
+        sha3_256: Sha3Digest(hasher.finalize().into()),
+    })
+}
+
+/// The first frame of every failure, outlined where its window or its flash area is.
+fn wanted_stills(
+    analysis: &Analysis,
+    entries: &[Entry],
+    clock: Clock,
+) -> Result<Vec<Wanted>, mapping::MappingError> {
+    let mut wanted = Vec::new();
+    for (result, entry) in analysis.results.iter().zip(entries) {
+        for (index, failure) in result.failures.iter().enumerate() {
+            wanted.push(Wanted {
+                rule_set: entry.result.id.clone(),
+                failure: index,
+                frame: failure.start,
+                time: clock.time(failure.start.timestamp)?,
+                outline: failure.window.unwrap_or(failure.bounds),
+            });
+        }
+    }
+    Ok(wanted)
+}
+
+/// Whether the summary gets colour: only on a terminal, and never when `NO_COLOR` is set to
+/// anything but the empty string (<https://no-color.org>).
+fn colour() -> bool {
+    let no_color = std::env::var_os("NO_COLOR").is_some_and(|value| !value.is_empty());
+    io::stdout().is_terminal() && !no_color
+}
+
+/// Writes the report files, then the summary or the JSON report to standard output. Each file
+/// is written beside its destination first and moved into place once every file is complete.
+/// When any of it fails, the files this run wrote are removed, so a run without a verdict leaves
+/// no report.
+fn write_everything(files: &[(PathBuf, String)], standard_output: &str) -> Result<(), NoVerdict> {
+    let mut partial: Vec<PathBuf> = Vec::new();
+    let mut placed: Vec<&Path> = Vec::new();
+    let result = (|| {
+        for (path, content) in files {
+            let beside = partial_path(path)?;
+            partial.push(beside.clone());
+            std::fs::write(&beside, content).map_err(|error| cannot_write(path, &error))?;
+        }
+        for ((path, _), beside) in files.iter().zip(&partial) {
+            std::fs::rename(beside, path).map_err(|error| cannot_write(path, &error))?;
+            placed.push(path);
+        }
+        let mut out = io::stdout().lock();
+        out.write_all(standard_output.as_bytes())
+            .and_then(|()| out.flush())
+            .map_err(|error| NoVerdict::run(format!("cannot write to standard output: {error}")))
+    })();
+    if result.is_err() {
+        // A file that was never created or already moved is not there to remove.
+        for path in partial.iter().map(PathBuf::as_path).chain(placed) {
+            let _ = std::fs::remove_file(path);
+        }
+    }
+    result
+}
+
+/// Where a report is written before it is moved to `path`: a hidden file beside it.
+fn partial_path(path: &Path) -> Result<PathBuf, NoVerdict> {
+    let name = path.file_name().ok_or_else(|| {
+        NoVerdict::run(format!(
+            "{}: the path names no file for a report",
+            path.display()
+        ))
+    })?;
+    let mut partial = OsString::from(".");
+    partial.push(name);
+    partial.push(".psecheck-partial");
+    Ok(path.with_file_name(partial))
+}
+
+fn cannot_write(path: &Path, error: &io::Error) -> NoVerdict {
+    NoVerdict::run(format!(
+        "cannot write the report {}: {error}",
+        path.display()
+    ))
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::PathBuf;
+
+    use psecheck_decode::Backdrop;
+
+    use super::{input_file, same_file, unchanged};
+
+    /// An empty directory for one test. Unit tests get no `CARGO_TARGET_TMPDIR`, which the
+    /// helper of the end-to-end tests uses, so this one is under the system's directory for
+    /// temporary files.
+    fn scratch(test: &str) -> PathBuf {
+        let directory = std::env::temp_dir().join("psecheck-cli-unit").join(test);
+        if directory.exists() {
+            std::fs::remove_dir_all(&directory).expect("the old scratch directory is removed");
+        }
+        std::fs::create_dir_all(&directory).expect("the scratch directory is created");
+        directory
+    }
+
+    /// The decoder's interpretations name the stream FFmpeg picks and a white backdrop, the
+    /// defaults their decision records describe. Choosing others means rewording them in
+    /// `decoder.rs` first.
+    #[test]
+    fn the_decoder_reads_the_stream_and_backdrop_the_interpretations_name() {
+        let options = super::decoder_options();
+
+        assert_eq!(options.stream, None);
+        assert_eq!(options.backdrop, Backdrop::White);
+    }
+
+    #[test]
+    fn a_file_that_changed_since_its_fingerprint_gives_no_verdict() {
+        let path = scratch("a_file_that_changed_since_its_fingerprint").join("video");
+        std::fs::write(&path, b"first bytes").expect("written");
+        let input = input_file(&path).expect("read");
+
+        assert!(unchanged(&path, &input).is_ok());
+        std::fs::write(&path, b"other bytes").expect("written");
+        let error = unchanged(&path, &input).expect_err("the bytes changed");
+        assert!(error.to_string().contains("changed"), "{error}");
+    }
+
+    #[test]
+    fn two_spellings_of_a_path_that_does_not_exist_yet_are_one_file() {
+        let directory = scratch("two_spellings_of_a_path_that_does_not_exist_yet");
+        std::fs::create_dir(directory.join("sub")).expect("the directory is created");
+
+        assert!(same_file(
+            &directory.join("report"),
+            &directory.join("sub").join("..").join("report")
+        ));
+        assert!(!same_file(
+            &directory.join("report"),
+            &directory.join("other")
+        ));
+    }
+}

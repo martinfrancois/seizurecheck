@@ -1,0 +1,243 @@
+//! What the decoder decided for a file that the file did not state, as interpretations every
+//! verdict lists. Each names the decision record of the decoder that settles it. Why they are
+//! interpretations: `docs/adr/0111-what-the-decoder-decided-is-an-interpretation-of-every-verdict.md`.
+
+use psecheck_decode::{Notes, Options, VideoInfo};
+use psecheck_report::Interpretation;
+
+/// The interpretations for a file the decoder read with `options`, given what it says about the
+/// file and what it noted while it read every frame. The stream and the backdrop are taken to be
+/// the defaults the decision records describe.
+pub fn interpretations(info: &VideoInfo, notes: &Notes, options: &Options) -> Vec<Interpretation> {
+    let mut found: Vec<Interpretation> = untagged_colour(info).into_iter().collect();
+    if notes.estimated_timestamps > 0 {
+        found.push(interpretation(
+            "frames-without-a-stored-time",
+            format!(
+                "{} without a stored time {} placed where the frame before ended.",
+                frames(notes.estimated_timestamps),
+                were(notes.estimated_timestamps)
+            ),
+            "docs/adr/0077-frame-times-are-exact-also-when-the-container-rounds-them.md",
+        ));
+    }
+    if notes.transparent_frames > 0 {
+        found.push(interpretation(
+            "transparent-pixels-on-a-white-backdrop",
+            format!(
+                "{} transparent pixels, which were put on a white backdrop.",
+                frames_have(notes.transparent_frames)
+            ),
+            "docs/adr/0076-transparent-pictures-are-put-on-a-white-backdrop.md",
+        ));
+    }
+    if info.animated_image {
+        found.push(interpretation(
+            "animated-image-repeated-as-a-loop",
+            format!(
+                "The file is an animated image, which a viewer sees as a loop, so its frames were \
+                 analysed as a loop that runs {} s past the end of the first pass.",
+                options.loop_tail.as_secs()
+            ),
+            "docs/adr/0078-animated-images-are-analysed-as-loops.md",
+        ));
+    }
+    if notes.frames_with_other_field_order > 0 {
+        found.push(interpretation(
+            "frames-in-another-field-order",
+            format!(
+                "{} another field order than the first frame and {} analysed like it.",
+                frames_have(notes.frames_with_other_field_order),
+                were(notes.frames_with_other_field_order)
+            ),
+            "docs/adr/0073-decoding-is-an-iterator-of-frames-behind-one-type.md",
+        ));
+    }
+    if notes.packets_without_data > 0 {
+        found.push(interpretation(
+            "packets-without-data-repeat-a-frame",
+            format!(
+                "{} of the Theora stream held no data and {} read as a repeat of the frame \
+                 before.",
+                count(notes.packets_without_data, "packet", "packets"),
+                were(notes.packets_without_data)
+            ),
+            "docs/adr/0080-an-error-in-ffmpegs-log-ends-the-decoding.md",
+        ));
+    }
+    if info.video_streams > 1 {
+        found.push(interpretation(
+            "one-of-several-video-streams",
+            several_streams(info),
+            "docs/adr/0082-the-video-stream-is-the-one-ffmpeg-picks.md",
+        ));
+    }
+    found.extend(picture_as_stored(info));
+    found
+}
+
+/// The colour tags the file left out, which the decoder filled in by its rule.
+fn untagged_colour(info: &VideoInfo) -> Option<Interpretation> {
+    let tags = &info.tagged;
+    let untagged: Vec<&str> = [
+        (tags.primaries.is_none(), "primaries"),
+        (tags.transfer.is_none(), "transfer function"),
+        (tags.matrix.is_none(), "matrix"),
+        (tags.range.is_none(), "range"),
+    ]
+    .into_iter()
+    .filter_map(|(missing, name)| missing.then_some(name))
+    .collect();
+    (!untagged.is_empty()).then(|| {
+        interpretation(
+            "colour-without-a-tag",
+            format!(
+                "The file does not state its colour {}, so psecheck took them from its rule for \
+                 files without colour tags.",
+                list(&untagged)
+            ),
+            "docs/adr/0075-colour-tags-are-taken-as-stated-or-refused-by-name.md",
+        )
+    })
+}
+
+/// A rotation or a pixel shape the file asks for, which the analysis did not apply.
+fn picture_as_stored(info: &VideoInfo) -> Option<Interpretation> {
+    let turned = info
+        .rotation
+        .is_some_and(|degrees| degrees.rem_euclid(360) != 0);
+    let stretched = info
+        .sample_aspect_ratio
+        .is_some_and(|ratio| ratio.numerator != ratio.denominator);
+    (turned || stretched).then(|| {
+        interpretation(
+            "rotation-and-pixel-shape-not-applied",
+            "The file asks for its picture to be turned or its pixels to be stretched, and the \
+             analysis used the picture as stored, because neither changes a share of the frame \
+             or a luminance."
+                .to_owned(),
+            "docs/adr/0081-rotation-and-pixel-shape-are-reported-not-applied.md",
+        )
+    })
+}
+
+/// What the summary says about a file with more than one video stream, or `None`.
+pub fn several_streams_notice(info: &VideoInfo) -> Option<String> {
+    (info.video_streams > 1).then(|| several_streams(info))
+}
+
+fn several_streams(info: &VideoInfo) -> String {
+    format!(
+        "The file has {} video streams, and psecheck analysed stream {}, the one FFmpeg-based \
+         players show. The verdicts say nothing about the others.",
+        info.video_streams, info.stream
+    )
+}
+
+fn interpretation(id: &str, title: String, record: &str) -> Interpretation {
+    Interpretation {
+        id: id.to_owned(),
+        title,
+        record: record.to_owned(),
+    }
+}
+
+fn list(items: &[&str]) -> String {
+    match items {
+        [] => String::new(),
+        [only] => (*only).to_owned(),
+        [rest @ .., last] => format!("{} and {last}", rest.join(", ")),
+    }
+}
+
+fn count(number: u64, one: &str, many: &str) -> String {
+    if number == 1 {
+        format!("1 {one}")
+    } else {
+        format!("{number} {many}")
+    }
+}
+
+fn frames(number: u64) -> String {
+    count(number, "frame", "frames")
+}
+
+fn frames_have(number: u64) -> String {
+    if number == 1 {
+        "1 frame has".to_owned()
+    } else {
+        format!("{number} frames have")
+    }
+}
+
+fn were(number: u64) -> &'static str {
+    if number == 1 { "was" } else { "were" }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::Path;
+    use std::time::Duration;
+
+    use psecheck_decode::{Notes, Options, VideoFile};
+    use psecheck_report::Interpretation;
+
+    use super::interpretations;
+
+    /// The interpretations for a fixture whose only facts are that it is not tagged and loops.
+    fn found(notes: &Notes, options: &Options) -> Vec<Interpretation> {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../psecheck-decode/tests/fixtures/media/apng-rgb-8.apng");
+        let video = VideoFile::open(path).expect("the fixture opens");
+        interpretations(video.info(), notes, options)
+    }
+
+    fn ids(notes: &Notes) -> Vec<String> {
+        found(notes, &Options::default())
+            .into_iter()
+            .map(|interpretation| interpretation.id)
+            .collect()
+    }
+
+    #[test]
+    fn each_note_of_the_decoder_is_an_interpretation() {
+        // The repeated passes of a loop give no interpretation of their own: the loop of an
+        // animated image covers them.
+        let notes = Notes {
+            estimated_timestamps: 1,
+            transparent_frames: 2,
+            frames_with_other_field_order: 3,
+            repeated_passes: 4,
+            packets_without_data: 5,
+        };
+        assert_eq!(
+            ids(&notes),
+            [
+                "colour-without-a-tag",
+                "frames-without-a-stored-time",
+                "transparent-pixels-on-a-white-backdrop",
+                "animated-image-repeated-as-a-loop",
+                "frames-in-another-field-order",
+                "packets-without-data-repeat-a-frame",
+            ]
+        );
+        assert_eq!(
+            ids(&Notes::default()),
+            ["colour-without-a-tag", "animated-image-repeated-as-a-loop"]
+        );
+    }
+
+    #[test]
+    fn the_loop_lasts_as_long_as_the_options_say() {
+        let options = Options {
+            loop_tail: Duration::from_secs(3),
+            ..Options::default()
+        };
+
+        let looped = found(&Notes::default(), &options)
+            .into_iter()
+            .find(|interpretation| interpretation.id == "animated-image-repeated-as-a-loop")
+            .expect("the loop is an interpretation");
+        assert!(looped.title.contains("runs 3 s past"), "{}", looped.title);
+    }
+}

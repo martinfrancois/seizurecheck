@@ -1,51 +1,594 @@
-//! Runs the built `psecheck` binary and checks what a user sees.
+//! Runs the built `psecheck` binary and checks what a user sees: the arguments it takes, the
+//! exit codes and the summary.
 
-use std::process::{Command, Output};
+mod support;
 
-fn psecheck(arguments: &[&str]) -> Output {
-    Command::new(env!("CARGO_BIN_EXE_psecheck"))
-        .args(arguments)
-        .output()
-        .expect("the psecheck binary starts")
+use std::path::{Path, PathBuf};
+
+use support::{
+    BLACK, GREY, Picture, WHITE, alternating, assert_no_verdict, fixture, psecheck, scratch,
+    stderr, stdout, write_apng,
+};
+
+/// The identifiers `--standard` takes, written out so that a renamed identifier fails here: a
+/// script that names a rule set breaks when its identifier changes.
+const IDENTIFIERS: [&str; 5] = [
+    "itu-r-bt1702-3",
+    "ofcom-annex-1",
+    "wcag-2-3-1",
+    "iso-9241-391",
+    "trace-2024",
+];
+
+/// Two frames of one grey: nothing changes.
+fn still_video(directory: &Path) -> PathBuf {
+    let path = directory.join("grey.apng");
+    let grey = Picture::filled(64, 36, GREY);
+    write_apng(&path, 20, [grey.clone(), grey].iter());
+    path
 }
 
-fn text(bytes: &[u8]) -> String {
-    String::from_utf8(bytes.to_vec()).expect("psecheck writes UTF-8")
-}
-
-fn assert_not_analysed(output: &Output) {
-    assert_eq!(output.status.code(), Some(2));
-    assert_eq!(text(&output.stdout), "");
-    assert!(
-        text(&output.stderr).contains("analysis is not implemented yet"),
-        "stderr was: {}",
-        text(&output.stderr)
+/// The whole frame switches between black and white on every frame at 20 frames per second:
+/// 20 transitions in each second, 10 flashes.
+fn flashing_video(directory: &Path) -> PathBuf {
+    let path = directory.join("flashing.apng");
+    let frames = alternating(
+        &Picture::filled(64, 36, BLACK),
+        &Picture::filled(64, 36, WHITE),
+        20,
     );
+    write_apng(&path, 20, frames.iter());
+    path
+}
+
+/// A square of 120 by 120 pixels flashes 10 times per second on a grey frame of 640 by 360. It
+/// covers 6.25% of the frame, within the limit of ITU-R BT.1702-3, and the whole of every WCAG
+/// window around its centre, which is 113 by 85 pixels on this frame.
+fn small_flash_video(directory: &Path) -> PathBuf {
+    let path = directory.join("small-flash.apng");
+    let grey = Picture::filled(640, 360, GREY);
+    let frames = alternating(
+        &grey.clone().with_rectangle((260, 120, 120, 120), BLACK),
+        &grey.with_rectangle((260, 120, 120, 120), WHITE),
+        20,
+    );
+    write_apng(&path, 20, frames.iter());
+    path
 }
 
 #[test]
 fn version_flag_prints_the_name_and_version() {
-    let output = psecheck(&["--version"]);
+    let output = psecheck(["--version"]);
 
     assert_eq!(output.status.code(), Some(0));
     assert_eq!(
-        text(&output.stdout),
+        stdout(&output),
         concat!("psecheck ", env!("CARGO_PKG_VERSION"), "\n")
     );
-    assert_eq!(text(&output.stderr), "");
+    assert_eq!(stderr(&output), "");
 }
 
 #[test]
-fn a_run_without_arguments_exits_with_2_and_says_analysis_is_missing() {
-    assert_not_analysed(&psecheck(&[]));
+fn version_flag_with_a_file_checks_nothing() {
+    let output = psecheck(["--version", "video.mp4"]);
+
+    assert_eq!(output.status.code(), Some(2));
+    assert_eq!(stdout(&output), "");
+    assert!(
+        stderr(&output).contains("--version takes no other argument"),
+        "{}",
+        stderr(&output)
+    );
 }
 
 #[test]
-fn a_video_path_is_never_reported_as_a_pass() {
-    assert_not_analysed(&psecheck(&["video.mp4"]));
+fn help_lists_every_rule_set_with_its_identifier_name_and_edition() {
+    let output = psecheck(["--help"]);
+
+    assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
+    let help = stdout(&output);
+    for (identifier, name, edition) in [
+        ("itu-r-bt1702-3", "ITU-R BT.1702-3", "11/2023"),
+        (
+            "ofcom-annex-1",
+            "Ofcom Guidance Notes, Section 2, Annex 1",
+            "issue of 18 July 2017",
+        ),
+        (
+            "wcag-2-3-1",
+            "WCAG 2.0, 2.1 and 2.2, Success Criterion 2.3.1",
+            "text of WCAG 2.2",
+        ),
+        (
+            "iso-9241-391",
+            "ISO 9241-391",
+            "provisional, from the 2014 draft",
+        ),
+        (
+            "trace-2024",
+            "Trace Center 2024 proposal",
+            "proposal of 17 December 2024, not a standard",
+        ),
+    ] {
+        let line = help
+            .lines()
+            .find(|line| line.trim_start().starts_with(identifier))
+            .unwrap_or_else(|| panic!("no line for {identifier} in:\n{help}"));
+        assert!(line.contains(name), "{line}");
+        assert!(line.contains(edition), "{line}");
+    }
+    for option in [
+        "--standard",
+        "--screen-mm",
+        "--viewing-distance-mm",
+        "--json",
+        "--html",
+        "--version",
+    ] {
+        assert!(help.contains(option), "{option} is missing from:\n{help}");
+    }
+    assert!(help.contains("FFmpeg"), "{help}");
+    assert!(help.contains("LGPL"), "{help}");
 }
 
 #[test]
-fn version_flag_with_more_arguments_is_not_a_version_request() {
-    assert_not_analysed(&psecheck(&["--version", "video.mp4"]));
+fn help_with_a_file_checks_nothing() {
+    let output = psecheck(["--help", "video.mp4"]);
+
+    assert_eq!(output.status.code(), Some(2));
+    assert_eq!(stdout(&output), "");
+    assert!(
+        stderr(&output).contains("--help takes no other argument"),
+        "{}",
+        stderr(&output)
+    );
+}
+
+#[test]
+fn a_run_without_a_file_checks_nothing() {
+    let output = psecheck::<[&str; 0], &str>([]);
+
+    assert_eq!(output.status.code(), Some(2));
+    assert_eq!(stdout(&output), "");
+    assert!(stderr(&output).contains("Usage"), "{}", stderr(&output));
+}
+
+#[test]
+fn a_run_with_two_files_checks_nothing() {
+    let output = psecheck(["a.mp4", "b.mp4"]);
+
+    assert_eq!(output.status.code(), Some(2));
+    assert_eq!(stdout(&output), "");
+    assert!(stderr(&output).contains("b.mp4"), "{}", stderr(&output));
+}
+
+#[test]
+fn an_unknown_option_checks_nothing() {
+    let output = psecheck(["--strict", "video.mp4"]);
+
+    assert_eq!(output.status.code(), Some(2));
+    assert_eq!(stdout(&output), "");
+    assert!(stderr(&output).contains("--strict"), "{}", stderr(&output));
+}
+
+#[test]
+fn an_unknown_rule_set_lists_the_known_identifiers() {
+    let directory = scratch("an_unknown_rule_set_lists_the_known_identifiers");
+    let video = still_video(&directory);
+
+    let output = psecheck([
+        "--standard".as_ref(),
+        "wcag-2-2".as_ref(),
+        video.as_os_str(),
+    ]);
+
+    assert_eq!(output.status.code(), Some(2));
+    assert_eq!(stdout(&output), "");
+    let error = stderr(&output);
+    assert!(error.contains("wcag-2-2"), "{error}");
+    for identifier in IDENTIFIERS {
+        assert!(error.contains(identifier), "{identifier} missing: {error}");
+    }
+}
+
+#[test]
+fn a_video_without_a_change_of_light_passes_every_rule_set() {
+    let directory = scratch("a_video_without_a_change_of_light_passes_every_rule_set");
+    let video = still_video(&directory);
+
+    let output = psecheck([video.as_os_str()]);
+
+    assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
+    assert_eq!(stderr(&output), "", "a pipe gets no progress");
+    let summary = stdout(&output);
+    for name in [
+        "ITU-R BT.1702-3 (11/2023)",
+        "Ofcom Guidance Notes, Section 2, Annex 1 (issue of 18 July 2017)",
+        "WCAG 2.0, 2.1 and 2.2, Success Criterion 2.3.1",
+        "ISO 9241-391",
+        "Trace Center 2024 proposal",
+    ] {
+        let line = summary
+            .lines()
+            .find(|line| line.starts_with(name))
+            .unwrap_or_else(|| panic!("no line for {name} in:\n{summary}"));
+        assert!(
+            line.ends_with(": pass") || line.ends_with(": pass, provisional"),
+            "{line}"
+        );
+    }
+    assert!(!summary.contains('\u{1b}'), "a pipe gets no colour");
+    assert!(!summary.to_lowercase().contains("safe"), "{summary}");
+}
+
+#[test]
+fn a_flashing_video_fails_and_the_summary_names_the_failure() {
+    let directory = scratch("a_flashing_video_fails_and_the_summary_names_the_failure");
+    let video = flashing_video(&directory);
+
+    let output = psecheck([
+        "--standard".as_ref(),
+        "itu-r-bt1702-3".as_ref(),
+        video.as_os_str(),
+    ]);
+
+    assert_eq!(output.status.code(), Some(1), "{}", stderr(&output));
+    let summary = stdout(&output);
+    let verdicts: Vec<&str> = summary
+        .lines()
+        .filter(|line| line.contains("analysis version"))
+        .collect();
+    assert_eq!(verdicts.len(), 1, "{summary}");
+    assert!(verdicts[0].starts_with("ITU-R BT.1702-3 (11/2023), analysis version "));
+    assert!(verdicts[0].ends_with(": fail"), "{}", verdicts[0]);
+    let failure = summary
+        .lines()
+        .find(|line| line.trim_start().starts_with("Luminance flashes, 0:00."))
+        .unwrap_or_else(|| panic!("no failure line in:\n{summary}"));
+    assert!(failure.contains("Annex 1, Guideline 1"), "{failure}");
+    assert!(
+        failure
+            .contains("at least 7 transitions in one second (the limit is 6; more than 6 fails)"),
+        "{failure}"
+    );
+    assert!(
+        failure.contains("100% of the frame (the limit is 25%; more than 25% fails)"),
+        "{failure}"
+    );
+}
+
+#[test]
+fn a_rule_set_that_was_not_selected_does_not_change_the_exit_code() {
+    let directory = scratch("a_rule_set_that_was_not_selected_does_not_change_the_exit_code");
+    let video = small_flash_video(&directory);
+
+    let every_rule_set = psecheck([video.as_os_str()]);
+    let itu_only = psecheck([
+        "--standard".as_ref(),
+        "itu-r-bt1702-3".as_ref(),
+        video.as_os_str(),
+    ]);
+
+    assert_eq!(every_rule_set.status.code(), Some(1));
+    let wcag = stdout(&every_rule_set)
+        .lines()
+        .find(|line| line.starts_with("WCAG 2.0, 2.1 and 2.2"))
+        .map(str::to_owned)
+        .expect("a WCAG line");
+    assert!(wcag.ends_with(": fail"), "{wcag}");
+    assert_eq!(itu_only.status.code(), Some(0), "{}", stderr(&itu_only));
+    assert!(!stdout(&itu_only).contains("WCAG"), "{}", stdout(&itu_only));
+}
+
+#[test]
+fn the_summary_says_how_each_verdict_measured_the_light() {
+    let output = psecheck([
+        "--standard".as_ref(),
+        "itu-r-bt1702-3,ofcom-annex-1".as_ref(),
+        fixture("h264-420-8-bt709.mp4").as_os_str(),
+    ]);
+
+    assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
+    let summary = stdout(&output);
+    let lines: Vec<&str> = summary.lines().collect();
+    assert!(lines[0].starts_with("ITU-R BT.1702-3"), "{summary}");
+    assert_eq!(
+        lines[1],
+        "  Light measured with a BT.1886 display, white at 200 cd/m2."
+    );
+    assert!(lines[2].starts_with("Ofcom Guidance Notes"), "{summary}");
+    assert_eq!(
+        lines[3],
+        "  Light measured with Ofcom's voltage table, white at 200 cd/m2."
+    );
+}
+
+#[test]
+fn the_summary_says_what_psecheck_does_not_check_yet() {
+    let directory = scratch("the_summary_says_what_psecheck_does_not_check_yet");
+    let video = still_video(&directory);
+
+    let output = psecheck([video.as_os_str()]);
+
+    assert!(
+        stdout(&output).contains(
+            "psecheck does not check regular patterns yet, so a pass says nothing about them."
+        ),
+        "{}",
+        stdout(&output)
+    );
+}
+
+#[test]
+fn without_a_stated_screen_the_summary_names_the_assumed_display_and_the_options() {
+    let directory =
+        scratch("without_a_stated_screen_the_summary_names_the_assumed_display_and_the_options");
+    let video = still_video(&directory);
+
+    let output = psecheck([
+        "--standard".as_ref(),
+        "wcag-2-3-1".as_ref(),
+        video.as_os_str(),
+    ]);
+
+    let summary = stdout(&output);
+    let note = summary
+        .lines()
+        .find(|line| line.starts_with("Viewing condition:"))
+        .unwrap_or_else(|| panic!("no viewing condition in:\n{summary}"));
+    assert!(note.contains("1920 x 1080 CSS-pixel display"), "{note}");
+    assert!(note.contains("WCAG 2.0, 2.1 and 2.2"), "{note}");
+    assert!(summary.contains("--screen-mm"), "{summary}");
+    assert!(summary.contains("--viewing-distance-mm"), "{summary}");
+}
+
+#[test]
+fn a_rule_set_on_the_whole_frame_relies_on_no_viewing_condition() {
+    let directory = scratch("a_rule_set_on_the_whole_frame_relies_on_no_viewing_condition");
+    let video = still_video(&directory);
+
+    let output = psecheck([
+        "--standard".as_ref(),
+        "itu-r-bt1702-3".as_ref(),
+        video.as_os_str(),
+    ]);
+
+    assert!(
+        !stdout(&output).contains("Viewing condition"),
+        "{}",
+        stdout(&output)
+    );
+}
+
+#[test]
+fn a_stated_screen_replaces_the_default() {
+    let directory = scratch("a_stated_screen_replaces_the_default");
+    let video = still_video(&directory);
+
+    let output = psecheck([
+        "--screen-mm".as_ref(),
+        "509x286".as_ref(),
+        "--viewing-distance-mm".as_ref(),
+        "711".as_ref(),
+        video.as_os_str(),
+    ]);
+
+    assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
+    let summary = stdout(&output);
+    assert!(
+        summary
+            .contains("Viewing condition: a 509 x 286 mm screen seen from 711 mm, as you stated."),
+        "{summary}"
+    );
+    assert!(!summary.contains("--screen-mm"), "{summary}");
+}
+
+#[test]
+fn a_viewing_condition_needs_both_options_with_whole_numbers_above_zero() {
+    let directory = scratch("a_viewing_condition_needs_both_options_with_whole_numbers_above_zero");
+    let video = still_video(&directory);
+    let video = video.to_str().expect("a UTF-8 path");
+
+    for arguments in [
+        vec!["--screen-mm", "509x286", video],
+        vec!["--viewing-distance-mm", "711", video],
+        vec![
+            "--screen-mm",
+            "0x286",
+            "--viewing-distance-mm",
+            "711",
+            video,
+        ],
+        vec![
+            "--screen-mm",
+            "509x286",
+            "--viewing-distance-mm",
+            "0",
+            video,
+        ],
+        vec![
+            "--screen-mm",
+            "509.5x286",
+            "--viewing-distance-mm",
+            "711",
+            video,
+        ],
+        vec!["--screen-mm", "509", "--viewing-distance-mm", "711", video],
+        vec![
+            "--screen-mm",
+            "509x286",
+            "--viewing-distance-mm",
+            "-1",
+            video,
+        ],
+    ] {
+        let output = psecheck(&arguments);
+        assert_eq!(output.status.code(), Some(2), "{arguments:?}");
+        assert_eq!(stdout(&output), "", "{arguments:?}");
+        assert!(
+            stderr(&output).starts_with("error: "),
+            "{arguments:?}: {}",
+            stderr(&output)
+        );
+    }
+}
+
+#[test]
+fn a_missing_file_gets_no_verdict() {
+    let directory = scratch("a_missing_file_gets_no_verdict");
+    let missing = directory.join("missing.mp4");
+
+    let output = psecheck([missing.as_os_str()]);
+
+    assert_no_verdict(&output);
+    assert!(
+        stderr(&output).contains("missing.mp4"),
+        "{}",
+        stderr(&output)
+    );
+}
+
+#[test]
+fn a_file_that_is_not_a_video_gets_no_verdict() {
+    let directory = scratch("a_file_that_is_not_a_video_gets_no_verdict");
+    let text = directory.join("notes.txt");
+    std::fs::write(&text, "not a video\n").expect("the text file is written");
+
+    assert_no_verdict(&psecheck([text.as_os_str()]));
+}
+
+#[test]
+fn a_file_damaged_in_its_last_frame_gets_no_verdict() {
+    let output = psecheck([fixture("damaged-truncated-in-last-frame.mp4").as_os_str()]);
+
+    assert_no_verdict(&output);
+}
+
+#[test]
+fn a_colour_without_a_reading_gets_no_verdict() {
+    assert_no_verdict(&psecheck([
+        fixture("ffv1-unsupported-transfer.mkv").as_os_str()
+    ]));
+    assert_no_verdict(&psecheck([fixture("unsupported-monob.nut").as_os_str()]));
+}
+
+#[test]
+fn a_still_image_gets_no_verdict() {
+    for still in ["still.png", "gif-one-frame.gif"] {
+        let output = psecheck([fixture(still).as_os_str()]);
+
+        assert_no_verdict(&output);
+        assert!(
+            stderr(&output).contains("a still image gets no verdict"),
+            "{still}: {}",
+            stderr(&output)
+        );
+    }
+}
+
+#[test]
+fn a_report_that_cannot_be_written_takes_the_verdict_away() {
+    let directory = scratch("a_report_that_cannot_be_written_takes_the_verdict_away");
+    let video = flashing_video(&directory);
+    let unwritable = directory.join("no-such-directory").join("report.json");
+
+    for option in ["--json", "--html"] {
+        let output = psecheck([option.as_ref(), unwritable.as_os_str(), video.as_os_str()]);
+
+        assert_no_verdict(&output);
+        assert!(!unwritable.exists());
+    }
+}
+
+#[test]
+fn a_report_is_never_written_over_the_file_to_check() {
+    let directory = scratch("a_report_is_never_written_over_the_file_to_check");
+    let video = flashing_video(&directory);
+    let before = std::fs::read(&video).expect("the video exists");
+
+    for option in ["--json", "--html"] {
+        let output = psecheck([option.as_ref(), video.as_os_str(), video.as_os_str()]);
+
+        assert_no_verdict(&output);
+        assert_eq!(std::fs::read(&video).expect("the video exists"), before);
+    }
+}
+
+#[test]
+fn both_reports_into_one_file_or_html_to_standard_output_are_refused() {
+    let directory = scratch("both_reports_into_one_file_or_html_to_standard_output_are_refused");
+    let video = flashing_video(&directory);
+    let report = directory.join("report");
+
+    std::fs::create_dir(directory.join("sub")).expect("the directory is created");
+    let spelled_otherwise = directory.join("sub").join("..").join("report");
+    let html_to_standard_output = psecheck(["--html".as_ref(), "-".as_ref(), video.as_os_str()]);
+
+    for html in [&report, &spelled_otherwise] {
+        let one_file = psecheck([
+            "--json".as_ref(),
+            report.as_os_str(),
+            "--html".as_ref(),
+            html.as_os_str(),
+            video.as_os_str(),
+        ]);
+        assert_no_verdict(&one_file);
+        assert!(
+            stderr(&one_file).contains("written to one file"),
+            "{}",
+            stderr(&one_file)
+        );
+        assert!(!report.exists());
+    }
+    assert_eq!(html_to_standard_output.status.code(), Some(2));
+    assert_eq!(stdout(&html_to_standard_output), "");
+    assert!(
+        stderr(&html_to_standard_output).contains("--html"),
+        "{}",
+        stderr(&html_to_standard_output)
+    );
+}
+
+/// The names in `directory` that a run writes before it moves a report into place.
+fn partial_files(directory: &Path) -> Vec<String> {
+    std::fs::read_dir(directory)
+        .expect("the directory is readable")
+        .map(|entry| {
+            entry
+                .expect("an entry")
+                .file_name()
+                .to_string_lossy()
+                .into_owned()
+        })
+        .filter(|name| name.ends_with(".psecheck-partial"))
+        .collect()
+}
+
+#[test]
+fn a_report_already_in_place_is_removed_when_a_later_one_fails() {
+    let directory = scratch("a_report_already_in_place_is_removed_when_a_later_one_fails");
+    let video = flashing_video(&directory);
+    let json = directory.join("report.json");
+    // A directory at the HTML path: writing beside it works, moving the report onto it fails,
+    // after the JSON report was moved into place.
+    let html = directory.join("report.html");
+    std::fs::create_dir(&html).expect("the directory is created");
+
+    let output = psecheck([
+        "--json".as_ref(),
+        json.as_os_str(),
+        "--html".as_ref(),
+        html.as_os_str(),
+        video.as_os_str(),
+    ]);
+
+    assert_no_verdict(&output);
+    assert!(
+        stderr(&output).contains("report.html"),
+        "{}",
+        stderr(&output)
+    );
+    assert!(!json.exists());
+    assert!(html.is_dir());
+    assert_eq!(partial_files(&directory), Vec::<String>::new());
 }

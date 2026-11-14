@@ -1,0 +1,251 @@
+//! The command line: what the user asked for, or why the request can't be run.
+//!
+//! clap parses the options. Its own `--help` and `--version` are switched off, because each of
+//! them must end the run with code 2 when another argument comes with it: `psecheck --help
+//! video.mp4` must never look like a check that printed nothing. Why:
+//! `docs/adr/0106-the-command-takes-one-file-and-options-for-rule-sets-viewing-and-reports.md`.
+
+use std::ffi::OsString;
+use std::fmt::Write as _;
+use std::path::PathBuf;
+
+use clap::{CommandFactory as _, Parser};
+use psecheck_core::rule_set::{RULE_SETS, RuleSet};
+use psecheck_core::viewing_condition::{
+    DEFAULT_DISPLAY_HEIGHT, DEFAULT_DISPLAY_WIDTH, ViewingCondition,
+};
+
+/// What the command was asked to do.
+#[derive(Debug)]
+pub enum Request {
+    /// Print the usage.
+    Help,
+    /// Print the name and version.
+    Version,
+    /// Check a file.
+    Check(Check),
+    /// The arguments can't be run. The message says why, ready for standard error.
+    Refused(String),
+}
+
+/// A check of one file.
+#[derive(Debug)]
+pub struct Check {
+    /// The file to check, as given.
+    pub file: PathBuf,
+    /// The selected rule sets, in psecheck's order, each once.
+    pub rule_sets: Vec<RuleSet>,
+    /// The viewing condition stated with the options, or the default.
+    pub viewing_condition: ViewingCondition,
+    /// Where the JSON report goes, if anywhere.
+    pub json: Option<Destination>,
+    /// Where the HTML report goes, if anywhere.
+    pub html: Option<PathBuf>,
+}
+
+/// Where a report is written.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Destination {
+    /// Standard output, in place of the summary.
+    StandardOutput,
+    /// A file.
+    File(PathBuf),
+}
+
+/// Checks a video file or animated image against published standards for photosensitive
+/// epilepsy, and gives a pass or a fail for each.
+#[derive(Debug, Parser)]
+#[command(
+    name = "psecheck",
+    disable_help_flag = true,
+    disable_version_flag = true,
+    max_term_width = 100
+)]
+struct Arguments {
+    /// The video file or animated image to check.
+    #[arg(value_name = "FILE")]
+    file: PathBuf,
+
+    /// Check only these rule sets, by the identifiers listed below. Separate several with
+    /// commas, or give the option more than once.
+    #[arg(long, value_name = "ID", value_delimiter = ',')]
+    standard: Vec<String>,
+
+    /// The width and height of the screen's picture in whole millimetres, for example 509x286.
+    /// Needs --viewing-distance-mm.
+    #[arg(
+        long,
+        value_name = "WIDTHxHEIGHT",
+        value_parser = screen,
+        requires = "viewing_distance_mm"
+    )]
+    screen_mm: Option<(u32, u32)>,
+
+    /// The distance from the viewer's eyes to the screen in whole millimetres. Needs
+    /// --screen-mm.
+    #[arg(
+        long,
+        value_name = "DISTANCE",
+        value_parser = millimetres,
+        requires = "screen_mm"
+    )]
+    viewing_distance_mm: Option<u32>,
+
+    /// Write the JSON report to PATH, or to standard output in place of the summary when PATH
+    /// is -.
+    #[arg(long, value_name = "PATH")]
+    json: Option<PathBuf>,
+
+    /// Write the HTML report to PATH.
+    #[arg(long, value_name = "PATH")]
+    html: Option<PathBuf>,
+
+    /// Print this help. Takes no other argument.
+    #[arg(long)]
+    help: bool,
+
+    /// Print the name and version. Takes no other argument.
+    #[arg(long)]
+    version: bool,
+}
+
+/// Reads the arguments that follow the program name.
+pub fn parse(arguments: Vec<OsString>) -> Request {
+    match arguments.as_slice() {
+        [only] if only == "--help" => return Request::Help,
+        [only] if only == "--version" => return Request::Version,
+        _ => {}
+    }
+    let parsed = match Arguments::try_parse_from(
+        std::iter::once(OsString::from("psecheck")).chain(arguments),
+    ) {
+        Ok(parsed) => parsed,
+        Err(error) => return Request::Refused(error.render().to_string()),
+    };
+    if parsed.help {
+        return refused("--help takes no other argument, so nothing was checked");
+    }
+    if parsed.version {
+        return refused("--version takes no other argument, so nothing was checked");
+    }
+    let rule_sets = match selected(&parsed.standard) {
+        Ok(rule_sets) => rule_sets,
+        Err(message) => return refused(&message),
+    };
+    let viewing_condition = match (parsed.screen_mm, parsed.viewing_distance_mm) {
+        (Some((width, height)), Some(distance)) => {
+            match ViewingCondition::stated(width, height, distance) {
+                Ok(condition) => condition,
+                Err(error) => return refused(&error.to_string()),
+            }
+        }
+        // clap refuses one of the two without the other.
+        _ => ViewingCondition::Default,
+    };
+    if parsed
+        .html
+        .as_deref()
+        .is_some_and(|path| path.as_os_str() == "-")
+    {
+        return refused("--html writes to a file: give a path, not -");
+    }
+    let json = parsed.json.map(|path| {
+        if path.as_os_str() == "-" {
+            Destination::StandardOutput
+        } else {
+            Destination::File(path)
+        }
+    });
+    Request::Check(Check {
+        file: parsed.file,
+        rule_sets,
+        viewing_condition,
+        json,
+        html: parsed.html,
+    })
+}
+
+fn refused(message: &str) -> Request {
+    Request::Refused(format!("psecheck: {message}\n"))
+}
+
+/// The rule sets the identifiers name, in psecheck's order and each once. No identifier selects
+/// every rule set.
+fn selected(identifiers: &[String]) -> Result<Vec<RuleSet>, String> {
+    if identifiers.is_empty() {
+        return Ok(RULE_SETS.to_vec());
+    }
+    for identifier in identifiers {
+        if !RULE_SETS
+            .iter()
+            .any(|rule_set| rule_set.id.as_str() == identifier)
+        {
+            let known: Vec<&str> = RULE_SETS
+                .iter()
+                .map(|rule_set| rule_set.id.as_str())
+                .collect();
+            return Err(format!(
+                "--standard {identifier}: no rule set has this identifier. The identifiers are: {}",
+                known.join(", ")
+            ));
+        }
+    }
+    Ok(RULE_SETS
+        .into_iter()
+        .filter(|rule_set| identifiers.iter().any(|id| id == rule_set.id.as_str()))
+        .collect())
+}
+
+/// A whole number of millimetres above 0.
+fn millimetres(text: &str) -> Result<u32, String> {
+    match text.parse::<u32>() {
+        Ok(0) | Err(_) => Err(format!(
+            "{text} is not a whole number of millimetres above 0"
+        )),
+        Ok(value) => Ok(value),
+    }
+}
+
+/// A screen size as `WIDTHxHEIGHT`, each a whole number of millimetres above 0.
+fn screen(text: &str) -> Result<(u32, u32), String> {
+    let (width, height) = text
+        .split_once('x')
+        .ok_or_else(|| format!("{text} is not WIDTHxHEIGHT, for example 509x286"))?;
+    Ok((millimetres(width)?, millimetres(height)?))
+}
+
+/// The usage, with the rule sets the command knows and the FFmpeg it decodes with.
+pub fn help(ffmpeg_version: &str) -> String {
+    let mut after = String::from("Rule sets, each checked unless --standard selects some:\n");
+    let width = RULE_SETS
+        .iter()
+        .map(|rule_set| rule_set.id.as_str().len())
+        .max()
+        .unwrap_or(0);
+    for rule_set in &RULE_SETS {
+        let _ = writeln!(
+            after,
+            "  {:width$}  {}, {}",
+            rule_set.id.as_str(),
+            rule_set.standard,
+            rule_set.edition
+        );
+    }
+    let _ = write!(
+        after,
+        "\nWithout --screen-mm and --viewing-distance-mm, the rule sets that limit flashes to a \
+         part of the field of view assume the video fills a display of {DEFAULT_DISPLAY_WIDTH} by \
+         {DEFAULT_DISPLAY_HEIGHT} CSS pixels.\n\
+         \n\
+         Exit codes: 0 when every checked rule set passes, 1 when at least one fails, and 2 when \
+         there is no verdict, for example because the file could not be read in full.\n\
+         \n\
+         Decoding uses FFmpeg {ffmpeg_version}, built into this program. FFmpeg is free software \
+         under the GNU Lesser General Public License (LGPL), version 2.1 or later: \
+         https://ffmpeg.org/legal.html\n"
+    );
+    Arguments::command()
+        .after_help(after)
+        .render_help()
+        .to_string()
+}

@@ -1,0 +1,182 @@
+//! The plain-text summary on standard output: one line per rule set with its verdict, its
+//! photometric model and each failure under it, then what the verdicts rest on. Measurements,
+//! areas, times, kinds, models and the viewing condition are in the words of the HTML report, so
+//! both say the same thing. A verdict is the word "pass" or "fail", so the summary reads the same
+//! without colour.
+
+use std::fmt::Write as _;
+
+use anstyle::{AnsiColor, Style};
+use psecheck_report::{Verdict, ViewingCondition};
+
+use crate::mapping::Entry;
+
+/// What the summary says besides the entries.
+#[derive(Debug)]
+pub struct Context<'a> {
+    /// The viewing condition the verdicts assume.
+    pub viewing_condition: &'a ViewingCondition,
+    /// Things about the file a reader must know, such as other video streams.
+    pub notices: Vec<String>,
+    /// What psecheck does not check yet.
+    pub not_checked: &'a [String],
+}
+
+/// The summary, with the verdicts in colour when `colour` is true.
+pub fn text(entries: &[Entry], context: &Context<'_>, colour: bool) -> String {
+    let mut text = String::new();
+    for entry in entries {
+        let result = &entry.result;
+        let _ = writeln!(
+            text,
+            "{} ({}), analysis version {}: {}{}",
+            result.name,
+            entry.edition,
+            result.analysis_version,
+            verdict(result.verdict, colour),
+            if result.provisional {
+                ", provisional"
+            } else {
+                ""
+            }
+        );
+        let _ = writeln!(
+            text,
+            "  Light measured with {}.",
+            result.photometric_model.in_words()
+        );
+        for failure in &result.failures {
+            let measurements: Vec<String> = failure
+                .measurements
+                .iter()
+                .map(psecheck_report::Measurement::in_words)
+                .collect();
+            let _ = writeln!(
+                text,
+                "  {}, {} to {}, {}: {}; {}",
+                failure.kind.in_words(),
+                failure.start.in_words(),
+                failure.end.in_words(),
+                failure.clause,
+                measurements.join("; "),
+                failure.area.in_words()
+            );
+        }
+    }
+    viewing(&mut text, entries, context.viewing_condition);
+    for notice in &context.notices {
+        let _ = writeln!(text, "\n{notice}");
+    }
+    interpretations(&mut text, entries);
+    evidence(&mut text, entries);
+    if !context.not_checked.is_empty() {
+        let _ = writeln!(
+            text,
+            "\npsecheck does not check {} yet, so a pass says nothing about them.",
+            context.not_checked.join(" or ")
+        );
+    }
+    text
+}
+
+fn verdict(verdict: Verdict, colour: bool) -> String {
+    let (word, style) = match verdict {
+        Verdict::Pass => ("pass", Style::new().fg_color(Some(AnsiColor::Green.into()))),
+        Verdict::Fail => (
+            "fail",
+            Style::new().fg_color(Some(AnsiColor::Red.into())).bold(),
+        ),
+    };
+    if colour {
+        format!("{style}{word}{style:#}")
+    } else {
+        word.to_owned()
+    }
+}
+
+/// The viewing condition, when one was stated or a rule set relied on the default.
+fn viewing(text: &mut String, entries: &[Entry], condition: &ViewingCondition) {
+    match condition {
+        ViewingCondition::Stated { .. } => {
+            let _ = writeln!(
+                text,
+                "\nViewing condition: {}, as you stated.",
+                condition.in_words()
+            );
+        }
+        ViewingCondition::Default { .. } => {
+            // A rule set with a window measured its area limit in a part of the field of view,
+            // which depends on the screen and the distance.
+            let relied: Vec<&str> = entries
+                .iter()
+                .filter(|entry| entry.result.window.is_some())
+                .map(|entry| entry.result.name.as_str())
+                .collect();
+            if relied.is_empty() {
+                return;
+            }
+            let _ = writeln!(
+                text,
+                "\nViewing condition: none stated, so the verdicts of {} assume {}.",
+                relied.join("; "),
+                condition.in_words()
+            );
+            let _ = writeln!(
+                text,
+                "To state your screen and how far you sit from it, add --screen-mm \
+                 <width>x<height> and --viewing-distance-mm <distance>, in millimetres."
+            );
+        }
+    }
+}
+
+/// Each interpretation once, in the order the entries list them.
+fn interpretations(text: &mut String, entries: &[Entry]) {
+    let listed = entries
+        .iter()
+        .flat_map(|entry| &entry.result.interpretations)
+        .map(|interpretation| {
+            (
+                interpretation.id.as_str(),
+                interpretation.title.as_str(),
+                interpretation.record.as_str(),
+            )
+        });
+    once_each(text, "The verdicts rely on these interpretations:", listed);
+}
+
+/// The evidence notes of the failing rule sets, each once.
+fn evidence(text: &mut String, entries: &[Entry]) {
+    let listed = entries
+        .iter()
+        .filter(|entry| entry.result.verdict == Verdict::Fail)
+        .flat_map(|entry| &entry.result.evidence_notes)
+        .map(|note| {
+            (
+                note.id.as_str(),
+                note.summary.as_str(),
+                note.record.as_str(),
+            )
+        });
+    once_each(text, "Evidence behind the limits that failed:", listed);
+}
+
+/// Prints `heading` and then each `(id, sentence, record)` the first time its id comes, or
+/// nothing when there are none.
+fn once_each<'a>(
+    text: &mut String,
+    heading: &str,
+    listed: impl Iterator<Item = (&'a str, &'a str, &'a str)>,
+) {
+    let mut seen: Vec<&str> = Vec::new();
+    for (id, sentence, record) in listed {
+        if seen.contains(&id) {
+            continue;
+        }
+        if seen.is_empty() {
+            let _ = writeln!(text, "\n{heading}");
+        }
+        seen.push(id);
+        let _ = writeln!(text, "  {sentence} ({record})");
+    }
+}

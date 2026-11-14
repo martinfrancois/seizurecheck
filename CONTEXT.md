@@ -13,13 +13,20 @@ _Avoid_: Guideline (unversioned), rules, criteria
 **Rule set**:
 The limits psecheck checks a video against for one standard, or for the Trace Center 2024
 proposal, which is not a standard. Each rule set gives one verdict and keeps the boundaries its
-own text states.
+own text states. Each has a stable identifier, such as `itu-r-bt1702-3`, that `--standard` and
+the reports use.
 _Avoid_: Mode, profile
 
 **Verdict**:
 A pass or fail of one video against one standard. A video has one verdict per standard and no
 overall verdict.
 _Avoid_: Safe, unsafe, risk score, certified
+
+**No verdict**:
+The outcome of a run that could not analyse every frame of the file or could not finish what was
+asked, such as for a damaged file, a still image or a report that can't be written. The command
+exits with code 2 and leaves no report.
+_Avoid_: Unknown verdict, inconclusive, error verdict
 
 **Provisional verdict**:
 A verdict against a standard whose published text the project has not read, built from secondary
