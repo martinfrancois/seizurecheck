@@ -1,0 +1,508 @@
+# Spec Delta
+
+## ADDED Requirements
+
+### Requirement: Facts of a file
+
+The decoder SHALL open a video file or an animated image by its path and report, before any frame
+is taken from it: the container, the codec, the pixel format, which video stream is decoded and
+how many the file has, the frame format every frame will have, the time base of the frame
+timestamps, and whether the file is an animated image.
+
+#### Scenario: An MP4 file with H.264 video
+
+- **WHEN** an MP4 file with one H.264 stream of 16 by 8 pixels, 8 bits, 4:2:0 and BT.709 tags is
+  opened
+- **THEN** the container is reported as `mov,mp4,m4a,3gp,3g2,mj2`, the codec as `h264` and the
+  pixel format as `yuv420p`
+- **AND** the frame format is 16 by 8 pixels at 8 bits, progressive, with the BT.709 colour
+  description
+
+#### Scenario: A file that does not exist or is no video
+
+- **WHEN** a missing file, an empty file or a text file is opened
+- **THEN** opening fails with an error that names the path
+
+### Requirement: What the file states about itself
+
+The decoder SHALL report the frame rate, the duration, the number of frames, the field order, the
+shape of a pixel and the rotation where the file states them, and SHALL report each as absent
+where it does not.
+
+#### Scenario: A file that states rate, duration and frame count
+
+- **WHEN** an MP4 file of 9 frames at 25 frames per second is opened
+- **THEN** the frame rate is reported as 25, the duration as 0.36 s and the number of frames as 9
+- **AND** the pixel shape and the rotation are reported as absent
+
+### Requirement: Frames in presentation order with unchanged code values
+
+The decoder SHALL yield the frames of the stream one at a time, in the order they are shown, as
+frames the analysis core accepts. Every frame SHALL have the frame format reported for the file.
+The code values SHALL be the ones the decoder produced: no colour conversion, no scaling and no
+change of bit depth.
+
+#### Scenario: A lossless file
+
+- **WHEN** a file encoded without loss from a known picture sequence is decoded
+- **THEN** every sample of every frame equals the sample of the source
+
+#### Scenario: A stream stored out of presentation order
+
+- **WHEN** an H.264 file with B-frames at 25 frames per second in a time base of 1/12,800 s is
+  decoded
+- **THEN** the timestamps of the frames are 0, 512, 1,024 and so on, each higher than the one
+  before
+
+#### Scenario: The picture size changes inside a stream
+
+- **WHEN** the third picture of a stream is 16 by 8 pixels after two of 64 by 32
+- **THEN** two frames are yielded and then an error that says the picture size changes from 64 by
+  32 to 16 by 8 at frame 2
+
+#### Scenario: The pixel format changes inside a stream
+
+- **WHEN** a stream of 4:2:0 pictures goes on with 4:2:2 pictures
+- **THEN** decoding ends with an error that says the pixel format changes from `yuv420p` to
+  `yuv422p`
+
+#### Scenario: The colour tags change inside a stream
+
+- **WHEN** a stream without colour tags goes on with pictures tagged BT.709
+- **THEN** decoding ends with an error that says the colour description changes
+
+### Requirement: Pixel formats a frame can hold
+
+The decoder SHALL read every pixel format whose samples are whole numbers of 8 to 16 bits with
+the same depth for every component, as R'G'B', as Y'CbCr with 4:4:4, 4:2:2 or 4:2:0 chroma, as
+one grey component, or through a palette, in any plane order, packing and byte order. It SHALL
+refuse any other pixel format with an error that names the format and the reason.
+
+#### Scenario: Lowest depth
+
+- **WHEN** a file with the pixel format `yuv420p`, 8 bits per component, is decoded
+- **THEN** the frames are 4:2:0 Y'CbCr at 8 bits
+
+#### Scenario: Highest depth
+
+- **WHEN** a file with the pixel format `rgb48le`, 16 bits per component, is decoded
+- **THEN** the frames are R'G'B' at 16 bits
+
+#### Scenario: Below the lowest depth
+
+- **WHEN** a file with the pixel format `rgb565le`, 5 and 6 bits per component, is opened
+- **THEN** opening fails with an error that names `rgb565le`
+
+#### Scenario: Above the highest depth
+
+- **WHEN** a pixel format with 17 bits per component is met
+- **THEN** it is refused with an error that names the format
+
+#### Scenario: A chroma layout a frame cannot hold
+
+- **WHEN** a file with the pixel format `yuv411p` is opened
+- **THEN** opening fails with an error that names `yuv411p` and the chroma layout as the reason
+
+#### Scenario: Floating-point samples
+
+- **WHEN** a file with the pixel format `gbrpf32le` is opened
+- **THEN** opening fails with an error that names `gbrpf32le`
+
+#### Scenario: A grey picture that states the identity matrix
+
+- **WHEN** a grey APNG file, which states the identity matrix as PNG does, is decoded
+- **THEN** the frames are R'G'B' with three equal components
+
+#### Scenario: A grey video
+
+- **WHEN** a grey FFV1 file is decoded
+- **THEN** the frames are 4:2:0 Y'CbCr with neutral chroma
+
+### Requirement: Stated colour tags
+
+The decoder SHALL take each colour property a file states as stated and mark it as stated. It
+SHALL refuse a file that states a value the analysis core has no counterpart for, with an error
+that names the property and the value.
+
+#### Scenario: A file that states all four properties
+
+- **WHEN** a file tagged BT.2020 primaries, PQ transfer, BT.2020 non-constant matrix and narrow
+  range is opened
+- **THEN** the colour description holds those four values and all four are marked as stated
+
+#### Scenario: Primaries without a counterpart
+
+- **WHEN** a file tagged with the Display P3 primaries is opened
+- **THEN** opening fails with an error that names the primaries and the tag `smpte432`
+
+#### Scenario: A tag number without a name
+
+- **WHEN** an MPEG-2 stream whose primaries tag is the number 200 is opened
+- **THEN** opening fails with an error that names the primaries and the number 200
+
+### Requirement: Missing colour tags
+
+For a colour property the file does not state, the decoder SHALL fill in a value and mark the
+property as not stated: Y'CbCr is SDR video in narrow range, with the BT.709 matrix above 576
+lines and the BT.601 matrix otherwise, and R'G'B' is sRGB in full range. This is an
+interpretation, settled in `docs/adr/0042-photometric-model-per-standard-and-content-type.md` and
+`docs/adr/0075-colour-tags-are-taken-as-stated-or-refused-by-name.md`.
+
+#### Scenario: Untagged Y'CbCr of 576 lines
+
+- **WHEN** a Y'CbCr file of 576 lines without colour tags is opened
+- **THEN** the colour description is the BT.601 matrix, the 625-line primaries, SDR video and
+  narrow range, and none of the four is marked as stated
+
+#### Scenario: Untagged Y'CbCr of 577 lines
+
+- **WHEN** a Y'CbCr file of 577 lines without colour tags is opened
+- **THEN** the colour description is the BT.709 matrix and primaries, SDR video and narrow range
+
+#### Scenario: Untagged R'G'B'
+
+- **WHEN** an R'G'B' file without colour tags is opened
+- **THEN** the colour description is sRGB primaries and transfer in full range, and the matrix is
+  marked as stated
+
+### Requirement: Transparent pixels on a backdrop
+
+The decoder SHALL mix every sample of a picture that has opacity with a backdrop, in code values,
+weighted by the opacity and rounded to the nearest whole number, and SHALL count the frames that
+had a pixel below full opacity. The backdrop SHALL be white unless the caller asks for black.
+This is an interpretation, settled in
+`docs/adr/0076-transparent-pictures-are-put-on-a-white-backdrop.md`. A picture whose colours are
+already multiplied by the opacity SHALL be refused.
+
+#### Scenario: A fully transparent pixel on the white backdrop
+
+- **WHEN** an 8-bit full-range R'G'B' picture with a fully transparent pixel is decoded
+- **THEN** that pixel is 255, 255, 255
+
+#### Scenario: The black backdrop
+
+- **WHEN** the same picture is decoded with the black backdrop
+- **THEN** that pixel is 0, 0, 0, and an opaque pixel keeps its colour
+
+#### Scenario: A half-opaque sample
+
+- **WHEN** an 8-bit sample of 100 with an opacity of 128 of 255 is mixed with white
+- **THEN** the result is 177
+
+#### Scenario: Narrow range
+
+- **WHEN** an 8-bit narrow-range Y'CbCr picture with a fully transparent pixel is decoded
+- **THEN** that pixel is 235, 128, 128 on the white backdrop and 16, 128, 128 on the black one
+
+### Requirement: Timestamps in whole ticks that rise
+
+The decoder SHALL give each frame the timestamp the file stores, as a whole number of ticks of
+one time base. A timestamp that is not higher than the one before, or that does not fit the
+integer type, SHALL end decoding with an error.
+
+#### Scenario: A variable frame rate
+
+- **WHEN** a file with a time base of 1/1,000 s stores the times 0, 40, 120, 160 and 400 ms
+- **THEN** the frames have exactly those times
+
+#### Scenario: A time that does not rise
+
+- **WHEN** a frame has the same time as the frame before it
+- **THEN** decoding ends with an error that gives both times
+
+### Requirement: Frame times a coarse time base rounded
+
+When a file states a frame rate whose frame duration is at least two ticks of the stream's time
+base and not a whole number of them, the decoder SHALL use a finer time base that holds both, and
+SHALL move a stored time that is less than one stream tick away from the frame grid onto the
+grid, unless the frame before has that grid point. This is an interpretation, settled in
+`docs/adr/0077-frame-times-are-exact-also-when-the-container-rounds-them.md`.
+
+#### Scenario: Millisecond time base at 30,000/1,001 frames per second
+
+- **WHEN** a Matroska file with a time base of 1/1,000 s and a frame rate of 30,000/1,001 stores
+  the times 0, 33, 67 and 100 ms
+- **THEN** the frames have the times 0, 1,001, 2,002 and 3,003 in a time base of 1/30,000 s
+
+#### Scenario: A stored time less than one stream tick from the grid
+
+- **WHEN** such a file stores 34 ms for its second frame, 19 ticks of 1/30,000 s from the grid
+- **THEN** the frame has the time 1,001
+
+#### Scenario: Two stored times at one grid point
+
+- **WHEN** such a file stores 33 ms and then 34 ms, both less than 1 ms from the grid point 1,001
+- **THEN** the two frames have the times 1,001 and 1,020
+
+#### Scenario: The same stored time twice at one grid point
+
+- **WHEN** such a file stores 33 ms for two frames in a row
+- **THEN** decoding ends at the second with an error that gives the time 1,001 twice
+
+#### Scenario: A stored time exactly one stream tick from the grid
+
+- **WHEN** such a file stores 1,000 ms where the grid has 1,001 ms
+- **THEN** the frame has the time 30,000, as stored
+
+#### Scenario: A frame duration just above two stream ticks
+
+- **WHEN** the time base is 1/1,000 s and the frame duration is 2.002 ms
+- **THEN** the frames get a time base of 1/500,000 s
+
+#### Scenario: A frame duration just below two stream ticks
+
+- **WHEN** the time base is 1/1,000 s and the frame duration is 1.998 ms
+- **THEN** the frames keep the time base of 1/1,000 s and their stored times
+
+### Requirement: Frames without a stored time
+
+A frame without a stored time SHALL start where the frame before it ends, and the first frame at
+0. The decoder SHALL count such frames. A frame whose time cannot be worked out SHALL end decoding
+with an error.
+
+#### Scenario: A stream without timestamps
+
+- **WHEN** a bare H.264 stream of 9 frames at 25 frames per second is decoded
+- **THEN** the frames are 1/25 s apart, starting at 0, and 9 estimated timestamps are counted
+
+#### Scenario: A file with timestamps
+
+- **WHEN** an MP4 file that stores a time for every frame is decoded
+- **THEN** no estimated timestamp is counted
+
+### Requirement: Animated images repeat
+
+The decoder SHALL treat a GIF, an APNG, an animated WebP or an AVIF sequence with two or more
+frames as a loop: after the last frame it SHALL yield the frames again, with timestamps that
+continue, and SHALL count the repeated passes. A video file and a file with a single picture
+SHALL be yielded once. This is an interpretation, settled in
+`docs/adr/0078-animated-images-are-analysed-as-loops.md`.
+
+#### Scenario: Two or more frames
+
+- **WHEN** a GIF, an APNG, an animated WebP and an AVIF sequence of three frames each are decoded
+  with a loop tail as long as one pass
+- **THEN** each yields six frames, the last three equal to the first three and one pass later
+
+#### Scenario: A single picture
+
+- **WHEN** a GIF with one frame is decoded
+- **THEN** one frame is yielded and no repeated pass is counted
+
+#### Scenario: A video file
+
+- **WHEN** an MP4 file of 9 frames is decoded
+- **THEN** 9 frames are yielded
+
+### Requirement: The loop tail ends the repetition
+
+The decoder SHALL stop a looping image before the first frame that would start at or after the
+end of the first pass plus the loop tail. The loop tail SHALL be 5 seconds unless the caller sets
+another.
+
+#### Scenario: A GIF of 0.3 seconds
+
+- **WHEN** a GIF of three frames, each 0.1 s long, is decoded
+- **THEN** 53 frames are yielded, the last one at 5.2 s
+- **AND** no frame starts at 5.3 s, the end of the first pass plus 5 seconds
+- **AND** 17 repeated passes are counted
+
+#### Scenario: A loop tail of one second
+
+- **WHEN** an APNG of three frames, each 0.1 s long, is decoded with a loop tail of 1 s
+- **THEN** 13 frames are yielded, the last one at 1.2 s
+
+### Requirement: Damage is an error
+
+The decoder SHALL end with an error, and SHALL never end as if the video were complete, when a
+packet or a frame is marked as corrupt, when the index places a frame beyond the end of the file,
+when a call into the decoding library fails, or when that library logs an error. The error SHALL
+name the frame number at which it surfaced and, when known, the byte offset of the last packet
+read, which is the damaged packet or one shortly after it.
+
+#### Scenario: A file cut off before its last frame
+
+- **WHEN** an MP4 file is cut right before the data of its last frame
+- **THEN** opening fails with an error that says the index places a frame beyond the end of the
+  file, with the file's length
+
+#### Scenario: Damage the library only logs
+
+- **WHEN** one byte inside a frame of an FFV1 file is changed, so that the slice checksum is wrong
+- **THEN** decoding ends with an error that quotes the checksum mismatch
+
+#### Scenario: A lost packet
+
+- **WHEN** one 188-byte packet is missing from the middle of an MPEG transport stream
+- **THEN** decoding ends with an error that says the packet is marked as corrupt
+
+### Requirement: A frame number an H.264 stream skips
+
+The decoder SHALL follow the frame numbers of an H.264 stream with the parameter sets the
+decoding library holds, and SHALL end with an error at a picture, other than an IDR picture,
+whose number is neither that of the last frame others depend on nor the next one. It SHALL NOT
+report the numbers 0 and 1, a stream that states its frame numbers may have gaps, or a slice
+whose parameter sets it does not hold, and SHALL start its count again after such a slice or a
+new or changed parameter set.
+
+#### Scenario: A frame missing from an MP4 file
+
+- **WHEN** an MP4 file holds an H.264 stream of 9 frames that each depend on the one before, and
+  the fifth was never written
+- **THEN** decoding ends with an error that says the stream goes from frame number 3 to 5
+
+#### Scenario: A frame missing from a bare stream
+
+- **WHEN** the same stream is decoded without a container
+- **THEN** decoding ends with the same error
+
+#### Scenario: A frame missing between frames nothing depends on
+
+- **WHEN** a stream of 9 frames holds two frames nothing depends on after each frame that others
+  depend on, and its third frame that others depend on was never written
+- **THEN** decoding ends with an error that says the stream goes from frame number 1 to 3
+
+#### Scenario: A stream that starts without an IDR picture
+
+- **WHEN** an H.264 stream holds the last 5 frames of a longer stream and starts at a key frame
+  that is no IDR picture
+- **THEN** 5 frames are yielded and no error
+
+#### Scenario: A frame missing from a stream that starts without an IDR picture
+
+- **WHEN** that stream is decoded without its third packet
+- **THEN** decoding ends with an error that says the stream goes from frame number 5 to 7
+
+#### Scenario: Parameter sets that change in the middle of a file
+
+- **WHEN** an FLV file of 10 frames states new parameter sets for its second half, with frame
+  numbers of four bits where the first half has five
+- **THEN** 10 frames are yielded and no error
+
+#### Scenario: A frame missing after the parameter sets changed
+
+- **WHEN** that file is written without the third frame of its second half
+- **THEN** decoding ends with an error that says the stream goes from frame number 1 to 3
+
+### Requirement: Damage that leaves no sign
+
+A file that lost frames and is still well formed can give none of the signs above. The decoder
+SHALL decode such a file as it is, so a decoding without an error is no proof that the file is
+complete. `docs/adr/0080-an-error-in-ffmpegs-log-ends-the-decoding.md` names the cases.
+
+#### Scenario: A bare stream cut at a frame boundary
+
+- **WHEN** a bare H.264 stream of 9 frames, which has no index and states no length, is cut
+  right before its last packet
+- **THEN** 8 frames are yielded and no error
+
+#### Scenario: A missing frame that nothing depends on
+
+- **WHEN** the stream with two frames nothing depends on after each other frame is written
+  without the first of them
+- **THEN** 8 frames are yielded and no error
+
+### Requirement: Packets without data
+
+The decoder SHALL leave out a packet of a Theora stream that holds no data and SHALL count it.
+Such a packet stands for a repeat of the frame before, which stays on screen until the time of
+the next frame. A packet without data in a stream of any other codec has no meaning, and the
+decoder SHALL end with an error at it.
+
+#### Scenario: A Theora file that repeats its first frame
+
+- **WHEN** an Ogg file whose second and third packet hold no data is decoded
+- **THEN** one frame is yielded and two packets without data are counted
+
+#### Scenario: A raw video file with a packet without data
+
+- **WHEN** a NUT file of raw video stores its third frame with a size of 0
+- **THEN** decoding ends with an error that says the container gives a packet without data
+
+### Requirement: Only containers that hold their own video
+
+The decoder SHALL open only local files in the containers of its list, and SHALL refuse a file
+that names other files to read, such as a playlist or a concatenation script. The decoder SHALL
+give its caller the list.
+
+#### Scenario: A concatenation script
+
+- **WHEN** a text file that lists another video file for playback is opened
+- **THEN** opening fails and the other file is not read
+
+#### Scenario: Every container of the list
+
+- **WHEN** a file in each container of the list is decoded
+- **THEN** each reports that container and yields all its frames
+
+#### Scenario: A still picture
+
+- **WHEN** a PNG, a JPEG or a WebP file with one picture is decoded
+- **THEN** one frame is yielded and the file is not reported as an animated image
+
+### Requirement: One video stream
+
+The decoder SHALL decode one video stream: the one the caller names by its index, or else the one
+the decoding library prefers. A picture attached to a file, such as cover art, SHALL never be
+decoded as video: when the library prefers one, the first video stream of the file is decoded.
+
+#### Scenario: Two video streams
+
+- **WHEN** a file with two video streams, the second marked as default, is opened without naming
+  a stream
+- **THEN** the second stream is decoded and the file is reported to have two video streams
+
+#### Scenario: A named stream
+
+- **WHEN** the same file is opened with stream 0 named
+- **THEN** the first stream is decoded
+
+#### Scenario: An index that is no video stream
+
+- **WHEN** the same file is opened with stream 2 named
+- **THEN** opening fails with an error that says stream 2 is not a video stream
+
+#### Scenario: An audio file with cover art
+
+- **WHEN** an M4A file whose only picture is its cover art is opened
+- **THEN** opening fails with an error that says the file has no video stream
+
+#### Scenario: Cover art the library prefers to the video
+
+- **WHEN** the library's pick is an attached picture and streams 0 and 2 are video streams
+- **THEN** stream 0 is decoded
+
+### Requirement: The stored picture is not turned, stretched or de-interlaced
+
+The decoder SHALL report the rotation and the pixel shape a file states and SHALL yield the
+frames as stored, neither turned nor resampled. It SHALL yield interlaced frames as stored, with
+the field order of the first frame in the frame format, and SHALL count later frames whose field
+order differs.
+
+#### Scenario: A rotated file with non-square pixels
+
+- **WHEN** a file of 16 by 8 pixels that states a rotation of 90 degrees and a pixel shape of 4:3
+  is opened
+- **THEN** the rotation is reported as 90 and the pixel shape as 4:3
+- **AND** the frames are 16 by 8 pixels
+
+#### Scenario: Interlaced video
+
+- **WHEN** an interlaced MPEG-2 file with the top field first is decoded
+- **THEN** the field order of the frame format is top field first
+
+#### Scenario: The field order changes inside a stream
+
+- **WHEN** three frames with the top field first are followed by three with the bottom field
+  first
+- **THEN** six frames are yielded and three frames with another field order are counted
+
+### Requirement: The same frames on every platform
+
+The decoder SHALL produce the same code values and timestamps from the same file on Linux, macOS
+and Windows, on x86-64 and ARM64, whatever the number of processors.
+
+#### Scenario: The pinned digests
+
+- **WHEN** the decoder fixtures are decoded on any supported platform
+- **THEN** the SHA3-256 digest of each fixture's frames equals the value pinned in the repository

@@ -119,6 +119,27 @@ The whole number a file stores for one component of one pixel, from 0 to the hig
 bit depth. A photometric model turns code values into light.
 _Avoid_: Pixel value, intensity
 
+**Pixel format**:
+FFmpeg's name for how a decoder lays out the samples of a picture in memory, such as
+`yuv420p10le`: which components, how many bits, and how the chroma is subsampled. It does not say
+how the samples relate to light. That is the colour description.
+_Avoid_: Using it for the colour description
+
+**Animated image**:
+A GIF, an APNG, an animated WebP or an AVIF sequence with two or more frames. A viewer sees it in
+a loop, so it is analysed as a loop.
+_Avoid_: Animation (for the file), moving picture
+
+**Loop tail**:
+How long an animated image is repeated after the end of its first pass, 5 seconds unless the
+caller sets it.
+_Avoid_: Loop count, replay time
+
+**Backdrop**:
+The white or black that is put behind the transparent pixels of a picture before it is analysed.
+A report names the backdrop when a frame had transparent pixels.
+_Avoid_: Background colour, matte
+
 **Reference set**:
 The videos with a known expected result that the project tests against and uses to decide
 interpretations: synthetic threshold tests, real broadcasts known to have failed, and ordinary

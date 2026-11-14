@@ -6,6 +6,7 @@ resolver = "3"
 members = [
     "crates/psecheck-core",
     "crates/psecheck-cli",
+    "crates/psecheck-decode",
     "crates/psecheck-report",
     "crates/psecheck-testgen",
     "xtask",

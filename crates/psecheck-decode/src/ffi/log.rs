@@ -1,0 +1,265 @@
+//! Catches what FFmpeg logs as an error.
+//!
+//! Several kinds of damage reach a caller of FFmpeg only as a log line: a slice whose checksum
+//! is wrong, a file that ends inside a frame, compressed data that stops making sense. The
+//! functions involved still report success. FFmpeg defines its error level as "something went
+//! wrong and cannot losslessly be recovered", so a message at that level or a worse one ends the
+//! decoding of the file it belongs to.
+//!
+//! FFmpeg has one log callback per process. The callback finds the file a message belongs to
+//! in two ways. A decoder context carries a pointer to the file's [`Sink`] in its `opaque`
+//! field, which FFmpeg copies to the contexts of its worker threads. Any other message goes
+//! to the sink the calling thread has entered, which covers the demuxer, because it runs on the
+//! thread that calls it. A message that neither way places is counted as a stray, and every open
+//! file treats a new stray as its own damage: refusing an undamaged file is the smaller harm.
+
+use std::cell::Cell;
+use std::ffi::{CStr, c_char, c_int, c_void};
+use std::mem;
+use std::ptr;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Mutex, Once, PoisonError};
+
+use ffmpeg_sys_next as sys;
+
+/// The error messages of one file.
+#[derive(Debug, Default)]
+pub(crate) struct Sink {
+    messages: Mutex<Vec<String>>,
+}
+
+thread_local! {
+    /// The sink of the file this thread is calling FFmpeg for, or null.
+    static ENTERED: Cell<*const Sink> = const { Cell::new(ptr::null()) };
+}
+
+/// How many error messages belonged to no file.
+static STRAYS: AtomicU64 = AtomicU64::new(0);
+/// The newest of those messages.
+static LAST_STRAY: Mutex<String> = Mutex::new(String::new());
+
+/// Leaves a sink when dropped.
+pub(crate) struct Entered<'a> {
+    before: *const Sink,
+    _sink: &'a Sink,
+}
+
+impl Drop for Entered<'_> {
+    fn drop(&mut self) {
+        ENTERED.set(self.before);
+    }
+}
+
+impl Sink {
+    /// Sends the messages FFmpeg logs on this thread to this sink until the guard is dropped.
+    pub(crate) fn enter(&self) -> Entered<'_> {
+        Entered {
+            before: ENTERED.replace(ptr::from_ref(self)),
+            _sink: self,
+        }
+    }
+
+    /// The pointer a decoder context carries so that its messages find this sink.
+    pub(crate) fn as_opaque(&self) -> *mut c_void {
+        ptr::from_ref(self).cast_mut().cast()
+    }
+
+    /// Removes the messages and returns them as one text, or `None` when there are none.
+    pub(crate) fn take(&self) -> Option<String> {
+        let mut messages = self.messages.lock().unwrap_or_else(PoisonError::into_inner);
+        if messages.is_empty() {
+            return None;
+        }
+        Some(mem::take(&mut *messages).join("; "))
+    }
+
+    fn push(&self, message: String) {
+        self.messages
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .push(message);
+    }
+}
+
+/// How many stray messages there have been. A file remembers the count when it opens.
+pub(crate) fn strays() -> u64 {
+    STRAYS.load(Ordering::SeqCst)
+}
+
+/// The newest stray message.
+pub(crate) fn last_stray() -> String {
+    LAST_STRAY
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .clone()
+}
+
+/// Replaces FFmpeg's log callback, which prints to the standard error stream, once per process.
+pub(crate) fn install() {
+    static INSTALLED: Once = Once::new();
+    // SAFETY: `callback` has the signature `av_log_set_callback` asks for, because the compiler
+    // takes the type of its last parameter from that very declaration. It is safe to call from
+    // any thread: it touches only a thread-local, two statics behind a lock or an atomic, and
+    // sinks, which are locked.
+    INSTALLED.call_once(|| unsafe { sys::av_log_set_callback(Some(callback)) });
+}
+
+/// How many contexts up a message is followed to find a decoder context. FFmpeg's own
+/// contexts are two deep at most.
+const PARENT_LIMIT: usize = 4;
+
+/// The longest message kept. FFmpeg cuts a longer one.
+const LINE_BYTES: usize = 1024;
+
+/// The type of `av_log_format_line2` with C's `va_list` left open, see [`callback`].
+type FormatLine<V> = unsafe extern "C" fn(
+    *mut c_void,
+    c_int,
+    *const c_char,
+    V,
+    *mut c_char,
+    c_int,
+    *mut c_int,
+) -> c_int;
+
+/// FFmpeg's log callback.
+///
+/// `V` is C's `va_list`. Its Rust type differs from one platform to the next, so the function
+/// leaves it open and [`install`] fixes it to what the bindings of the platform declare.
+///
+/// # Safety
+///
+/// FFmpeg must be the caller: `context` is null or points to a struct that starts with a
+/// pointer to its `AVClass`, `format` is a C format string, and `arguments` holds what it asks
+/// for.
+unsafe extern "C" fn callback<V>(
+    context: *mut c_void,
+    level: c_int,
+    format: *const c_char,
+    arguments: V,
+) {
+    // The bits above the low byte choose a colour for a terminal.
+    if level < 0 || (level & 0xff) > sys::AV_LOG_ERROR {
+        return;
+    }
+    // SAFETY: `av_log_format_line2` takes these parameters, with the same C `va_list` in the
+    // fourth place that the log callback gets in its last. Both Rust types come from one run of
+    // the binding generator, so `V` is the type the function is declared with.
+    let format_line: FormatLine<V> =
+        unsafe { mem::transmute(sys::av_log_format_line2 as *const ()) };
+    let mut line: [c_char; LINE_BYTES] = [0; LINE_BYTES];
+    // 0 leaves out the "[name @ address]" prefix: an address differs from run to run.
+    let mut print_prefix: c_int = 0;
+    // SAFETY: the first four arguments are the ones FFmpeg passed. `line` is writable for the
+    // length given, and FFmpeg ends what it writes with a zero byte within that length.
+    let text = unsafe {
+        format_line(
+            context,
+            level,
+            format,
+            arguments,
+            line.as_mut_ptr(),
+            c_int::try_from(LINE_BYTES).unwrap_or(c_int::MAX),
+            &raw mut print_prefix,
+        );
+        CStr::from_ptr(line.as_ptr()).to_string_lossy()
+    };
+    let text = text.trim();
+    if text.is_empty() {
+        return;
+    }
+    // SAFETY: `context` is what FFmpeg passed, see the function's contract.
+    let (name, sink) = unsafe { (name_of(context), sink_of(context)) };
+    let message = match name {
+        Some(name) => format!("{name}: {text}"),
+        None => text.to_owned(),
+    };
+    // SAFETY: a pointer from a decoder context outlives the context, because the file that owns
+    // both drops the decoder first. A pointer from the thread-local is valid while the guard
+    // that set it lives, and the guard borrows the sink.
+    if let Some(sink) = unsafe { sink.as_ref() } {
+        sink.push(message);
+    } else {
+        *LAST_STRAY.lock().unwrap_or_else(PoisonError::into_inner) = message;
+        STRAYS.fetch_add(1, Ordering::SeqCst);
+    }
+}
+
+/// The `AVClass` of a log context.
+///
+/// # Safety
+///
+/// `context` is null or points to a struct that starts with a pointer to its `AVClass`.
+unsafe fn class_of(context: *mut c_void) -> *const sys::AVClass {
+    if context.is_null() {
+        return ptr::null();
+    }
+    // SAFETY: the struct starts with the pointer, see the function's contract.
+    unsafe { context.cast::<*const sys::AVClass>().read() }
+}
+
+/// What a log context calls itself, for example `h264` or `matroska,webm`.
+///
+/// # Safety
+///
+/// As for [`class_of`].
+unsafe fn name_of(context: *mut c_void) -> Option<String> {
+    // SAFETY: the caller's contract is the one of `class_of`. A class and its `item_name`
+    // function live as long as the process, and the function returns a C string for the context
+    // of its class.
+    unsafe {
+        let item_name = class_of(context).as_ref()?.item_name?;
+        let name = item_name(context);
+        if name.is_null() {
+            return None;
+        }
+        Some(CStr::from_ptr(name).to_string_lossy().into_owned())
+    }
+}
+
+/// The sink a message from `context` belongs to, or null.
+///
+/// # Safety
+///
+/// As for [`class_of`].
+unsafe fn sink_of(context: *mut c_void) -> *const Sink {
+    // SAFETY: `avcodec_get_class` has no preconditions.
+    let decoder_class = unsafe { sys::avcodec_get_class() };
+    let mut current = context;
+    for _ in 0..PARENT_LIMIT {
+        // SAFETY: `current` is the context FFmpeg passed or a parent FFmpeg linked from it.
+        let class = unsafe { class_of(current) };
+        if class.is_null() {
+            break;
+        }
+        if class == decoder_class {
+            // SAFETY: a context of this class is an `AVCodecContext`.
+            let opaque = unsafe { (*current.cast::<sys::AVCodecContext>()).opaque };
+            // Only `Source::open` sets the field in this process. FFmpeg's own contexts, which
+            // read ahead while a file opens, leave it null.
+            if !opaque.is_null() {
+                return opaque.cast_const().cast();
+            }
+            break;
+        }
+        // SAFETY: a class lives as long as the process.
+        let offset = unsafe { (*class).parent_log_context_offset };
+        let Ok(offset) = usize::try_from(offset) else {
+            break;
+        };
+        if offset == 0 {
+            break;
+        }
+        // SAFETY: a class with this offset promises a pointer to the parent context that many
+        // bytes into the struct. That is how FFmpeg's own callback finds the parent.
+        // The read does not rely on the alignment, which the compiler cannot see here.
+        current = unsafe {
+            current
+                .cast::<u8>()
+                .add(offset)
+                .cast::<*mut c_void>()
+                .read_unaligned()
+        };
+    }
+    ENTERED.get()
+}

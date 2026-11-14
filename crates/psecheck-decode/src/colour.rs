@@ -1,0 +1,557 @@
+//! From a file's colour tags to the colour description of its frames.
+//!
+//! A tag the analysis core has a description for is taken as stated. A missing tag is filled in
+//! by the rule of `docs/architecture/analysis-model.md`, and [`ColourTags`] records which
+//! properties the file stated. A tag for something the core cannot describe is refused by name:
+//! analysing wide-gamut or linear-light content as BT.709 video would give a verdict about
+//! another picture. Why: `docs/adr/0075-colour-tags-are-taken-as-stated-or-refused-by-name.md`.
+
+use std::fmt;
+
+use ffmpeg_next::color;
+use psecheck_core::colour::{ColourDescription, Matrix, Primaries, Range, Transfer};
+
+use crate::error::DecodeError;
+
+/// The picture height of standard-definition video of the 625-line television systems.
+///
+/// The rule for missing tags, which
+/// `docs/adr/0042-photometric-model-per-standard-and-content-type.md` set, uses it twice: a
+/// Y'CbCr file without a matrix tag is read with the BT.601 matrix up to this height and with
+/// BT.709 above it, and a file of exactly this height that states neither primaries nor a
+/// matrix has the primaries of the 625-line systems.
+const LINES_OF_625_SYSTEMS: u32 = 576;
+
+/// The colour properties a file states. `None` means the file says nothing about the property,
+/// and the frames carry the value the rule for missing tags fills in.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ColourTags {
+    /// The stated primaries.
+    pub primaries: Option<Primaries>,
+    /// The stated transfer function.
+    pub transfer: Option<Transfer>,
+    /// The stated matrix. A file that stores R'G'B' states the identity matrix by doing so.
+    pub matrix: Option<Matrix>,
+    /// The stated range.
+    pub range: Option<Range>,
+}
+
+/// What the three components of a pixel format are.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Components {
+    /// R', G' and B'.
+    Rgb,
+    /// Y', Cb and Cr.
+    YCbCr,
+    /// One component without colour.
+    Grey,
+}
+
+/// A colour tag as a file stores it: one of FFmpeg's enumerators, or a number that is none.
+/// Some formats store the number in a whole byte, and nothing stops a file from using any.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Tag<T> {
+    Named(T),
+    Number(i32),
+}
+
+/// The four colour tags of a frame, as FFmpeg reports them.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Tags {
+    pub(crate) primaries: Tag<color::Primaries>,
+    pub(crate) transfer: Tag<color::TransferCharacteristic>,
+    pub(crate) space: Tag<color::Space>,
+    pub(crate) range: Tag<color::Range>,
+}
+
+/// How a tag number without an enumerator is written in a message.
+fn number_text(number: i32) -> String {
+    format!("number {number}")
+}
+
+/// A tag in words: FFmpeg's name for it, its number, or that the file does not state it.
+fn shown<T: Copy + PartialEq + fmt::Debug>(
+    tag: Tag<T>,
+    unspecified: T,
+    name: impl Fn(T) -> Option<&'static str>,
+) -> String {
+    match tag {
+        Tag::Named(enumerator) if enumerator == unspecified => "not stated".to_owned(),
+        Tag::Named(enumerator) => tag_name(name(enumerator), enumerator),
+        Tag::Number(number) => number_text(number),
+    }
+}
+
+impl fmt::Display for Tags {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(
+            formatter,
+            "primaries {}, transfer function {}, matrix {}, range {}",
+            shown(self.primaries, color::Primaries::Unspecified, |tag| tag
+                .name()),
+            shown(
+                self.transfer,
+                color::TransferCharacteristic::Unspecified,
+                |tag| tag.name()
+            ),
+            shown(self.space, color::Space::Unspecified, |tag| tag.name()),
+            shown(self.range, color::Range::Unspecified, |tag| match tag {
+                color::Range::MPEG => Some("narrow"),
+                color::Range::JPEG => Some("full"),
+                color::Range::Unspecified => None,
+            }),
+        )
+    }
+}
+
+/// The enumerator of a tag. A number without one is refused as that number.
+fn named<T>(property: &'static str, tag: Tag<T>) -> Result<T, DecodeError> {
+    match tag {
+        Tag::Named(enumerator) => Ok(enumerator),
+        Tag::Number(number) => Err(unsupported(property, number_text(number))),
+    }
+}
+
+/// FFmpeg's name for a tag value, or the name of the enumerator when FFmpeg has none.
+fn tag_name(name: Option<&'static str>, enumerator: impl fmt::Debug) -> String {
+    name.map_or_else(|| format!("{enumerator:?}"), str::to_owned)
+}
+
+fn unsupported(property: &'static str, tag: String) -> DecodeError {
+    DecodeError::UnsupportedColour { property, tag }
+}
+
+/// The stated Y'CbCr matrix.
+fn stated_matrix(space: Tag<color::Space>) -> Result<Option<Matrix>, DecodeError> {
+    use color::Space;
+    match named("matrix", space)? {
+        Space::Unspecified => Ok(None),
+        Space::BT709 => Ok(Some(Matrix::Bt709)),
+        Space::BT470BG | Space::SMPTE170M => Ok(Some(Matrix::Bt601)),
+        Space::BT2020NCL => Ok(Some(Matrix::Bt2020NonConstant)),
+        other => Err(unsupported("matrix", tag_name(other.name(), other))),
+    }
+}
+
+fn stated_primaries(primaries: Tag<color::Primaries>) -> Result<Option<Primaries>, DecodeError> {
+    use color::Primaries as Stated;
+    match named("primaries", primaries)? {
+        Stated::Unspecified => Ok(None),
+        Stated::BT709 => Ok(Some(Primaries::Bt709)),
+        // SMPTE 240M has the primaries of SMPTE 170M.
+        Stated::SMPTE170M | Stated::SMPTE240M => Ok(Some(Primaries::Bt601Line525)),
+        Stated::BT470BG => Ok(Some(Primaries::Bt601Line625)),
+        Stated::BT2020 => Ok(Some(Primaries::Bt2020)),
+        other => Err(unsupported("primaries", tag_name(other.name(), other))),
+    }
+}
+
+fn stated_transfer(
+    transfer: Tag<color::TransferCharacteristic>,
+) -> Result<Option<Transfer>, DecodeError> {
+    use color::TransferCharacteristic as Stated;
+    match named("transfer function", transfer)? {
+        Stated::Unspecified => Ok(None),
+        // The standard-dynamic-range television systems. All are made for the same display.
+        Stated::BT709
+        | Stated::SMPTE170M
+        | Stated::SMPTE240M
+        | Stated::GAMMA22
+        | Stated::GAMMA28
+        | Stated::BT2020_10
+        | Stated::BT2020_12 => Ok(Some(Transfer::SdrVideo)),
+        Stated::IEC61966_2_1 => Ok(Some(Transfer::Srgb)),
+        Stated::SMPTE2084 => Ok(Some(Transfer::Pq)),
+        Stated::ARIB_STD_B67 => Ok(Some(Transfer::Hlg)),
+        other => Err(unsupported(
+            "transfer function",
+            tag_name(other.name(), other),
+        )),
+    }
+}
+
+fn stated_range(range: Tag<color::Range>) -> Result<Option<Range>, DecodeError> {
+    Ok(match named("range", range)? {
+        color::Range::Unspecified => None,
+        color::Range::MPEG => Some(Range::Narrow),
+        color::Range::JPEG => Some(Range::Full),
+    })
+}
+
+/// The primaries of a Y'CbCr file that states none: the ones of the system its matrix belongs
+/// to. A file that states no matrix either is taken for the system its height suggests.
+fn primaries_when_unstated(space: Tag<color::Space>, matrix: Matrix, height: u32) -> Primaries {
+    match (matrix, space) {
+        (Matrix::Bt709 | Matrix::Identity, _) => Primaries::Bt709,
+        (Matrix::Bt2020NonConstant, _) => Primaries::Bt2020,
+        (Matrix::Bt601, Tag::Named(color::Space::BT470BG)) => Primaries::Bt601Line625,
+        (Matrix::Bt601, Tag::Named(color::Space::SMPTE170M)) => Primaries::Bt601Line525,
+        (Matrix::Bt601, _) if height == LINES_OF_625_SYSTEMS => Primaries::Bt601Line625,
+        (Matrix::Bt601, _) => Primaries::Bt601Line525,
+    }
+}
+
+/// The colour description of frames with these tags, and what the file stated of it.
+///
+/// A grey format whose matrix tag is the identity, as PNG files have it, comes back with the
+/// identity matrix: its one component is R', G' and B' at once.
+pub(crate) fn describe(
+    components: Components,
+    tags: Tags,
+    height: u32,
+) -> Result<(ColourDescription, ColourTags), DecodeError> {
+    let rgb = components == Components::Rgb
+        || (components == Components::Grey && tags.space == Tag::Named(color::Space::RGB));
+    let stated_matrix = if rgb {
+        Some(Matrix::Identity)
+    } else {
+        stated_matrix(tags.space)?
+    };
+    let matrix = stated_matrix.unwrap_or(if height > LINES_OF_625_SYSTEMS {
+        Matrix::Bt709
+    } else {
+        Matrix::Bt601
+    });
+    let tagged = ColourTags {
+        primaries: stated_primaries(tags.primaries)?,
+        transfer: stated_transfer(tags.transfer)?,
+        matrix: stated_matrix,
+        range: stated_range(tags.range)?,
+    };
+    let description = ColourDescription {
+        primaries: tagged
+            .primaries
+            .unwrap_or_else(|| primaries_when_unstated(tags.space, matrix, height)),
+        transfer: tagged.transfer.unwrap_or(if rgb {
+            Transfer::Srgb
+        } else {
+            Transfer::SdrVideo
+        }),
+        matrix,
+        range: tagged
+            .range
+            .unwrap_or(if rgb { Range::Full } else { Range::Narrow }),
+    };
+    Ok((description, tagged))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const UNTAGGED: Tags = Tags {
+        primaries: Tag::Named(color::Primaries::Unspecified),
+        transfer: Tag::Named(color::TransferCharacteristic::Unspecified),
+        space: Tag::Named(color::Space::Unspecified),
+        range: Tag::Named(color::Range::Unspecified),
+    };
+
+    const NOTHING_STATED: ColourTags = ColourTags {
+        primaries: None,
+        transfer: None,
+        matrix: None,
+        range: None,
+    };
+
+    #[test]
+    fn untagged_ycbcr_of_576_lines_is_bt601_video_of_the_625_line_system() {
+        let (description, tagged) = describe(Components::YCbCr, UNTAGGED, 576).unwrap();
+        assert_eq!(
+            description,
+            ColourDescription {
+                primaries: Primaries::Bt601Line625,
+                transfer: Transfer::SdrVideo,
+                matrix: Matrix::Bt601,
+                range: Range::Narrow,
+            }
+        );
+        assert_eq!(tagged, NOTHING_STATED);
+    }
+
+    #[test]
+    fn untagged_ycbcr_of_577_lines_is_bt709_video() {
+        let (description, tagged) = describe(Components::YCbCr, UNTAGGED, 577).unwrap();
+        assert_eq!(
+            description,
+            ColourDescription {
+                primaries: Primaries::Bt709,
+                transfer: Transfer::SdrVideo,
+                matrix: Matrix::Bt709,
+                range: Range::Narrow,
+            }
+        );
+        assert_eq!(tagged, NOTHING_STATED);
+    }
+
+    #[test]
+    fn untagged_ycbcr_below_576_lines_has_the_primaries_of_the_525_line_system() {
+        for height in [1, 480, 575] {
+            let (description, _) = describe(Components::YCbCr, UNTAGGED, height).unwrap();
+            assert_eq!(description.matrix, Matrix::Bt601, "{height} lines");
+            assert_eq!(
+                description.primaries,
+                Primaries::Bt601Line525,
+                "{height} lines"
+            );
+        }
+    }
+
+    #[test]
+    fn untagged_rgb_is_full_range_srgb_and_states_its_matrix() {
+        let (description, tagged) = describe(Components::Rgb, UNTAGGED, 1080).unwrap();
+        assert_eq!(
+            description,
+            ColourDescription {
+                primaries: Primaries::Bt709,
+                transfer: Transfer::Srgb,
+                matrix: Matrix::Identity,
+                range: Range::Full,
+            }
+        );
+        assert_eq!(
+            tagged,
+            ColourTags {
+                matrix: Some(Matrix::Identity),
+                ..NOTHING_STATED
+            }
+        );
+    }
+
+    #[test]
+    fn rgb_keeps_the_identity_matrix_whatever_the_matrix_tag_says() {
+        let tags = Tags {
+            space: Tag::Named(color::Space::BT709),
+            ..UNTAGGED
+        };
+        let (description, tagged) = describe(Components::Rgb, tags, 8).unwrap();
+        assert_eq!(description.matrix, Matrix::Identity);
+        assert_eq!(tagged.matrix, Some(Matrix::Identity));
+    }
+
+    #[test]
+    fn grey_with_the_identity_matrix_is_rgb_and_grey_without_is_ycbcr() {
+        let png = Tags {
+            space: Tag::Named(color::Space::RGB),
+            range: Tag::Named(color::Range::JPEG),
+            ..UNTAGGED
+        };
+        let (description, _) = describe(Components::Grey, png, 8).unwrap();
+        assert_eq!(description.matrix, Matrix::Identity);
+        assert_eq!(description.transfer, Transfer::Srgb);
+        assert_eq!(description.range, Range::Full);
+
+        let (description, _) = describe(Components::Grey, UNTAGGED, 8).unwrap();
+        assert_eq!(description.matrix, Matrix::Bt601);
+        assert_eq!(description.transfer, Transfer::SdrVideo);
+        assert_eq!(description.range, Range::Narrow);
+    }
+
+    #[test]
+    fn ycbcr_with_the_identity_matrix_is_refused() {
+        let tags = Tags {
+            space: Tag::Named(color::Space::RGB),
+            ..UNTAGGED
+        };
+        assert_eq!(
+            describe(Components::YCbCr, tags, 8),
+            Err(DecodeError::UnsupportedColour {
+                property: "matrix",
+                tag: "gbr".to_owned(),
+            })
+        );
+    }
+
+    #[test]
+    fn every_supported_matrix_tag_has_its_matrix_and_its_primaries() {
+        let cases = [
+            (color::Space::BT709, Matrix::Bt709, Primaries::Bt709),
+            (
+                color::Space::BT470BG,
+                Matrix::Bt601,
+                Primaries::Bt601Line625,
+            ),
+            (
+                color::Space::SMPTE170M,
+                Matrix::Bt601,
+                Primaries::Bt601Line525,
+            ),
+            (
+                color::Space::BT2020NCL,
+                Matrix::Bt2020NonConstant,
+                Primaries::Bt2020,
+            ),
+        ];
+        for (space, matrix, primaries) in cases {
+            let tags = Tags {
+                space: Tag::Named(space),
+                ..UNTAGGED
+            };
+            // 2,160 lines: the tag decides, not the height.
+            let (description, tagged) = describe(Components::YCbCr, tags, 2160).unwrap();
+            assert_eq!(description.matrix, matrix, "{space:?}");
+            assert_eq!(tagged.matrix, Some(matrix), "{space:?}");
+            assert_eq!(description.primaries, primaries, "{space:?}");
+            assert_eq!(tagged.primaries, None, "{space:?}");
+        }
+    }
+
+    #[test]
+    fn every_supported_primaries_tag_is_taken_as_stated() {
+        let cases = [
+            (color::Primaries::BT709, Primaries::Bt709),
+            (color::Primaries::SMPTE170M, Primaries::Bt601Line525),
+            (color::Primaries::SMPTE240M, Primaries::Bt601Line525),
+            (color::Primaries::BT470BG, Primaries::Bt601Line625),
+            (color::Primaries::BT2020, Primaries::Bt2020),
+        ];
+        for (tag, primaries) in cases {
+            let tags = Tags {
+                primaries: Tag::Named(tag),
+                ..UNTAGGED
+            };
+            let (description, tagged) = describe(Components::YCbCr, tags, 1080).unwrap();
+            assert_eq!(description.primaries, primaries, "{tag:?}");
+            assert_eq!(tagged.primaries, Some(primaries), "{tag:?}");
+        }
+    }
+
+    #[test]
+    fn every_supported_transfer_tag_is_taken_as_stated() {
+        use color::TransferCharacteristic as Stated;
+        let cases = [
+            (Stated::BT709, Transfer::SdrVideo),
+            (Stated::SMPTE170M, Transfer::SdrVideo),
+            (Stated::SMPTE240M, Transfer::SdrVideo),
+            (Stated::GAMMA22, Transfer::SdrVideo),
+            (Stated::GAMMA28, Transfer::SdrVideo),
+            (Stated::BT2020_10, Transfer::SdrVideo),
+            (Stated::BT2020_12, Transfer::SdrVideo),
+            (Stated::IEC61966_2_1, Transfer::Srgb),
+            (Stated::SMPTE2084, Transfer::Pq),
+            (Stated::ARIB_STD_B67, Transfer::Hlg),
+        ];
+        for (tag, transfer) in cases {
+            let tags = Tags {
+                transfer: Tag::Named(tag),
+                ..UNTAGGED
+            };
+            let (description, tagged) = describe(Components::YCbCr, tags, 1080).unwrap();
+            assert_eq!(description.transfer, transfer, "{tag:?}");
+            assert_eq!(tagged.transfer, Some(transfer), "{tag:?}");
+        }
+    }
+
+    #[test]
+    fn a_range_tag_is_taken_as_stated_for_both_kinds_of_component() {
+        for components in [Components::Rgb, Components::YCbCr] {
+            for (tag, range) in [
+                (color::Range::MPEG, Range::Narrow),
+                (color::Range::JPEG, Range::Full),
+            ] {
+                let tags = Tags {
+                    range: Tag::Named(tag),
+                    ..UNTAGGED
+                };
+                let (description, tagged) = describe(components, tags, 1080).unwrap();
+                assert_eq!(description.range, range, "{components:?} {tag:?}");
+                assert_eq!(tagged.range, Some(range), "{components:?} {tag:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn tags_without_a_colour_description_are_refused_by_name() {
+        let refused = |tags| describe(Components::YCbCr, tags, 1080).unwrap_err();
+        assert_eq!(
+            refused(Tags {
+                primaries: Tag::Named(color::Primaries::SMPTE432),
+                ..UNTAGGED
+            }),
+            DecodeError::UnsupportedColour {
+                property: "primaries",
+                tag: "smpte432".to_owned(),
+            }
+        );
+        assert_eq!(
+            refused(Tags {
+                transfer: Tag::Named(color::TransferCharacteristic::Linear),
+                ..UNTAGGED
+            }),
+            DecodeError::UnsupportedColour {
+                property: "transfer function",
+                tag: "linear".to_owned(),
+            }
+        );
+        assert_eq!(
+            refused(Tags {
+                space: Tag::Named(color::Space::YCGCO),
+                ..UNTAGGED
+            }),
+            DecodeError::UnsupportedColour {
+                property: "matrix",
+                tag: "ycgco".to_owned(),
+            }
+        );
+        assert_eq!(
+            refused(Tags {
+                space: Tag::Named(color::Space::BT2020CL),
+                ..UNTAGGED
+            }),
+            DecodeError::UnsupportedColour {
+                property: "matrix",
+                tag: "bt2020c".to_owned(),
+            }
+        );
+    }
+
+    #[test]
+    fn tags_are_written_in_words() {
+        let tags = Tags {
+            primaries: Tag::Named(color::Primaries::BT709),
+            transfer: Tag::Number(19),
+            space: Tag::Named(color::Space::Unspecified),
+            range: Tag::Named(color::Range::MPEG),
+        };
+        assert_eq!(
+            tags.to_string(),
+            "primaries bt709, transfer function number 19, matrix not stated, range narrow"
+        );
+    }
+
+    #[test]
+    fn a_tag_number_ffmpeg_has_no_name_for_is_refused_as_that_number() {
+        let refused = |tags| describe(Components::YCbCr, tags, 1080).unwrap_err();
+        let number = |property, tag: &str| DecodeError::UnsupportedColour {
+            property,
+            tag: tag.to_owned(),
+        };
+        assert_eq!(
+            refused(Tags {
+                primaries: Tag::Number(200),
+                ..UNTAGGED
+            }),
+            number("primaries", "number 200")
+        );
+        assert_eq!(
+            refused(Tags {
+                transfer: Tag::Number(19),
+                ..UNTAGGED
+            }),
+            number("transfer function", "number 19")
+        );
+        assert_eq!(
+            refused(Tags {
+                space: Tag::Number(255),
+                ..UNTAGGED
+            }),
+            number("matrix", "number 255")
+        );
+        assert_eq!(
+            refused(Tags {
+                range: Tag::Number(3),
+                ..UNTAGGED
+            }),
+            number("range", "number 3")
+        );
+    }
+}

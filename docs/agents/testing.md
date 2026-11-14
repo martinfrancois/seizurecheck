@@ -51,6 +51,21 @@ The reference set has three parts, and each is stored differently.
   verdict. The files stay on the owner's storage. Tests that need them run locally before each
   release. Everywhere else they are skipped, and the skip is printed so nobody reads it as a pass.
 
+## Decoder fixtures
+
+The files that `psecheck-decode` is tested with are generated, never collected:
+`crates/psecheck-decode/tests/fixtures/generate.sh` renders the workspace's own test picture,
+encodes it with a fixed FFmpeg in a container and damages copies. The README beside it says how
+to regenerate and what the licence is.
+
+- A new decoder behaviour gets a fixture from that script, a line in `digests.txt`, and a test
+  that states a literal expected value.
+- A lossless fixture is compared sample for sample with rendered frames. The pinned SHA3-256
+  digests cover every fixture and are how a platform that decodes differently is found.
+- A test of a damaged file asserts the kind of error and its message, and the frame count only
+  where the cause is found before decoding starts. The decoder works on several frames at once,
+  so the number of frames handed out before the error varies from run to run.
+
 ## Media in the repository
 
 Commit no video, image or audio file unless its licence is open and stated next to it. Copyrighted

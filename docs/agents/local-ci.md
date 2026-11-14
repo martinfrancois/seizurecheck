@@ -15,10 +15,11 @@ ci/run cargo test -p psecheck-cli       # one command with the pinned tools
 ci/run openspec status --change <name>  # OpenSpec without a local install
 ```
 
-`ci/run` needs `podman` or `docker` and nothing else. It keeps Cargo's downloads and build output
-in named volumes, so the checkout stays clean and a second run is fast. Set
-`PSECHECK_CONTAINER_ENGINE` to choose between the two engines, and `CARGO_BUILD_JOBS` to limit
-parallel compiler jobs on a shared machine.
+`ci/run` needs `podman` or `docker` and nothing else. It keeps Cargo's downloads, the build output
+and the FFmpeg libraries in named volumes, so the checkout stays clean, a second run is fast, and
+the FFmpeg libraries are downloaded once per checkout. Set `PSECHECK_CONTAINER_ENGINE` to choose
+between the two engines, and `CARGO_BUILD_JOBS` to limit parallel compiler jobs on a shared
+machine.
 
 The downloads go to `psecheck-ci-cargo`, which all checkouts share. The build output goes to a
 volume per checkout, `psecheck-ci-target-<checksum of the checkout's path>`, because two checkouts
@@ -38,7 +39,8 @@ The checks, in the order `ci/check.sh` runs them:
 | Specs and changes | `openspec validate --all --strict --no-interactive` |
 | Licences, advisories, bans, sources | `cargo deny --locked check` |
 | Workflow lint | `actionlint` |
-| Shell script lint | `shellcheck` on `ci/check.sh`, `ci/run` and the Trace vendoring script |
+| Shell script lint | `shellcheck` on `ci/check.sh`, `ci/run`, the script that generates the decoder fixtures and the Trace vendoring script |
+| FFmpeg libraries in place | `cargo xtask fetch-ffmpeg`, which downloads once and then does nothing |
 | Lints | `cargo clippy --locked --workspace --all-targets`, warnings are errors |
 | Tests | `cargo test --locked --workspace` |
 
@@ -49,7 +51,9 @@ to get a pass, unless the owner decides so and a decision record says why.
 
 `mise trust && mise install` in the repository root installs the tools from `mise.toml`, and
 rustup installs the Rust version from `rust-toolchain.toml`. Then `ci/check.sh` runs the same
-checks directly. This needs a C compiler for linking, which the image has and some machines lack.
+checks directly. This needs a C compiler for linking and libclang for the FFmpeg bindings, which
+the image has and some machines lack, and `curl` and `tar` with xz support for
+`cargo xtask fetch-ffmpeg`. See [Dependencies](dependencies.md#the-ffmpeg-libraries).
 The container run is the reference: a pass without it does not replace `ci/run` before a pull
 request.
 
@@ -78,9 +82,15 @@ allowance of minutes for its private repositories, and the owner's account often
 - `ci/run` on the maintainer's machine is the verification, whether or not the hosted job ran. The
   pull request says exactly what was run and with what result.
 - The macOS and Windows jobs start only by hand, when minutes are available:
-  `gh workflow run ci.yml --ref <branch>`. They run `ci/check.sh platform`, which is Clippy and the
-  tests. The other checks read text that is the same everywhere and run in the Linux job only.
+  `gh workflow run ci.yml --ref <branch>`. They run `ci/check.sh platform`, which fetches the
+  FFmpeg libraries of the platform and runs Clippy and the tests. The other checks read text that
+  is the same everywhere and run in the Linux job only.
 - A pull request states that macOS and Windows were not run, unless they were.
+- The macOS job prints one linker warning: the file of the QTKit framework is ignored because it
+  has no ARM64 part. `ffmpeg-sys-next` names that framework for every static macOS build, and
+  nothing in psecheck uses it. The warning is expected until the crate stops naming it, which
+  [its issue about QTKit](https://github.com/zmwangx/rust-ffmpeg-sys/issues/114) tracks. Any other
+  warning in a job log is a finding.
 - Never arm GitHub's auto-merge on a pull request here. Merge after the checks ran and passed.
 
 Once the repository is public, all three jobs run on every pull request and every push to `main`
@@ -92,3 +102,25 @@ requires the three jobs, at the time the repository becomes public. The reasons 
 Until then, treat anything that can differ by platform with extra care: file paths, line endings,
 floating-point functions, iteration order. [Rust style and determinism](rust-style.md) has the
 rules.
+
+## The decoder on macOS and Windows
+
+`psecheck-decode` links native FFmpeg libraries, so it is the crate that can differ most between
+platforms. What is verified for it:
+
+- Linux x86-64: `ci/run` passes.
+- macOS ARM64 and Windows x86-64: the three-platform workflow ran once on an early state of the
+  crate, run 43526555126. Each job fetched the FFmpeg archive of its platform, linked it and
+  passed every test of the crate, with the same pinned digests of the decoded frames as on Linux.
+- Everything that changed after that run is unverified on macOS and Windows: the colour tags read
+  as stored numbers, the choice of the video stream when FFmpeg ranks cover art above it, the
+  reading of H.264 frame numbers in `crates/psecheck-decode/src/h264.rs`, packets without data,
+  the directory handling of `cargo xtask fetch-ffmpeg` with its tests, and 28 fixtures with
+  their digests. An Actions budget on the account stops every hosted job before its first
+  step, so the run could not be repeated.
+- The workflow, `.cargo/config.toml`, the pin file and the manifests are the ones of that run.
+- macOS x86-64 and Linux ARM64 have a pinned archive and no job.
+
+[Issue 23](https://github.com/martinfrancois/psecheck/issues/23) tracks the run that is missing:
+`gh workflow run ci.yml --ref main -R martinfrancois/psecheck`, as soon as hosted jobs start
+again or the repository is public. Whoever runs it replaces this list with the result.

@@ -110,6 +110,33 @@ Platform, language and decoding:
 - [ADR 0030](adr/0030-ffmpeg-helper-repo-and-platform-verification.md): a public FFmpeg helper repository while
   private
 - [ADR 0020](adr/0020-apache-2-0-licence.md): Apache-2.0
+- [ADR 0072](adr/0072-the-ffmpeg-archive-is-fetched-by-an-xtask-from-one-pin-file.md): the pinned
+  FFmpeg build is fetched and checked by `cargo xtask fetch-ffmpeg`
+- [ADR 0073](adr/0073-decoding-is-an-iterator-of-frames-behind-one-type.md): the decoding
+  interface, one type that is an iterator of frames
+- [ADR 0074](adr/0074-pixel-formats-are-read-through-ffmpegs-own-description.md): one reader for
+  every pixel format a frame can hold
+- [ADR 0075](adr/0075-colour-tags-are-taken-as-stated-or-refused-by-name.md): colour tags as
+  stated, unknown ones refused, missing ones filled in by a fixed rule
+- [ADR 0076](adr/0076-transparent-pictures-are-put-on-a-white-backdrop.md): transparent pixels on
+  a white or black backdrop
+- [ADR 0077](adr/0077-frame-times-are-exact-also-when-the-container-rounds-them.md): exact frame
+  times from containers with a coarse time base
+- [ADR 0078](adr/0078-animated-images-are-analysed-as-loops.md): animated images repeat for a
+  loop tail of 5 seconds
+- [ADR 0079](adr/0079-only-listed-containers-are-opened.md): only containers that hold their own
+  video are opened
+- [ADR 0080](adr/0080-an-error-in-ffmpegs-log-ends-the-decoding.md): what counts as damage in a
+  file
+- [ADR 0081](adr/0081-rotation-and-pixel-shape-are-reported-not-applied.md): rotation,
+  pixel shape and container cropping are not applied
+- [ADR 0082](adr/0082-the-video-stream-is-the-one-ffmpeg-picks.md): which video stream is decoded
+- [ADR 0083](adr/0083-decoders-run-bit-exact-with-frame-threads.md): bit-exact decoding with frame
+  threads, and the measured speed
+- [ADR 0084](adr/0084-the-wtfpl-of-the-ffmpeg-bindings-is-accepted.md): the licence of the FFmpeg
+  bindings
+- [ADR 0085](adr/0085-a-frame-missing-from-an-h264-stream-is-found-by-its-frame-numbers.md): a
+  frame missing from an H.264 stream ends the decoding
 
 Evidence and publication:
 

@@ -1,3 +1,12 @@
 [alias]
 # `cargo xtask <task>` runs a repository maintenance task from the xtask crate.
 xtask = "run --locked --package xtask --"
+
+[env]
+# Where the FFmpeg libraries are: `cargo xtask fetch-ffmpeg` unpacks them there and the build of
+# the FFmpeg bindings reads them from there. A value in the environment wins over this one, which
+# is how ci/Containerfile moves the directory out of the checkout.
+FFMPEG_DIR = { value = "target/ffmpeg", relative = true }
+# The FFmpeg libraries for macOS are built for macOS 11.0 and newer. Without this, Rust links an
+# x86-64 program for an older macOS than its libraries allow.
+MACOSX_DEPLOYMENT_TARGET = "11.0"

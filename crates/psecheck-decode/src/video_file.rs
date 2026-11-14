@@ -1,0 +1,453 @@
+//! An open video file as an iterator of frames.
+
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::time::Duration;
+
+use psecheck_core::frame::{FieldOrder, Frame, FrameError, FrameFormat, Timestamp};
+
+use crate::colour::{self, Components, Tags};
+use crate::error::{DecodeError, Position, TimestampProblem};
+use crate::ffi::{Fault, FrameFacts, Layout, OpenFault, Picture, Source, StatedFieldOrder};
+use crate::info::{Notes, Rational, VideoInfo};
+use crate::picture::{Backdrop, BackdropLevels, Plan};
+use crate::timing::{Clock, StoredTime};
+
+/// How long the frames of a looping animated image are repeated after its first pass, unless
+/// [`Options::loop_tail`] says otherwise.
+///
+/// A viewer sees the last frame followed by the first, so the flashes across that seam count.
+/// The longest span a rule set looks at is the five seconds of extended flashing, see
+/// `docs/adr/0035-extended-flashing-is-a-warning.md`. Why this length:
+/// `docs/adr/0078-animated-images-are-analysed-as-loops.md`.
+pub const DEFAULT_LOOP_TAIL: Duration = Duration::from_secs(5);
+
+/// The containers FFmpeg reads animated images from, by its names for them.
+const ANIMATED_IMAGE_CONTAINERS: [&str; 3] = ["gif", "apng", "webp_anim"];
+
+/// The brand of an AVIF image sequence, which is stored like an MP4 file.
+const AVIF_SEQUENCE_BRAND: &str = "avis";
+
+/// How a file is read.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Options {
+    /// The index of the video stream to decode. `None` takes the stream FFmpeg picks, which is
+    /// the one the ffmpeg and ffplay programs show.
+    pub stream: Option<usize>,
+    /// What stands behind the transparent parts of a picture.
+    pub backdrop: Backdrop,
+    /// How long the frames of a looping animated image are repeated after its first pass.
+    /// Zero reads the frames once.
+    pub loop_tail: Duration,
+}
+
+impl Default for Options {
+    fn default() -> Self {
+        Self {
+            stream: None,
+            backdrop: Backdrop::default(),
+            loop_tail: DEFAULT_LOOP_TAIL,
+        }
+    }
+}
+
+/// What must stay the same from the first frame to the last.
+struct Fixed {
+    layout: Arc<Layout>,
+    plan: Plan,
+    tags: Tags,
+    grey_is_rgb: bool,
+    backdrop: BackdropLevels,
+    size: (usize, usize),
+}
+
+/// The loop of an animated image, in ticks of the time base of the yielded frames.
+#[derive(Clone, Copy)]
+struct Loop {
+    /// From the start of one pass to the start of the next.
+    length: i64,
+    /// Frames at or after this time are not yielded.
+    stop: i64,
+}
+
+/// A video file or an animated image, open for decoding.
+///
+/// The value is an iterator of the file's frames in presentation order. After the first error it
+/// yields nothing more: frames after a damaged one would give a verdict about a video nobody has.
+///
+/// ```no_run
+/// use psecheck_decode::VideoFile;
+///
+/// let video = VideoFile::open("video.mp4")?;
+/// println!("{} by {} pixels", video.info().format.width, video.info().format.height);
+/// for frame in video {
+///     let frame = frame?;
+///     println!("frame at {} ticks", frame.timestamp().pts);
+/// }
+/// # Ok::<(), psecheck_decode::DecodeError>(())
+/// ```
+pub struct VideoFile {
+    path: PathBuf,
+    options: Options,
+    info: VideoInfo,
+    fixed: Fixed,
+    clock: Clock,
+    /// `None` after the last frame or an error.
+    source: Option<Source>,
+    /// The frame decoded while opening.
+    first: Option<Frame>,
+    /// How many frames of the current pass were decoded.
+    pass_frames: u64,
+    looping: Option<Loop>,
+    notes: Notes,
+}
+
+fn field_order(facts: &FrameFacts) -> FieldOrder {
+    match (facts.interlaced, facts.top_field_first) {
+        (false, _) => FieldOrder::Progressive,
+        (true, true) => FieldOrder::TopFieldFirst,
+        (true, false) => FieldOrder::BottomFieldFirst,
+    }
+}
+
+fn damaged(frame: u64, fault: Fault) -> DecodeError {
+    DecodeError::Damaged {
+        position: Position {
+            frame,
+            byte: fault.byte,
+        },
+        message: fault.message,
+    }
+}
+
+fn open_source(path: &Path, stream: Option<usize>) -> Result<Source, DecodeError> {
+    Source::open(path, stream).map_err(|fault| match fault {
+        OpenFault::Unreadable(message) => DecodeError::Open {
+            path: path.to_path_buf(),
+            message,
+        },
+        OpenFault::NoVideo(reason) => DecodeError::NoVideoStream { reason },
+        OpenFault::NoDecoder(codec) => DecodeError::UnsupportedCodec { codec },
+        OpenFault::Damaged(fault) => damaged(0, fault),
+    })
+}
+
+/// A duration in ticks of a time base, rounded up.
+fn ticks(duration: Duration, clock: &Clock) -> Option<i64> {
+    const NANOSECONDS_PER_SECOND: u128 = 1_000_000_000;
+    let time_base = clock.time_base();
+    let divisor = u128::from(time_base.numerator()) * NANOSECONDS_PER_SECOND;
+    let ticks = (duration.as_nanos() * u128::from(time_base.denominator())).div_ceil(divisor);
+    i64::try_from(ticks).ok()
+}
+
+impl VideoFile {
+    /// Opens a file with the default [`Options`].
+    ///
+    /// # Errors
+    ///
+    /// As for [`Self::open_with`].
+    pub fn open(path: impl AsRef<Path>) -> Result<Self, DecodeError> {
+        Self::open_with(path, &Options::default())
+    }
+
+    /// Opens a file and decodes its first frame, which tells what every frame looks like.
+    ///
+    /// # Errors
+    ///
+    /// A [`DecodeError`] when the file cannot be read, has no video stream or no frame, uses a
+    /// codec, a pixel format or a colour tag this crate has no reading for, or is damaged before
+    /// the end of its first frame.
+    pub fn open_with(path: impl AsRef<Path>, options: &Options) -> Result<Self, DecodeError> {
+        let path = path.as_ref().to_path_buf();
+        let mut source = open_source(&path, options.stream)?;
+        let facts = source.facts().clone();
+        let start = Position {
+            frame: 0,
+            byte: None,
+        };
+        let clock = Clock::new(facts.time_base, facts.frame_rate).map_err(|problem| {
+            DecodeError::Timestamp {
+                position: start,
+                problem,
+            }
+        })?;
+        let picture = source
+            .next_picture()
+            .map_err(|fault| damaged(0, fault))?
+            .ok_or_else(|| DecodeError::NoVideoStream {
+                reason: "its video stream holds no frame".to_owned(),
+            })?;
+
+        let first = *picture.facts();
+        let layout = Arc::clone(picture.layout());
+        let plan = Plan::new(&layout)?;
+        if first.width == 0 || first.height == 0 {
+            return Err(DecodeError::Frame {
+                position: start,
+                error: FrameError::EmptyFrame,
+            });
+        }
+        let too_large = |_| DecodeError::Frame {
+            position: start,
+            error: FrameError::TooLarge,
+        };
+        let size = (
+            usize::try_from(first.width).map_err(too_large)?,
+            usize::try_from(first.height).map_err(too_large)?,
+        );
+        let (colour, tagged) = colour::describe(plan.components(), first.tags, first.height)?;
+        let format = FrameFormat {
+            width: first.width,
+            height: first.height,
+            bit_depth: plan.bit_depth(),
+            colour,
+            field_order: field_order(&first),
+        };
+        let info = VideoInfo {
+            animated_image: ANIMATED_IMAGE_CONTAINERS.contains(&facts.container.as_str())
+                || facts.major_brand.as_deref() == Some(AVIF_SEQUENCE_BRAND),
+            container: facts.container,
+            codec: facts.codec,
+            pixel_format: layout.name.clone(),
+            stream: facts.stream,
+            video_streams: facts.video_streams,
+            format,
+            tagged,
+            time_base: clock.time_base(),
+            frame_rate: Rational::new(facts.frame_rate),
+            duration: facts
+                .duration
+                .and_then(|microseconds| u64::try_from(microseconds).ok())
+                .map(Duration::from_micros),
+            frame_count: u64::try_from(facts.frames)
+                .ok()
+                .filter(|&frames| frames > 0),
+            stated_field_order: match facts.field_order {
+                StatedFieldOrder::Unknown => None,
+                StatedFieldOrder::Progressive => Some(FieldOrder::Progressive),
+                StatedFieldOrder::TopFieldFirst => Some(FieldOrder::TopFieldFirst),
+                StatedFieldOrder::BottomFieldFirst => Some(FieldOrder::BottomFieldFirst),
+            },
+            sample_aspect_ratio: Rational::new(first.sample_aspect_ratio),
+            rotation: facts.rotation,
+        };
+        let packets_without_data = source.packets_without_data();
+        let mut file = Self {
+            path,
+            options: options.clone(),
+            fixed: Fixed {
+                grey_is_rgb: plan.components() == Components::Grey
+                    && colour.matrix == psecheck_core::colour::Matrix::Identity,
+                backdrop: BackdropLevels::new(options.backdrop, colour.range, plan.bit_depth()),
+                layout,
+                plan,
+                tags: first.tags,
+                size,
+            },
+            info,
+            clock,
+            source: Some(source),
+            first: None,
+            pass_frames: 0,
+            looping: None,
+            notes: Notes {
+                packets_without_data,
+                ..Notes::default()
+            },
+        };
+        file.first = file.frame(&picture)?;
+        Ok(file)
+    }
+
+    /// What the file says about itself and what every frame looks like.
+    #[must_use]
+    pub fn info(&self) -> &VideoInfo {
+        &self.info
+    }
+
+    /// What the decoder had to decide for the frames yielded so far.
+    #[must_use]
+    pub fn notes(&self) -> Notes {
+        Notes {
+            estimated_timestamps: self.clock.estimated(),
+            ..self.notes
+        }
+    }
+
+    /// The time at which the last yielded frame stops being shown, when the file gives that
+    /// frame a duration. A timestamp says when a frame appears, so this is the only way to learn
+    /// how long the last frame of a video stays on screen. Packets without data that follow the
+    /// last frame of a Theora video add no time: they are counted in
+    /// [`Notes::packets_without_data`] and nowhere else.
+    #[must_use]
+    pub fn end(&self) -> Option<Timestamp> {
+        self.clock.end().map(|pts| Timestamp {
+            pts,
+            time_base: self.clock.time_base(),
+        })
+    }
+
+    fn here(&self) -> Position {
+        Position {
+            frame: self.pass_frames,
+            byte: self.source.as_ref().and_then(Source::byte),
+        }
+    }
+
+    fn changed(&self, property: &'static str, from: String, to: String) -> DecodeError {
+        DecodeError::Changed {
+            position: self.here(),
+            property,
+            from,
+            to,
+        }
+    }
+
+    /// Fails when a picture differs from the first one in something a frame format holds.
+    fn check_unchanged(&self, picture: &Picture) -> Result<(), DecodeError> {
+        let facts = picture.facts();
+        let fixed = &self.fixed;
+        let format = &self.info.format;
+        if (facts.width, facts.height) != (format.width, format.height) {
+            return Err(self.changed(
+                "the picture size",
+                format!("{} by {}", format.width, format.height),
+                format!("{} by {}", facts.width, facts.height),
+            ));
+        }
+        if **picture.layout() != *fixed.layout {
+            return Err(self.changed(
+                "the pixel format",
+                fixed.layout.name.clone(),
+                picture.layout().name.clone(),
+            ));
+        }
+        if facts.tags != fixed.tags {
+            return Err(self.changed(
+                "the colour tags",
+                fixed.tags.to_string(),
+                facts.tags.to_string(),
+            ));
+        }
+        if facts.premultiplied && fixed.plan.has_alpha() {
+            return Err(DecodeError::UnsupportedPixelFormat {
+                format: fixed.layout.name.clone(),
+                reason: "colour components that are already multiplied by the opacity",
+            });
+        }
+        Ok(())
+    }
+
+    /// Turns a decoded picture into a frame. `None` means the picture starts after the end of
+    /// the loop tail.
+    fn frame(&mut self, picture: &Picture) -> Result<Option<Frame>, DecodeError> {
+        self.check_unchanged(picture)?;
+        let facts = picture.facts();
+        let position = self.here();
+        // The clock moves on only for a frame that is yielded.
+        let mut clock = self.clock.clone();
+        let pts = clock
+            .stamp(StoredTime {
+                pts: facts.pts,
+                best_effort: facts.best_effort,
+                duration: facts.duration,
+            })
+            .map_err(|problem| DecodeError::Timestamp { position, problem })?;
+        if self.looping.is_some_and(|looping| pts >= looping.stop) {
+            return Ok(None);
+        }
+        self.clock = clock;
+        let read = self.fixed.plan.read(
+            picture,
+            self.fixed.size,
+            self.fixed.grey_is_rgb,
+            self.fixed.backdrop,
+        )?;
+        let timestamp = Timestamp {
+            pts,
+            time_base: self.clock.time_base(),
+        };
+        let frame = Frame::new(self.info.format, timestamp, read.pixels)
+            .map_err(|error| DecodeError::Frame { position, error })?;
+        self.notes.transparent_frames += u64::from(read.transparent);
+        self.notes.frames_with_other_field_order +=
+            u64::from(field_order(facts) != self.info.format.field_order);
+        self.pass_frames += 1;
+        Ok(Some(frame))
+    }
+
+    /// At the end of a pass: opens the file again when it is a looping image whose tail has not
+    /// been reached. Returns whether there is another pass.
+    fn repeat(&mut self) -> Result<bool, DecodeError> {
+        // A single picture does not change when it loops.
+        if !self.info.animated_image || self.pass_frames < 2 || self.options.loop_tail.is_zero() {
+            return Ok(false);
+        }
+        let timestamp = |problem| DecodeError::Timestamp {
+            position: Position {
+                frame: self.pass_frames,
+                byte: None,
+            },
+            problem,
+        };
+        let (Some(start), Some(end)) = (self.clock.start(), self.clock.end()) else {
+            return Err(timestamp(TimestampProblem::LoopLengthUnknown));
+        };
+        let looping = match self.looping {
+            Some(looping) => looping,
+            None => ticks(self.options.loop_tail, &self.clock)
+                .and_then(|tail| {
+                    Some(Loop {
+                        length: end.checked_sub(start)?,
+                        stop: end.checked_add(tail)?,
+                    })
+                })
+                .ok_or_else(|| timestamp(TimestampProblem::OutOfRange))?,
+        };
+        if end >= looping.stop {
+            return Ok(false);
+        }
+        self.clock.repeat_after(looping.length).map_err(timestamp)?;
+        self.looping = Some(looping);
+        self.source = Some(open_source(&self.path, Some(self.info.stream))?);
+        self.pass_frames = 0;
+        self.notes.repeated_passes += 1;
+        Ok(true)
+    }
+
+    fn advance(&mut self) -> Result<Option<Frame>, DecodeError> {
+        loop {
+            let Some(source) = self.source.as_mut() else {
+                return Ok(None);
+            };
+            let frames = self.pass_frames;
+            let without_data = source.packets_without_data();
+            let picture = source.next_picture();
+            self.notes.packets_without_data += source.packets_without_data() - without_data;
+            match picture.map_err(|fault| damaged(frames, fault))? {
+                Some(picture) => return self.frame(&picture),
+                None if self.repeat()? => {}
+                None => return Ok(None),
+            }
+        }
+    }
+}
+
+impl Iterator for VideoFile {
+    type Item = Result<Frame, DecodeError>;
+
+    fn next(&mut self) -> Option<Self::Item> {
+        if let Some(frame) = self.first.take() {
+            return Some(Ok(frame));
+        }
+        let next = self.advance().transpose();
+        if !matches!(next, Some(Ok(_))) {
+            // Closes the file. Nothing follows the last frame or an error.
+            self.source = None;
+        }
+        next
+    }
+}
+
+impl std::iter::FusedIterator for VideoFile {}

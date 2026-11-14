@@ -1,0 +1,442 @@
+#!/usr/bin/env bash
+# Regenerates the decoder fixtures in media/ next to this script.
+#
+#   crates/psecheck-decode/tests/fixtures/generate.sh
+#
+# It needs podman or docker and nothing else. Step 1 runs examples/fixture_sources.rs in the CI
+# container, which renders the test definition to raw files. Step 2 encodes them with a full
+# FFmpeg in a second container, because the FFmpeg psecheck links has no encoder. Step 3 damages
+# copies of some fixtures for the tests of unreadable files.
+#
+# The committed files came from exactly this script. Another FFmpeg version gives other bytes,
+# so the image and the package version below are fixed on purpose and no update tool tracks
+# them. After a regeneration, follow README.md in this directory: the pinned digests change.
+set -euo pipefail
+
+fixtures="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
+repo_root="$(cd "$fixtures/../../../.." && pwd -P)"
+media="$fixtures/media"
+
+alpine_image="docker.io/library/alpine:3.24.4@sha256:f59abe656b692d901e184be3445e084786602108599d2a51d229c0f5a48c71bf"
+alpine_ffmpeg_version=8.1.3
+
+if [ "${1:-}" != "--inside" ]; then
+  engine="${PSECHECK_CONTAINER_ENGINE:-}"
+  if [ -z "$engine" ]; then
+    if command -v podman >/dev/null 2>&1; then
+      engine=podman
+    elif command -v docker >/dev/null 2>&1; then
+      engine=docker
+    else
+      echo "generate.sh needs podman or docker on PATH" >&2
+      exit 1
+    fi
+  fi
+  sources="$repo_root/target/fixture-sources"
+  mkdir -p "$sources" "$media"
+  PSECHECK_CONTAINER_ENGINE="$engine" "$repo_root/ci/run" \
+    cargo run --locked --package psecheck-decode --example fixture_sources -- /work/target/fixture-sources
+  # shellcheck disable=SC2016 # $1 is for the shell inside the container
+  exec "$engine" run --rm \
+    --volume "$fixtures:/fixtures:z" \
+    --volume "$sources:/sources:ro,z" \
+    "$alpine_image" \
+    sh -euc 'apk add --quiet --no-cache bash "ffmpeg~$1" >&2; exec bash /fixtures/generate.sh --inside' \
+    sh "$alpine_ffmpeg_version"
+fi
+
+# From here on the script runs inside the Alpine container.
+sources=/sources
+media=/fixtures/media
+scratch="$(mktemp -d)"
+find "$media" -type f -delete
+
+log() {
+  printf '%s\n' "$*" >&2
+}
+
+# Runs FFmpeg so that the same input gives the same bytes: one thread, no encoder name or
+# creation time in the file.
+ff() {
+  ffmpeg -hide_banner -loglevel error -nostdin -y "$@"
+}
+
+# The input options for one raw source. Arguments: pixel format, size, frames per second.
+raw() {
+  printf '%s\n' -f rawvideo -pixel_format "$1" -video_size "$2" -framerate "${3:-25}" \
+    -i "$sources/$1-$2.raw"
+}
+
+# Encodes a raw source. Arguments: output file, pixel format, size, frame count, then the
+# options that go after the input.
+encode() {
+  local file=$1 format=$2 size=$3 frames=$4
+  shift 4
+  log "${file##*/}"
+  # A name alone goes to the fixtures, a path to where it says.
+  local output="$media/$file"
+  if [ "${file#/}" != "$file" ]; then
+    output=$file
+  fi
+  local input
+  mapfile -t input < <(raw "$format" "$size" "${RATE:-25}")
+  ff "${input[@]}" -frames:v "$frames" -an -threads 1 \
+    -map_metadata -1 -fflags +bitexact -flags:v +bitexact "$@" "$output"
+}
+
+# Colour tags are set on the frames with the setparams filter, which the ffmpeg program reads
+# them from. It changes no sample.
+tags() {
+  printf 'setparams=range=%s:color_primaries=%s:color_trc=%s:colorspace=%s' "$1" "$2" "$3" "$4"
+}
+bt709="$(tags tv bt709 bt709 bt709)"
+
+# --- Every pixel format, uncompressed -------------------------------------------------------
+# NUT holds raw video in any of these formats, so one fixture per format checks that the
+# decoder reads its planes, byte order, padding bits and chroma size.
+for format in \
+  yuv420p yuv422p yuv444p yuv420p10le yuv422p10le yuv444p10le yuv420p12le yuv422p12le \
+  yuv444p12le yuv420p16le yuv422p16le yuv444p16le yuv420p10be yuva420p yuva444p10le \
+  nv12 nv21 yuyv422 uyvy422 vuya gray gray10le gray12le gray16le ya8 \
+  rgb24 bgr24 rgb48le rgb48be bgr48le rgba bgra argb abgr rgb0 0bgr rgba64le \
+  gbrp gbrp10le gbrp12le gbrp16le gbrap pal8; do
+  encode "raw-$format.nut" "$format" 16x8 3 -c:v rawvideo -f nut
+done
+# Odd sizes: the chroma planes round up.
+for format in yuv420p nv12 yuv422p10le yuva420p; do
+  encode "raw-$format-odd.nut" "$format" 15x7 3 -c:v rawvideo -f nut
+done
+
+# --- Lossless video codecs --------------------------------------------------------------------
+x264=(-c:v libx264 -preset medium -qp 0)
+# B-frames make the decode order differ from the display order. faststart puts the index
+# before the frames, which the truncated copies below rely on.
+encode h264-420-8-bt709.mp4 yuv420p 16x8 9 -vf "$bt709" "${x264[@]}" -bf 2 -movflags +faststart
+encode h264-420-8-full-range.mp4 yuv420p 16x8 3 -vf "$(tags pc bt709 bt709 bt709)" "${x264[@]}"
+encode h264-444-8.mkv yuv444p 16x8 3 -vf "$bt709" "${x264[@]}"
+encode h264-420-10.mkv yuv420p10le 16x8 3 -vf "$bt709" "${x264[@]}"
+encode hevc-420-10-bt2020-pq.mkv yuv420p10le 64x32 3 \
+  -vf "$(tags tv bt2020 smpte2084 bt2020nc)" \
+  -c:v libx265 -preset medium -x265-params lossless=1:log-level=error
+encode vp9-420-8.webm yuv420p 16x8 3 -vf "$bt709" -c:v libvpx-vp9 -lossless 1
+encode vp9-444-10.webm yuv444p10le 16x8 3 -vf "$bt709" -c:v libvpx-vp9 -lossless 1
+av1=(-c:v libaom-av1 -cpu-used 8 -aom-params lossless=1)
+encode av1-420-8.mp4 yuv420p 64x32 3 -vf "$bt709" "${av1[@]}"
+encode av1-420-10.mp4 yuv420p10le 64x32 3 -vf "$bt709" "${av1[@]}"
+
+# FFV1 keeps every sample, and Matroska carries the colour tags, so these check how each tag is
+# read. The first group holds tags the analysis core has a colour description for.
+ffv1=(-c:v ffv1 -level 3)
+encode ffv1-420-8-bt601-625.mkv yuv420p 16x8 3 -vf "$(tags tv bt470bg bt470bg bt470bg)" "${ffv1[@]}"
+encode ffv1-420-8-bt601-525.mkv yuv420p 16x8 3 -vf "$(tags tv smpte170m smpte170m smpte170m)" "${ffv1[@]}"
+encode ffv1-422-10-bt2020-sdr.mkv yuv422p10le 16x8 3 -vf "$(tags tv bt2020 bt2020-10 bt2020nc)" "${ffv1[@]}"
+encode ffv1-444-12-bt2020-hlg.mkv yuv444p12le 16x8 3 -vf "$(tags tv bt2020 arib-std-b67 bt2020nc)" "${ffv1[@]}"
+encode ffv1-420-8-srgb-transfer.mkv yuv420p 16x8 3 -vf "$(tags tv bt709 iec61966-2-1 bt709)" "${ffv1[@]}"
+encode ffv1-420-16.mkv yuv420p16le 16x8 3 -vf "$bt709" "${ffv1[@]}"
+encode ffv1-gbrp-10.mkv gbrp10le 16x8 3 "${ffv1[@]}"
+encode ffv1-gray-8.mkv gray 16x8 3 "${ffv1[@]}"
+# No tag at all, on both sides of the 576 lines that decide the assumed matrix.
+encode ffv1-untagged-576-lines.mkv yuv420p 16x576 3 "${ffv1[@]}"
+encode ffv1-untagged-577-lines.mkv yuv420p 16x577 3 "${ffv1[@]}"
+# Tags the analysis core has no colour description for. Each must be refused by name.
+encode ffv1-unsupported-primaries.mkv yuv420p 16x8 1 -vf "$(tags tv smpte432 bt709 bt709)" "${ffv1[@]}"
+encode ffv1-unsupported-transfer.mkv yuv420p 16x8 1 -vf "$(tags tv bt709 linear bt709)" "${ffv1[@]}"
+encode ffv1-unsupported-matrix.mkv yuv420p 16x8 1 -vf "$(tags tv bt709 bt709 ycgco)" "${ffv1[@]}"
+
+# --- Lossy video codecs: pinned by digest only ------------------------------------------------
+encode prores-422-10.mov yuv422p10le 64x32 3 -vf "$bt709" -c:v prores_ks -profile:v proxy
+encode prores-4444-alpha.mov yuva444p10le 16x8 3 -vf "$bt709" \
+  -c:v prores_ks -profile:v 4444 -pix_fmt yuva444p10le
+# Nine frames each: FFmpeg does not recognise a shorter transport stream.
+encode mpeg2-interlaced-tff.ts yuv420p 64x32 9 -vf "setfield=tff,$bt709" \
+  -c:v mpeg2video -flags:v +ilme+ildct+bitexact -q:v 2
+encode mpeg2-interlaced-bff.ts yuv420p 64x32 9 -vf "setfield=bff,$bt709" \
+  -c:v mpeg2video -flags:v +ilme+ildct+bitexact -q:v 2
+# Motion JPEG is full-range Y'CbCr. Neither AVI file carries a colour tag.
+encode mjpeg-420-full-range.avi yuv420p 64x32 3 -vf format=yuvj420p -c:v mjpeg -q:v 4
+# B-frames in AVI: the container gives no presentation time for some frames.
+encode mpeg4-bframes.avi yuv420p 64x32 9 -c:v mpeg4 -q:v 4 -bf 2
+encode vp8.webm yuv420p 64x32 3 -c:v libvpx -crf 10 -b:v 400k
+
+# --- The other containers the decoder opens ---------------------------------------------------
+# Every container on the list of docs/adr/0079-only-listed-containers-are-opened.md has a
+# fixture, here or above. The comment at the end of a line is FFmpeg's name for the reader of
+# that file.
+encode mpeg2-program-stream.mpg yuv420p 64x32 9 -c:v mpeg2video -q:v 2 -f vob  # mpeg
+encode mpeg4-bare.m4v yuv420p 64x32 3 -c:v mpeg4 -q:v 4 -f m4v                 # m4v
+encode hevc-bare.hevc yuv420p 64x32 3 \
+  -c:v libx265 -preset medium -x265-params lossless=1:log-level=error -f hevc  # hevc
+encode av1-bare.obu yuv420p 64x32 3 "${av1[@]}" -f obu                         # obu
+encode av1.ivf yuv420p 64x32 3 "${av1[@]}" -f ivf                              # ivf
+encode h264.flv yuv420p 16x8 3 "${x264[@]}" -f flv                             # flv
+encode wmv2.asf yuv420p 64x32 3 -c:v wmv2 -q:v 4 -f asf                        # asf
+encode mpeg2.mxf yuv420p 64x32 3 -c:v mpeg2video -q:v 2 -f mxf                 # mxf
+encode theora.ogv yuv420p 64x32 3 -c:v libtheora -q:v 6 -f ogg                 # ogg
+# The first picture three times. The Theora encoder writes the second and third as packets
+# without data: each repeats the frame before.
+encode theora-repeated-frames.ogv yuv420p 64x32 3 -vf loop=loop=2:size=1:start=0 \
+  -c:v libtheora -q:v 6 -f ogg
+# Single pictures. psecheck analyses no still images, and the decoder hands each out as one
+# frame, so that its caller can tell.
+encode still.png rgb24 16x8 1 -c:v png -f image2 -update 1                     # png_pipe
+encode still.jpg yuv420p 64x32 1 -vf format=yuvj420p -c:v mjpeg -q:v 4 \
+  -f image2 -update 1                                                          # jpeg_pipe
+encode still.webp rgba 16x8 1 -c:v libwebp -lossless 1 -f image2 -update 1     # webp_pipe
+
+# --- Timing -----------------------------------------------------------------------------------
+# 30,000/1,001 frames per second in Matroska's millisecond time base: the stored times are
+# rounded, and the decoder must give the exact ones.
+RATE=30000/1001 encode h264-ntsc-1ms.mkv yuv420p 16x8 9 -vf "$bt709" "${x264[@]}" -bf 2
+# The same rate in MP4, whose time base holds it exactly.
+RATE=30000/1001 encode h264-ntsc.mp4 yuv420p 16x8 9 -vf "$bt709" "${x264[@]}" -bf 2
+# Variable frame rate: frames at 0, 40, 120, 160 and 400 milliseconds.
+encode h264-vfr.mkv yuv420p 16x8 5 \
+  -vf "settb=1/1000,setpts='if(eq(N,0),0,if(eq(N,1),40,if(eq(N,2),120,if(eq(N,3),160,400))))',$bt709" \
+  -fps_mode vfr "${x264[@]}" -bf 0
+# Two frames with the same time, which Matroska can store: 0, 33 and 33 milliseconds. The
+# ffmpeg program counts the times of this stream in frames of 1001/30000 s, so the 34 ms the
+# filter sets become frame 1 both times, which is 33 ms in the file.
+RATE=30000/1001 encode time-repeats.mkv yuv420p 16x8 3 \
+  -vf "settb=1/1000,setpts='if(eq(N,0),0,34)',$bt709" -fps_mode passthrough "${ffv1[@]}"
+# A bare H.264 stream has no timestamp at all.
+encode h264-no-timestamps.h264 yuv420p 16x8 9 -vf "$bt709" "${x264[@]}" -bf 2 -f h264
+
+# --- Animated images --------------------------------------------------------------------------
+# The palette source has transparent pixels, which GIF keeps.
+RATE=10 encode gif-transparent.gif pal8 16x8 3 -c:v gif -loop 0
+# One picture: nothing changes when it loops.
+RATE=10 encode gif-one-frame.gif pal8 16x8 1 -c:v gif -loop 0
+RATE=10 encode apng-rgb-8.apng rgb24 16x8 3 -f apng -plays 0
+RATE=10 encode apng-rgb-16.apng rgb48be 16x8 3 -f apng -plays 0
+RATE=10 encode apng-rgba-8.apng rgba 16x8 3 -f apng -plays 0
+RATE=10 encode apng-gray-8.apng gray 16x8 3 -f apng -plays 0
+# No container holds 16-bit grey with opacity as raw video. PNG stores it high byte first.
+RATE=10 encode apng-graya-16.apng ya16be 16x8 3 -f apng -plays 0
+RATE=10 encode webp-rgba.webp rgba 16x8 3 -c:v libwebp_anim -lossless 1 -loop 0
+# An AVIF image sequence. The file also holds its first picture as a still image, in a
+# stream of its own.
+RATE=10 encode avif-444-8.avif yuv444p 64x32 3 -vf "$bt709" \
+  -c:v libaom-av1 -cpu-used 8 -aom-params lossless=1 -f avif
+
+# --- What a file says about its geometry and its streams --------------------------------------
+# Pixels one and a third as wide as high, and a display matrix that turns the picture.
+encode "$scratch/sar.mp4" yuv420p 16x8 3 -vf "setsar=4/3,$bt709" "${x264[@]}"
+log h264-rotated-90-sar-4-3.mp4
+ff -display_rotation 90 -i "$scratch/sar.mp4" -c copy -map_metadata -1 -fflags +bitexact \
+  "$media/h264-rotated-90-sar-4-3.mp4"
+# Two video streams: the first is 16 by 8, the second 64 by 32 and marked as the default.
+log two-video-streams.mkv
+mapfile -t first < <(raw yuv420p 16x8)
+mapfile -t second < <(raw yuv420p 64x32)
+ff "${first[@]}" "${second[@]}" -map 0:v -map 1:v -frames:v 3 -an -threads 1 \
+  -map_metadata -1 -fflags +bitexact -flags:v +bitexact "${ffv1[@]}" \
+  -disposition:v:0 0 -disposition:v:1 default "$media/two-video-streams.mkv"
+# A picture attached to an audio file, as cover art is, and no video.
+log attached-picture-only.m4a
+mapfile -t picture < <(raw rgb24 16x8)
+ff -f lavfi -i anullsrc=sample_rate=8000:channel_layout=mono:duration=0.2 "${picture[@]}" \
+  -map 0:a -map 1:v -frames:v 1 -threads 1 -map_metadata -1 -fflags +bitexact \
+  -flags:a +bitexact -flags:v +bitexact -c:a aac -b:a 8k -c:v png \
+  -disposition:v attached_pic "$media/attached-picture-only.m4a"
+# The picture size changes after three frames: two bare MPEG-2 streams, one after the other.
+encode "$scratch/large.m2v" yuv420p 64x32 3 -c:v mpeg2video -b:v 600k -f mpeg2video
+encode "$scratch/small.m2v" yuv420p 16x8 3 -c:v mpeg2video -b:v 600k -f mpeg2video
+log size-changes.m2v
+cat "$scratch/large.m2v" "$scratch/small.m2v" >"$media/size-changes.m2v"
+# The same with the pixel format, with the colour tags and with the field order. The first two
+# end the decoding, and frames in another field order are counted.
+encode "$scratch/422.m2v" yuv422p 16x8 3 -c:v mpeg2video -b:v 600k -f mpeg2video
+log pixel-format-changes.m2v
+cat "$scratch/small.m2v" "$scratch/422.m2v" >"$media/pixel-format-changes.m2v"
+# Rewrites the colour tags of a bare MPEG-2 stream. Arguments: source, output, then the
+# numbers of the primaries, the transfer function and the matrix.
+retagged() {
+  ff -i "$1" -c copy -fflags +bitexact -f mpeg2video \
+    -bsf:v "mpeg2_metadata=colour_primaries=$3:transfer_characteristics=$4:matrix_coefficients=$5" \
+    "$2"
+}
+retagged "$scratch/small.m2v" "$scratch/bt709.m2v" 1 1 1
+log colour-changes.m2v
+cat "$scratch/small.m2v" "$scratch/bt709.m2v" >"$media/colour-changes.m2v"
+encode "$scratch/tff.m2v" yuv420p 64x32 3 -vf setfield=tff \
+  -c:v mpeg2video -flags:v +ilme+ildct+bitexact -q:v 2 -f mpeg2video
+encode "$scratch/bff.m2v" yuv420p 64x32 3 -vf setfield=bff \
+  -c:v mpeg2video -flags:v +ilme+ildct+bitexact -q:v 2 -f mpeg2video
+log field-order-changes.m2v
+cat "$scratch/tff.m2v" "$scratch/bff.m2v" >"$media/field-order-changes.m2v"
+# MPEG-2 stores each colour tag in a whole byte, and 200 is a number no standard gives a
+# meaning. The decoder must refuse it by that number.
+log mpeg2-primaries-number-200.m2v
+retagged "$scratch/small.m2v" "$media/mpeg2-primaries-number-200.m2v" 200 1 1
+
+# --- Pixel formats the analysis core has no frame for -----------------------------------------
+for format in yuv411p yuv410p yuv440p rgb565le gbrpf32le monob; do
+  log "unsupported-$format.nut"
+  ff -f lavfi -i testsrc=size=16x8:rate=25 -frames:v 1 -pix_fmt "$format" -an -threads 1 \
+    -map_metadata -1 -fflags +bitexact -flags:v +bitexact -c:v rawvideo -f nut \
+    "$media/unsupported-$format.nut"
+done
+
+# --- Damaged files ------------------------------------------------------------------------------
+# Sets `offset` and `size` to where a packet of a file's video starts and how long it is.
+# Arguments: file, packet number from 0.
+packet() {
+  read -r offset size < <(
+    ffprobe -v error -select_streams v:0 -show_entries packet=pos,size -of compact=p=0:nk=0 "$1" |
+      sed -n "$(($2 + 1))s/size=\\([0-9]*\\)|pos=\\([0-9]*\\)/\\2 \\1/p"
+  )
+}
+
+# Copies a file up to a byte offset. Arguments: source, offset, name of the copy.
+truncated() {
+  log "$3"
+  head -c "$2" "$1" >"$media/$3"
+}
+
+# Copies a file with every bit of the byte at an offset turned over. Arguments as above.
+flipped() {
+  log "$3"
+  cp "$1" "$media/$3"
+  local byte
+  byte=$(od -An -tu1 -j"$2" -N1 "$1")
+  # shellcheck disable=SC2059 # the format string is the octal escape of the new byte
+  printf "\\$(printf '%o' $((byte ^ 255)))" |
+    dd of="$media/$3" bs=1 seek="$2" conv=notrunc status=none
+}
+
+mp4="$media/h264-420-8-bt709.mp4"
+mkv="$media/h264-ntsc-1ms.mkv"
+# The index of the MP4 file promises nine frames. The first copy ends inside the ninth, the
+# second right before it, and the third inside the first.
+packet "$mp4" 8
+truncated "$mp4" $((offset + size / 2)) damaged-truncated-in-last-frame.mp4
+truncated "$mp4" "$offset" damaged-truncated-before-last-frame.mp4
+packet "$mp4" 0
+truncated "$mp4" $((offset + size / 2)) damaged-truncated-in-first-frame.mp4
+truncated "$mkv" $(($(stat -c %s "$mkv") - 10)) damaged-truncated.mkv
+# In MP4 a frame starts with the length of its first unit, and the changed byte makes that
+# length larger than the frame.
+packet "$mp4" 4
+flipped "$mp4" "$offset" damaged-frame-length.mp4
+# In Matroska the same place holds the header of the block the frame is in, so the frame and
+# all after it are lost to the reader.
+packet "$mkv" 2
+flipped "$mkv" "$offset" damaged-block-header.mkv
+# FFV1 keeps a checksum per slice and PNG one per chunk. GIF and WebP have none, and their
+# decoders notice that the compressed data stops making sense.
+for name in ffv1-420-8-bt601-625.mkv apng-rgb-8.apng gif-transparent.gif; do
+  packet "$media/$name" 2
+  flipped "$media/$name" $((offset + size / 2)) "damaged-data-${name%%-*}.${name##*.}"
+done
+# The ffprobe of this FFmpeg version cannot list the packets of an animated WebP file. The
+# offset is inside the second of its three frames.
+flipped "$media/webp-rgba.webp" 200 damaged-data-webp.webp
+# A transport stream with one of its 188-byte packets lost from the middle: the decoder gets
+# a picture with a hole and fills it from its neighbours.
+encode "$scratch/long.ts" yuv420p 64x32 9 -c:v mpeg2video -flags:v +bitexact -q:v 2 -g 9
+log damaged-lost-packet.ts
+ts_packets=$(($(stat -c %s "$scratch/long.ts") / 188))
+packets_before=$((ts_packets / 2))
+{
+  head -c $((packets_before * 188)) "$scratch/long.ts"
+  tail -c $(((ts_packets - packets_before - 1) * 188)) "$scratch/long.ts"
+} >"$media/damaged-lost-packet.ts"
+# A list of other files to play, which FFmpeg would read as one video. psecheck opens only
+# containers that hold their video themselves.
+log playlist.ffconcat
+printf 'ffconcat version 1.0\nfile h264-420-8-bt709.mp4\n' >"$media/playlist.ffconcat"
+log damaged-empty.mp4
+: >"$media/damaged-empty.mp4"
+log damaged-not-a-video.mp4
+printf 'This file holds text, not video.\n' >"$media/damaged-not-a-video.mp4"
+
+# --- A frame that is missing from a well-formed H.264 stream ----------------------------------
+# docs/adr/0085-a-frame-missing-from-an-h264-stream-is-found-by-its-frame-numbers.md has the
+# rule these files test: the decoder follows the frame numbers of the stream. FFmpeg's H.264
+# decoder predicts the frames after a missing one from a copy of an earlier frame and reports
+# no error.
+#
+# Nine frames that each depend on the one before, written without the fifth: once in MP4, where
+# a length stands before each unit of a frame, and once as a bare stream with start codes.
+# Without scenecut=0 the encoder would start anew at every frame of this source, and no frame
+# would depend on another.
+without_fifth_packet=(-bsf:v 'noise=drop=eq(n\,4)')
+only_p_frames=("${x264[@]}" -bf 0 -g 9 -refs 1 -x264-params scenecut=0)
+encode damaged-missing-frame.mp4 yuv420p 64x32 9 "${only_p_frames[@]}" \
+  "${without_fifth_packet[@]}"
+encode damaged-missing-frame.h264 yuv420p 64x32 9 "${only_p_frames[@]}" \
+  "${without_fifth_packet[@]}" -f h264
+
+# Frames that nothing depends on stand between the others here: I P b b P b b P b in the order
+# of the stream. The encoder writes such frames for this source only when it may lose detail,
+# hence no "${x264[@]}".
+with_b_frames=(-c:v libx264 -preset medium -crf 20 -bf 2 -b_strategy 0 -refs 1 -g 9
+  -x264-params scenecut=0:b-pyramid=none -f h264)
+# Without the second P frame. Every picture that is left carries the number of the picture
+# before it or the next number, and still a frame that others depend on is missing.
+encode damaged-missing-frame-after-b-frames.h264 yuv420p 64x32 9 "${with_b_frames[@]}" \
+  "${without_fifth_packet[@]}"
+# Without the first b frame. No number shows that, and the decoder cannot notice it.
+encode unnoticed-missing-frame-nothing-depends-on.h264 yuv420p 64x32 9 "${with_b_frames[@]}" \
+  -bsf:v 'noise=drop=eq(n\,2)'
+
+# A stream that starts with a picture other than an IDR picture, as a recording that begins in
+# the middle of a broadcast does: the last five frames of a stream whose second and third key
+# frame are no IDR pictures. The encoder writes such key frames only when it may lose detail.
+encode "$scratch/open-gop.h264" yuv420p 64x32 9 -c:v libx264 -preset medium -crf 20 -bf 2 -g 4 \
+  -x264-params open-gop=1:keyint=4:min-keyint=4:scenecut=0 -f h264
+packet "$scratch/open-gop.h264" 4
+log h264-starts-without-idr.h264
+tail -c "+$((offset + 1))" "$scratch/open-gop.h264" >"$media/h264-starts-without-idr.h264"
+# The same five frames without the third.
+packet "$media/h264-starts-without-idr.h264" 2
+log damaged-missing-frame-without-idr.h264
+{
+  head -c "$offset" "$media/h264-starts-without-idr.h264"
+  tail -c "+$((offset + size + 1))" "$media/h264-starts-without-idr.h264"
+} >"$media/damaged-missing-frame-without-idr.h264"
+
+# Parameter sets that change in the middle of a stream. FLV keeps them apart from the frames,
+# in a configuration record, and stores a second record where they change. The two halves of
+# this stream differ in the width of their frame numbers: the encoder writes five bits when a
+# frame may depend on sixteen others and four bits when it may depend on one. The frames hold
+# no parameter set, so the second record is the only place that states the new width.
+encode "$scratch/five-bit-numbers.h264" yuv420p 64x32 5 "${x264[@]}" -bf 0 -g 9 -refs 16 \
+  -x264-params scenecut=0 -f h264
+encode "$scratch/four-bit-numbers.h264" yuv420p 64x32 5 "${only_p_frames[@]}" -f h264
+cat "$scratch/five-bit-numbers.h264" "$scratch/four-bit-numbers.h264" >"$scratch/sets-change.h264"
+sets_apart='extract_extradata=remove=1'
+log h264-new-parameter-sets.flv
+ff -i "$scratch/sets-change.h264" -c copy -bsf:v "$sets_apart" -map_metadata -1 \
+  -fflags +bitexact "$media/h264-new-parameter-sets.flv"
+# The same file without the third frame of its second half.
+log damaged-missing-frame-after-new-parameter-sets.flv
+ff -i "$scratch/sets-change.h264" -c copy -bsf:v "$sets_apart,noise=drop=eq(n\,7)" \
+  -map_metadata -1 -fflags +bitexact "$media/damaged-missing-frame-after-new-parameter-sets.flv"
+
+# --- A packet without data --------------------------------------------------------------------
+# Only Theora gives a packet without data a meaning. NUT writes the size of a small frame in
+# the two bytes before it: 129 and 0 for the 128 bytes of a grey frame. The copy states 128
+# and 0 there, which is the size 0, and leaves the bytes of its third frame out.
+nut="$media/raw-gray.nut"
+packet "$nut" 2
+log damaged-empty-packet.nut
+if [ "$(od -An -tu1 -j"$((offset - 2))" -N2 "$nut" | tr -s ' ')" != " 129 0" ]; then
+  log "raw-gray.nut does not store the size of its third frame where this script expects it"
+  exit 1
+fi
+{
+  head -c "$((offset - 2))" "$nut"
+  printf '\200\000'
+  tail -c "+$((offset + size + 1))" "$nut"
+} >"$media/damaged-empty-packet.nut"
+
+# --- Damage that leaves no sign ---------------------------------------------------------------
+# A bare stream has no index and states no length. Cut right before its last packet, it is a
+# shorter stream that is well formed, and the decoder cannot notice the cut.
+bare="$media/h264-no-timestamps.h264"
+packet "$bare" 8
+truncated "$bare" "$offset" unnoticed-cut-at-a-frame-boundary.h264
+
+rm -r "$scratch"
+ls -l "$media" >&2

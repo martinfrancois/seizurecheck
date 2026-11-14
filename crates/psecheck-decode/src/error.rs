@@ -1,0 +1,195 @@
+//! Why a file could not be decoded.
+
+use std::error::Error;
+use std::fmt;
+use std::path::PathBuf;
+
+use psecheck_core::frame::FrameError;
+
+/// Where in a file decoding stopped.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Position {
+    /// How many frames of the file were decoded before decoding stopped, which is also the
+    /// number of the frame that was not decoded, counted from 0. In a repeated pass over a
+    /// looping animated image the count starts again, so it is always a frame of the file.
+    pub frame: u64,
+    /// The byte offset of the last packet read from the file when decoding stopped, when the
+    /// container knows it. A decoder works on several frames at once, so the damage is in this
+    /// packet or in one read shortly before it.
+    pub byte: Option<u64>,
+}
+
+impl fmt::Display for Position {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(formatter, "at frame {}", self.frame)?;
+        match self.byte {
+            Some(byte) => write!(
+                formatter,
+                ", at or shortly before the packet at byte {byte}"
+            ),
+            None => Ok(()),
+        }
+    }
+}
+
+/// Why a timestamp could not be given to a frame.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TimestampProblem {
+    /// The frame has no timestamp, and neither the frame before nor the stated frame rate gives
+    /// a duration to estimate one from.
+    CannotEstimate,
+    /// The frame's time is not after the time of the frame before.
+    NotIncreasing {
+        /// The time of the frame before, in ticks of the time base of the yielded frames.
+        previous: i64,
+        /// The time of this frame, in the same ticks.
+        current: i64,
+    },
+    /// The time does not fit a 64-bit tick count.
+    OutOfRange,
+    /// The file's time base is not a fraction above zero.
+    InvalidTimeBase,
+    /// A looping animated image has a last frame without a duration, so the time at which the
+    /// loop starts again is unknown.
+    LoopLengthUnknown,
+}
+
+impl fmt::Display for TimestampProblem {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::CannotEstimate => formatter.write_str(
+                "the frame has no timestamp and the file gives no duration to estimate one from",
+            ),
+            Self::NotIncreasing { previous, current } => write!(
+                formatter,
+                "the frame's time of {current} ticks is not after the {previous} ticks of the \
+                 frame before"
+            ),
+            Self::OutOfRange => formatter.write_str("the frame's time does not fit 64 bits"),
+            Self::InvalidTimeBase => {
+                formatter.write_str("the file's time base is not a fraction above zero")
+            }
+            Self::LoopLengthUnknown => formatter.write_str(
+                "the last frame of the looping image has no duration, so the loop has no length",
+            ),
+        }
+    }
+}
+
+/// Why a file was not decoded, or why decoding stopped.
+///
+/// Every variant means the same thing for a caller that gives a verdict: the file was not
+/// analysed in full, so there is no verdict.
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum DecodeError {
+    /// The file could not be opened or is not a container this crate reads.
+    Open {
+        /// The path that was asked for.
+        path: PathBuf,
+        /// What went wrong, in the words of the operating system or of FFmpeg.
+        message: String,
+    },
+    /// The file has no video to analyse.
+    NoVideoStream {
+        /// What the file has instead.
+        reason: String,
+    },
+    /// The build has no decoder for the video's codec.
+    UnsupportedCodec {
+        /// FFmpeg's name for the codec.
+        codec: String,
+    },
+    /// The decoder produces a pixel format the analysis core has no frame for.
+    UnsupportedPixelFormat {
+        /// FFmpeg's name for the pixel format.
+        format: String,
+        /// What about the format has no place in a frame.
+        reason: &'static str,
+    },
+    /// The file states a colour property the analysis core has no description for.
+    UnsupportedColour {
+        /// Which property: the primaries, the transfer function, the matrix or the range.
+        property: &'static str,
+        /// FFmpeg's name for the stated value.
+        tag: String,
+    },
+    /// The file is damaged or cut short, or the decoder had to make up part of a picture.
+    Damaged {
+        /// Where decoding stopped.
+        position: Position,
+        /// What FFmpeg reported.
+        message: String,
+    },
+    /// A property that must hold for the whole video changed between two frames.
+    Changed {
+        /// Where the change is.
+        position: Position,
+        /// Which property changed.
+        property: &'static str,
+        /// Its value in the frames before.
+        from: String,
+        /// Its value in this frame.
+        to: String,
+    },
+    /// A frame could not be given a timestamp.
+    Timestamp {
+        /// Which frame.
+        position: Position,
+        /// What is wrong with its time.
+        problem: TimestampProblem,
+    },
+    /// The analysis core refused a decoded frame.
+    Frame {
+        /// Which frame.
+        position: Position,
+        /// The core's reason.
+        error: FrameError,
+    },
+}
+
+impl fmt::Display for DecodeError {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Open { path, message } => {
+                write!(formatter, "cannot open {}: {message}", path.display())
+            }
+            Self::NoVideoStream { reason } => write!(formatter, "no video to analyse: {reason}"),
+            Self::UnsupportedCodec { codec } => {
+                write!(formatter, "no decoder for the codec {codec}")
+            }
+            Self::UnsupportedPixelFormat { format, reason } => {
+                write!(
+                    formatter,
+                    "unsupported pixel format {format}: it has {reason}"
+                )
+            }
+            Self::UnsupportedColour { property, tag } => {
+                write!(formatter, "unsupported {property} {tag}")
+            }
+            Self::Damaged { position, message } => {
+                write!(formatter, "the file is damaged {position}: {message}")
+            }
+            Self::Changed {
+                position,
+                property,
+                from,
+                to,
+            } => write!(
+                formatter,
+                "{property} changes from {from} to {to} {position}"
+            ),
+            Self::Timestamp { position, problem } => write!(formatter, "{problem} {position}"),
+            Self::Frame { position, error } => write!(formatter, "{error} {position}"),
+        }
+    }
+}
+
+impl Error for DecodeError {
+    fn source(&self) -> Option<&(dyn Error + 'static)> {
+        match self {
+            Self::Frame { error, .. } => Some(error),
+            _ => None,
+        }
+    }
+}

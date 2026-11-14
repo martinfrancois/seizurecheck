@@ -27,10 +27,15 @@ portable_checks() {
   step openspec validate --all --strict --no-interactive
   step cargo deny --locked check
   step actionlint
-  step shellcheck ci/check.sh ci/run crates/psecheck-testgen/vendor/update-pse-test-media.sh
+  step shellcheck ci/check.sh ci/run \
+    crates/psecheck-decode/tests/fixtures/generate.sh \
+    crates/psecheck-testgen/vendor/update-pse-test-media.sh
 }
 
 platform_checks() {
+  # psecheck-decode links the FFmpeg libraries this puts in place. It downloads
+  # them once and does nothing on a later run.
+  step cargo xtask fetch-ffmpeg
   step cargo clippy --locked --workspace --all-targets
   step cargo test --locked --workspace
 }

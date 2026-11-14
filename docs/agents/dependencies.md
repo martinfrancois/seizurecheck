@@ -13,6 +13,7 @@ actions, and the container image. The reasons are in
 | Node, OpenSpec, cargo-deny, actionlint, shellcheck | `mise.toml` |
 | Base image, rustup, mise | `ci/Containerfile` |
 | GitHub actions | `.github/workflows/`, by full commit SHA with the version in a comment |
+| FFmpeg libraries | `crates/psecheck-decode/ffmpeg-pin.toml`, as a release tag and a SHA3-256 digest per platform |
 
 `ci/Containerfile` installs Rust from `rust-toolchain.toml` and the tools from `mise.toml`, so
 neither file's versions are repeated anywhere. Keep it that way: a version that appears twice
@@ -35,7 +36,7 @@ will drift.
 6. Choosing between two or more maintained libraries is a decision. Record it, see
    [Specification and decision records](specification-and-decision-records.md).
 
-`psecheck-core` never depends on FFmpeg or on a crate that links it.
+`psecheck-core` never depends on FFmpeg or on a crate that links it. Only `psecheck-decode` does.
 
 ## New releases wait seven days
 
@@ -53,14 +54,55 @@ While the repository is private, Renovate opens its pull requests on Fridays in 
 - **Routine dependency updates** holds minor, patch and digest updates. Renovate merges it on its
   own once the hosted Linux job ran and passed.
 - **Reviewed dependency updates** holds major updates and the ones a check can't judge: the Rust
-  toolchain, OpenSpec and rustup. Each comes with a note in the pull request that says what to do
-  by hand. Do that, then run `ci/run`.
+  toolchain, OpenSpec, rustup and the FFmpeg libraries. Each comes with a note in the pull request
+  that says what to do by hand. Do that, then run `ci/run`.
 
 Security fixes arrive in their own pull requests on any day.
 
 When the account's hosted minutes are used up, the Linux job fails without running, and Renovate
 merges nothing on its own. That is intended. Run `ci/run` on the branch and merge it when it
 passes. See [Local CI and platforms](local-ci.md).
+
+## The FFmpeg libraries
+
+`psecheck-decode` links a decode-only static build of FFmpeg. The build is a release of
+[ffmpeg-decode-static](https://github.com/martinfrancois/ffmpeg-decode-static), with one archive
+per platform. `crates/psecheck-decode/ffmpeg-pin.toml` names the release and the SHA3-256 digest of
+each archive, and nothing else in the repository names them.
+
+```sh
+cargo xtask fetch-ffmpeg
+```
+
+That command downloads the archive for the machine it runs on, refuses it unless the digest
+matches, and unpacks it into the directory `FFMPEG_DIR` names. `.cargo/config.toml` sets the
+variable to `target/ffmpeg`, and `ci/Containerfile` sets it to a directory in the build volume.
+`ci/check.sh` runs the command before it compiles, so `ci/run` and the hosted jobs need no extra
+step. When the directory already holds the pinned archive, the command does nothing and needs no
+network. It never removes a directory it did not write. `cargo clean` removes the libraries with
+the rest of the build output, and the next `ci/run` downloads them again.
+
+The reasons are in
+[ADR 0072](../adr/0072-the-ffmpeg-archive-is-fetched-by-an-xtask-from-one-pin-file.md).
+
+### Moving to another FFmpeg build
+
+Renovate proposes a new release of the build once it is seven days old, in the bundle a person
+reviews. The pull request changes only the tag, and the download fails until the digests follow:
+
+1. Open `checksums.txt` of the release and copy the `SHA3-256` value of each archive that
+   `ffmpeg-pin.toml` lists into that file.
+2. Run `ci/run`. It downloads the new archive and removes the build output of `ffmpeg-sys-next`,
+   which Cargo would otherwise reuse.
+3. Read the result of the test `every_fixture_decodes_to_its_pinned_digest`. A digest that changed
+   means the new FFmpeg decodes that fixture to other sample values. Find out why before you
+   replace the digest in `crates/psecheck-decode/tests/fixtures/digests.txt`: a lossless fixture
+   must never change, and a change in a lossy one can move a verdict.
+4. Start the workflow by hand, `gh workflow run ci.yml --ref <branch>`, so that macOS and Windows
+   build and test with their archives. Say in the pull request what ran.
+
+The crates `ffmpeg-next` and `ffmpeg-sys-next` must fit the FFmpeg version of the build. The
+release notes of the build say which crate version it was tested with.
 
 ## When the toolchain reaches Rust 1.100
 

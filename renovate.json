@@ -10,6 +10,20 @@
     "helpers:pinGitHubActionDigests",
     "customManagers:dockerfileVersions"
   ],
+  "customManagers": [
+    {
+      "customType": "regex",
+      "description": "The release of the decode-only FFmpeg build that psecheck-decode links. The repository of the build is read from the address in the same file, so its name is written once.",
+      "managerFilePatterns": [
+        "/^crates/psecheck-decode/ffmpeg-pin\\.toml$/"
+      ],
+      "matchStrings": [
+        "release = \"(?<currentValue>[^\"]+)\"\\nurl = \"https://github\\.com/(?<depName>[^/\"]+/[^/\"]+)/releases/download/"
+      ],
+      "datasourceTemplate": "github-releases",
+      "versioningTemplate": "regex:^v(?<major>\\d+)\\.(?<minor>\\d+)\\.(?<patch>\\d+)-(?<build>\\d+)$"
+    }
+  ],
   "rebaseWhen": "conflicted",
   "reviewers": [
     "martinfrancois"
@@ -102,6 +116,18 @@
       "automerge": false,
       "prBodyNotes": [
         "Replace both SHA-256 values in ci/Containerfile with the contents of https://static.rust-lang.org/rustup/archive/<version>/x86_64-unknown-linux-gnu/rustup-init.sha256 and the aarch64-unknown-linux-gnu one, then run `ci/run`."
+      ]
+    },
+    {
+      "description": "crates/psecheck-decode/ffmpeg-pin.toml holds one digest per platform, which Renovate cannot compute, so the download is refused until a person replaces them. A newer FFmpeg may also decode a video to other sample values, and psecheck promises the same verdict on every platform, so a person reads what changed.",
+      "matchFileNames": [
+        "crates/psecheck-decode/ffmpeg-pin.toml"
+      ],
+      "automerge": false,
+      "semanticCommitType": "chore",
+      "semanticCommitScope": "deps",
+      "prBodyNotes": [
+        "Follow the section \"Moving to another FFmpeg build\" in docs/agents/dependencies.md in the same pull request: replace every digest, run `ci/run`, and start the workflow by hand so that macOS and Windows build and test with their archives."
       ]
     },
     {

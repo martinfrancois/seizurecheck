@@ -22,8 +22,15 @@ unmaintained = "all"
 # example BSD-2-Clause, BSD-3-Clause, ISC and Unicode-3.0. What may not: GPL and
 # AGPL, which would put the whole program under their terms, and any licence
 # that restricts use or redistribution.
-allow = ["Apache-2.0", "BSD-3-Clause", "MIT", "Unicode-3.0", "Zlib"]
+allow = ["Apache-2.0", "BSD-3-Clause", "ISC", "MIT", "Unicode-3.0", "Zlib"]
 unused-allowed-license = "deny"
+# The FFmpeg bindings are under the WTFPL, which is accepted for these two
+# crates and for no other: a third crate under it is a new decision. See
+# docs/adr/0084-the-wtfpl-of-the-ffmpeg-bindings-is-accepted.md
+exceptions = [
+    { allow = ["WTFPL"], crate = "ffmpeg-next" },
+    { allow = ["WTFPL"], crate = "ffmpeg-sys-next" },
+]
 
 [bans]
 # Two versions of one crate mean two copies of its code in the program. Name

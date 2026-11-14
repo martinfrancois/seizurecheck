@@ -1,0 +1,94 @@
+//! What a file says about itself, for the report.
+
+use std::time::Duration;
+
+use psecheck_core::frame::{FieldOrder, FrameFormat, TimeBase};
+
+use crate::colour::ColourTags;
+
+/// A fraction of two whole numbers above zero.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Rational {
+    /// The number above the line.
+    pub numerator: u32,
+    /// The number below the line.
+    pub denominator: u32,
+}
+
+impl Rational {
+    /// The fraction, when both numbers are above zero. FFmpeg writes a value it does not know
+    /// as a fraction with a zero.
+    pub(crate) fn new((numerator, denominator): (i32, i32)) -> Option<Self> {
+        Some(Self {
+            numerator: u32::try_from(numerator).ok().filter(|&number| number > 0)?,
+            denominator: u32::try_from(denominator)
+                .ok()
+                .filter(|&number| number > 0)?,
+        })
+    }
+}
+
+/// What the container, the video stream and the first decoded frame say about a video.
+///
+/// Only [`Self::format`] and [`Self::time_base`] describe the frames the analysis gets. The rest
+/// is for the report.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct VideoInfo {
+    /// FFmpeg's name for the container format, for example `matroska,webm`.
+    pub container: String,
+    /// FFmpeg's name for the codec, for example `h264`.
+    pub codec: String,
+    /// FFmpeg's name for the pixel format the decoder produces, for example `yuv420p10le`.
+    pub pixel_format: String,
+    /// The index of the decoded video stream in the file.
+    pub stream: usize,
+    /// How many video streams the file has. Pictures attached to the file, such as cover art,
+    /// do not count.
+    pub video_streams: usize,
+    /// The size, bit depth, colour description and field order every yielded frame has.
+    pub format: FrameFormat,
+    /// Which parts of the colour description the file states. The others were filled in by the
+    /// rule for files without colour tags, which a report lists as an interpretation.
+    pub tagged: ColourTags,
+    /// The time base of the timestamps of the yielded frames. It is finer than the container's
+    /// when the container cannot hold the exact frame times.
+    pub time_base: TimeBase,
+    /// The frames per second the file states, when it states a rate. A file with a variable
+    /// frame rate states an average.
+    pub frame_rate: Option<Rational>,
+    /// The duration the container states. The analysis does not use it.
+    pub duration: Option<Duration>,
+    /// The number of frames the container states for the stream, when it states one.
+    pub frame_count: Option<u64>,
+    /// Whether the stream's parameters say its frames are interlaced, when they say anything.
+    /// The field order of [`Self::format`] is the one of the first decoded frame.
+    pub stated_field_order: Option<FieldOrder>,
+    /// The width of a pixel over its height, when the file states a shape. The frames are not
+    /// resampled to square pixels.
+    pub sample_aspect_ratio: Option<Rational>,
+    /// The angle in whole degrees, counter-clockwise, by which the file asks a player to turn
+    /// the picture. The frames are not turned.
+    pub rotation: Option<i32>,
+    /// Whether the file is an animated image, which a viewer sees in a loop.
+    pub animated_image: bool,
+}
+
+/// What the decoder had to decide while it read the frames. A report lists each count above
+/// zero, because each stands for a reading the file did not spell out.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Notes {
+    /// Frames that had no timestamp and got the end of the frame before as their time.
+    pub estimated_timestamps: u64,
+    /// Frames with pixels that were not opaque and were put on the backdrop.
+    pub transparent_frames: u64,
+    /// Frames whose field order differs from the one in [`VideoInfo::format`], as happens in a
+    /// video that mixes interlaced and progressive material.
+    pub frames_with_other_field_order: u64,
+    /// How often the frames of a looping animated image were decoded again after the first
+    /// pass.
+    pub repeated_passes: u64,
+    /// Packets of a Theora video that held no data and were left out. Theora stores a frame
+    /// that repeats the one before this way, so the frame before stays on screen until the
+    /// time of the next frame. In any other codec such a packet is an error.
+    pub packets_without_data: u64,
+}

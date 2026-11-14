@@ -1,0 +1,457 @@
+//! What a file says about itself, and how its colour tags are read.
+
+use std::time::Duration;
+
+use psecheck_core::colour::{ColourDescription, Matrix, Primaries, Range, Transfer};
+use psecheck_core::frame::{BitDepth, FieldOrder, FrameFormat, TimeBase};
+use psecheck_decode::{ColourTags, DecodeError, Options, Rational, VideoFile, VideoInfo};
+
+use crate::{fixture, frames, once, open};
+
+fn info(name: &str) -> VideoInfo {
+    open(name, &once()).info().clone()
+}
+
+fn colour(
+    primaries: Primaries,
+    transfer: Transfer,
+    matrix: Matrix,
+    range: Range,
+) -> ColourDescription {
+    ColourDescription {
+        primaries,
+        transfer,
+        matrix,
+        range,
+    }
+}
+
+/// The tags of a file that states all four properties.
+fn all_stated(colour: ColourDescription) -> ColourTags {
+    ColourTags {
+        primaries: Some(colour.primaries),
+        transfer: Some(colour.transfer),
+        matrix: Some(colour.matrix),
+        range: Some(colour.range),
+    }
+}
+
+const BT709_VIDEO: ColourDescription = ColourDescription {
+    primaries: Primaries::Bt709,
+    transfer: Transfer::SdrVideo,
+    matrix: Matrix::Bt709,
+    range: Range::Narrow,
+};
+
+#[test]
+fn an_mp4_file_reports_its_container_stream_and_frame_format() {
+    assert_eq!(
+        info("h264-420-8-bt709.mp4"),
+        VideoInfo {
+            container: "mov,mp4,m4a,3gp,3g2,mj2".to_owned(),
+            codec: "h264".to_owned(),
+            pixel_format: "yuv420p".to_owned(),
+            stream: 0,
+            video_streams: 1,
+            format: FrameFormat {
+                width: 16,
+                height: 8,
+                bit_depth: BitDepth::new(8).unwrap(),
+                colour: BT709_VIDEO,
+                field_order: FieldOrder::Progressive,
+            },
+            tagged: all_stated(BT709_VIDEO),
+            // 25 frames per second in the 12,800 ticks per second the encoder chose.
+            time_base: TimeBase::new(1, 12_800).unwrap(),
+            frame_rate: Some(Rational {
+                numerator: 25,
+                denominator: 1
+            }),
+            duration: Some(Duration::from_millis(360)),
+            frame_count: Some(9),
+            stated_field_order: Some(FieldOrder::Progressive),
+            sample_aspect_ratio: None,
+            rotation: None,
+            animated_image: false,
+        }
+    );
+}
+
+#[test]
+fn every_frame_carries_the_format_of_the_info() {
+    let video = open("h264-420-10.mkv", &once());
+    let format = video.info().format;
+    assert_eq!(format.bit_depth, BitDepth::new(10).unwrap());
+    for frame in video {
+        assert_eq!(*frame.unwrap().format(), format);
+    }
+}
+
+#[test]
+fn stated_colour_tags_are_taken_as_stated() {
+    let cases = [
+        (
+            "ffv1-420-8-bt601-625.mkv",
+            colour(
+                Primaries::Bt601Line625,
+                Transfer::SdrVideo,
+                Matrix::Bt601,
+                Range::Narrow,
+            ),
+        ),
+        (
+            "ffv1-420-8-bt601-525.mkv",
+            colour(
+                Primaries::Bt601Line525,
+                Transfer::SdrVideo,
+                Matrix::Bt601,
+                Range::Narrow,
+            ),
+        ),
+        (
+            "ffv1-422-10-bt2020-sdr.mkv",
+            colour(
+                Primaries::Bt2020,
+                Transfer::SdrVideo,
+                Matrix::Bt2020NonConstant,
+                Range::Narrow,
+            ),
+        ),
+        (
+            "ffv1-444-12-bt2020-hlg.mkv",
+            colour(
+                Primaries::Bt2020,
+                Transfer::Hlg,
+                Matrix::Bt2020NonConstant,
+                Range::Narrow,
+            ),
+        ),
+        (
+            "hevc-420-10-bt2020-pq.mkv",
+            colour(
+                Primaries::Bt2020,
+                Transfer::Pq,
+                Matrix::Bt2020NonConstant,
+                Range::Narrow,
+            ),
+        ),
+        (
+            "ffv1-420-8-srgb-transfer.mkv",
+            colour(
+                Primaries::Bt709,
+                Transfer::Srgb,
+                Matrix::Bt709,
+                Range::Narrow,
+            ),
+        ),
+        (
+            "h264-420-8-full-range.mp4",
+            colour(
+                Primaries::Bt709,
+                Transfer::SdrVideo,
+                Matrix::Bt709,
+                Range::Full,
+            ),
+        ),
+        ("vp9-420-8.webm", BT709_VIDEO),
+        ("av1-420-8.mp4", BT709_VIDEO),
+        ("prores-422-10.mov", BT709_VIDEO),
+        ("mpeg2-interlaced-tff.ts", BT709_VIDEO),
+    ];
+    for (name, expected) in cases {
+        let info = info(name);
+        assert_eq!(info.format.colour, expected, "{name}");
+        assert_eq!(info.tagged, all_stated(expected), "{name}");
+    }
+}
+
+#[test]
+fn a_ycbcr_file_without_tags_is_read_by_its_height() {
+    // 576 lines: the BT.601 matrix, and the primaries of the 625-line system that has this
+    // height.
+    let info576 = info("ffv1-untagged-576-lines.mkv");
+    assert_eq!(
+        info576.format.colour,
+        colour(
+            Primaries::Bt601Line625,
+            Transfer::SdrVideo,
+            Matrix::Bt601,
+            Range::Narrow
+        )
+    );
+    // 577 lines: BT.709.
+    let info577 = info("ffv1-untagged-577-lines.mkv");
+    assert_eq!(info577.format.colour, BT709_VIDEO);
+    // Matroska always states a range. Nothing else is stated.
+    let only_range = ColourTags {
+        primaries: None,
+        transfer: None,
+        matrix: None,
+        range: Some(Range::Narrow),
+    };
+    assert_eq!(info576.tagged, only_range);
+    assert_eq!(info577.tagged, only_range);
+
+    // A raw file of 8 lines states nothing at all.
+    let raw = info("raw-yuv420p.nut");
+    assert_eq!(
+        raw.format.colour,
+        colour(
+            Primaries::Bt601Line525,
+            Transfer::SdrVideo,
+            Matrix::Bt601,
+            Range::Narrow
+        )
+    );
+    assert_eq!(
+        raw.tagged,
+        ColourTags {
+            primaries: None,
+            transfer: None,
+            matrix: None,
+            range: None,
+        }
+    );
+}
+
+#[test]
+fn an_rgb_file_without_tags_is_read_as_full_range_srgb() {
+    let srgb = colour(
+        Primaries::Bt709,
+        Transfer::Srgb,
+        Matrix::Identity,
+        Range::Full,
+    );
+    for name in ["raw-rgb24.nut", "gif-transparent.gif", "webp-rgba.webp"] {
+        let info = info(name);
+        assert_eq!(info.format.colour, srgb, "{name}");
+        assert_eq!(
+            info.tagged,
+            ColourTags {
+                primaries: None,
+                transfer: None,
+                matrix: Some(Matrix::Identity),
+                range: None,
+            },
+            "{name}"
+        );
+    }
+    // PNG and FFV1 state the range of their R'G'B' as well.
+    for name in ["apng-rgb-8.apng", "apng-gray-8.apng", "ffv1-gbrp-10.mkv"] {
+        let info = info(name);
+        assert_eq!(info.format.colour, srgb, "{name}");
+        assert_eq!(info.tagged.range, Some(Range::Full), "{name}");
+        assert_eq!(info.tagged.matrix, Some(Matrix::Identity), "{name}");
+    }
+}
+
+#[test]
+fn motion_jpeg_is_full_range_ycbcr_with_the_matrix_its_decoder_states() {
+    let info = info("mjpeg-420-full-range.avi");
+    assert_eq!(info.pixel_format, "yuvj420p");
+    assert_eq!(
+        info.format.colour,
+        colour(
+            Primaries::Bt601Line625,
+            Transfer::SdrVideo,
+            Matrix::Bt601,
+            Range::Full
+        )
+    );
+    assert_eq!(
+        info.tagged,
+        ColourTags {
+            primaries: None,
+            transfer: None,
+            matrix: Some(Matrix::Bt601),
+            range: Some(Range::Full),
+        }
+    );
+}
+
+#[test]
+fn bit_depths_are_the_ones_of_the_source() {
+    let cases = [
+        ("raw-yuv420p.nut", 8),
+        ("h264-420-10.mkv", 10),
+        ("ffv1-444-12-bt2020-hlg.mkv", 12),
+        ("ffv1-420-16.mkv", 16),
+        ("apng-rgb-16.apng", 16),
+        ("prores-4444-alpha.mov", 12),
+    ];
+    for (name, bits) in cases {
+        assert_eq!(info(name).format.bit_depth.bits(), bits, "{name}");
+    }
+}
+
+#[test]
+fn interlaced_video_reports_which_field_is_first() {
+    for (name, order) in [
+        ("mpeg2-interlaced-tff.ts", FieldOrder::TopFieldFirst),
+        ("mpeg2-interlaced-bff.ts", FieldOrder::BottomFieldFirst),
+    ] {
+        let mut video = open(name, &once());
+        assert_eq!(video.info().format.field_order, order, "{name}");
+        assert_eq!(video.info().stated_field_order, Some(order), "{name}");
+        assert_eq!(video.by_ref().count(), 9, "{name}");
+        assert_eq!(video.notes().frames_with_other_field_order, 0, "{name}");
+    }
+}
+
+#[test]
+fn rotation_and_pixel_shape_are_reported_and_the_frames_keep_their_size() {
+    let info = info("h264-rotated-90-sar-4-3.mp4");
+    assert_eq!(info.rotation, Some(90));
+    assert_eq!(
+        info.sample_aspect_ratio,
+        Some(Rational {
+            numerator: 4,
+            denominator: 3
+        })
+    );
+    assert_eq!((info.format.width, info.format.height), (16, 8));
+}
+
+#[test]
+fn the_default_stream_is_the_one_ffmpeg_picks_and_another_can_be_asked_for() {
+    // The second stream is marked as the default one.
+    let picked = info("two-video-streams.mkv");
+    assert_eq!((picked.stream, picked.video_streams), (1, 2));
+    assert_eq!((picked.format.width, picked.format.height), (64, 32));
+
+    let first = Options {
+        stream: Some(0),
+        ..once()
+    };
+    let asked = open("two-video-streams.mkv", &first);
+    assert_eq!(asked.info().stream, 0);
+    assert_eq!(
+        (asked.info().format.width, asked.info().format.height),
+        (16, 8)
+    );
+    assert_eq!(frames("two-video-streams.mkv", &first).len(), 3);
+
+    let missing = Options {
+        stream: Some(2),
+        ..once()
+    };
+    assert_eq!(
+        VideoFile::open_with(fixture("two-video-streams.mkv"), &missing).err(),
+        Some(DecodeError::NoVideoStream {
+            reason: "stream 2 is not a video stream".to_owned()
+        })
+    );
+}
+
+#[test]
+fn an_avif_sequence_is_decoded_and_its_still_picture_is_not() {
+    let info = info("avif-444-8.avif");
+    // The file holds its first picture a second time, as a still image in a stream of its own.
+    assert_eq!((info.stream, info.video_streams), (1, 2));
+    assert_eq!(info.codec, "av1");
+    assert_eq!(info.frame_count, Some(3));
+}
+
+#[test]
+fn animated_images_are_told_from_video() {
+    for name in [
+        "gif-transparent.gif",
+        "apng-rgb-8.apng",
+        "webp-rgba.webp",
+        "avif-444-8.avif",
+    ] {
+        assert!(info(name).animated_image, "{name}");
+    }
+    for name in ["h264-420-8-bt709.mp4", "av1-420-8.mp4", "raw-rgb24.nut"] {
+        assert!(!info(name).animated_image, "{name}");
+    }
+}
+
+#[test]
+fn the_linked_ffmpeg_is_the_one_of_the_pinned_build() {
+    // A release of the build is named after its FFmpeg version, for example v9.0.2-1.
+    let pin = include_str!("../../ffmpeg-pin.toml");
+    let release_of_this_version = format!("release = \"v{}-", psecheck_decode::ffmpeg_version());
+    assert!(
+        pin.contains(&release_of_this_version),
+        "{release_of_this_version}"
+    );
+}
+
+#[test]
+fn every_container_on_the_list_is_read() {
+    // One fixture per reader on the list of containers the decoder opens, by FFmpeg's name
+    // for the reader, with the number of frames the file holds.
+    let cases = [
+        ("h264-420-8-bt709.mp4", "mov,mp4,m4a,3gp,3g2,mj2", 9),
+        ("ffv1-gray-8.mkv", "matroska,webm", 3),
+        ("mjpeg-420-full-range.avi", "avi", 3),
+        ("mpeg2-interlaced-tff.ts", "mpegts", 9),
+        ("mpeg2-program-stream.mpg", "mpeg", 9),
+        ("field-order-changes.m2v", "mpegvideo", 6),
+        ("mpeg4-bare.m4v", "m4v", 3),
+        ("h264-no-timestamps.h264", "h264", 9),
+        ("hevc-bare.hevc", "hevc", 3),
+        ("av1-bare.obu", "obu", 3),
+        ("av1.ivf", "ivf", 3),
+        ("raw-yuv420p.nut", "nut", 3),
+        ("h264.flv", "flv", 3),
+        ("wmv2.asf", "asf", 3),
+        ("mpeg2.mxf", "mxf", 3),
+        ("theora.ogv", "ogg", 3),
+        ("gif-transparent.gif", "gif", 3),
+        ("apng-rgb-8.apng", "apng", 3),
+        ("webp-rgba.webp", "webp_anim", 3),
+        ("still.webp", "webp_pipe", 1),
+        ("still.png", "png_pipe", 1),
+        ("still.jpg", "jpeg_pipe", 1),
+    ];
+    // FFmpeg gives some readers several names, and the list holds one or two of them.
+    let read: Vec<&str> = cases
+        .iter()
+        .flat_map(|(_, container, _)| container.split(','))
+        .collect();
+    for listed in psecheck_decode::containers() {
+        assert!(read.contains(listed), "no fixture is read as {listed}");
+    }
+    for (name, container, count) in cases {
+        let mut video = open(name, &once());
+        assert_eq!(video.info().container, container, "{name}");
+        let decoded = video
+            .by_ref()
+            .collect::<Result<Vec<_>, _>>()
+            .unwrap_or_else(|error| panic!("{name} does not decode: {error}"));
+        assert_eq!(decoded.len(), count, "{name}");
+    }
+}
+
+#[test]
+fn frames_in_another_field_order_are_counted() {
+    // Three frames with the top field first, then three with the bottom field first.
+    let mut video = open("field-order-changes.m2v", &once());
+    assert_eq!(video.info().format.field_order, FieldOrder::TopFieldFirst);
+    assert_eq!(video.by_ref().count(), 6);
+    assert_eq!(video.notes().frames_with_other_field_order, 3);
+}
+
+#[test]
+fn packets_without_data_are_left_out_and_counted() {
+    // The file holds three packets, and the second and third hold no data: each stands for
+    // a repeat of the first frame.
+    let mut video = open("theora-repeated-frames.ogv", &once());
+    assert_eq!(video.by_ref().count(), 1);
+    assert_eq!(video.notes().packets_without_data, 2);
+    let mut other = open("h264-420-8-bt709.mp4", &once());
+    assert_eq!(other.by_ref().count(), 9);
+    assert_eq!(other.notes().packets_without_data, 0);
+}
+
+#[test]
+fn a_single_picture_is_one_frame_and_no_animated_image() {
+    for name in ["still.png", "still.jpg", "still.webp"] {
+        let mut video = open(name, &Options::default());
+        assert!(!video.info().animated_image, "{name}");
+        assert_eq!(video.by_ref().count(), 1, "{name}");
+        assert_eq!(video.notes().repeated_passes, 0, "{name}");
+    }
+}

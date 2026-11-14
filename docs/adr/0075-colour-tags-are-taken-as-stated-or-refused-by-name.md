@@ -1,0 +1,127 @@
+---
+status: accepted
+date: 2026-11-14
+decision-makers: ["implementing coding agent, under the owner's autonomy rule of 2026-11-13"]
+consulted: []
+informed: [martinfrancois, Future maintainers and coding agents working on this repository]
+---
+
+# Colour tags are taken as stated or refused by name
+
+## Context and Problem Statement
+
+A frame of the analysis core carries a colour description: primaries, transfer function, matrix
+and range. A file states each of the four with a tag, or leaves it out.
+[ADR 0042](0042-photometric-model-per-standard-and-content-type.md) decided how a file without
+tags is read: Y'CbCr as SDR video with the BT.709 matrix above 576 lines and BT.601 otherwise,
+R'G'B' as sRGB. It left open what happens to a tag the core has no value for, and which
+primaries and range a file gets that states neither. What does the decoder do with each tag?
+
+## Decision Drivers
+
+* A wrong colour description gives a wrong luminance and so a wrong verdict.
+* A report must be able to say which parts of the description the file stated and which were
+  filled in, because the filled-in parts are an interpretation.
+* A file must never be analysed with a colour description psecheck made up for a tag it does not
+  know.
+
+## Considered Options
+
+* Take each stated tag as it is, refuse a tag without a counterpart, and fill in missing tags by
+  a fixed rule
+* Map unknown tags to the nearest known one
+* Refuse every file with a missing tag
+* Read every file as BT.709
+
+## Decision Outcome
+
+Chosen option: "Take each stated tag as it is, refuse a tag without a counterpart, and fill in
+missing tags by a fixed rule", because it never analyses with a description the file contradicts,
+and it still reads the many files that state nothing.
+
+Stated tags:
+
+* Matrix: BT.709, BT.601 (both of its tags) and BT.2020 non-constant luminance. Any other matrix
+  tag is refused by name, among them constant-luminance BT.2020, YCgCo and ICtCp.
+* Primaries: BT.709, the 525-line and the 625-line set of BT.601, and BT.2020. SMPTE 240M counts
+  as the 525-line set, which has the same values. Any other is refused by name, among them
+  Display P3 and DCI-P3.
+* Transfer function: the SDR television curves count as one (BT.709, BT.601, SMPTE 240M, gamma
+  2.2 and 2.8, BT.2020 at 10 and 12 bits), then sRGB, PQ and HLG. Any other is refused by name,
+  among them linear light and the logarithmic curves.
+* Range: narrow or full, as stated.
+* R'G'B' has the identity matrix whatever the matrix tag says, also when the tag is a number
+  without a name. The matrix tag of an R'G'B' picture is never a reason to refuse it.
+* A number the bindings have no enumerator for is refused as that number. MPEG-2 and Matroska
+  store a tag in a whole byte or more, and FFmpeg hands the number on unchecked. The decoder
+  reads each tag as the integer it is stored as, because the bindings declare the tags as Rust
+  enumerations, and a number outside an enumeration must never be read as one. The lists of
+  enumerators the decoder looks a number up in are written out in `src/ffi/mod.rs`. A tag
+  FFmpeg knows and a list lacks is refused by its number instead of its name, so a gap in a
+  list never lets a file through.
+
+Missing tags, an interpretation in the sense of the glossary:
+
+* Matrix of Y'CbCr: BT.709 above 576 lines, BT.601 otherwise, as ADR 0042 set.
+* Primaries of Y'CbCr: the ones of the system the matrix belongs to. With a stated BT.601 matrix,
+  its tag says which of the two sets. Without a matrix tag, a file of exactly 576 lines gets the
+  625-line set and a smaller one the 525-line set.
+* Transfer function: SDR video for Y'CbCr, sRGB for R'G'B'.
+* Range: narrow for Y'CbCr, full for R'G'B'.
+
+`VideoInfo::tagged` says for each of the four whether the file stated it.
+
+### Consequences
+
+* Good, because a report can list the filled-in properties as the interpretation they are.
+* Good, because a Display P3 or a linear-light file is refused with the tag's name and never
+  measured with the wrong primaries or curve.
+* Bad, because wide-gamut files from phones, which often carry Display P3 tags, are refused until
+  the core has those primaries.
+* Bad, because a PAL-sized file with wrong or missing tags is read as BT.601 although some are
+  BT.709. FFmpeg-based players read it the same way.
+
+### Confirmation
+
+The unit tests in `crates/psecheck-decode/src/colour.rs` hold one case per tag and the three cases
+around 576 lines. `stated_colour_tags_are_taken_as_stated`,
+`a_ycbcr_file_without_tags_is_read_by_its_height` and
+`an_rgb_file_without_tags_is_read_as_full_range_srgb` in `tests/decode/facts.rs` and
+`colour_tags_without_a_description_are_refused_by_name` in `tests/decode/refusals.rs` check the
+same on files. `a_colour_tag_number_without_a_name_is_refused_as_that_number` in the same file
+decodes an MPEG-2 stream whose primaries tag is 200.
+
+## Pros and Cons of the Options
+
+### Take each stated tag as it is, refuse a tag without a counterpart, and fill in missing tags by a fixed rule
+
+A known tag becomes the core's value, an unknown one is an error that names it, and a missing one
+is filled in by content type and frame height.
+
+* Good, because every colour description a frame carries is either stated by the file or listed
+  as filled in.
+* Bad, because some files that every player shows are refused.
+
+### Map unknown tags to the nearest known one
+
+Display P3 would be read as BT.709, linear light as sRGB, and so on.
+
+* Good, because more files would be analysed.
+* Bad, because the luminance of saturated colours would be wrong by an amount nobody stated, and
+  the verdict would not say so.
+
+### Refuse every file with a missing tag
+
+Only a file that states all four properties would be analysed.
+
+* Good, because nothing would be filled in.
+* Bad, because most GIF, MPEG-2 and older H.264 files state none, and they are the files psecheck
+  is for.
+
+### Read every file as BT.709
+
+Tags would be ignored.
+
+* Good, because it is the simplest rule.
+* Bad, because a BT.601 or BT.2020 file would get wrong luminance, and HDR could not be told from
+  SDR.
