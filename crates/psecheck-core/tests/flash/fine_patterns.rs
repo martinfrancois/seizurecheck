@@ -168,9 +168,20 @@ pub fn analysis_of_frames(
     white: impl Fn(u64, u64) -> bool,
     rule_sets: &[RuleSet],
 ) -> Analysis {
+    analysis_of_frames_sized(WIDTH, HEIGHT, frames, white, rule_sets)
+}
+
+/// The same for frames of `width` by `height` pixels.
+pub fn analysis_of_frames_sized(
+    width: u32,
+    height: u32,
+    frames: u64,
+    white: impl Fn(u64, u64) -> bool,
+    rule_sets: &[RuleSet],
+) -> Analysis {
     let format = FrameFormat {
-        width: WIDTH,
-        height: HEIGHT,
+        width,
+        height,
         bit_depth: BitDepth::new(8).expect("8 bits"),
         colour: ColourDescription {
             primaries: Primaries::Bt709,
@@ -182,7 +193,7 @@ pub fn analysis_of_frames(
     };
     let time_base = TimeBase::new(1, 30).expect("a time base");
     let frames = (0..frames).map(|frame| {
-        let samples = (0..u64::from(WIDTH * HEIGHT))
+        let samples = (0..u64::from(width * height))
             .flat_map(|index| [if white(frame, index) { 255 } else { 0 }; 3])
             .collect();
         let timestamp = Timestamp {
