@@ -43,7 +43,7 @@ fn identifier(rule_set: TraceRuleSet) -> &'static str {
         TraceRuleSet::Iso => "iso-9241-391",
         TraceRuleSet::Wcag => "wcag-2-3-1",
         TraceRuleSet::Trace2024 => "trace-2024",
-        TraceRuleSet::NhkJba => panic!("the command does not offer the NHK/JBA guideline yet"),
+        TraceRuleSet::NhkJba => "nhk-jba-2020",
     }
 }
 

@@ -78,7 +78,7 @@ fn read_back(text: &str) -> f64 {
 
 /// `value` rounded to `places` decimals, without trailing zeros, so that float noise such as
 /// `7.000000000000001` reads `7`.
-fn decimal(value: f64, places: usize) -> String {
+pub(crate) fn decimal(value: f64, places: usize) -> String {
     let text = format!("{value:.places$}");
     if text.contains('.') {
         text.trim_end_matches('0').trim_end_matches('.').to_owned()

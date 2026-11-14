@@ -28,7 +28,7 @@ viewing condition and colour description.
 - **WHEN** every frame of a video shows the same picture without a regular pattern
 - **THEN** every selected rule set passes with no failure and no warning
 
-#### Scenario: A still pattern
+#### Scenario: A stationary pattern
 
 - **WHEN** every frame of a video shows still upright stripes with a period of 20 pixels over
   the whole frame for 16 frames at 30 frames per second

@@ -17,7 +17,9 @@ use serde_json::Value;
 
 use psecheck_report::{Report, ViewingCondition};
 use schema_check::check;
-use support::{default_viewing_condition, input, iso, itu, nhk, video, wcag};
+use support::{
+    default_viewing_condition, input, iso, itu, itu_pattern, nhk, nhk_failing, video, wcag,
+};
 
 /// Set this variable to rewrite the checked-in schema from the types.
 const WRITE_VARIABLE: &str = "PSECHECK_WRITE_SCHEMA";
@@ -53,7 +55,7 @@ fn schema_version_in_the_schema_is_the_one_reports_carry() {
         schema["properties"]["schema_version"]["const"],
         psecheck_report::SCHEMA_VERSION
     );
-    assert_eq!(psecheck_report::SCHEMA_VERSION, "2.0");
+    assert_eq!(psecheck_report::SCHEMA_VERSION, "2.1");
 }
 
 #[test]
@@ -73,6 +75,14 @@ fn reports_are_valid_against_the_schema() {
             default_viewing_condition(),
             Vec::new(),
             vec![itu(), wcag(), nhk(), iso()],
+        ),
+        Report::new(
+            "0.1.0",
+            input(),
+            video(),
+            default_viewing_condition(),
+            Vec::new(),
+            vec![itu_pattern(), nhk_failing()],
         ),
         Report::new("0.1.0", input(), video(), stated, Vec::new(), vec![]),
     ];

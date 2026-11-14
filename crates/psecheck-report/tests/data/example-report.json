@@ -1,5 +1,5 @@
 {
-  "schema_version": "2.0",
+  "schema_version": "2.1",
   "tool_version": "0.1.0",
   "input": {
     "name": "clip.mp4",
@@ -43,6 +43,10 @@
         {
           "kind": "luminance_flash",
           "clause": "Annex 1, Guideline 1",
+          "recommendation": false,
+          "limit": {
+            "type": "flash_limit"
+          },
           "start": {
             "seconds": 2.2333333333333334,
             "numerator": 67,
@@ -75,11 +79,16 @@
           "interpretations": [
             "flash-area-per-pixel"
           ],
-          "rests_on_interpretation": false
+          "rests_on_interpretation": false,
+          "pattern": null
         },
         {
           "kind": "red_flash",
           "clause": "Annex 1, Guideline 1",
+          "recommendation": false,
+          "limit": {
+            "type": "flash_limit"
+          },
           "start": {
             "seconds": 5,
             "numerator": 150,
@@ -112,7 +121,8 @@
           "interpretations": [
             "saturated-red"
           ],
-          "rests_on_interpretation": true
+          "rests_on_interpretation": true,
+          "pattern": null
         }
       ],
       "warnings": [],
@@ -161,11 +171,13 @@
       "count_limits": [
         {
           "kind": "luminance_flash",
-          "limit": 6
+          "limit": 6,
+          "effect": "fails"
         },
         {
           "kind": "red_flash",
-          "limit": 6
+          "limit": 6,
+          "effect": "fails"
         }
       ],
       "transition_counts_scope": "whole_video",
@@ -194,6 +206,10 @@
         {
           "kind": "luminance_flash",
           "clause": "Success Criterion 2.3.1, general flash threshold",
+          "recommendation": false,
+          "limit": {
+            "type": "flash_limit"
+          },
           "start": {
             "seconds": 2.2333333333333334,
             "numerator": 67,
@@ -228,7 +244,8 @@
             "comparison": "more_than"
           },
           "interpretations": [],
-          "rests_on_interpretation": false
+          "rests_on_interpretation": false,
+          "pattern": null
         }
       ],
       "warnings": [],
@@ -252,11 +269,13 @@
       "count_limits": [
         {
           "kind": "luminance_flash",
-          "limit": 6
+          "limit": 6,
+          "effect": "fails"
         },
         {
           "kind": "red_flash",
-          "limit": 6
+          "limit": 6,
+          "effect": "fails"
         }
       ],
       "transition_counts_scope": "failures_only",
@@ -299,7 +318,18 @@
             "numerator": 105,
             "denominator": 30
           },
-          "interpretations": []
+          "area": {
+            "pixels": 2073600,
+            "region": {
+              "type": "whole_frame"
+            },
+            "region_pixels": 2073600,
+            "share": 1,
+            "limit": 0.25,
+            "comparison": "more_than"
+          },
+          "interpretations": [],
+          "uncounted": null
         }
       ],
       "interpretations": [],
@@ -322,15 +352,23 @@
       "count_limits": [
         {
           "kind": "luminance_flash",
-          "limit": 6
+          "limit": 6,
+          "effect": "relaxed_tier"
+        },
+        {
+          "kind": "luminance_flash",
+          "limit": 10,
+          "effect": "fails"
         },
         {
           "kind": "red_flash",
-          "limit": 6
+          "limit": 6,
+          "effect": "fails"
         },
         {
           "kind": "scene_change",
-          "limit": 3
+          "limit": 3,
+          "effect": "fails"
         }
       ],
       "transition_counts_scope": "whole_video",

@@ -552,8 +552,8 @@ impl std::error::Error for PatternError {}
 
 /// The frames of a [`PatternTest`], rendered when the iterator reaches them.
 ///
-/// A frame in which no layer changed takes the samples of the frame before, so a still pattern
-/// is drawn once.
+/// A frame in which no layer changed takes the samples of the frame before, so a stationary
+/// pattern is drawn once.
 #[derive(Debug)]
 pub struct PatternFrames<'a> {
     test: &'a PatternTest,

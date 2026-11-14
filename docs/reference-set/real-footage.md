@@ -124,6 +124,15 @@ machine with 24 cores, one clip at a time. Every rule set reported analysis vers
 2.3.1 and the Trace 2024 proposal at 2. On `main` at 56331e0, which adds NHK/JBA to the core, all
 29 files got the same results again.
 
+Once the command offered the NHK/JBA guideline
+([ADR 0147](../adr/0147-the-command-offers-every-rule-set-and-a-failure-names-its-limit.md)), a
+run at analysis version 2 gave every clip the NHK/JBA verdict it gets under ITU-R BT.1702-3. The
+two harmless clips that fail it are motion (finding 1): the street pan breaks the strength limit
+of the relaxed tier at 7.95 s over 26.4% of the frame, and the credits crawl breaks its strength
+limit from 0.91 s over 34.6% and the tier's duration limit of 2 s from 2.04 s. The run used the
+commit that offered the guideline; the tables below come from the earlier runs and have no NHK/JBA
+column.
+
 ### Harmless clips
 
 | Clip | ITU-R | Ofcom | ISO | WCAG | Trace 2024 |
@@ -232,6 +241,14 @@ direction should expire.
 After the pattern check merged, the ranges' reports were made again: their failures and warnings
 did not change, and none holds a pattern failure or warning. DOD and Lightningstorm, analysed whole
 again, hold none either and give the same differences.
+
+Once the command offered the NHK/JBA guideline, a run of all six rule sets reads 4.066 s before
+each range, the margin of its relaxed tier, instead of 1.101 s. DOD 3:04 to 3:11 then starts at
+2:59.91, and WCAG passes there as it does on the whole file; WCAG alone still reads from 3:02.91
+and fails. The table above comes from the shorter margin. The NHK/JBA verdict of each range is the
+ITU-R BT.1702-3 verdict, except Lightningstorm 2:00 to 2:10: NHK/JBA fails it on scene changes from
+2:04.98 to 2:05.75 over 96.2% of the frame, a limit ITU-R BT.1702-3 doesn't have, and the whole
+file fails NHK/JBA in the same span.
 
 ### Time and peak memory
 

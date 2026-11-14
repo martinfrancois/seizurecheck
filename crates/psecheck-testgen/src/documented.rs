@@ -371,10 +371,11 @@ pub const POKEMON_EPISODE_38: Rebuild = Rebuild {
             RuleSet::Iso,
             RuleSet::Wcag,
             RuleSet::Trace2024,
+            RuleSet::NhkJba,
         ],
         basis: Basis::Assumed(
             "No regulator applied a standard to the episode. The rebuild is checked under every \
-             rule set of psecheck-core with a red flash rule; issue #28 adds NHK/JBA.",
+             rule set of psecheck-core with a red flash rule.",
         ),
     },
     expected: Expected::Fails(Kind::Red),

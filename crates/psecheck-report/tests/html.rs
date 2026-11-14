@@ -8,8 +8,8 @@ use psecheck_report::{
     ViewingCondition,
 };
 use support::{
-    default_viewing_condition, input, iso, itu, itu_pattern, nhk, one_to_seven_seconds, still,
-    time, video, wcag,
+    default_viewing_condition, input, iso, itu, itu_pattern, nhk, nhk_failing,
+    one_to_seven_seconds, still, time, video, wcag,
 };
 
 fn example() -> Report {
@@ -448,7 +448,7 @@ fn shows_the_versions_and_the_fingerprint() {
     let html = html();
 
     assert!(html.contains("psecheck 0.1.0"));
-    assert!(html.contains("JSON schema version 2.0"));
+    assert!(html.contains("JSON schema version 2.1"));
     assert!(html.contains("analysis version 3"));
     assert!(html.contains("000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f"));
     assert!(html.contains("1,048,576 bytes"));
@@ -524,6 +524,17 @@ fn names_a_pattern_failure_and_each_pattern_warning() {
     assert!(html.contains("Uncounted pattern, 0:02.60 to 0:03.20"));
     assert!(html.contains("Flowing pattern, 0:03.30 to 0:03.70"));
     assert!(html.contains("Short pattern, 0:03.80 to 0:04.10"));
+    assert!(html.contains("Stripe period: 9.9375 to 20 pixels, 2.78 to 5.59 cycles per degree"));
+    assert!(html.contains("Even stripes: 75% of the pattern area"));
+    assert!(
+        html.contains(
+            "On screen from 0:00.00; a pattern counts once it has been on screen for 0.5 s"
+        )
+    );
+    assert!(html.contains(
+        "Of the frame, 25% had stripes that don&#39;t continue from one line to the next, and \
+         10% stripes that cross like a checkerboard."
+    ));
 }
 
 #[test]
@@ -636,4 +647,111 @@ fn says_first_that_only_a_time_range_was_checked() {
 fn a_report_of_the_whole_file_says_nothing_about_a_time_range() {
     assert!(!html().contains("Only part of the file was checked"));
     assert!(!html().contains("Time range checked"));
+}
+
+fn nhk_failing_html() -> String {
+    Report::new(
+        "0.1.0",
+        input(),
+        video(),
+        default_viewing_condition(),
+        Vec::new(),
+        vec![nhk_failing()],
+    )
+    .expect("consistent")
+    .to_html(&[])
+    .expect("no stills")
+}
+
+#[test]
+fn names_the_limit_each_failure_of_the_relaxed_tier_breaks() {
+    let html = nhk_failing_html();
+
+    assert!(html.contains(
+        "Limit: the strength of the relaxed tier, a run of more than 40 cd/m2, or from a darker \
+         state of 160 cd/m2 on, a run of more than 1/4 of the darker state"
+    ));
+    assert!(html.contains("Area with a stronger run: 100% of the frame"));
+    assert!(html.contains("Limit: the flashes of the relaxed tier"));
+    assert!(
+        html.contains(
+            "at least 11 transitions in one second (the limit is 10; more than 10 fails)"
+        )
+    );
+    assert!(
+        html.contains("Limit: the duration of the relaxed tier, flashing from 0:00.50 to 0:02.75")
+    );
+    assert!(html.contains("lasted 2.25 s (the limit is 2 s; more than 2 s fails)"));
+}
+
+#[test]
+fn names_the_limit_on_scene_changes_and_the_largest_scene_change() {
+    let html = nhk_failing_html();
+
+    assert!(html.contains("Limit: scene changes"));
+    assert!(
+        html.contains("at least 4 scene changes in one second (the limit is 3; more than 3 fails)")
+    );
+    assert!(
+        html.contains(
+            "Largest scene change: 100% of the frame (the limit is 80%; 80% or more fails)"
+        )
+    );
+}
+
+#[test]
+fn gives_no_limit_line_for_the_flash_limit_or_a_pattern_area() {
+    for failure in itu().failures.iter().chain(&itu_pattern().failures) {
+        assert_eq!(failure.limit_in_words(), None, "{:?}", failure.kind);
+    }
+    assert!(!html().contains("Limit: "));
+}
+
+#[test]
+fn says_when_the_clause_of_a_failure_is_a_recommendation() {
+    let mut recommended = iso();
+    recommended.verdict = psecheck_report::Verdict::Fail;
+    recommended.failures = itu_pattern().failures;
+    recommended.failures[0].clause = "5.3.1".to_owned();
+    recommended.failures[0].recommendation = true;
+    recommended.pattern_rule = true;
+    let html = Report::new(
+        "0.1.0",
+        input(),
+        video(),
+        default_viewing_condition(),
+        Vec::new(),
+        vec![recommended],
+    )
+    .expect("consistent")
+    .to_html(&[])
+    .expect("no stills");
+
+    assert!(html.contains(
+        "The clause is a recommendation; psecheck reports a pattern over its limits as a failure."
+    ));
+    assert!(!self::html().contains("The clause is a recommendation"));
+}
+
+#[test]
+fn shows_the_area_of_a_warning() {
+    let warning = &nhk().warnings[0];
+
+    assert!(
+        warning
+            .in_words()
+            .ends_with("Area: 100% of the frame (the limit is 25%; more than 25% fails).")
+    );
+    assert!(html().contains("Area: 100% of the frame (the limit is 25%; more than 25% fails)."));
+}
+
+#[test]
+fn draws_the_count_above_which_the_relaxed_tier_applies() {
+    let html = html();
+
+    assert!(html.contains(
+        "Relaxed tier for luminance flashes above 6; limit for red flashes: 6; more than 6 fails"
+    ));
+    assert!(html.contains("Limit for luminance flashes: 10; more than 10 fails"));
+    assert!(html.contains("Limit for scene changes: 3; more than 3 fails"));
 }

@@ -1,5 +1,7 @@
 use std::fmt;
 
+use crate::model::FailureKind;
+
 /// Why a report was refused. Each case is a contradiction in what the caller passed, so the
 /// report would mislead a reader if it were written.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -63,7 +65,22 @@ pub enum ReportError {
         /// The rule set's identifier.
         rule_set: String,
     },
-    /// A rule set gives two count limits for one kind of flash or for scene changes.
+    /// A failure breaks a limit that a failure of its kind can't break, such as a relaxed tier's
+    /// strength on a red flash.
+    LimitContradictsKind {
+        /// The rule set's identifier.
+        rule_set: String,
+        /// The kind of the failure.
+        kind: FailureKind,
+    },
+    /// A failure or a warning carries the findings of another kind: the pattern details on a
+    /// flash, none on a pattern, an onset after the failure's start, more even or uncounted pixels
+    /// than its area, or uncounted pixels on another warning than an uncounted pattern.
+    FindingsContradictKind {
+        /// The rule set's identifier.
+        rule_set: String,
+    },
+    /// A rule set gives two count limits with the same kind and effect.
     DuplicateCountLimit {
         /// The rule set's identifier.
         rule_set: String,
@@ -128,9 +145,19 @@ impl fmt::Display for ReportError {
             Self::DuplicateRuleSet { rule_set } => {
                 write!(formatter, "rule set {rule_set} appears more than once")
             }
+            Self::LimitContradictsKind { rule_set, kind } => write!(
+                formatter,
+                "rule set {rule_set} has a failure of {} with a limit that kind can't break",
+                kind.in_words().to_lowercase()
+            ),
+            Self::FindingsContradictKind { rule_set } => write!(
+                formatter,
+                "rule set {rule_set} has a failure or a warning whose findings do not fit its kind \
+                 or its area"
+            ),
             Self::DuplicateCountLimit { rule_set } => write!(
                 formatter,
-                "rule set {rule_set} gives more than one count limit for one kind"
+                "rule set {rule_set} gives more than one count limit with one kind and effect"
             ),
             Self::EmptyTimeRange => {
                 formatter.write_str("the time range does not end after it starts")

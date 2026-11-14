@@ -17,7 +17,8 @@ use std::path::{Path, PathBuf};
 
 use psecheck_core::analysis::{Analyzer, Verdict as CoreVerdict};
 use psecheck_core::rule_set::{
-    FlashKind, ISO_9241_391, ITU_R_BT1702_3, OFCOM_ANNEX_1, RuleSet, TRACE_2024, WCAG_2_3_1,
+    FlashKind, ISO_9241_391, ITU_R_BT1702_3, NHK_JBA_2020, OFCOM_ANNEX_1, RuleSet, TRACE_2024,
+    WCAG_2_3_1,
 };
 use psecheck_core::viewing_condition::ViewingCondition;
 use psecheck_decode::VideoFile;
@@ -47,16 +48,15 @@ fn notice(line: &str) {
     let _ = writeln!(stderr, "{line}");
 }
 
-/// The rule set of the analysis that a list key stands for, or `None` for one this build does
-/// not have yet.
-fn rule_set(listed: ListedRuleSet) -> Option<RuleSet> {
+/// The rule set of the analysis that a list key stands for.
+const fn rule_set(listed: ListedRuleSet) -> RuleSet {
     match listed {
-        ListedRuleSet::ItuR => Some(ITU_R_BT1702_3),
-        ListedRuleSet::Ofcom => Some(OFCOM_ANNEX_1),
-        ListedRuleSet::Iso => Some(ISO_9241_391),
-        ListedRuleSet::Wcag => Some(WCAG_2_3_1),
-        ListedRuleSet::Trace2024 => Some(TRACE_2024),
-        ListedRuleSet::NhkJba => None,
+        ListedRuleSet::ItuR => ITU_R_BT1702_3,
+        ListedRuleSet::Ofcom => OFCOM_ANNEX_1,
+        ListedRuleSet::Iso => ISO_9241_391,
+        ListedRuleSet::Wcag => WCAG_2_3_1,
+        ListedRuleSet::Trace2024 => TRACE_2024,
+        ListedRuleSet::NhkJba => NHK_JBA_2020,
     }
 }
 
@@ -146,12 +146,10 @@ fn check(entry: &Broadcast, directory: Option<&Path>) -> Outcome {
     let expected: Vec<(RuleSet, Verdict)> = entry
         .expected
         .iter()
-        .filter_map(|(&listed, &verdict)| rule_set(listed).map(|rule_set| (rule_set, verdict)))
+        .map(|(&listed, &verdict)| (rule_set(listed), verdict))
         .collect();
     if expected.is_empty() {
-        return Outcome::Skipped(
-            "the finding supports no verdict under a rule set of this build".to_owned(),
-        );
+        return Outcome::Skipped("the finding supports no verdict under any rule set".to_owned());
     }
     analyse(entry, path, &expected)
 }

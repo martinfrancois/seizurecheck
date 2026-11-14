@@ -83,8 +83,10 @@ impl StatedViewingCondition {
 }
 
 /// The screen size and viewing distance a verdict assumes.
+///
+/// Not `#[non_exhaustive]`: the command's report names every variant, so a new one must stop
+/// its build, see `docs/adr/0148-the-mapping-matches-the-cores-enums-without-a-wildcard-arm.md`.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-#[non_exhaustive]
 pub enum ViewingCondition {
     /// Nothing is known about the screen. The video is taken to fill a
     /// display of [`DEFAULT_DISPLAY_WIDTH`] by [`DEFAULT_DISPLAY_HEIGHT`] CSS

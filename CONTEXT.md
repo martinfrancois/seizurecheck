@@ -264,9 +264,9 @@ before.
 _Avoid_: Benchmark, scores
 
 **Failure**:
-One place where a video breaks a limit of a rule set: what failed, the clause, the start and end
-time, the measured values next to their limits, and the flash area or the pattern area. A rule
-set's verdict is a fail exactly when it has at least one failure.
+One place where a video breaks a limit of a rule set: what failed, the clause, the limit it
+breaks, the start and end time, the measured values next to their limits, and the flash area or
+the pattern area. A rule set's verdict is a fail exactly when it has at least one failure.
 _Avoid_: Violation, error, hit, incident
 
 **Warning**:

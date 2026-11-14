@@ -90,7 +90,7 @@ until the owner holds them.
 
 | Rebuild | Finding | Checked under | Expected | psecheck |
 | --- | --- | --- | --- | --- |
-| `pokemon-episode-38` | Study group report, 1998: 12 Hz red and blue, 4 s (the 4 s from a secondary source) | ITU-R, Ofcom, ISO, WCAG, Trace 2024 | Fail, red flashes only | Fail, red flashes only |
+| `pokemon-episode-38` | Study group report, 1998: 12 Hz red and blue, 4 s (the 4 s from a secondary source) | ITU-R, Ofcom, ISO, WCAG, Trace 2024, NHK/JBA | Fail, red flashes only | Fail, red flashes only |
 | `the-x-factor-2009` | Ofcom bulletin 150: about 15 flashes per second, two sequences, just over 3 s | Ofcom | Fail | Fail in both sequences |
 | `bbc-news-at-ten-2010` | Ofcom bulletin 176: about 11 flashes per second for 13 s | Ofcom | Fail | Fail |
 | `itv-news-2011` | Ofcom bulletin 181: about 7 flashes in one second | Ofcom | Fail | Fail |
@@ -103,6 +103,6 @@ until the owner holds them.
 | `citroen-yes-large-word-2012` | The same ruling: the large word, about 15%, no breach on its own | Ofcom | Pass | Pass |
 | `dolce-gabbana-watches-2007` | ASA adjudication of 1 August 2007: flashing over the rate and amplitude limits, area not over 25%; Ofcom called it possibly borderline | Ofcom | Pass | Pass |
 
-The Pokemon rebuild is checked under every rule set with a red flash rule. No regulator applied a
-standard to the episode, so these verdicts follow from the rule sets, not from the finding.
-[Issue #28](https://github.com/martinfrancois/psecheck/issues/28) adds NHK/JBA.
+The Pokemon rebuild is checked under every rule set with a red flash rule, the NHK/JBA guideline
+among them. No regulator applied a standard to the episode, so these verdicts follow from the rule
+sets, not from the finding.

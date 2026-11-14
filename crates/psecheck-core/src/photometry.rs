@@ -97,8 +97,10 @@ pub enum SdrVideoDisplay {
 /// what the two HDR models do with levels above nominal peak and with HDR
 /// metadata in
 /// `docs/adr/0090-hdr-signals-end-at-their-nominal-peak-and-ignore-their-metadata.md`.
+///
+/// Not `#[non_exhaustive]`: the command's report names every variant, so a new one must stop
+/// its build, see `docs/adr/0148-the-mapping-matches-the-cores-enums-without-a-wildcard-arm.md`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-#[non_exhaustive]
 pub enum PhotometricModel {
     /// The transfer function of IEC 61966-2-1, white at [`SDR_WHITE_CD_M2`].
     Srgb,

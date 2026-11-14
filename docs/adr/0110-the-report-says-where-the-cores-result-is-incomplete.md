@@ -8,6 +8,11 @@ informed: [martinfrancois, Future maintainers and coding agents working on this 
 
 # The report says where the core's result is incomplete
 
+[ADR 0148](0148-the-mapping-matches-the-cores-enums-without-a-wildcard-arm.md) replaces the bullet
+on `#[non_exhaustive]` enums, and
+[ADR 0147](0147-the-command-offers-every-rule-set-and-a-failure-names-its-limit.md) fills
+`warnings` and splits overlapping count stretches.
+
 ## Context and Problem Statement
 
 The report's model ([ADR 0061](0061-report-crate-has-its-own-input-model.md)) asks for more than

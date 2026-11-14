@@ -14,21 +14,19 @@ pass or a fail per rule set, and writes a JSON and an HTML report on request.
 
 It checks luminance flashes and red flashes on SDR and HDR (PQ and HLG) content against ITU-R
 BT.1702-3, Ofcom's Guidance Notes Section 2 Annex 1, WCAG Success Criterion 2.3.1, the Trace
-Center 2024 proposal and, provisionally, ISO 9241-391, with the kind, the time span, the area and
-the place of every failure. WCAG and the proposal limit flashes to a quarter of a 10 degree field
-of view, so their verdicts assume a viewing condition: by default the video fills a display of
-1920 by 1080 CSS pixels, and you can state the screen size and the viewing distance instead.
+Center 2024 proposal, the NHK/JBA guideline and, provisionally, ISO 9241-391, with the kind, the
+time span, the area, the limit and the place of every failure. The NHK/JBA guideline also limits
+scene changes, and a pass that needed the relaxed tier of its rule 1 (3) gets a warning. WCAG and
+the proposal limit flashes to a quarter of a 10 degree field of view, so their verdicts assume a
+viewing condition: by default the video fills a display of 1920 by 1080 CSS pixels, and you can
+state the screen size and the viewing distance instead.
 The analysis also checks regular patterns, such as stripes, rings and fences, against the
-pattern rules of ITU-R BT.1702-3, Ofcom, ISO 9241-391 and the NHK/JBA guideline. WCAG and the
-Trace Center proposal have no pattern rule. The command does not put pattern findings into its
-reports yet, so a run that finds a pattern failure or a pattern warning ends without a verdict.
+pattern rules of ITU-R BT.1702-3, Ofcom, ISO 9241-391 and the NHK/JBA guideline, and reports each
+pattern failure and pattern warning. WCAG and the Trace Center proposal have no pattern rule.
 
-The analysis lives in the `psecheck-core` library. The library also has a rule set for the
-NHK/JBA guideline, which checks scene changes too and warns where flashing passes only through
-the relaxed tier of rule 1 (3). The command does not offer that rule set yet, because the report
-can't show every limit of the tier. The `psecheck-testgen` crate renders the Trace
+The analysis lives in the `psecheck-core` library. The `psecheck-testgen` crate renders the Trace
 Center's 346 test videos to frames in memory, with the expected verdict of each. Of the 334
-videos for the five rule sets of the command, the analysis gives the listed verdict on 325. The
+videos for the five rule sets they list, the analysis gives the listed verdict on 325. The
 tests name the other nine and why: their definitions or lists can't produce their listed verdict.
 No published test videos exist for the NHK/JBA guideline, so its limits are held by tests the
 project generates.

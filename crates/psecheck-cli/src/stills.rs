@@ -1,5 +1,5 @@
 //! The still frames of the HTML report: the first frame of each failure, scaled down to at most
-//! [`MAX_WIDTH`] pixels wide, with the flash area outlined.
+//! [`MAX_WIDTH`] pixels wide, with its window, flash area or pattern outlined.
 //!
 //! The analysis keeps no frames, so the stills come from a second pass over the file, which stops
 //! after the last frame it needs. A frame of the second pass must have the timestamp the first

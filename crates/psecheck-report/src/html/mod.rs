@@ -16,8 +16,8 @@ use base64::Engine as _;
 
 use crate::ReportError;
 use crate::model::{
-    Area, FailureKind, Measurement, PhotometricModel, Report, Time, TimeRange, ViewingCondition,
-    Window,
+    Area, Failure, FailureKind, Measurement, PhotometricModel, Report, Time, TimeRange,
+    ViewingCondition, Warning, Window,
 };
 
 /// A still frame from a failure, decoded by the caller. The report never decodes video.
@@ -137,6 +137,48 @@ impl PhotometricModel {
     #[must_use]
     pub fn in_words(self) -> String {
         view::photometric_model(self)
+    }
+}
+
+impl Failure {
+    /// The limit the failure broke in the words of the HTML report, for example "Limit: the
+    /// flashes of the relaxed tier", or `None` for the flash limit and the area of a pattern,
+    /// which the measurements name.
+    #[must_use]
+    pub fn limit_in_words(&self) -> Option<String> {
+        view::limit(self)
+    }
+
+    /// The failure's area with its label, for example "Flash area: 25.2% of the frame (the limit
+    /// is 25%; more than 25% fails)".
+    #[must_use]
+    pub fn area_in_words(&self) -> String {
+        view::labelled_area(self)
+    }
+
+    /// What the pattern check found in a failing pattern, one statement each, or none for a
+    /// flash or a scene change.
+    #[must_use]
+    pub fn pattern_found_in_words(&self) -> Vec<String> {
+        self.pattern
+            .as_ref()
+            .map(|found| view::pattern_found(found, &self.area))
+            .unwrap_or_default()
+    }
+
+    /// What the HTML report says of a failure whose clause is a recommendation, or `None`.
+    #[must_use]
+    pub fn recommendation_in_words(&self) -> Option<&'static str> {
+        self.recommendation.then_some(view::RECOMMENDATION)
+    }
+}
+
+impl Warning {
+    /// The warning in the words of the HTML report: its kind, span, what it means, its clause
+    /// and its area.
+    #[must_use]
+    pub fn in_words(&self) -> String {
+        view::warning_text(self)
     }
 }
 

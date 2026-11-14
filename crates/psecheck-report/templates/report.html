@@ -148,9 +148,16 @@ dl.about dd { margin: 0; }
 <article class="card failure">
 <h3>{{ failure.heading }}</h3>
 <p>{{ failure.clause }}</p>
+{%- if let Some(recommendation) = failure.recommendation %}
+<p>{{ recommendation }}</p>
+{%- endif %}
+{%- if let Some(limit) = failure.limit %}
+<p>{{ limit }}</p>
+{%- endif %}
 <ul class="measurements">
 {% for measurement in failure.measurements %}<li>{{ measurement }}</li>{% endfor %}
 <li>{{ failure.area }}</li>
+{% for found in failure.found %}<li>{{ found }}</li>{% endfor %}
 </ul>
 {% if let Some(rests_on) = failure.rests_on %}<p class="rests-on">{{ rests_on }}</p>{% endif %}
 {% if !failure.stills.is_empty() %}

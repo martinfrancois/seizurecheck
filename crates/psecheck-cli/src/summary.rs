@@ -1,8 +1,8 @@
 //! The plain-text summary on standard output: one line per rule set with its verdict, its
-//! photometric model and each failure under it, then what the verdicts rest on. Measurements,
-//! areas, times, kinds, models and the viewing condition are in the words of the HTML report, so
-//! both say the same thing. A verdict is the word "pass" or "fail", so the summary reads the same
-//! without colour.
+//! photometric model and each failure and warning under it, then what the verdicts rest
+//! on. Measurements, areas, times, kinds, models and the viewing condition are in the words of
+//! the HTML report, so both say the same thing. A verdict is the word "pass" or "fail", so the
+//! summary reads the same without colour.
 
 use std::fmt::Write as _;
 
@@ -53,20 +53,32 @@ pub fn text(entries: &[Entry], context: &Context<'_>, colour: bool) -> String {
         );
         for failure in &result.failures {
             let measurements: Vec<String> = failure
-                .measurements
-                .iter()
-                .map(psecheck_report::Measurement::in_words)
+                .limit_in_words()
+                .into_iter()
+                .chain(
+                    failure
+                        .measurements
+                        .iter()
+                        .map(psecheck_report::Measurement::in_words),
+                )
+                .chain([failure.area_in_words()])
+                .chain(failure.pattern_found_in_words())
                 .collect();
             let _ = writeln!(
                 text,
-                "  {}, {} to {}, {}: {}; {}",
+                "  {}, {} to {}, {}: {}{}",
                 failure.kind.in_words(),
                 failure.start.in_words(),
                 failure.end.in_words(),
                 failure.clause,
                 measurements.join("; "),
-                failure.area.in_words()
+                failure
+                    .recommendation_in_words()
+                    .map_or_else(String::new, |words| format!(". {words}")),
             );
+        }
+        for warning in &result.warnings {
+            let _ = writeln!(text, "  Warning: {}", warning.in_words());
         }
     }
     viewing(&mut text, entries, context.viewing_condition);

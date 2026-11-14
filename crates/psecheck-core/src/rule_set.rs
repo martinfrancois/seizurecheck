@@ -384,8 +384,10 @@ pub enum Admission {
 }
 
 /// What a rule's area limit is applied to.
+///
+/// Not `#[non_exhaustive]`: the command's report names every variant, so a new one must stop
+/// its build, see `docs/adr/0148-the-mapping-matches-the-cores-enums-without-a-wildcard-arm.md`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-#[non_exhaustive]
 pub enum AreaTest {
     /// The flash area: the pixels that each saw more transitions than the
     /// limit. The rule is broken when the flash area breaks the area limit.
@@ -396,8 +398,10 @@ pub enum AreaTest {
 }
 
 /// The part of the frame an area limit is measured in.
+///
+/// Not `#[non_exhaustive]`: the command's report names every variant, so a new one must stop
+/// its build, see `docs/adr/0148-the-mapping-matches-the-cores-enums-without-a-wildcard-arm.md`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-#[non_exhaustive]
 pub enum Region {
     /// The whole frame, with no border trimmed, see
     /// `docs/adr/0036-analyse-the-whole-frame.md`.
@@ -418,8 +422,10 @@ pub enum Region {
 /// How a measured value is compared with a limit. Each rule set keeps the
 /// comparison of its own text, see
 /// `docs/adr/0017-each-rule-set-keeps-its-own-boundaries.md`.
+///
+/// Not `#[non_exhaustive]`: the command's report names every variant, so a new one must stop
+/// its build, see `docs/adr/0148-the-mapping-matches-the-cores-enums-without-a-wildcard-arm.md`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-#[non_exhaustive]
 pub enum Comparison {
     /// The limit is broken by more than the limit. A value of exactly the
     /// limit stays within it.
@@ -500,8 +506,10 @@ impl ChromaticityDistance {
 }
 
 /// The kind of flash a rule or a failure is about.
+///
+/// Not `#[non_exhaustive]`: the command's report names every variant, so a new one must stop
+/// its build, see `docs/adr/0148-the-mapping-matches-the-cores-enums-without-a-wildcard-arm.md`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-#[non_exhaustive]
 pub enum FlashKind {
     /// A pair of opposing luminance transitions.
     Luminance,

@@ -1,5 +1,5 @@
 ---
-status: accepted
+status: "superseded by [ADR 0147](0147-the-command-offers-every-rule-set-and-a-failure-names-its-limit.md)"
 date: 2026-11-14
 decision-makers: ["implementing coding agent, under the owner's autonomy rule of 2026-11-13"]
 consulted: []
@@ -7,6 +7,9 @@ informed: [martinfrancois, Future maintainers and coding agents working on this 
 ---
 
 # The command offers a rule set once the report can show its results
+
+Superseded by [ADR 0147](0147-the-command-offers-every-rule-set-and-a-failure-names-its-limit.md):
+the report shows every result of the NHK/JBA guideline, and the command offers all six rule sets.
 
 ## Context and Problem Statement
 

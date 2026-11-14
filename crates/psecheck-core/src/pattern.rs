@@ -31,8 +31,10 @@ use crate::flash::counting::Bounds;
 use crate::rule_set::AreaLimit;
 
 /// What a pattern did that broke a limit.
+///
+/// Not `#[non_exhaustive]`: the command's report names every variant, so a new one must stop
+/// its build, see `docs/adr/0148-the-mapping-matches-the-cores-enums-without-a-wildcard-arm.md`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-#[non_exhaustive]
 pub enum PatternKind {
     /// A pattern that neither changes nor flows, over the limit for stationary patterns.
     Stationary,
@@ -91,8 +93,10 @@ pub struct PatternFailure {
 }
 
 /// What a pattern warning is about. A warning never changes a verdict.
+///
+/// Not `#[non_exhaustive]`: the command's report names every variant, so a new one must stop
+/// its build, see `docs/adr/0148-the-mapping-matches-the-cores-enums-without-a-wildcard-arm.md`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-#[non_exhaustive]
 pub enum PatternWarningKind {
     /// No pattern is over a limit, but the patterns of a frame together are.
     PatternsAddUp,

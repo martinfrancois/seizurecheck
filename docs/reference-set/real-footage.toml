@@ -184,6 +184,11 @@ rule_set = "wcag-2-3-1"
 note = "Scrolling credits: 47.8% of the window from 0.79 s. No flash on screen. Issue #37."
 
 [[finding]]
+clip = "tears-of-steel-credits-crawl.mov"
+rule_set = "nhk-jba-2020"
+note = "Scrolling credits: runs above 40 cd/m2 on 34.6% of the frame from 0.91 s, past the strength of the relaxed tier, and past the duration limit of 2 s from 2.04 s. No flash on screen. Issue #37."
+
+[[finding]]
 clip = "tears-of-steel-street-pan.mov"
 rule_set = "itu-r-bt1702-3"
 note = "Tracking shot past railings and facades: 26.6% of the frame from 7.96 s. No flash on screen. Issue #37."
@@ -207,6 +212,11 @@ note = "Tracking shot past railings and facades: 81.0% of the window from 6.96 s
 clip = "tears-of-steel-street-pan.mov"
 rule_set = "trace-2024"
 note = "Tracking shot past railings and facades: 4.6% of the frame from 7.5 s. No flash on screen. Issue #37."
+
+[[finding]]
+clip = "tears-of-steel-street-pan.mov"
+rule_set = "nhk-jba-2020"
+note = "Tracking shot past railings and facades: runs above 40 cd/m2 on 26.4% of the frame from 7.95 s, past the strength of the relaxed tier. No flash on screen. Issue #37."
 
 [[finding]]
 clip = "tears-of-steel-dark-interior.mov"

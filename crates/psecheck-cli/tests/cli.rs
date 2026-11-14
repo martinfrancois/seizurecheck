@@ -12,12 +12,13 @@ use support::{
 
 /// The identifiers `--standard` takes, written out so that a renamed identifier fails here: a
 /// script that names a rule set breaks when its identifier changes.
-const IDENTIFIERS: [&str; 5] = [
+const IDENTIFIERS: [&str; 6] = [
     "itu-r-bt1702-3",
     "ofcom-annex-1",
     "wcag-2-3-1",
     "iso-9241-391",
     "trace-2024",
+    "nhk-jba-2020",
 ];
 
 /// Two frames of one grey: nothing changes.
@@ -109,6 +110,11 @@ fn help_lists_every_rule_set_with_its_identifier_name_and_edition() {
             "Trace Center 2024 proposal",
             "proposal of 17 December 2024, not a standard",
         ),
+        (
+            "nhk-jba-2020",
+            "NHK/JBA guideline",
+            "revision of 1 April 2020",
+        ),
     ] {
         let line = help
             .lines()
@@ -194,28 +200,28 @@ fn an_unknown_rule_set_lists_the_known_identifiers() {
 }
 
 #[test]
-fn the_nhk_jba_guideline_is_not_offered_until_the_report_can_show_its_results() {
-    let directory = scratch("the_nhk_jba_guideline_is_not_offered");
+fn the_nhk_jba_guideline_is_offered_and_checked_without_a_selection() {
+    let directory = scratch("the_nhk_jba_guideline_is_offered");
     let video = still_video(&directory);
 
-    let help = psecheck(["--help"]);
-    assert!(!stdout(&help).contains("nhk-jba-2020"), "{}", stdout(&help));
-
-    let output = psecheck([
+    let selected = psecheck([
         "--standard".as_ref(),
         "nhk-jba-2020".as_ref(),
         video.as_os_str(),
     ]);
-    assert_eq!(output.status.code(), Some(2));
-    assert_eq!(stdout(&output), "");
-    let error = stderr(&output);
+    let every_rule_set = psecheck([video.as_os_str()]);
+
+    assert_eq!(selected.status.code(), Some(0), "{}", stderr(&selected));
+    let lines: Vec<String> = stdout(&every_rule_set)
+        .lines()
+        .filter(|line| !line.starts_with(' ') && line.contains("analysis version"))
+        .map(str::to_owned)
+        .collect();
+    assert_eq!(lines.len(), 6, "{lines:?}");
     assert!(
-        error.contains("--standard nhk-jba-2020: the command offers no rule set"),
-        "{error}"
+        lines[5].starts_with("NHK/JBA guideline (revision of 1 April 2020)"),
+        "the NHK/JBA guideline comes last: {lines:?}"
     );
-    for identifier in IDENTIFIERS {
-        assert!(error.contains(identifier), "{identifier} missing: {error}");
-    }
 }
 
 #[test]
@@ -234,6 +240,7 @@ fn a_video_without_a_change_of_light_passes_every_rule_set() {
         "WCAG 2.0, 2.1 and 2.2, Success Criterion 2.3.1",
         "ISO 9241-391",
         "Trace Center 2024 proposal",
+        "NHK/JBA guideline (revision of 1 April 2020)",
     ] {
         let line = summary
             .lines()
@@ -457,35 +464,6 @@ fn a_viewing_condition_needs_both_options_with_whole_numbers_above_zero() {
             stderr(&output)
         );
     }
-}
-
-/// Upright black and white stripes with a period of 10 pixels over a whole frame of 640 by
-/// 360, still for one second at 20 frames per second: a stationary pattern of 64 pairs over
-/// the whole frame.
-fn striped_video(directory: &Path) -> PathBuf {
-    let path = directory.join("stripes.apng");
-    let stripes = (0..640)
-        .step_by(10)
-        .fold(Picture::filled(640, 360, BLACK), |picture, left| {
-            picture.with_rectangle((left, 0, 5, 360), WHITE)
-        });
-    write_apng(&path, 20, vec![stripes; 20].iter());
-    path
-}
-
-#[test]
-fn a_pattern_finding_gets_no_verdict_until_the_command_reports_it() {
-    let directory = scratch("a_pattern_finding_gets_no_verdict_until_the_command_reports_it");
-    let video = striped_video(&directory);
-
-    let output = psecheck([video.as_os_str()]);
-
-    assert_no_verdict(&output);
-    assert!(
-        stderr(&output).contains("the pattern check's findings"),
-        "{}",
-        stderr(&output)
-    );
 }
 
 #[test]

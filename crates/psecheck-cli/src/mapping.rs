@@ -1,22 +1,33 @@
 //! From the analysis core's result to the report's input model.
 //!
 //! The rule sets, their names, limits, interpretations and evidence notes all come from the
-//! core's data. A case the report has no place for, such as a kind of failure it has no name for
-//! or a region that contradicts the rule set, is a [`MappingError`], and the run gives no verdict:
-//! a report that left it out would claim more than the analysis found. The test at the end of
-//! this file fails when the core's result gains a field, so that a new field is mapped or
-//! deliberately left out, never lost. What the core does not say yet, and how the report records
-//! that, is in
-//! `docs/adr/0110-the-report-says-where-the-cores-result-is-incomplete.md`.
+//! core's data. A case the report has no place for, such as a limit that contradicts the rule
+//! set or a region that does not fit its area limit, is a [`MappingError`], and the run gives no
+//! verdict: a report that left it out would claim more than the analysis found. The matches on
+//! the core's enums name every variant, so a variant the core adds stops the build here until it
+//! is mapped
+//! (`docs/adr/0148-the-mapping-matches-the-cores-enums-without-a-wildcard-arm.md`). The test at
+//! the end of this file fails when the core's result gains a field, so that a new field is mapped
+//! or deliberately left out, never lost. What the core does not say yet, and how the report
+//! records that, is in `docs/adr/0110-the-report-says-where-the-cores-result-is-incomplete.md`.
 
 use std::fmt;
 use std::num::{NonZeroU32, NonZeroU64};
 
-use psecheck_core::analysis::{Analysis, Bounds, Failure, Limit, RuleSetResult, Verdict, Window};
+use psecheck_core::analysis::{
+    Analysis, Bounds, Failure, FrameTime, Limit, RuleSetResult, Verdict, Warning, WarningKind,
+    Window,
+};
 use psecheck_core::colour::{ColourDescription, Matrix, Primaries, Range, Transfer};
 use psecheck_core::frame::{FrameFormat, TimeBase, Timestamp};
+use psecheck_core::pattern::{
+    PatternFailure, PatternKind, PatternResult, PatternWarning, PatternWarningKind, StripePeriod,
+};
 use psecheck_core::photometry::{HLG_PEAK_CD_M2, PQ_PEAK_CD_M2, PhotometricModel, SDR_WHITE_CD_M2};
-use psecheck_core::rule_set::{AreaTest, Comparison, FlashKind, RULE_SETS, Region, RuleSet};
+use psecheck_core::rule_set::{
+    AreaLimit, AreaTest, Comparison, FlashKind, Interval, PatternRule, RULE_SETS, Region,
+    RelaxedTier, RuleSet, SceneChangeRule,
+};
 use psecheck_core::time_range::Seconds;
 use psecheck_core::viewing_condition::{
     DEFAULT_DISPLAY_HEIGHT, DEFAULT_DISPLAY_WIDTH,
@@ -58,21 +69,40 @@ impl Clock {
 
     /// The time from the first frame to `timestamp`, exact, as the core counts time.
     pub fn seconds(self, timestamp: Timestamp) -> Result<Seconds, MappingError> {
-        let time_base = self.first.time_base;
-        if timestamp.time_base != time_base {
+        let ticks = self.ticks(timestamp)?;
+        let numerator = ticks
+            .checked_mul(u64::from(self.first.time_base.numerator()))
+            .ok_or_else(|| error("a time is too large to write exactly"))?;
+        Ok(Seconds::new(numerator, denominator(self.first.time_base)))
+    }
+
+    /// The ticks of the time base from the first frame to `timestamp`.
+    fn ticks(self, timestamp: Timestamp) -> Result<u64, MappingError> {
+        if timestamp.time_base != self.first.time_base {
             return Err(error(
                 "a timestamp has another time base than the first frame",
             ));
         }
-        let ticks = timestamp
+        timestamp
             .pts
             .checked_sub(self.first.pts)
             .and_then(|ticks| u64::try_from(ticks).ok())
-            .ok_or_else(|| error("a timestamp lies before the first frame"))?;
+            .ok_or_else(|| error("a timestamp lies before the first frame"))
+    }
+
+    /// The seconds from `since` to `until`, rounded once.
+    fn seconds_between(self, since: Timestamp, until: Timestamp) -> Result<f64, MappingError> {
+        let ticks = self
+            .ticks(until)?
+            .checked_sub(self.ticks(since)?)
+            .ok_or_else(|| error("a duration ends before it starts"))?;
         let numerator = ticks
-            .checked_mul(u64::from(time_base.numerator()))
-            .ok_or_else(|| error("a time is too large to write exactly"))?;
-        Ok(Seconds::new(numerator, denominator(time_base)))
+            .checked_mul(u64::from(self.first.time_base.numerator()))
+            .ok_or_else(|| error("a duration is too long to write"))?;
+        Ok(ratio(
+            numerator,
+            u64::from(self.first.time_base.denominator()),
+        ))
     }
 }
 
@@ -81,29 +111,42 @@ fn denominator(time_base: TimeBase) -> NonZeroU64 {
         .expect("a time base has a denominator above 0")
 }
 
-/// Whether the report has a place for every result the rule set can give.
-///
-/// It has none yet for the limits of a relaxed tier, for the warning of a pass through one, or
-/// for scene changes, so the NHK/JBA guideline is not offered. Why, and what must exist before it
-/// is:
-/// `docs/adr/0088-the-command-offers-a-rule-set-once-the-report-can-show-its-results.md`.
-fn can_be_reported(rule_set: &RuleSet) -> bool {
-    rule_set.relaxed_tier.is_none() && rule_set.scene_change.is_none()
+/// `numerator / denominator`, rounded once to the nearest `f64`.
+fn ratio(numerator: u64, denominator: u64) -> f64 {
+    #[expect(
+        clippy::cast_precision_loss,
+        reason = "report values for reading; frame times, pixel counts and periods are far below \
+                  2^53, where the conversion is exact"
+    )]
+    let (numerator, denominator) = (numerator as f64, denominator as f64);
+    numerator / denominator
 }
 
-/// The rule sets the command offers, in psecheck's order: the core's rule sets whose results
-/// the report can show.
+/// The rule sets the command offers, in psecheck's order: every rule set of the core, see
+/// `docs/adr/0147-the-command-offers-every-rule-set-and-a-failure-names-its-limit.md`.
 pub fn offered_rule_sets() -> Vec<RuleSet> {
-    RULE_SETS.into_iter().filter(can_be_reported).collect()
+    RULE_SETS.to_vec()
 }
 
-/// One rule set's entry with what the summary needs besides it.
+/// One rule set's entry with what the summary and the still frames need besides it.
 #[derive(Debug, Clone)]
 pub struct Entry {
     /// The entry of the report.
     pub result: report::RuleSetResult,
     /// The edition of the rule set's text, for the summary.
     pub edition: &'static str,
+    /// For each failure of `result`, in its order, the frame its still shows and the part of the
+    /// frame to outline.
+    pub stills: Vec<StillOf>,
+}
+
+/// The still frame of one failure.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct StillOf {
+    /// The failure's first frame.
+    pub frame: FrameTime,
+    /// The window or the area to outline.
+    pub outline: Bounds,
 }
 
 /// The entries of the analysed rule sets, in the order of the analysis, each listing the
@@ -116,13 +159,18 @@ pub fn entries(
     analysis
         .results
         .iter()
-        .map(|result| {
-            Ok(Entry {
-                result: entry(result, &analysis.format, clock, decoder)?,
-                edition: result.rule_set.edition,
-            })
-        })
+        .map(|result| entry(result, &analysis.format, clock, decoder))
         .collect()
+}
+
+/// The mapping of one rule set's result: what its failures, warnings and areas are measured
+/// against.
+struct Mapping<'a> {
+    rule_set: &'a RuleSet,
+    window: Option<Window>,
+    transfer: Transfer,
+    frame: NonZeroU32,
+    clock: Clock,
 }
 
 fn entry(
@@ -130,48 +178,37 @@ fn entry(
     format: &FrameFormat,
     clock: Clock,
     decoder: &[report::Interpretation],
-) -> Result<report::RuleSetResult, MappingError> {
+) -> Result<Entry, MappingError> {
     let rule_set = &result.rule_set;
-    if !can_be_reported(rule_set) || !result.warnings.is_empty() {
-        return Err(error(format!(
-            "the report can't show the results of the rule set {} yet: it has no place for a \
-             relaxed tier, its warnings or scene changes",
-            rule_set.standard
-        )));
+    let mapping = Mapping {
+        rule_set,
+        window: result.window,
+        transfer: format.colour.transfer,
+        frame: frame_pixels(format)?,
+        clock,
+    };
+    let mut failures = Vec::new();
+    let mut stills = Vec::new();
+    for found in &result.failures {
+        failures.push(mapping.failure(found)?);
+        stills.push(StillOf {
+            frame: found.start,
+            outline: found.window.unwrap_or(found.bounds),
+        });
     }
-    let id = rule_set.id.as_str().to_owned();
-    // The report has the kinds of the pattern check, and this mapping does not fill them yet.
-    // Leaving a pattern failure out would contradict the verdict, and leaving a warning out
-    // would hide it, so the run gives no verdict instead.
-    if result
-        .pattern
-        .as_ref()
-        .is_some_and(|pattern| !pattern.failures.is_empty() || !pattern.warnings.is_empty())
-    {
-        return Err(error(format!(
-            "the command does not put the pattern check's findings under {} into reports yet",
-            rule_set.standard
-        )));
-    }
-    let failures = result
-        .failures
+    // The count stretches come from the flash and scene change failures alone.
+    let transition_counts = transition_counts(result, &failures, clock)?;
+    let mut warnings = result
+        .warnings
         .iter()
-        .map(|failure| self::failure(rule_set, result.window, failure, format, clock))
+        .map(|warning| mapping.warning(warning))
         .collect::<Result<Vec<_>, _>>()?;
-    // The core keeps the count only during a failure, where it is one more than the limit, so
-    // the stretches are the failures. The entry says so with its scope.
-    let transition_counts = result
-        .failures
-        .iter()
-        .zip(&failures)
-        .map(|(found, mapped)| report::CountStretch {
-            kind: mapped.kind,
-            start: mapped.start,
-            end: mapped.end,
-            count: found.transitions,
-        })
-        .collect();
-    let limit = rule_set.luminance_flash.transition_limit();
+    let pattern = mapping.pattern_findings(result)?;
+    for (failure, still) in pattern.failures {
+        failures.push(failure);
+        stills.push(still);
+    }
+    warnings.extend(pattern.warnings);
     let interpretations = result
         .interpretations
         .iter()
@@ -183,8 +220,8 @@ fn entry(
         .chain(decoder.iter().cloned())
         .collect();
     let evidence = rule_set.red_flash.distance_evidence;
-    Ok(report::RuleSetResult {
-        id,
+    let result = report::RuleSetResult {
+        id: rule_set.id.as_str().to_owned(),
         name: rule_set.standard.to_owned(),
         kind: if rule_set.id.is_proposal() {
             report::RuleSetKind::Proposal
@@ -198,159 +235,674 @@ fn entry(
         },
         provisional: rule_set.provisional,
         failures,
-        // A result with a warning was refused above.
-        warnings: Vec::new(),
+        warnings,
         interpretations,
         transition_counts,
-        // Red flashes have the limits of luminance flashes, with a count of their own.
-        count_limits: vec![
-            report::CountLimit {
-                kind: report::FailureKind::LuminanceFlash,
-                limit,
-            },
-            report::CountLimit {
-                kind: report::FailureKind::RedFlash,
-                limit,
-            },
-        ],
+        count_limits: count_limits(rule_set),
         transition_counts_scope: report::CountScope::FailuresOnly,
         window: result.window.map(window_size).transpose()?,
-        photometric_model: photometric_model(result.photometric_model)?,
+        photometric_model: photometric_model(result.photometric_model),
         evidence_notes: vec![report::EvidenceNote {
             id: evidence.id.to_owned(),
             summary: evidence.summary.to_owned(),
             record: evidence.record.to_owned(),
         }],
         pattern_rule: rule_set.pattern.is_some(),
+    };
+    Ok(Entry {
+        result,
+        edition: rule_set.edition,
+        stills,
     })
 }
 
-fn failure(
-    rule_set: &RuleSet,
-    window: Option<Window>,
-    failure: &Failure,
-    format: &FrameFormat,
+/// The count stretches of the flash and scene change failures. The core keeps the count only
+/// during a failure, where it is one more than the limit, so the stretches are the failures. The
+/// entry says so with its scope.
+fn transition_counts(
+    result: &RuleSetResult,
+    failures: &[report::Failure],
     clock: Clock,
-) -> Result<report::Failure, MappingError> {
-    let kind = match failure.kind {
-        FlashKind::Luminance => report::FailureKind::LuminanceFlash,
-        FlashKind::Red => report::FailureKind::RedFlash,
-        other => return Err(error(format!("the report has no name for a {other}"))),
-    };
-    if failure.limit != Limit::Flashes {
-        return Err(error(format!(
-            "a failure of {} breaks a limit the report has no measurement for",
-            rule_set.standard
-        )));
-    }
-    // A red flash has the count and area limits of a luminance flash.
-    let flash = &rule_set.luminance_flash;
-    let limit = flash.transition_limit();
-    if failure.transitions <= limit {
-        return Err(error(format!(
-            "a failure of {} counts {} transitions, within the limit of {limit}",
-            rule_set.standard, failure.transitions
-        )));
-    }
-    Ok(report::Failure {
+) -> Result<Vec<report::CountStretch>, MappingError> {
+    let stretches: Vec<Stretch> = result
+        .failures
+        .iter()
+        .zip(failures)
+        .map(|(found, mapped)| Stretch {
+            kind: mapped.kind,
+            start: found.start.timestamp,
+            end: found.end.timestamp,
+            count: found.transitions,
+        })
+        .collect();
+    split_overlaps(&stretches)
+        .into_iter()
+        .map(|stretch| {
+            Ok(report::CountStretch {
+                kind: stretch.kind,
+                start: clock.time(stretch.start)?,
+                end: clock.time(stretch.end)?,
+                count: stretch.count,
+            })
+        })
+        .collect()
+}
+
+/// The count above which each kind fails and, for luminance flashes under a relaxed tier, the
+/// count above which the tier applies. Red flashes have the limits of luminance flashes, with a
+/// count of their own, and no tier.
+fn count_limits(rule_set: &RuleSet) -> Vec<report::CountLimit> {
+    let limit = rule_set.luminance_flash.transition_limit();
+    let count_limit = |kind, limit, effect| report::CountLimit {
         kind,
-        clause: failure.clause.to_owned(),
-        start: clock.time(failure.start.timestamp)?,
-        end: clock.time(failure.end.timestamp)?,
-        measurements: vec![report::Measurement {
+        limit,
+        effect,
+    };
+    let luminance = match rule_set.relaxed_tier {
+        Some(tier) => vec![
+            count_limit(
+                report::FailureKind::LuminanceFlash,
+                limit,
+                report::CountEffect::RelaxedTier,
+            ),
+            count_limit(
+                report::FailureKind::LuminanceFlash,
+                tier.transition_limit(),
+                report::CountEffect::Fails,
+            ),
+        ],
+        None => vec![count_limit(
+            report::FailureKind::LuminanceFlash,
+            limit,
+            report::CountEffect::Fails,
+        )],
+    };
+    let red = count_limit(
+        report::FailureKind::RedFlash,
+        limit,
+        report::CountEffect::Fails,
+    );
+    let scene = rule_set.scene_change.map(|scene| {
+        count_limit(
+            report::FailureKind::SceneChange,
+            scene.run_limit,
+            report::CountEffect::Fails,
+        )
+    });
+    luminance.into_iter().chain([red]).chain(scene).collect()
+}
+
+/// A stretch of the transition count, on the frame times of the core.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Stretch {
+    kind: report::FailureKind,
+    start: Timestamp,
+    end: Timestamp,
+    count: u32,
+}
+
+/// The stretches with each overlap of two stretches of one kind cut out and given the higher
+/// count of the two, so that every kind has one count at a time. Every cut is a start or an end
+/// of a stretch, so no new time is made up. Two failures of one kind overlap under a relaxed
+/// tier, whose limits are separate failures that can hold at once. The timestamps share the time
+/// base of the first frame, which [`Clock::time`] checks afterwards.
+fn split_overlaps(stretches: &[Stretch]) -> Vec<Stretch> {
+    let mut kinds: Vec<report::FailureKind> =
+        stretches.iter().map(|stretch| stretch.kind).collect();
+    kinds.sort();
+    kinds.dedup();
+    kinds
+        .into_iter()
+        .flat_map(|kind| split_one_kind(stretches, kind))
+        .collect()
+}
+
+impl Stretch {
+    /// Whether the stretch covers all of `start` to `end`.
+    const fn covers(&self, start: Timestamp, end: Timestamp) -> bool {
+        self.start.pts <= start.pts && self.end.pts >= end.pts
+    }
+}
+
+/// The highest count of the stretches that cover all of `start` to `end`.
+fn highest_count(stretches: &[Stretch], start: Timestamp, end: Timestamp) -> Option<u32> {
+    stretches
+        .iter()
+        .filter(|stretch| stretch.covers(start, end))
+        .map(|stretch| stretch.count)
+        .max()
+}
+
+/// The stretches of `kind` cut at every start and end. Between two cuts a piece takes the
+/// highest count that covers it. A cut gets a piece of its own, a single frame, where a stretch
+/// there has a higher count than both pieces beside it, as a failure of one frame inside a longer
+/// one has.
+fn split_one_kind(stretches: &[Stretch], kind: report::FailureKind) -> Vec<Stretch> {
+    let of_kind: Vec<Stretch> = stretches
+        .iter()
+        .filter(|stretch| stretch.kind == kind)
+        .copied()
+        .collect();
+    let mut cuts: Vec<Timestamp> = of_kind
+        .iter()
+        .flat_map(|stretch| [stretch.start, stretch.end])
+        .collect();
+    cuts.sort_by_key(|cut| cut.pts);
+    cuts.dedup_by_key(|cut| cut.pts);
+    let between: Vec<Option<u32>> = cuts
+        .windows(2)
+        .map(|pair| highest_count(&of_kind, pair[0], pair[1]))
+        .collect();
+    let mut pieces: Vec<Stretch> = Vec::new();
+    for (index, &cut) in cuts.iter().enumerate() {
+        let before = index.checked_sub(1).and_then(|before| between[before]);
+        let after = between.get(index).copied().flatten();
+        if let Some(count) = highest_count(&of_kind, cut, cut)
+            && Some(count) > before.max(after)
+        {
+            pieces.push(Stretch {
+                kind,
+                start: cut,
+                end: cut,
+                count,
+            });
+        }
+        if let (Some(count), Some(&next)) = (after, cuts.get(index + 1)) {
+            push_piece(&mut pieces, kind, cut, next, count);
+        }
+    }
+    pieces
+}
+
+/// Adds the piece from `start` to `end`, or makes the piece before it longer when it ends there
+/// with the same count.
+fn push_piece(
+    pieces: &mut Vec<Stretch>,
+    kind: report::FailureKind,
+    start: Timestamp,
+    end: Timestamp,
+    count: u32,
+) {
+    match pieces.last_mut() {
+        Some(last) if last.count == count && last.end.pts == start.pts => last.end = end,
+        _ => pieces.push(Stretch {
+            kind,
+            start,
+            end,
+            count,
+        }),
+    }
+}
+
+/// A rule set's pattern failures, each with its still frame, and its pattern warnings.
+struct PatternFindings {
+    failures: Vec<(report::Failure, StillOf)>,
+    warnings: Vec<report::Warning>,
+}
+
+impl Mapping<'_> {
+    fn standard(&self) -> &'static str {
+        self.rule_set.standard
+    }
+
+    /// The pattern failures, each with its still frame, and the pattern warnings. They come
+    /// after the flash failures and warnings.
+    fn pattern_findings(&self, result: &RuleSetResult) -> Result<PatternFindings, MappingError> {
+        match (&self.rule_set.pattern, &result.pattern) {
+            (Some(rule), Some(pattern)) => {
+                let PatternResult {
+                    failures, warnings, ..
+                } = pattern;
+                let failures = failures
+                    .iter()
+                    .map(|found| self.pattern_failure_with_still(rule, found))
+                    .collect::<Result<_, _>>()?;
+                let warnings = warnings
+                    .iter()
+                    .map(|warning| self.pattern_warning(rule, warning))
+                    .collect::<Result<_, _>>()?;
+                Ok(PatternFindings { failures, warnings })
+            }
+            (None, None) => Ok(PatternFindings {
+                failures: Vec::new(),
+                warnings: Vec::new(),
+            }),
+            (Some(_), None) | (None, Some(_)) => Err(error(format!(
+                "the pattern result of {} does not fit whether its text has a pattern rule",
+                self.standard()
+            ))),
+        }
+    }
+
+    fn pattern_failure_with_still(
+        &self,
+        rule: &PatternRule,
+        found: &PatternFailure,
+    ) -> Result<(report::Failure, StillOf), MappingError> {
+        let still = StillOf {
+            frame: found.start,
+            outline: found.bounds,
+        };
+        Ok((self.pattern_failure(rule, found)?, still))
+    }
+
+    fn failure(&self, failure: &Failure) -> Result<report::Failure, MappingError> {
+        let flash = &self.rule_set.luminance_flash;
+        let transitions = |limit: u32| self.transitions(failure.transitions, limit);
+        let (kind, limit, measurements, area) = match (failure.kind, failure.limit) {
+            (FlashKind::Luminance | FlashKind::Red, Limit::Flashes) => {
+                if failure.kind == FlashKind::Luminance && self.rule_set.relaxed_tier.is_some() {
+                    return Err(error(format!(
+                        "a luminance flash of {} fails the flash limit, which its relaxed tier \
+                         takes the place of",
+                        self.standard()
+                    )));
+                }
+                (
+                    flash_kind(failure.kind),
+                    report::Limit::FlashLimit,
+                    vec![transitions(flash.transition_limit())?],
+                    self.flash_area(failure)?,
+                )
+            }
+            (FlashKind::Luminance, Limit::RelaxedFlashes) => {
+                let tier = self.tier()?;
+                (
+                    report::FailureKind::LuminanceFlash,
+                    report::Limit::RelaxedFlashes,
+                    vec![transitions(tier.transition_limit())?],
+                    self.flash_area(failure)?,
+                )
+            }
+            (FlashKind::Luminance, Limit::RelaxedStrength) => (
+                report::FailureKind::LuminanceFlash,
+                self.relaxed_strength()?,
+                vec![transitions(flash.transition_limit())?],
+                self.flash_area(failure)?,
+            ),
+            (FlashKind::Luminance, Limit::RelaxedDuration { since, until }) => (
+                report::FailureKind::LuminanceFlash,
+                report::Limit::RelaxedDuration {
+                    since: self.clock.time(since.timestamp)?,
+                    until: self.clock.time(until.timestamp)?,
+                },
+                vec![
+                    transitions(flash.transition_limit())?,
+                    self.duration(since, until)?,
+                ],
+                self.flash_area(failure)?,
+            ),
+            (FlashKind::Luminance, Limit::SceneChanges) => {
+                let scene = self.scene()?;
+                (
+                    report::FailureKind::SceneChange,
+                    report::Limit::SceneChanges,
+                    vec![report::Measurement {
+                        quantity: report::Quantity::SceneChangesInOneSecond,
+                        ..self.transitions(failure.transitions, scene.run_limit)?
+                    }],
+                    self.whole_frame_area(&scene.area, failure.area_pixels, failure.region_pixels)?,
+                )
+            }
+            (
+                FlashKind::Red,
+                Limit::RelaxedFlashes
+                | Limit::RelaxedStrength
+                | Limit::RelaxedDuration { .. }
+                | Limit::SceneChanges,
+            ) => {
+                return Err(error(format!(
+                    "a red flash of {} breaks a limit other than the flash limit, which red \
+                     flashes alone have",
+                    self.standard()
+                )));
+            }
+        };
+        Ok(report::Failure {
+            kind,
+            clause: failure.clause.to_owned(),
+            recommendation: false,
+            limit,
+            start: self.clock.time(failure.start.timestamp)?,
+            end: self.clock.time(failure.end.timestamp)?,
+            measurements,
+            area,
+            // The core does not say yet which failure rests on an interpretation alone.
+            interpretations: Vec::new(),
+            rests_on_interpretation: false,
+            pattern: None,
+        })
+    }
+
+    /// The strength limit of the relaxed tier for the content's transfer function.
+    fn relaxed_strength(&self) -> Result<report::Limit, MappingError> {
+        let strength = self.tier()?.strength_for(self.transfer);
+        Ok(report::Limit::RelaxedStrength {
+            change_cd_m2: strength.change_cd_m2,
+            comparison: comparison(strength.comparison),
+            darker_state_share: strength
+                .bright_state_share
+                .map(|share| report::DarkerStateShare {
+                    from_cd_m2: share.darker_state_from_cd_m2,
+                    numerator: share.numerator,
+                    denominator: share.denominator,
+                }),
+        })
+    }
+
+    /// How long flashing under the relaxed tier lasted, from the transition `since` to the
+    /// transition `until`, against the tier's longest. The two times are exact, so the duration
+    /// is no lower bound, and it must break the limit.
+    fn duration(
+        &self,
+        since: FrameTime,
+        until: FrameTime,
+    ) -> Result<report::Measurement, MappingError> {
+        let lasted = self
+            .clock
+            .seconds_between(since.timestamp, until.timestamp)?;
+        let longest = seconds(self.tier()?.longest);
+        if lasted <= longest {
+            return Err(error(format!(
+                "a failure of {} lasted {lasted} s, within the relaxed tier's {longest} s",
+                self.standard()
+            )));
+        }
+        Ok(report::Measurement {
+            quantity: report::Quantity::DurationSeconds,
+            measured: number(lasted)?,
+            lower_bound: false,
+            limit: number(longest)?,
+            comparison: report::Comparison::MoreThan,
+        })
+    }
+
+    /// The count of a failure against `limit`. The core stops counting at one more than the
+    /// limit, so the count is a lower bound and must break the limit.
+    fn transitions(
+        &self,
+        transitions: u32,
+        limit: u32,
+    ) -> Result<report::Measurement, MappingError> {
+        if transitions <= limit {
+            return Err(error(format!(
+                "a failure of {} counts {transitions}, within the limit of {limit}",
+                self.standard()
+            )));
+        }
+        Ok(report::Measurement {
             quantity: report::Quantity::TransitionsInOneSecond,
-            measured: number(f64::from(failure.transitions))?,
-            // The core stops counting at one more than the limit.
+            measured: number(f64::from(transitions))?,
             lower_bound: true,
             limit: number(f64::from(limit))?,
             comparison: report::Comparison::MoreThan,
-        }],
-        area: area(rule_set, window, failure, format)?,
-        // The core does not say yet which failure rests on an interpretation alone.
-        interpretations: Vec::new(),
-        rests_on_interpretation: false,
-    })
-}
-
-fn area(
-    rule_set: &RuleSet,
-    window: Option<Window>,
-    failure: &Failure,
-    format: &FrameFormat,
-) -> Result<report::Area, MappingError> {
-    let flash = &rule_set.luminance_flash;
-    let frame_pixels = u64::from(format.width) * u64::from(format.height);
-    let frame = u32::try_from(frame_pixels)
-        .ok()
-        .and_then(NonZeroU32::new)
-        .ok_or_else(|| error("the frame has too many pixels for the report"))?;
-    if failure.area_pixels > frame_pixels {
-        return Err(error(format!(
-            "a failure of {} has a flash area larger than the frame",
-            rule_set.standard
-        )));
+        })
     }
-    let pixels = u32::try_from(failure.area_pixels)
-        .map_err(|_| error("a flash area has too many pixels for the report"))?;
-    match flash.area_test() {
-        // The area limit was spent on each transition, so the flash area is the frame's share
-        // and any pixel over the count fails.
-        AreaTest::EachTransition => Ok(report::Area::whole_frame(
-            pixels,
-            frame,
-            number(0.0)?,
-            report::Comparison::MoreThan,
-        )),
-        AreaTest::FlashArea => {
-            let limit =
-                number(f64::from(flash.area.numerator) / f64::from(flash.area.denominator))?;
-            let comparison = comparison(flash.area.comparison)?;
-            match (flash.area.region, window, failure.window) {
-                (Region::WholeFrame, None, None) if failure.region_pixels == frame_pixels => {
-                    Ok(report::Area::whole_frame(pixels, frame, limit, comparison))
+
+    fn tier(&self) -> Result<RelaxedTier, MappingError> {
+        self.rule_set.relaxed_tier.ok_or_else(|| {
+            error(format!(
+                "a failure of {} breaks a relaxed tier the rule set does not have",
+                self.standard()
+            ))
+        })
+    }
+
+    fn scene(&self) -> Result<SceneChangeRule, MappingError> {
+        self.rule_set.scene_change.ok_or_else(|| {
+            error(format!(
+                "a failure of {} breaks a limit on scene changes the rule set does not have",
+                self.standard()
+            ))
+        })
+    }
+
+    /// The flash area of a failure against the rule set's area limit.
+    fn flash_area(&self, failure: &Failure) -> Result<report::Area, MappingError> {
+        let flash = &self.rule_set.luminance_flash;
+        match flash.area_test() {
+            // The area limit was spent on each transition, so the flash area is the frame's share
+            // and any pixel over the count fails.
+            AreaTest::EachTransition => Ok(report::Area::whole_frame(
+                self.pixels(failure.area_pixels, u64::from(self.frame.get()))?,
+                self.frame,
+                number(0.0)?,
+                report::Comparison::MoreThan,
+            )),
+            AreaTest::FlashArea => match (flash.area.region, self.window, failure.window) {
+                (Region::WholeFrame, None, None) => {
+                    self.whole_frame_area(&flash.area, failure.area_pixels, failure.region_pixels)
                 }
                 (Region::Window { .. }, Some(whole), Some(placed))
                     if failure.region_pixels == whole.pixels() =>
                 {
                     Ok(report::Area::part_of_window(
-                        pixels,
+                        self.pixels(failure.area_pixels, whole.pixels())?,
                         placed_window(placed)?,
                         window_size(whole)?,
-                        limit,
-                        comparison,
+                        share(&flash.area)?,
+                        comparison(flash.area.comparison),
                     ))
                 }
-                _ => Err(error(format!(
+                (Region::WholeFrame | Region::Window { .. }, _, _) => Err(error(format!(
                     "a failure of {} gives a region that does not fit the rule set's area limit",
-                    rule_set.standard
+                    self.standard()
                 ))),
-            }
+            },
         }
-        _ => Err(error(format!(
-            "{} applies its area limit in a way the report does not know",
-            rule_set.standard
-        ))),
+    }
+
+    /// An area on the whole frame against `limit`, whose region must be the whole frame.
+    fn whole_frame_area(
+        &self,
+        limit: &AreaLimit,
+        pixels: u64,
+        region_pixels: u64,
+    ) -> Result<report::Area, MappingError> {
+        let frame = u64::from(self.frame.get());
+        match limit.region {
+            Region::WholeFrame if region_pixels == frame => Ok(report::Area::whole_frame(
+                self.pixels(pixels, frame)?,
+                self.frame,
+                share(limit)?,
+                comparison(limit.comparison),
+            )),
+            Region::WholeFrame | Region::Window { .. } => Err(error(format!(
+                "a finding of {} gives a region that does not fit the whole frame its limit is a \
+                 share of",
+                self.standard()
+            ))),
+        }
+    }
+
+    /// `pixels` as the report counts them, at most `region_pixels`.
+    fn pixels(&self, pixels: u64, region_pixels: u64) -> Result<u32, MappingError> {
+        if pixels > region_pixels {
+            return Err(error(format!(
+                "a finding of {} has an area larger than its region",
+                self.standard()
+            )));
+        }
+        u32::try_from(pixels).map_err(|_| error("an area has too many pixels for the report"))
+    }
+
+    fn warning(&self, warning: &Warning) -> Result<report::Warning, MappingError> {
+        let (kind, area) = match warning.kind {
+            WarningKind::RelaxedTier => {
+                self.tier()?;
+                (
+                    report::WarningKind::RelaxedTier,
+                    self.whole_frame_area(
+                        &self.rule_set.luminance_flash.area,
+                        warning.area_pixels,
+                        warning.region_pixels,
+                    )?,
+                )
+            }
+        };
+        Ok(report::Warning {
+            kind,
+            clause: warning.clause.to_owned(),
+            start: self.clock.time(warning.start.timestamp)?,
+            end: self.clock.time(warning.end.timestamp)?,
+            area,
+            interpretations: Vec::new(),
+            uncounted: None,
+        })
+    }
+
+    fn pattern_failure(
+        &self,
+        rule: &PatternRule,
+        failure: &PatternFailure,
+    ) -> Result<report::Failure, MappingError> {
+        let (kind, pairs, area_limit) = match failure.kind {
+            PatternKind::Stationary => (
+                report::FailureKind::StationaryPattern,
+                rule.stationary_pairs,
+                rule.stationary_area,
+            ),
+            PatternKind::Changing => (
+                report::FailureKind::ChangingPattern,
+                rule.changing_pairs,
+                rule.changing_area,
+            ),
+        };
+        if failure.limit != area_limit || u32::from(pairs) > failure.pairs {
+            return Err(error(format!(
+                "a pattern failure of {} gives another limit than its rule, or fewer stripe pairs \
+                 than count",
+                self.standard()
+            )));
+        }
+        let area =
+            self.whole_frame_area(&area_limit, failure.area_pixels, failure.region_pixels)?;
+        let even_pixels = self.pixels(failure.even_pixels, failure.area_pixels)?;
+        Ok(report::Failure {
+            kind,
+            clause: failure.clause.to_owned(),
+            recommendation: failure.recommendation,
+            limit: report::Limit::PatternArea,
+            start: self.clock.time(failure.start.timestamp)?,
+            end: self.clock.time(failure.end.timestamp)?,
+            measurements: vec![report::Measurement {
+                quantity: report::Quantity::StripePairs,
+                measured: number(f64::from(failure.pairs))?,
+                // The most pairs of a pixel, counted to the end.
+                lower_bound: false,
+                limit: number(f64::from(pairs))?,
+                comparison: report::Comparison::AtLeast,
+            }],
+            area,
+            interpretations: Vec::new(),
+            rests_on_interpretation: false,
+            pattern: Some(report::PatternFound {
+                onset: self.clock.time(failure.onset.timestamp)?,
+                shortest_period: stripe_period(failure.shortest_period)?,
+                longest_period: stripe_period(failure.longest_period)?,
+                even_pixels,
+            }),
+        })
+    }
+
+    fn pattern_warning(
+        &self,
+        rule: &PatternRule,
+        warning: &PatternWarning,
+    ) -> Result<report::Warning, MappingError> {
+        let kind = match warning.kind {
+            PatternWarningKind::PatternsAddUp => report::WarningKind::PatternsAddUp,
+            PatternWarningKind::UncountedPattern => report::WarningKind::UncountedPattern,
+            PatternWarningKind::FlowingPattern => report::WarningKind::FlowingPattern,
+            PatternWarningKind::ShortPattern => report::WarningKind::ShortPattern,
+        };
+        let uncounted = match warning.kind {
+            PatternWarningKind::UncountedPattern => Some(report::UncountedPixels {
+                incoherent_pixels: self.pixels(warning.incoherent_pixels, warning.area_pixels)?,
+                checkerboard_pixels: self
+                    .pixels(warning.two_directional_pixels, warning.area_pixels)?,
+            }),
+            PatternWarningKind::PatternsAddUp
+            | PatternWarningKind::FlowingPattern
+            | PatternWarningKind::ShortPattern => {
+                if warning.incoherent_pixels != 0 || warning.two_directional_pixels != 0 {
+                    return Err(error(format!(
+                        "a pattern warning of {} gives uncounted pixels, which only an uncounted \
+                         pattern has",
+                        self.standard()
+                    )));
+                }
+                None
+            }
+        };
+        Ok(report::Warning {
+            kind,
+            clause: rule.clause.to_owned(),
+            start: self.clock.time(warning.start.timestamp)?,
+            end: self.clock.time(warning.end.timestamp)?,
+            area: self.whole_frame_area(
+                &warning.limit,
+                warning.area_pixels,
+                warning.region_pixels,
+            )?,
+            interpretations: Vec::new(),
+            uncounted,
+        })
     }
 }
 
+fn flash_kind(kind: FlashKind) -> report::FailureKind {
+    match kind {
+        FlashKind::Luminance => report::FailureKind::LuminanceFlash,
+        FlashKind::Red => report::FailureKind::RedFlash,
+    }
+}
+
+fn frame_pixels(format: &FrameFormat) -> Result<NonZeroU32, MappingError> {
+    u32::try_from(u64::from(format.width) * u64::from(format.height))
+        .ok()
+        .and_then(NonZeroU32::new)
+        .ok_or_else(|| error("the frame has too many pixels for the report"))
+}
+
+/// An area limit's share of its region.
+fn share(limit: &AreaLimit) -> Result<report::Number, MappingError> {
+    number(ratio(
+        u64::from(limit.numerator),
+        u64::from(limit.denominator),
+    ))
+}
+
+fn seconds(interval: Interval) -> f64 {
+    ratio(
+        u64::from(interval.numerator()),
+        u64::from(interval.denominator()),
+    )
+}
+
+fn stripe_period(period: StripePeriod) -> Result<report::StripePeriod, MappingError> {
+    Ok(report::StripePeriod {
+        pixels: number(ratio(u64::from(period.sixteenths_of_a_pixel), 16))?,
+        cycles_per_degree: number(ratio(u64::from(period.millicycles_per_degree), 1_000))?,
+    })
+}
+
 /// The photometric model with the light its curve reaches, from the core's constants.
-fn photometric_model(model: PhotometricModel) -> Result<report::PhotometricModel, MappingError> {
+fn photometric_model(model: PhotometricModel) -> report::PhotometricModel {
     let (curve, peak_cd_m2) = match model {
         PhotometricModel::Srgb => (report::Curve::Srgb, SDR_WHITE_CD_M2),
         PhotometricModel::Bt1886 => (report::Curve::Bt1886, SDR_WHITE_CD_M2),
         PhotometricModel::OfcomTable => (report::Curve::OfcomTable, SDR_WHITE_CD_M2),
         PhotometricModel::Pq => (report::Curve::Pq, PQ_PEAK_CD_M2),
         PhotometricModel::Hlg => (report::Curve::Hlg, HLG_PEAK_CD_M2),
-        _ => return Err(error("a photometric model the report has no name for")),
     };
-    Ok(report::PhotometricModel { curve, peak_cd_m2 })
+    report::PhotometricModel { curve, peak_cd_m2 }
 }
 
-fn comparison(comparison: Comparison) -> Result<report::Comparison, MappingError> {
+fn comparison(comparison: Comparison) -> report::Comparison {
     match comparison {
-        Comparison::MoreThan => Ok(report::Comparison::MoreThan),
-        Comparison::OrMore => Ok(report::Comparison::AtLeast),
-        _ => Err(error("a comparison the report has no name for")),
+        Comparison::MoreThan => report::Comparison::MoreThan,
+        Comparison::OrMore => report::Comparison::AtLeast,
     }
 }
 
@@ -449,14 +1001,11 @@ pub fn viewing_condition(
             screen_height_mm: stated.screen_height_mm(),
             viewing_distance_mm: stated.viewing_distance_mm(),
         }),
-        _ => Err(error("a viewing condition the report has no place for")),
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use std::collections::BTreeSet;
-
     use psecheck_core::analysis::{Analysis, Analyzer};
     use psecheck_core::colour::{ColourDescription, Matrix, Primaries, Range, Transfer};
     use psecheck_core::frame::{
@@ -464,12 +1013,14 @@ mod tests {
     };
     use psecheck_core::rule_set::{NHK_JBA_2020, RULE_SETS, RuleSet};
     use psecheck_core::viewing_condition::ViewingCondition;
+    use psecheck_report as report;
 
-    use super::{Clock, entries, offered_rule_sets};
+    use super::{Clock, Stretch, count_limits, entries, offered_rule_sets, split_overlaps};
 
-    /// The fields of the core's result, by the type that holds them, with what the mapping does
-    /// with each. A field the core adds fails `every_field_of_the_core_s_result_is_mapped_or_left_out`
-    /// until it is added here and, where a report needs it, mapped above.
+    /// The fields of the core's result and of the rule data the mapping reads, by the type that
+    /// holds them, with what the mapping does with each. A field the core adds to one of these
+    /// types fails `every_field_of_the_core_s_result_is_mapped_or_left_out` until it is added
+    /// here and, where a report needs it, mapped above.
     const FIELDS: &[(&str, &str, &str)] = &[
         ("Analysis", "format", "the video's size and colour"),
         (
@@ -490,6 +1041,12 @@ mod tests {
             "failures",
             "the failures and the count stretches",
         ),
+        ("RuleSetResult", "warnings", "the warnings"),
+        (
+            "RuleSetResult",
+            "pattern",
+            "the pattern failures after the flash failures, and the pattern warnings",
+        ),
         (
             "RuleSetResult",
             "photometric_model",
@@ -498,32 +1055,22 @@ mod tests {
         ("RuleSetResult", "interpretations", "the interpretations"),
         (
             "RuleSetResult",
-            "warnings",
-            "refused when there is one: the report can't show it yet",
-        ),
-        (
-            "RuleSetResult",
-            "pattern",
-            "no verdict where it holds a finding: the mapping of pattern results comes later",
-        ),
-        (
-            "RuleSetResult",
             "window",
             "the window and the share of a windowed area",
         ),
-        ("Failure", "kind", "the failure's kind"),
+        ("Failure", "kind", "the failure's kind, with its limit"),
         ("Failure", "clause", "the clause"),
         (
             "Failure",
             "limit",
-            "refused unless it is the flash limit, which the measurement states",
+            "the limit, the kind of a scene change and the measurements",
         ),
-        ("Failure", "start", "the start time"),
+        ("Failure", "start", "the start time and the still frame"),
         ("Failure", "end", "the end time"),
         (
             "Failure",
             "transitions",
-            "the measured count, a lower bound",
+            "the measured count, a lower bound, and the count stretches",
         ),
         ("Failure", "area_pixels", "the area's pixels"),
         (
@@ -536,6 +1083,92 @@ mod tests {
             "Failure",
             "window",
             "the window's place and the outline of the still frame",
+        ),
+        ("Warning", "kind", "the warning's kind"),
+        ("Warning", "clause", "the clause"),
+        ("Warning", "start", "the start time"),
+        ("Warning", "end", "the end time"),
+        ("Warning", "area_pixels", "the area's pixels"),
+        (
+            "Warning",
+            "region_pixels",
+            "checked against the whole frame",
+        ),
+        (
+            "Warning",
+            "bounds",
+            "left out: a warning gets no still frame, and the timeline shows where it is",
+        ),
+        ("PatternResult", "failures", "the pattern failures"),
+        ("PatternResult", "warnings", "the pattern warnings"),
+        (
+            "PatternFailure",
+            "kind",
+            "the failure's kind and its limits",
+        ),
+        ("PatternFailure", "clause", "the clause"),
+        (
+            "PatternFailure",
+            "recommendation",
+            "whether the clause is a recommendation",
+        ),
+        (
+            "PatternFailure",
+            "start",
+            "the start time and the still frame",
+        ),
+        ("PatternFailure", "end", "the end time"),
+        ("PatternFailure", "onset", "the pattern's onset"),
+        ("PatternFailure", "area_pixels", "the pattern area's pixels"),
+        (
+            "PatternFailure",
+            "region_pixels",
+            "checked against the whole frame",
+        ),
+        (
+            "PatternFailure",
+            "limit",
+            "the area limit, checked against the rule's",
+        ),
+        ("PatternFailure", "bounds", "the outline of the still frame"),
+        ("PatternFailure", "pairs", "the stripe pairs"),
+        ("PatternFailure", "shortest_period", "the shortest period"),
+        ("PatternFailure", "longest_period", "the longest period"),
+        ("PatternFailure", "even_pixels", "the even pixels"),
+        ("PatternWarning", "kind", "the warning's kind"),
+        ("PatternWarning", "start", "the start time"),
+        ("PatternWarning", "end", "the end time"),
+        ("PatternWarning", "area_pixels", "the area's pixels"),
+        (
+            "PatternWarning",
+            "region_pixels",
+            "checked against the whole frame",
+        ),
+        ("PatternWarning", "limit", "the area's limit"),
+        (
+            "PatternWarning",
+            "bounds",
+            "left out: a warning gets no still frame, and the timeline shows where it is",
+        ),
+        (
+            "PatternWarning",
+            "incoherent_pixels",
+            "the uncounted pixels of an uncounted pattern",
+        ),
+        (
+            "PatternWarning",
+            "two_directional_pixels",
+            "the uncounted pixels of an uncounted pattern",
+        ),
+        (
+            "StripePeriod",
+            "sixteenths_of_a_pixel",
+            "the period in pixels",
+        ),
+        (
+            "StripePeriod",
+            "millicycles_per_degree",
+            "the period in cycles per degree",
         ),
         ("FrameTime", "frame", "which frame the still frame shows"),
         ("FrameTime", "timestamp", "the time"),
@@ -563,16 +1196,20 @@ mod tests {
             "the count and area limits of both kinds",
         ),
         ("RuleSet", "red_flash", "the evidence note"),
-        ("RuleSet", "pattern", "whether the text has a pattern rule"),
         (
             "RuleSet",
             "relaxed_tier",
-            "refused when there is one: the report can't show its limits yet",
+            "the limits of the tier and the count above which it applies",
         ),
         (
             "RuleSet",
             "scene_change",
-            "refused when there is one: the report can't show its limit yet",
+            "the limits on scene changes and their count limit",
+        ),
+        (
+            "RuleSet",
+            "pattern",
+            "whether the text has a pattern rule, and its limits",
         ),
         (
             "RuleSet",
@@ -616,6 +1253,135 @@ mod tests {
         ),
         ("FlashRule", "area", "the area limit"),
         (
+            "RelaxedTier",
+            "clause",
+            "left out: each failure and warning names its clause",
+        ),
+        (
+            "RelaxedTier",
+            "flash_limit",
+            "the tier's count limit, as transitions",
+        ),
+        (
+            "RelaxedTier",
+            "strength",
+            "the strength limit on SDR content",
+        ),
+        (
+            "RelaxedTier",
+            "hdr_strength",
+            "the strength limit on PQ and HLG content",
+        ),
+        ("RelaxedTier", "longest", "the duration limit"),
+        (
+            "StrengthLimit",
+            "change_cd_m2",
+            "the strength limit of the tier",
+        ),
+        (
+            "StrengthLimit",
+            "comparison",
+            "the strength limit's comparison",
+        ),
+        (
+            "StrengthLimit",
+            "bright_state_share",
+            "the share of the darker state",
+        ),
+        (
+            "ShareOfTheDarkerState",
+            "darker_state_from_cd_m2",
+            "the share of the darker state",
+        ),
+        (
+            "ShareOfTheDarkerState",
+            "numerator",
+            "the share of the darker state",
+        ),
+        (
+            "ShareOfTheDarkerState",
+            "denominator",
+            "the share of the darker state",
+        ),
+        ("Interval", "numerator", "the duration limit"),
+        ("Interval", "denominator", "the duration limit"),
+        (
+            "SceneChangeRule",
+            "clause",
+            "left out: each failure names its clause",
+        ),
+        (
+            "SceneChangeRule",
+            "strength",
+            "left out: the area of a scene change counts the pixels that broke it",
+        ),
+        (
+            "SceneChangeRule",
+            "hdr_strength",
+            "left out: the area of a scene change counts the pixels that broke it",
+        ),
+        (
+            "SceneChangeRule",
+            "area",
+            "the area limit of a scene change",
+        ),
+        ("SceneChangeRule", "run_limit", "the count limit"),
+        (
+            "PatternRule",
+            "clause",
+            "the clause of the pattern warnings",
+        ),
+        (
+            "PatternRule",
+            "recommendation",
+            "left out: each failure says whether its clause is a recommendation",
+        ),
+        (
+            "PatternRule",
+            "stationary_pairs",
+            "the stripe pairs that count",
+        ),
+        (
+            "PatternRule",
+            "changing_pairs",
+            "the stripe pairs that count",
+        ),
+        (
+            "PatternRule",
+            "stationary_area",
+            "checked against a failure's limit",
+        ),
+        (
+            "PatternRule",
+            "changing_area",
+            "checked against a failure's limit",
+        ),
+        (
+            "PatternRule",
+            "time_on_screen",
+            "left out: the onset and an interpretation name it",
+        ),
+        (
+            "PatternRule",
+            "text_states_time",
+            "left out: a short pattern warning says the text gives no time",
+        ),
+        (
+            "PatternRule",
+            "flowing_exempt",
+            "left out: a flowing pattern warning says the text exempts it",
+        ),
+        (
+            "PatternRule",
+            "checkerboards_exempt",
+            "left out: an interpretation names it",
+        ),
+        (
+            "PatternRule",
+            "interpretations",
+            "left out: the result lists the ones relied on",
+        ),
+        (
             "RedFlashRule",
             "clause",
             "left out: each failure names its clause",
@@ -648,7 +1414,11 @@ mod tests {
         ("FrameFormat", "width", "the video's width"),
         ("FrameFormat", "height", "the video's height"),
         ("FrameFormat", "bit_depth", "the still frames"),
-        ("FrameFormat", "colour", "the colour description"),
+        (
+            "FrameFormat",
+            "colour",
+            "the colour description, and the transfer picks a tier's strength limit",
+        ),
         (
             "FrameFormat",
             "field_order",
@@ -662,6 +1432,19 @@ mod tests {
             "range",
             "the colour description and the still frames",
         ),
+    ];
+
+    /// The core's sources that define the types of `FIELDS` and the enums of `MATCHED`.
+    const CORE_SOURCES: &[&str] = &[
+        include_str!("../../psecheck-core/src/analysis.rs"),
+        include_str!("../../psecheck-core/src/pattern.rs"),
+        include_str!("../../psecheck-core/src/rule_set.rs"),
+        include_str!("../../psecheck-core/src/rule_set/interpretation.rs"),
+        include_str!("../../psecheck-core/src/flash/counting.rs"),
+        include_str!("../../psecheck-core/src/frame.rs"),
+        include_str!("../../psecheck-core/src/colour.rs"),
+        include_str!("../../psecheck-core/src/viewing_condition.rs"),
+        include_str!("../../psecheck-core/src/photometry.rs"),
     ];
 
     /// An analysis under every rule set the command offers of a frame that switches between
@@ -692,181 +1475,66 @@ mod tests {
             } else {
                 [255, 0, 0]
             };
-            let timestamp = Timestamp {
-                pts: frame,
-                time_base: TimeBase::new(1, 20).expect("a time base"),
-            };
             let pixels = Pixels::PackedRgb(colour.repeat(64 * 36));
-            let frame = Frame::new(format, timestamp, pixels).expect("a valid frame");
+            let frame = Frame::new(format, timestamp(frame), pixels).expect("a valid frame");
             analyzer.push(&frame).expect("the frame is analysed");
         }
         analyzer.finish().expect("a result")
     }
 
-    /// The `(type, field)` pairs a `{:#?}`-free `{:?}` output names.
-    fn fields_in_debug(text: &str) -> BTreeSet<(String, String)> {
-        let mut found = BTreeSet::new();
-        let mut types: Vec<Option<String>> = Vec::new();
-        let mut word = String::new();
-        let mut last_word = String::new();
-        let mut characters = text.chars().peekable();
-        while let Some(character) = characters.next() {
-            match character {
-                '"' => {
-                    while let Some(inside) = characters.next() {
-                        match inside {
-                            '\\' => {
-                                characters.next();
-                            }
-                            '"' => break,
-                            _ => {}
-                        }
-                    }
-                }
-                '{' => types.push(Some(std::mem::take(&mut last_word))),
-                '(' | '[' => types.push(None),
-                '}' | ')' | ']' => {
-                    types.pop();
-                }
-                ':' => {
-                    if let Some(Some(owner)) = types.last()
-                        && !last_word.is_empty()
-                    {
-                        found.insert((owner.clone(), last_word.clone()));
-                    }
-                }
-                _ if character.is_alphanumeric() || character == '_' => {
-                    word.push(character);
-                    if !characters
-                        .peek()
-                        .is_some_and(|next| next.is_alphanumeric() || *next == '_')
-                    {
-                        last_word = std::mem::take(&mut word);
-                    }
-                }
-                _ => {}
-            }
-        }
-        found
-    }
-
-    #[test]
-    fn the_failing_analysis_fails_every_rule_set_with_both_kinds() {
-        let analysis = failing_analysis();
-        assert_eq!(analysis.results.len(), offered_rule_sets().len());
-        for result in &analysis.results {
-            assert_eq!(result.failures.len(), 2, "{}", result.rule_set.standard);
-        }
-        assert!(analysis.results.iter().any(|result| {
-            result
-                .failures
-                .iter()
-                .any(|failure| failure.window.is_some())
-        }));
-    }
-
-    #[test]
-    fn the_command_offers_every_rule_set_but_the_nhk_jba_guideline() {
-        let offered: Vec<&str> = offered_rule_sets()
-            .iter()
-            .map(|rule_set| rule_set.id.as_str())
-            .collect();
-        let others: Vec<&str> = RULE_SETS
-            .iter()
-            .map(|rule_set| rule_set.id.as_str())
-            .filter(|&id| id != "nhk-jba-2020")
-            .collect();
-        assert_eq!(offered, others);
-    }
-
-    /// When this test fails because the mapping gives a report, the report can show the
-    /// results of the NHK/JBA guideline: offer the rule set, and remove the test and
-    /// `can_be_reported`.
-    #[test]
-    fn a_result_under_the_nhk_jba_guideline_gets_no_report_yet() {
-        let analysis = analysis_of_red_flashes(&[NHK_JBA_2020]);
-        let clock = Clock {
-            first: Timestamp {
-                pts: 0,
-                time_base: TimeBase::new(1, 20).expect("a time base"),
-            },
-        };
-        let refused = entries(&analysis, clock, &[]).expect_err("no report");
-        assert_eq!(
-            refused.to_string(),
-            "the result of the analysis can't be put in a report: the report can't show the \
-             results of the rule set NHK/JBA guideline yet: it has no place for a relaxed tier, \
-             its warnings or scene changes"
-        );
-    }
-
-    #[test]
-    fn every_field_of_the_core_s_result_is_mapped_or_left_out() {
-        let types: BTreeSet<&str> = FIELDS.iter().map(|&(owner, _, _)| owner).collect();
-        let found: BTreeSet<(String, String)> =
-            fields_in_debug(&format!("{:?}", failing_analysis()))
-                .into_iter()
-                .filter(|(owner, _)| types.contains(owner.as_str()))
-                .collect();
-        let listed: BTreeSet<(String, String)> = FIELDS
-            .iter()
-            .map(|&(owner, field, _)| (owner.to_owned(), field.to_owned()))
-            .collect();
-
-        let unlisted: Vec<_> = found.difference(&listed).collect();
-        let gone: Vec<_> = listed.difference(&found).collect();
-        assert!(
-            unlisted.is_empty(),
-            "the core's result has fields the mapping neither uses nor leaves out on purpose: \
-             {unlisted:?}. Map each in mapping.rs, or add it to FIELDS with the reason it is \
-             left out."
-        );
-        assert!(
-            gone.is_empty(),
-            "FIELDS names fields the core no longer has: {gone:?}"
-        );
-    }
-
-    /// The enums of the core the mapping matches on, with the variants it maps. The core marks
-    /// them `#[non_exhaustive]`, so each match needs an arm for variants added later, which
-    /// gives no verdict. This list is checked against the core's source, so a new variant fails
-    /// this test before it can reach a run.
-    const MATCHED: &[(&str, &str, &[&str])] = &[
-        ("rule_set.rs", "FlashKind", &["Luminance", "Red"]),
-        ("rule_set.rs", "AreaTest", &["FlashArea", "EachTransition"]),
-        ("rule_set.rs", "Region", &["WholeFrame", "Window"]),
-        ("rule_set.rs", "Comparison", &["MoreThan", "OrMore"]),
-        (
-            "viewing_condition.rs",
-            "ViewingCondition",
-            &["Default", "Stated"],
-        ),
-        (
-            "photometry.rs",
-            "PhotometricModel",
-            &["Srgb", "Bt1886", "OfcomTable", "Pq", "Hlg"],
-        ),
-    ];
-
-    fn core_source(file: &str) -> &'static str {
-        match file {
-            "rule_set.rs" => include_str!("../../psecheck-core/src/rule_set.rs"),
-            "viewing_condition.rs" => include_str!("../../psecheck-core/src/viewing_condition.rs"),
-            "photometry.rs" => include_str!("../../psecheck-core/src/photometry.rs"),
-            other => panic!("no source of the core named {other}"),
+    fn timestamp(pts: i64) -> Timestamp {
+        Timestamp {
+            pts,
+            time_base: TimeBase::new(1, 20).expect("a time base"),
         }
     }
 
-    /// The variants of `pub enum name` in `source`: the lines one level in that start with a
-    /// capital letter.
-    fn variants(source: &str, name: &str) -> Vec<String> {
-        let start = source
-            .find(&format!("pub enum {name} {{"))
-            .unwrap_or_else(|| panic!("the core has no enum {name}"));
-        source[start..]
+    fn clock() -> Clock {
+        Clock {
+            first: timestamp(0),
+        }
+    }
+
+    /// The text of `pub struct name` or `pub enum name` in the core's sources, from the line
+    /// after its opening brace to its closing one.
+    fn definition(kind: &str, name: &str) -> Vec<&'static str> {
+        let opening = format!("pub {kind} {name} {{");
+        let source = CORE_SOURCES
+            .iter()
+            .find_map(|source| source.find(&opening).map(|start| &source[start..]))
+            .unwrap_or_else(|| panic!("the core has no {kind} {name}"));
+        source
             .lines()
             .skip(1)
             .take_while(|line| *line != "}")
+            .collect()
+    }
+
+    /// The fields of `pub struct name`: the lines one level in that name a field.
+    fn fields(name: &str) -> Vec<String> {
+        definition("struct", name)
+            .into_iter()
+            .filter_map(|line| line.strip_prefix("    "))
+            .filter(|line| !line.starts_with([' ', '/', '#']))
+            .filter_map(field_name)
+            .collect()
+    }
+
+    /// The name of the field a line one level into a struct declares, or `None`.
+    fn field_name(line: &str) -> Option<String> {
+        let declaration = line
+            .strip_prefix("pub(crate) ")
+            .or_else(|| line.strip_prefix("pub "))
+            .unwrap_or(line);
+        declaration
+            .split_once(':')
+            .map(|(field, _)| field.to_owned())
+    }
+
+    /// The variants of `pub enum name`: the lines one level in that start with a capital letter.
+    fn variants(name: &str) -> Vec<String> {
+        definition("enum", name)
+            .into_iter()
             .filter_map(|line| line.strip_prefix("    "))
             .filter(|line| line.starts_with(|first: char| first.is_ascii_uppercase()))
             .map(|line| {
@@ -878,10 +1546,188 @@ mod tests {
     }
 
     #[test]
-    fn every_variant_of_the_core_s_enums_the_mapping_matches_is_mapped() {
-        for &(file, name, mapped) in MATCHED {
+    fn the_failing_analysis_fails_every_rule_set_with_both_kinds() {
+        let analysis = failing_analysis();
+        assert_eq!(analysis.results.len(), offered_rule_sets().len());
+        for result in &analysis.results {
+            let kinds: Vec<_> = result.failures.iter().map(|failure| failure.kind).collect();
+            assert!(
+                kinds.contains(&psecheck_core::rule_set::FlashKind::Luminance)
+                    && kinds.contains(&psecheck_core::rule_set::FlashKind::Red),
+                "{}",
+                result.rule_set.standard
+            );
+        }
+        assert!(analysis.results.iter().any(|result| {
+            result
+                .failures
+                .iter()
+                .any(|failure| failure.window.is_some())
+        }));
+    }
+
+    #[test]
+    fn the_command_offers_every_rule_set() {
+        let ids = |rule_sets: &[RuleSet]| -> Vec<&'static str> {
+            rule_sets
+                .iter()
+                .map(|rule_set| rule_set.id.as_str())
+                .collect()
+        };
+        assert_eq!(ids(&offered_rule_sets()), ids(&RULE_SETS));
+    }
+
+    #[test]
+    fn every_failure_under_the_nhk_jba_guideline_names_its_limit() {
+        let analysis = analysis_of_red_flashes(&[NHK_JBA_2020]);
+        let entries = entries(&analysis, clock(), &[]).expect("a report");
+        let limits: Vec<(report::FailureKind, &report::Limit)> = entries[0]
+            .result
+            .failures
+            .iter()
+            .map(|failure| (failure.kind, &failure.limit))
+            .collect();
+
+        assert!(limits.contains(&(
+            report::FailureKind::LuminanceFlash,
+            &report::Limit::RelaxedFlashes
+        )));
+        assert!(limits.contains(&(report::FailureKind::RedFlash, &report::Limit::FlashLimit)));
+        assert!(limits.contains(&(
+            report::FailureKind::SceneChange,
+            &report::Limit::SceneChanges
+        )));
+        assert_eq!(
+            entries[0].stills.len(),
+            entries[0].result.failures.len(),
+            "one still frame per failure"
+        );
+    }
+
+    #[test]
+    fn the_nhk_jba_guideline_has_a_count_limit_per_kind_and_effect() {
+        let limit = |kind, limit, effect| report::CountLimit {
+            kind,
+            limit,
+            effect,
+        };
+        assert_eq!(
+            count_limits(&NHK_JBA_2020),
+            [
+                limit(
+                    report::FailureKind::LuminanceFlash,
+                    6,
+                    report::CountEffect::RelaxedTier
+                ),
+                limit(
+                    report::FailureKind::LuminanceFlash,
+                    10,
+                    report::CountEffect::Fails
+                ),
+                limit(report::FailureKind::RedFlash, 6, report::CountEffect::Fails),
+                limit(
+                    report::FailureKind::SceneChange,
+                    3,
+                    report::CountEffect::Fails
+                ),
+            ]
+        );
+    }
+
+    #[test]
+    fn failures_of_one_kind_that_overlap_split_the_count_line() {
+        let stretch = |kind, start, end, count| Stretch {
+            kind,
+            start: timestamp(start),
+            end: timestamp(end),
+            count,
+        };
+        let luminance = report::FailureKind::LuminanceFlash;
+        let red = report::FailureKind::RedFlash;
+
+        assert_eq!(
+            split_overlaps(&[
+                stretch(luminance, 20, 60, 7),
+                stretch(luminance, 40, 50, 11),
+                stretch(luminance, 55, 55, 12),
+                stretch(red, 30, 45, 7),
+                stretch(luminance, 80, 80, 7),
+                stretch(luminance, 90, 100, 7),
+                stretch(luminance, 95, 100, 7),
+            ]),
+            [
+                stretch(luminance, 20, 40, 7),
+                stretch(luminance, 40, 50, 11),
+                stretch(luminance, 50, 55, 7),
+                stretch(luminance, 55, 55, 12),
+                stretch(luminance, 55, 60, 7),
+                stretch(luminance, 80, 80, 7),
+                stretch(luminance, 90, 100, 7),
+                stretch(red, 30, 45, 7),
+            ]
+        );
+    }
+
+    #[test]
+    fn every_field_of_the_core_s_result_is_mapped_or_left_out() {
+        let mut owners: Vec<&str> = FIELDS.iter().map(|&(owner, _, _)| owner).collect();
+        owners.dedup();
+        for owner in owners {
+            let listed: Vec<&str> = FIELDS
+                .iter()
+                .filter(|&&(listed_owner, _, _)| listed_owner == owner)
+                .map(|&(_, field, _)| field)
+                .collect();
             assert_eq!(
-                variants(core_source(file), name),
+                fields(owner),
+                listed,
+                "the core's {owner} has other fields than FIELDS lists. Map each new one in \
+                 mapping.rs, or add it to FIELDS with the reason it is left out, in the core's \
+                 order."
+            );
+        }
+    }
+
+    /// The enums of the core the mapping matches on, with the variants it maps. The mapping names
+    /// each variant, so a new one stops the build; this list says so in a test too.
+    const MATCHED: &[(&str, &[&str])] = &[
+        (
+            "Limit",
+            &[
+                "Flashes",
+                "RelaxedFlashes",
+                "RelaxedStrength",
+                "RelaxedDuration",
+                "SceneChanges",
+            ],
+        ),
+        ("WarningKind", &["RelaxedTier"]),
+        ("PatternKind", &["Stationary", "Changing"]),
+        (
+            "PatternWarningKind",
+            &[
+                "PatternsAddUp",
+                "UncountedPattern",
+                "FlowingPattern",
+                "ShortPattern",
+            ],
+        ),
+        ("FlashKind", &["Luminance", "Red"]),
+        ("AreaTest", &["FlashArea", "EachTransition"]),
+        ("Region", &["WholeFrame", "Window"]),
+        ("Comparison", &["MoreThan", "OrMore"]),
+        ("ViewingCondition", &["Default", "Stated"]),
+        (
+            "PhotometricModel",
+            &["Srgb", "Bt1886", "OfcomTable", "Pq", "Hlg"],
+        ),
+    ];
+
+    #[test]
+    fn every_variant_of_the_core_s_enums_the_mapping_matches_is_mapped() {
+        for &(name, mapped) in MATCHED {
+            assert_eq!(
+                variants(name),
                 mapped,
                 "the core's {name} has other variants than mapping.rs maps. Map each new one, \
                  then list it in MATCHED."
@@ -894,7 +1740,7 @@ mod tests {
         use psecheck_core::photometry::PhotometricModel;
         use psecheck_report::{Curve, PhotometricModel as Model};
 
-        let mapped = |model| super::photometric_model(model).expect("a known model");
+        let mapped = super::photometric_model;
         let model = |curve, peak_cd_m2| Model { curve, peak_cd_m2 };
         assert_eq!(mapped(PhotometricModel::Srgb), model(Curve::Srgb, 200));
         assert_eq!(mapped(PhotometricModel::Bt1886), model(Curve::Bt1886, 200));

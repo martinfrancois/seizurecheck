@@ -27,9 +27,8 @@ psecheck gives one verdict per rule set and no verdict across them. A pass means
 within the limits that rule set sets, as psecheck measures them. It does not mean the video is
 harmless to everyone who watches it. Some people react to video that passes every standard.
 
-A verdict covers only what psecheck checks today. The summary and both reports list what no
-verdict covers yet. Regular patterns, such as stripes and checkerboards, are among them: a pass
-says nothing about them.
+A verdict covers only what psecheck checks today. Where some kind of hazard is not checked yet,
+the summary and both reports name it.
 
 A verdict rests on interpretations: where a standard does not say how to measure something,
 psecheck makes a documented choice. Each verdict lists them, and each links to the decision record
@@ -40,6 +39,22 @@ Each verdict also names its photometric model: how psecheck turned the stored co
 light, such as "a BT.1886 display, white at 200 cd/m2" for SDR video under ITU-R BT.1702-3. The
 same file can get a different model under another rule set, because each standard assumes its own
 screen.
+
+## Failures, limits and warnings
+
+Under each rule set the summary and the reports list every failure: what failed (luminance
+flashes, red flashes, scene changes, a stationary or a changing pattern), when, the clause, each
+measured value next to its limit, and the area. Where a failure breaks a limit other than the
+flash limit, the line names it, such as "Limit: the strength of the relaxed tier, a run of more
+than 40 cd/m2" under the NHK/JBA guideline. A failure of ISO 9241-391 5.3.1 says that the clause
+is a recommendation: psecheck reports a pattern over its limits there as a failure all the same.
+A pattern failure also gives the period of its stripes and when the pattern came on screen.
+
+A warning never changes a verdict. It marks something a reader should look at: a pass under the
+NHK/JBA guideline that needed its relaxed tier, patterns that are each within the limit but
+together over it, stripes psecheck did not count, a flowing pattern the text exempts, or a
+pattern that left before it had been on screen for 0.5 s. Each warning gives its time span, its
+clause and the area it is about.
 
 ## Provisional verdicts and proposals
 
@@ -130,10 +145,13 @@ range and allows a null duration.
 
 `--html PATH` writes the HTML report: one file that loads nothing, never plays the video and
 never animates. Each failure shows a still frame, the first frame of the failure, with the flash
-area outlined.
+area, the window or the pattern outlined.
 
 Both reports identify the input file by its name, its size and the SHA3-256 fingerprint of its
 bytes, never by its folder.
 
 The chart of the transition count shows the count only during the failures for now. Counts at or
-below the limit are not recorded, and the report says so.
+below the limit are not recorded, and the report says so. Where two failures of one kind overlap,
+as the limits of the NHK/JBA guideline's relaxed tier can, the chart shows the higher count. The
+NHK/JBA chart has a line for the count above which the relaxed tier applies, next to the limits
+that fail.

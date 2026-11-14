@@ -13,7 +13,7 @@ use crate::ReportError;
 /// The version of the JSON report's schema, `MAJOR.MINOR`. A breaking change raises the major
 /// number and an addition the minor number; the rule is in
 /// `docs/adr/0060-json-report-is-a-versioned-contract-with-a-generated-schema.md`.
-pub const SCHEMA_VERSION: &str = "2.0";
+pub const SCHEMA_VERSION: &str = "2.1";
 
 /// The report of one analysis of one video file: one entry per analysed rule set, and no verdict
 /// across rule sets.
@@ -46,8 +46,8 @@ impl Report {
     /// Returns a [`ReportError`] when the input file's name holds a directory, a verdict
     /// contradicts its failures, a span ends before it starts, a failure or warning relies on an
     /// interpretation its rule set does not list, a failure rests on an interpretation alone but
-    /// names none, two stretches of one kind overlap, a rule set gives two count limits for one
-    /// kind, or a rule set appears twice.
+    /// names none, a failure's limit does not fit its kind, two stretches of one kind overlap, a
+    /// rule set gives two count limits with one kind and effect, or a rule set appears twice.
     pub fn new(
         tool_version: impl Into<String>,
         input: InputFile,
@@ -288,7 +288,8 @@ pub struct RuleSetResult {
     /// rule set's flash area reached. Stretches where it was zero are left out.
     pub transition_counts: Vec<CountStretch>,
     /// Per kind the rule set counts, the count above which it fails when the flash area is large
-    /// enough, at most one per kind. Added in schema version 1.1.
+    /// enough and, for a kind with a relaxed tier, the count above which the tier applies. At
+    /// most one per kind and effect. Added in schema version 1.1; the effect in 2.1.
     pub count_limits: Vec<CountLimit>,
     /// Whether `transition_counts` covers the whole video or only the failures. Added in schema
     /// version 1.2.
@@ -343,12 +344,35 @@ impl RuleSetResult {
                 rule_set: self.id.clone(),
             });
         }
+        if let Some(failure) = self
+            .failures
+            .iter()
+            .find(|failure| !failure.limit.fits(failure.kind))
+        {
+            return Err(ReportError::LimitContradictsKind {
+                rule_set: self.id.clone(),
+                kind: failure.kind,
+            });
+        }
+        if !self.failures.iter().all(Failure::findings_fit)
+            || !self.warnings.iter().all(Warning::uncounted_fits)
+        {
+            return Err(ReportError::FindingsContradictKind {
+                rule_set: self.id.clone(),
+            });
+        }
         if self.has_two_limits_for_one_kind() {
             return Err(ReportError::DuplicateCountLimit {
                 rule_set: self.id.clone(),
             });
         }
-        for (start, end) in self.spans() {
+        // The two times a duration of the relaxed tier runs between may lie before a time
+        // range, so they are checked here and not with the spans.
+        let durations = self
+            .failures
+            .iter()
+            .filter_map(|failure| failure.limit.duration_span());
+        for (start, end) in self.spans().chain(durations) {
             if start.is_after(end) {
                 return Err(ReportError::EndBeforeStart {
                     rule_set: self.id.clone(),
@@ -403,7 +427,7 @@ impl RuleSetResult {
         for (index, limit) in self.count_limits.iter().enumerate() {
             if self.count_limits[..index]
                 .iter()
-                .any(|earlier| earlier.kind == limit.kind)
+                .any(|earlier| earlier.kind == limit.kind && earlier.effect == limit.effect)
             {
                 return true;
             }
@@ -503,6 +527,12 @@ pub struct Failure {
     pub kind: FailureKind,
     /// The clause of the rule set's text that the video broke.
     pub clause: String,
+    /// True when the clause is a recommendation, as ISO 9241-391 5.3.1 is: the text says the
+    /// content should stay within it, and psecheck reports a breach as a failure. Added in schema
+    /// version 2.1.
+    pub recommendation: bool,
+    /// The limit of the clause that the video broke. Added in schema version 2.1.
+    pub limit: Limit,
     /// When the failure starts.
     pub start: Time,
     /// When the failure ends.
@@ -516,6 +546,146 @@ pub struct Failure {
     /// True when the failure exists only because of an interpretation: under the lenient
     /// reading the video would not fail here. Such a failure names at least one interpretation.
     pub rests_on_interpretation: bool,
+    /// What the pattern check found in the largest failing pattern, so a reader can see what was
+    /// found. Present on a pattern failure and null on any other. Added in schema version 2.1.
+    pub pattern: Option<PatternFound>,
+}
+
+/// What the pattern check found in the largest pattern of a pattern failure, at the frame where
+/// it was largest. Added in schema version 2.1.
+#[derive(Debug, Clone, PartialEq, Serialize, JsonSchema)]
+pub struct PatternFound {
+    /// When the first pixel of the failing patterns at the failure's start became a pattern
+    /// pixel. A pattern counts once it has been on screen for 0.5 s.
+    pub onset: Time,
+    /// The shortest period of a stripe pair among the pattern's pixels.
+    pub shortest_period: StripePeriod,
+    /// The longest period of a stripe pair among the pattern's pixels.
+    pub longest_period: StripePeriod,
+    /// The pattern's pixels whose stripes are even: each period within 1/8 of the next. At most
+    /// the pixels of the pattern area.
+    pub even_pixels: u32,
+}
+
+/// The period of a light and a dark stripe.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, JsonSchema)]
+pub struct StripePeriod {
+    /// The mean period along the scan line with the shortest one, in pixels of the frame, in
+    /// steps of 1/16 pixel, rounded down.
+    pub pixels: Number,
+    /// The same period in cycles per degree of the viewer's vision, in steps of 1/1000.
+    pub cycles_per_degree: Number,
+}
+
+/// The limit a failure broke. A clause can have several, as rule 1 (3) of the NHK/JBA guideline
+/// has. Added in schema version 2.1.
+#[derive(Debug, Clone, PartialEq, Serialize, JsonSchema)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum Limit {
+    /// The flash limit: more transitions within one second than the rule set allows, over the
+    /// area limit. The measurements give the count.
+    FlashLimit,
+    /// The flash limit of a relaxed tier, such as 5 flashes within one second under the NHK/JBA
+    /// guideline. The measurements give the count against it.
+    RelaxedFlashes,
+    /// The strength limit of a relaxed tier: flashing above the flash limit with runs stronger
+    /// than this, over the area limit. The area is the pixels with a stronger run.
+    RelaxedStrength {
+        /// The strongest change a run may have, in cd/m2.
+        change_cd_m2: u32,
+        /// How a run's change breaks it.
+        comparison: Comparison,
+        /// For HDR content: from a darker state on, a share of the darker state takes the place
+        /// of `change_cd_m2`. Null where the limit is the same for every darker state.
+        darker_state_share: Option<DarkerStateShare>,
+    },
+    /// The duration limit of a relaxed tier: flashing above the flash limit that went on for
+    /// longer than the tier allows. The measurements give the duration against the limit.
+    RelaxedDuration {
+        /// The first transition of the flashing.
+        since: Time,
+        /// The latest transition of the flashing up to the end of the failure.
+        until: Time,
+    },
+    /// The limit on scene changes within one second. The area is the most pixels that took part
+    /// in one scene change of the failure, against the share a scene change needs.
+    SceneChanges,
+    /// The area limit of a pattern rule. The measurements give the stripe pairs.
+    PatternArea,
+}
+
+impl FailureKind {
+    /// Whether the kind is one of the pattern check's.
+    const fn is_pattern(self) -> bool {
+        matches!(self, Self::StationaryPattern | Self::ChangingPattern)
+    }
+}
+
+impl Limit {
+    /// Whether a failure of `kind` can break this limit.
+    fn fits(&self, kind: FailureKind) -> bool {
+        match self {
+            Self::FlashLimit => matches!(kind, FailureKind::LuminanceFlash | FailureKind::RedFlash),
+            Self::RelaxedFlashes | Self::RelaxedStrength { .. } | Self::RelaxedDuration { .. } => {
+                kind == FailureKind::LuminanceFlash
+            }
+            Self::SceneChanges => kind == FailureKind::SceneChange,
+            Self::PatternArea => kind.is_pattern(),
+        }
+    }
+
+    /// The times a duration of the relaxed tier runs between, or `None` for any other limit.
+    const fn duration_span(&self) -> Option<(Time, Time)> {
+        match *self {
+            Self::RelaxedDuration { since, until } => Some((since, until)),
+            Self::FlashLimit
+            | Self::RelaxedFlashes
+            | Self::RelaxedStrength { .. }
+            | Self::SceneChanges
+            | Self::PatternArea => None,
+        }
+    }
+}
+
+impl Failure {
+    /// Whether the pattern findings fit the failure: present on a pattern kind only, with an
+    /// onset no later than the start and no more even pixels than the pattern area.
+    fn findings_fit(&self) -> bool {
+        match &self.pattern {
+            None => !self.kind.is_pattern(),
+            Some(found) => {
+                self.kind.is_pattern()
+                    && !found.onset.is_after(self.start)
+                    && found.even_pixels <= self.area.pixels
+            }
+        }
+    }
+}
+
+impl Warning {
+    /// Whether the uncounted pixels fit the warning: present on an uncounted pattern only, each
+    /// reason with no more pixels than the warning's area.
+    fn uncounted_fits(&self) -> bool {
+        match self.uncounted {
+            None => self.kind != WarningKind::UncountedPattern,
+            Some(uncounted) => {
+                self.kind == WarningKind::UncountedPattern
+                    && uncounted.incoherent_pixels <= self.area.pixels
+                    && uncounted.checkerboard_pixels <= self.area.pixels
+            }
+        }
+    }
+}
+
+/// A share of the darker state that limits a change, from a level of the darker state on.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, JsonSchema)]
+pub struct DarkerStateShare {
+    /// The share applies when the darker state is at this many cd/m2 or more.
+    pub from_cd_m2: u32,
+    /// The limit is `numerator / denominator` of the darker state.
+    pub numerator: u32,
+    /// See `numerator`.
+    pub denominator: u32,
 }
 
 /// What a failure or a stretch of the transition count is about.
@@ -699,8 +869,25 @@ pub struct Warning {
     pub start: Time,
     /// When it ends.
     pub end: Time,
+    /// The largest area the warning is about within its span, against the limit that area is
+    /// over: the flash area for a relaxed tier, or the pixels of a pattern warning. Added in
+    /// schema version 2.1.
+    pub area: Area,
     /// Identifiers of the interpretations it relied on.
     pub interpretations: Vec<String>,
+    /// For an uncounted pattern: of the pixels of `area`, those the pattern check did not count
+    /// for each reason. Null for any other kind. Added in schema version 2.1.
+    pub uncounted: Option<UncountedPixels>,
+}
+
+/// Why the stripes of an uncounted pattern were not counted, in pixels of the frame. A pixel can
+/// be in both. Added in schema version 2.1.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, JsonSchema)]
+pub struct UncountedPixels {
+    /// Pixels whose stripes do not continue from one line to the next.
+    pub incoherent_pixels: u32,
+    /// Pixels whose stripes cross like a checkerboard.
+    pub checkerboard_pixels: u32,
 }
 
 /// What a warning is about.
@@ -753,13 +940,26 @@ pub struct CountStretch {
     pub count: u32,
 }
 
-/// The count above which a rule set fails, for one kind of count.
+/// A count limit of a rule set, for one kind of count.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, JsonSchema)]
 pub struct CountLimit {
     /// What is counted.
     pub kind: FailureKind,
-    /// A count above this value fails when the flash area is large enough.
+    /// A count above this value has the `effect` when the flash area is large enough.
     pub limit: u32,
+    /// What a count above the limit does. Added in schema version 2.1; a report of an earlier
+    /// version holds only limits that fail.
+    pub effect: CountEffect,
+}
+
+/// What a count above a count limit does. Added in schema version 2.1.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum CountEffect {
+    /// The rule set fails.
+    Fails,
+    /// The relaxed tier of the rule set applies, whose own limits then decide.
+    RelaxedTier,
 }
 
 /// A time from the start of the video, exact as a fraction of seconds and also in seconds.
@@ -855,7 +1055,7 @@ impl Number {
 
     /// `numerator / denominator`, rounded once to the nearest `f64`. IEEE 754 division is
     /// correctly rounded, so every platform gets the same value.
-    fn ratio(numerator: u64, denominator: u64) -> Self {
+    pub(crate) fn ratio(numerator: u64, denominator: u64) -> Self {
         #[expect(
             clippy::cast_precision_loss,
             reason = "report values for reading; pixel counts and frame times are far below 2^53, where the conversion is exact"

@@ -257,7 +257,7 @@ clause is a recommendation. The pattern-analysis capability says which stripes c
 
 #### Scenario: Eight and nine pairs of still stripes
 
-- **WHEN** a still pattern of 6 or 8 light stripes on black covers more than 40% of the frame
+- **WHEN** a stationary pattern of 6 or 8 light stripes on black covers more than 40% of the frame
 - **THEN** the video passes under ISO 9241-391 and fails under ITU-R BT.1702-3, and with 9 light
   stripes it fails under both
 

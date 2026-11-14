@@ -24,7 +24,7 @@
     "schema_version": {
       "description": "The version of this schema, MAJOR.MINOR. The major number goes up with a breaking change, the minor number with an addition.",
       "type": "string",
-      "const": "2.0"
+      "const": "2.1"
     },
     "time_range": {
       "description": "The part of the file the verdicts cover, or null when they cover the whole file. Added in\nschema version 2.0.",
@@ -143,16 +143,35 @@
         }
       ]
     },
+    "CountEffect": {
+      "description": "What a count above a count limit does. Added in schema version 2.1.",
+      "oneOf": [
+        {
+          "description": "The rule set fails.",
+          "type": "string",
+          "const": "fails"
+        },
+        {
+          "description": "The relaxed tier of the rule set applies, whose own limits then decide.",
+          "type": "string",
+          "const": "relaxed_tier"
+        }
+      ]
+    },
     "CountLimit": {
-      "description": "The count above which a rule set fails, for one kind of count.",
+      "description": "A count limit of a rule set, for one kind of count.",
       "type": "object",
       "properties": {
+        "effect": {
+          "description": "What a count above the limit does. Added in schema version 2.1; a report of an earlier\nversion holds only limits that fail.",
+          "$ref": "#/$defs/CountEffect"
+        },
         "kind": {
           "description": "What is counted.",
           "$ref": "#/$defs/FailureKind"
         },
         "limit": {
-          "description": "A count above this value fails when the flash area is large enough.",
+          "description": "A count above this value has the `effect` when the flash area is large enough.",
           "type": "integer",
           "format": "uint32",
           "minimum": 0
@@ -160,7 +179,8 @@
       },
       "required": [
         "kind",
-        "limit"
+        "limit",
+        "effect"
       ]
     },
     "CountScope": {
@@ -238,6 +258,35 @@
         }
       ]
     },
+    "DarkerStateShare": {
+      "description": "A share of the darker state that limits a change, from a level of the darker state on.",
+      "type": "object",
+      "properties": {
+        "denominator": {
+          "description": "See `numerator`.",
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "from_cd_m2": {
+          "description": "The share applies when the darker state is at this many cd/m2 or more.",
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "numerator": {
+          "description": "The limit is `numerator / denominator` of the darker state.",
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "from_cd_m2",
+        "numerator",
+        "denominator"
+      ]
+    },
     "EvidenceNote": {
       "description": "A statement that a limit's number has little published evidence behind it. It is not an\ninterpretation: the number can be a standard's own.",
       "type": "object",
@@ -288,12 +337,31 @@
           "description": "What failed.",
           "$ref": "#/$defs/FailureKind"
         },
+        "limit": {
+          "description": "The limit of the clause that the video broke. Added in schema version 2.1.",
+          "$ref": "#/$defs/Limit"
+        },
         "measurements": {
           "description": "Every measured value next to its limit.",
           "type": "array",
           "items": {
             "$ref": "#/$defs/Measurement"
           }
+        },
+        "pattern": {
+          "description": "What the pattern check found in the largest failing pattern, so a reader can see what was\nfound. Present on a pattern failure and null on any other. Added in schema version 2.1.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PatternFound"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "recommendation": {
+          "description": "True when the clause is a recommendation, as ISO 9241-391 5.3.1 is: the text says the\ncontent should stay within it, and psecheck reports a breach as a failure. Added in schema\nversion 2.1.",
+          "type": "boolean"
         },
         "rests_on_interpretation": {
           "description": "True when the failure exists only because of an interpretation: under the lenient\nreading the video would not fail here. Such a failure names at least one interpretation.",
@@ -307,6 +375,8 @@
       "required": [
         "kind",
         "clause",
+        "recommendation",
+        "limit",
         "start",
         "end",
         "measurements",
@@ -393,6 +463,122 @@
         "record"
       ]
     },
+    "Limit": {
+      "description": "The limit a failure broke. A clause can have several, as rule 1 (3) of the NHK/JBA guideline\nhas. Added in schema version 2.1.",
+      "oneOf": [
+        {
+          "description": "The flash limit: more transitions within one second than the rule set allows, over the\narea limit. The measurements give the count.",
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "flash_limit"
+            }
+          },
+          "required": [
+            "type"
+          ]
+        },
+        {
+          "description": "The flash limit of a relaxed tier, such as 5 flashes within one second under the NHK/JBA\nguideline. The measurements give the count against it.",
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "relaxed_flashes"
+            }
+          },
+          "required": [
+            "type"
+          ]
+        },
+        {
+          "description": "The strength limit of a relaxed tier: flashing above the flash limit with runs stronger\nthan this, over the area limit. The area is the pixels with a stronger run.",
+          "type": "object",
+          "properties": {
+            "change_cd_m2": {
+              "description": "The strongest change a run may have, in cd/m2.",
+              "type": "integer",
+              "format": "uint32",
+              "minimum": 0
+            },
+            "comparison": {
+              "description": "How a run's change breaks it.",
+              "$ref": "#/$defs/Comparison"
+            },
+            "darker_state_share": {
+              "description": "For HDR content: from a darker state on, a share of the darker state takes the place\nof `change_cd_m2`. Null where the limit is the same for every darker state.",
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/DarkerStateShare"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "type": {
+              "type": "string",
+              "const": "relaxed_strength"
+            }
+          },
+          "required": [
+            "type",
+            "change_cd_m2",
+            "comparison"
+          ]
+        },
+        {
+          "description": "The duration limit of a relaxed tier: flashing above the flash limit that went on for\nlonger than the tier allows. The measurements give the duration against the limit.",
+          "type": "object",
+          "properties": {
+            "since": {
+              "description": "The first transition of the flashing.",
+              "$ref": "#/$defs/Time"
+            },
+            "type": {
+              "type": "string",
+              "const": "relaxed_duration"
+            },
+            "until": {
+              "description": "The latest transition of the flashing up to the end of the failure.",
+              "$ref": "#/$defs/Time"
+            }
+          },
+          "required": [
+            "type",
+            "since",
+            "until"
+          ]
+        },
+        {
+          "description": "The limit on scene changes within one second. The area is the most pixels that took part\nin one scene change of the failure, against the share a scene change needs.",
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "scene_changes"
+            }
+          },
+          "required": [
+            "type"
+          ]
+        },
+        {
+          "description": "The area limit of a pattern rule. The measurements give the stripe pairs.",
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "pattern_area"
+            }
+          },
+          "required": [
+            "type"
+          ]
+        }
+      ]
+    },
     "Measurement": {
       "description": "A measured value next to the limit it broke.",
       "type": "object",
@@ -424,6 +610,36 @@
         "lower_bound",
         "limit",
         "comparison"
+      ]
+    },
+    "PatternFound": {
+      "description": "What the pattern check found in the largest pattern of a pattern failure, at the frame where\nit was largest. Added in schema version 2.1.",
+      "type": "object",
+      "properties": {
+        "even_pixels": {
+          "description": "The pattern's pixels whose stripes are even: each period within 1/8 of the next. At most\nthe pixels of the pattern area.",
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "longest_period": {
+          "description": "The longest period of a stripe pair among the pattern's pixels.",
+          "$ref": "#/$defs/StripePeriod"
+        },
+        "onset": {
+          "description": "When the first pixel of the failing patterns at the failure's start became a pattern\npixel. A pattern counts once it has been on screen for 0.5 s.",
+          "$ref": "#/$defs/Time"
+        },
+        "shortest_period": {
+          "description": "The shortest period of a stripe pair among the pattern's pixels.",
+          "$ref": "#/$defs/StripePeriod"
+        }
+      },
+      "required": [
+        "onset",
+        "shortest_period",
+        "longest_period",
+        "even_pixels"
       ]
     },
     "PhotometricModel": {
@@ -529,7 +745,7 @@
           "minimum": 0
         },
         "count_limits": {
-          "description": "Per kind the rule set counts, the count above which it fails when the flash area is large\nenough, at most one per kind. Added in schema version 1.1.",
+          "description": "Per kind the rule set counts, the count above which it fails when the flash area is large\nenough and, for a kind with a relaxed tier, the count above which the tier applies. At\nmost one per kind and effect. Added in schema version 1.1; the effect in 2.1.",
           "type": "array",
           "items": {
             "$ref": "#/$defs/CountLimit"
@@ -637,6 +853,24 @@
       "type": "string",
       "pattern": "^[0-9a-f]{64}$"
     },
+    "StripePeriod": {
+      "description": "The period of a light and a dark stripe.",
+      "type": "object",
+      "properties": {
+        "cycles_per_degree": {
+          "description": "The same period in cycles per degree of the viewer's vision, in steps of 1/1000.",
+          "type": "number"
+        },
+        "pixels": {
+          "description": "The mean period along the scan line with the shortest one, in pixels of the frame, in\nsteps of 1/16 pixel, rounded down.",
+          "type": "number"
+        }
+      },
+      "required": [
+        "pixels",
+        "cycles_per_degree"
+      ]
+    },
     "Time": {
       "description": "A time from the start of the video, exact as a fraction of seconds and also in seconds.",
       "type": "object",
@@ -690,6 +924,28 @@
         "to",
         "margin_before",
         "margin_after"
+      ]
+    },
+    "UncountedPixels": {
+      "description": "Why the stripes of an uncounted pattern were not counted, in pixels of the frame. A pixel can\nbe in both. Added in schema version 2.1.",
+      "type": "object",
+      "properties": {
+        "checkerboard_pixels": {
+          "description": "Pixels whose stripes cross like a checkerboard.",
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "incoherent_pixels": {
+          "description": "Pixels whose stripes do not continue from one line to the next.",
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "incoherent_pixels",
+        "checkerboard_pixels"
       ]
     },
     "Verdict": {
@@ -820,6 +1076,10 @@
       "description": "A finding that doesn't change the verdict.",
       "type": "object",
       "properties": {
+        "area": {
+          "description": "The largest area the warning is about within its span, against the limit that area is\nover: the flash area for a relaxed tier, or the pixels of a pattern warning. Added in\nschema version 2.1.",
+          "$ref": "#/$defs/Area"
+        },
         "clause": {
           "description": "The clause of the rule set's text it refers to.",
           "type": "string"
@@ -842,6 +1102,17 @@
         "start": {
           "description": "When it starts.",
           "$ref": "#/$defs/Time"
+        },
+        "uncounted": {
+          "description": "For an uncounted pattern: of the pixels of `area`, those the pattern check did not count\nfor each reason. Null for any other kind. Added in schema version 2.1.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/UncountedPixels"
+            },
+            {
+              "type": "null"
+            }
+          ]
         }
       },
       "required": [
@@ -849,6 +1120,7 @@
         "clause",
         "start",
         "end",
+        "area",
         "interpretations"
       ]
     },

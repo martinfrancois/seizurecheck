@@ -3,6 +3,7 @@
 
 use std::cmp::Ordering;
 use std::collections::BTreeMap;
+use std::fmt::Write as _;
 use std::num::NonZeroU64;
 
 use askama::Template;
@@ -11,9 +12,10 @@ use super::Still;
 use super::format;
 use super::palette::{DARK, LIGHT, OUTLINE_INNER, OUTLINE_OUTER, Theme};
 use crate::model::{
-    Area, Comparison, CountLimit, CountScope, CountStretch, Curve, Failure, FailureKind,
-    Measurement, PhotometricModel, Quantity, Region, Report, RuleSetKind, RuleSetResult,
-    SCHEMA_VERSION, Time, TimeRange, Verdict, ViewingCondition, Warning, WarningKind,
+    Area, Comparison, CountEffect, CountLimit, CountScope, CountStretch, Curve, Failure,
+    FailureKind, Limit, Measurement, Number, PatternFound, PhotometricModel, Quantity, Region,
+    Report, RuleSetKind, RuleSetResult, SCHEMA_VERSION, StripePeriod, Time, TimeRange,
+    UncountedPixels, Verdict, ViewingCondition, Warning, WarningKind,
 };
 
 /// Where decision records are read, so the report can link each interpretation to its record.
@@ -92,8 +94,12 @@ struct RuleSetView {
 struct FailureView {
     heading: String,
     clause: String,
+    recommendation: Option<&'static str>,
+    limit: Option<String>,
     measurements: Vec<String>,
     area: String,
+    /// What the pattern check found, for a pattern failure.
+    found: Vec<String>,
     rests_on: Option<String>,
     stills: Vec<StillView>,
 }
@@ -154,9 +160,9 @@ struct LimitLine {
     label: String,
 }
 
-/// One dash pattern per limit line, so a chart with two limits tells them apart. A rule set has
-/// at most one limit per kind, and there are three kinds; a fourth line would reuse the first
-/// pattern rather than go missing.
+/// One dash pattern per limit line, so a chart with several limits tells them apart. A chart
+/// has one line per value, and the NHK/JBA guideline, with the most values, has three. A fourth
+/// line would reuse the first pattern rather than go missing.
 const LIMIT_CLASSES: [&str; 3] = ["limit-first", "limit-second", "limit-third"];
 
 struct Fact {
@@ -301,8 +307,9 @@ fn summary_row(rule_set: &RuleSetResult) -> SummaryRow {
                 1 => " 1 more failure below.".to_owned(),
                 count => format!(" {count} more failures below."),
             };
+            let limit = limit(first).map_or_else(String::new, |limit| format!("{limit}; "));
             format!(
-                "{}: {}, over {}, from {} to {}.{more}",
+                "{}: {limit}{}, over {}, from {} to {}.{more}",
                 kind_label(first.kind),
                 first
                     .measurements
@@ -351,15 +358,60 @@ fn counted(kind: FailureKind) -> &'static str {
     }
 }
 
-/// What a failure's area is the area of.
-fn area_label(kind: FailureKind) -> &'static str {
-    match kind {
-        FailureKind::LuminanceFlash | FailureKind::RedFlash | FailureKind::SceneChange => {
-            "Flash area"
-        }
-        FailureKind::StationaryPattern | FailureKind::ChangingPattern => "Pattern area",
+/// What a failure's area is the area of, which its limit decides.
+fn area_label(limit: &Limit) -> &'static str {
+    match limit {
+        Limit::FlashLimit | Limit::RelaxedFlashes | Limit::RelaxedDuration { .. } => "Flash area",
+        Limit::RelaxedStrength { .. } => "Area with a stronger run",
+        Limit::SceneChanges => "Largest scene change",
+        Limit::PatternArea => "Pattern area",
     }
 }
+
+/// The limit a failure broke, in a sentence such as "Limit: the flashes of the relaxed tier", or
+/// nothing for the flash limit and the area of a pattern, which the measurements name already.
+pub(crate) fn limit(failure: &Failure) -> Option<String> {
+    match &failure.limit {
+        Limit::FlashLimit | Limit::PatternArea => None,
+        Limit::RelaxedFlashes => Some("Limit: the flashes of the relaxed tier".to_owned()),
+        Limit::RelaxedStrength {
+            change_cd_m2,
+            comparison,
+            darker_state_share,
+        } => {
+            let change = format!("{change_cd_m2} cd/m2");
+            let mut text = format!(
+                "Limit: the strength of the relaxed tier, a run of {}",
+                format::failing(*comparison, &change)
+            );
+            if let Some(share) = darker_state_share {
+                let _ = write!(
+                    text,
+                    ", or from a darker state of {} cd/m2 on, a run of {}",
+                    share.from_cd_m2,
+                    format::failing(
+                        *comparison,
+                        &format!(
+                            "{}/{} of the darker state",
+                            share.numerator, share.denominator
+                        )
+                    )
+                );
+            }
+            Some(text)
+        }
+        Limit::RelaxedDuration { since, until } => Some(format!(
+            "Limit: the duration of the relaxed tier, flashing from {} to {}",
+            format::time(*since),
+            format::time(*until)
+        )),
+        Limit::SceneChanges => Some("Limit: scene changes".to_owned()),
+    }
+}
+
+/// What the HTML report says of a clause that is a recommendation.
+pub(crate) const RECOMMENDATION: &str =
+    "The clause is a recommendation; psecheck reports a pattern over its limits as a failure.";
 
 pub(crate) fn measurement(measurement: &Measurement) -> String {
     let (measured, limit) = format::against(
@@ -521,11 +573,28 @@ fn rule_set_view(
     }
 }
 
-fn warning_text(warning: &Warning) -> String {
+/// The shares of the frame an uncounted pattern was dropped for, each reason on its own.
+fn uncounted_shares(uncounted: UncountedPixels, warning_area: &Area) -> String {
+    format!(
+        " Of the frame, {}% had stripes that don't continue from one line to the next, and {}% \
+         stripes that cross like a checkerboard.",
+        percent_of_region(uncounted.incoherent_pixels, warning_area),
+        percent_of_region(uncounted.checkerboard_pixels, warning_area)
+    )
+}
+
+/// `pixels` as a percentage of the area's region, in the places of the report's percentages.
+fn percent_of_region(pixels: u32, area: &Area) -> String {
+    let share = Number::ratio(u64::from(pixels) * 100, area.region_pixels.max(1));
+    format::against(share.value(), 0.0, format::PERCENT_PLACES).0
+}
+
+pub(crate) fn warning_text(warning: &Warning) -> String {
     let start = format::time(warning.start);
     let end = format::time(warning.end);
     let clause = &warning.clause;
-    match warning.kind {
+    let over = format!("Area: {}.", area(&warning.area));
+    let text = match warning.kind {
         WarningKind::ExtendedFlashing => format!(
             "Extended flashing, {start} to {end}: flashing near the limits over a long stretch. \
              The text names it without a limit, so it doesn't change the verdict. Clause: \
@@ -543,7 +612,11 @@ fn warning_text(warning: &Warning) -> String {
         WarningKind::UncountedPattern => format!(
             "Uncounted pattern, {start} to {end}: stripes over 25% of the frame were not counted, \
              because they don't continue from one line to the next or cross like a \
-             checkerboard. Clause: {clause}."
+             checkerboard.{} Clause: {clause}.",
+            warning
+                .uncounted
+                .map(|uncounted| uncounted_shares(uncounted, &warning.area))
+                .unwrap_or_default()
         ),
         WarningKind::FlowingPattern => format!(
             "Flowing pattern, {start} to {end}: a pattern over 25% of the frame flows smoothly \
@@ -554,8 +627,10 @@ fn warning_text(warning: &Warning) -> String {
              been on screen for 0.5 s. The text gives no time, and psecheck counts a pattern \
              from 0.5 s on. Clause: {clause}."
         ),
-    }
+    };
+    format!("{text} {over}")
 }
+
 fn failure_view(
     rule_set: &RuleSetResult,
     index: usize,
@@ -588,20 +663,68 @@ fn failure_view(
             format::time(failure.end)
         ),
         clause: format!("Clause: {}", failure.clause),
+        recommendation: failure.recommendation_in_words(),
+        limit: limit(failure),
         measurements: failure.measurements.iter().map(measurement).collect(),
-        area: format!("{}: {}", area_label(failure.kind), area(&failure.area)),
+        area: labelled_area(failure),
+        found: failure.pattern_found_in_words(),
         rests_on,
         stills: stills
             .iter()
             .filter(|encoded| {
                 encoded.still.rule_set == rule_set.id && encoded.still.failure == index
             })
-            .map(still_view)
+            .map(|encoded| still_view(encoded, failure.kind))
             .collect(),
     }
 }
 
-fn still_view(encoded: &EncodedStill<'_>) -> StillView {
+/// Decimals of a stripe period in pixels, which comes in steps of 1/16 pixel.
+const PERIOD_PLACES: usize = 4;
+
+/// The area of a failure with the label that says what it counts.
+pub(crate) fn labelled_area(failure: &Failure) -> String {
+    format!("{}: {}", area_label(&failure.limit), area(&failure.area))
+}
+
+/// The period, the even stripes and the onset of a failing pattern.
+pub(crate) fn pattern_found(found: &PatternFound, pattern_area: &Area) -> Vec<String> {
+    let period = |period: StripePeriod| {
+        (
+            format::decimal(period.pixels.value(), PERIOD_PLACES),
+            format::number(period.cycles_per_degree),
+        )
+    };
+    let (shortest, longest) = (period(found.shortest_period), period(found.longest_period));
+    let periods = if shortest == longest {
+        format!(
+            "Stripe period: {} pixels, {} cycles per degree",
+            shortest.0, shortest.1
+        )
+    } else {
+        format!(
+            "Stripe period: {} to {} pixels, {} to {} cycles per degree",
+            shortest.0, longest.0, longest.1, shortest.1
+        )
+    };
+    let even = Number::ratio(
+        u64::from(found.even_pixels) * 100,
+        u64::from(pattern_area.pixels.max(1)),
+    );
+    vec![
+        periods,
+        format!(
+            "Even stripes: {}% of the pattern area",
+            format::against(even.value(), 0.0, format::PERCENT_PLACES).0
+        ),
+        format!(
+            "On screen from {}; a pattern counts once it has been on screen for 0.5 s",
+            format::time(found.onset)
+        ),
+    ]
+}
+
+fn still_view(encoded: &EncodedStill<'_>, kind: FailureKind) -> StillView {
     let still = encoded.still;
     let outline = still.outline.map(|window| Rectangle {
         x: window.x,
@@ -609,8 +732,13 @@ fn still_view(encoded: &EncodedStill<'_>) -> StillView {
         width: window.width.get(),
         height: window.height.get(),
     });
+    let outlined = match kind {
+        FailureKind::LuminanceFlash | FailureKind::RedFlash => "flash area",
+        FailureKind::SceneChange => "scene change",
+        FailureKind::StationaryPattern | FailureKind::ChangingPattern => "pattern",
+    };
     let caption = if outline.is_some() {
-        format!("Frame at {}, flash area outlined", format::time(still.time))
+        format!("Frame at {}, {outlined} outlined", format::time(still.time))
     } else {
         format!("Frame at {}", format::time(still.time))
     };
@@ -811,28 +939,48 @@ fn step_points(
     points.join(" ")
 }
 
-/// One line per distinct limit, named after every kind that shares it.
+/// One line per value, labelled with every limit at that value: the start of a relaxed tier
+/// first, then the counts that fail. Two limits at one value share a line, so neither hides the
+/// other.
 fn limit_lines(limits: &[CountLimit]) -> Vec<(u32, String)> {
-    let mut by_value: BTreeMap<u32, Vec<String>> = BTreeMap::new();
+    let mut by_value: BTreeMap<u32, [Vec<String>; 2]> = BTreeMap::new();
     for limit in limits {
-        by_value
-            .entry(limit.limit)
-            .or_default()
+        let effect = match limit.effect {
+            CountEffect::RelaxedTier => 0,
+            CountEffect::Fails => 1,
+        };
+        by_value.entry(limit.limit).or_default()[effect]
             .push(kind_label(limit.kind).to_lowercase());
     }
     by_value
         .into_iter()
-        .map(|(value, kinds)| {
-            (
-                value,
-                format!(
-                    "Limit for {}: {value}; {} fails",
-                    kinds.join(" and "),
-                    format::failing(Comparison::MoreThan, &value.to_string())
-                ),
-            )
-        })
+        .map(|(value, [tier, fails])| (value, limit_label(value, &tier, &fails)))
         .collect()
+}
+
+fn limit_label(value: u32, tier: &[String], fails: &[String]) -> String {
+    let tier = (!tier.is_empty())
+        .then(|| format!("Relaxed tier for {} above {value}", tier.join(" and ")));
+    let fails = (!fails.is_empty()).then(|| {
+        format!(
+            "limit for {}: {value}; {} fails",
+            fails.join(" and "),
+            format::failing(Comparison::MoreThan, &value.to_string())
+        )
+    });
+    match (tier, fails) {
+        (Some(tier), Some(fails)) => format!("{tier}; {fails}"),
+        (Some(tier), None) => tier,
+        (None, Some(fails)) => capitalised(&fails),
+        (None, None) => String::new(),
+    }
+}
+
+fn capitalised(text: &str) -> String {
+    let mut characters = text.chars();
+    characters.next().map_or_else(String::new, |first| {
+        first.to_uppercase().chain(characters).collect()
+    })
 }
 
 fn highest(stretches: &[CountStretch]) -> String {

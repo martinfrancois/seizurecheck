@@ -7,12 +7,12 @@
 mod support;
 
 use psecheck_report::{
-    CountLimit, CountStretch, FailureKind, Report, ReportError, RuleSetKind, Verdict,
-    ViewingCondition, Warning, WarningKind,
+    CountEffect, CountLimit, CountStretch, FailureKind, Limit, Report, ReportError, RuleSetKind,
+    Verdict, ViewingCondition, Warning, WarningKind,
 };
 use support::{
-    default_viewing_condition, input, iso, itu, itu_pattern, nhk, number, one_to_seven_seconds,
-    time, video, wcag,
+    default_viewing_condition, input, iso, itu, itu_pattern, nhk, nhk_failing, number,
+    one_to_seven_seconds, time, video, wcag, whole_frame_over_a_quarter,
 };
 
 fn example() -> Report {
@@ -31,11 +31,25 @@ fn json_value(report: &Report) -> serde_json::Value {
     serde_json::from_str(&report.to_json()).expect("the report is JSON")
 }
 
+/// Set this variable to rewrite the checked-in example from the fixtures.
+const WRITE_VARIABLE: &str = "PSECHECK_WRITE_EXAMPLE_JSON";
+
 #[test]
 fn writes_the_documented_json_byte_for_byte() {
-    let expected = include_str!("data/example-report.json");
+    let path =
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/data/example-report.json");
+    let generated = example().to_json();
+    if std::env::var_os(WRITE_VARIABLE).is_some() {
+        std::fs::write(&path, &generated).expect("the example file is writable");
+    }
+    let checked_in = std::fs::read_to_string(&path).unwrap_or_default();
 
-    assert_eq!(example().to_json(), expected);
+    assert!(
+        checked_in == generated,
+        "{} differs from the JSON the fixtures give. If the change is intended, run \
+         `{WRITE_VARIABLE}=1 cargo test -p psecheck-report --test json` and commit the file.",
+        path.display()
+    );
 }
 
 #[test]
@@ -147,8 +161,8 @@ fn gives_the_count_limits_of_a_passing_rule_set() {
     assert_eq!(
         json_value(&report)["rule_sets"][0]["count_limits"],
         serde_json::json!([
-            { "kind": "luminance_flash", "limit": 6 },
-            { "kind": "red_flash", "limit": 6 }
+            { "kind": "luminance_flash", "limit": 6, "effect": "fails" },
+            { "kind": "red_flash", "limit": 6, "effect": "fails" }
         ])
     );
 }
@@ -373,7 +387,9 @@ fn reports_extended_flashing_as_a_warning_beside_a_pass() {
         clause: "Annex 1, Guideline 1".to_owned(),
         start: time(0, 1),
         end: time(6, 1),
+        area: whole_frame_over_a_quarter(),
         interpretations: vec![],
+        uncounted: None,
     }];
     rule_set.transition_counts = vec![CountStretch {
         kind: FailureKind::LuminanceFlash,
@@ -401,7 +417,16 @@ fn reports_extended_flashing_as_a_warning_beside_a_pass() {
             "clause": "Annex 1, Guideline 1",
             "start": { "seconds": 0, "numerator": 0, "denominator": 1 },
             "end": { "seconds": 6, "numerator": 6, "denominator": 1 },
-            "interpretations": []
+            "area": {
+                "pixels": 2_073_600,
+                "region": { "type": "whole_frame" },
+                "region_pixels": 2_073_600,
+                "share": 1,
+                "limit": 0.25,
+                "comparison": "more_than"
+            },
+            "interpretations": [],
+            "uncounted": null
         }])
     );
     assert_eq!(
@@ -528,6 +553,7 @@ fn refuses_two_count_limits_for_one_kind() {
     contradictory.count_limits.push(CountLimit {
         kind: FailureKind::LuminanceFlash,
         limit: 3,
+        effect: CountEffect::Fails,
     });
 
     let error = Report::new(
@@ -730,7 +756,7 @@ fn a_window_past_the_edge_of_the_frame_keeps_the_whole_window_as_its_region() {
 fn a_report_of_the_whole_file_has_no_time_range() {
     let value = json_value(&example());
 
-    assert_eq!(value["schema_version"], "2.0");
+    assert_eq!(value["schema_version"], "2.1");
     assert!(value["time_range"].is_null());
     assert_eq!(value["video"]["duration"]["seconds"], 10);
 }
@@ -807,4 +833,264 @@ fn refuses_a_time_range_that_does_not_end_after_it_starts() {
         report.of_time_range(range),
         Err(ReportError::EmptyTimeRange)
     );
+}
+
+fn nhk_report() -> Report {
+    Report::new(
+        "0.1.0",
+        input(),
+        video(),
+        default_viewing_condition(),
+        Vec::new(),
+        vec![nhk_failing()],
+    )
+    .expect("consistent")
+}
+
+#[test]
+fn names_the_limit_each_failure_of_the_nhk_jba_guideline_breaks() {
+    let value = json_value(&nhk_report());
+    let limits: Vec<&serde_json::Value> = value["rule_sets"][0]["failures"]
+        .as_array()
+        .expect("a list of failures")
+        .iter()
+        .map(|failure| &failure["limit"])
+        .collect();
+
+    assert_eq!(
+        limits,
+        [
+            &serde_json::json!({
+                "type": "relaxed_strength",
+                "change_cd_m2": 40,
+                "comparison": "more_than",
+                "darker_state_share": { "from_cd_m2": 160, "numerator": 1, "denominator": 4 }
+            }),
+            &serde_json::json!({ "type": "relaxed_flashes" }),
+            &serde_json::json!({
+                "type": "relaxed_duration",
+                "since": { "seconds": 0.5, "numerator": 2, "denominator": 4 },
+                "until": { "seconds": 2.75, "numerator": 11, "denominator": 4 }
+            }),
+            &serde_json::json!({ "type": "scene_changes" }),
+        ]
+    );
+    assert_eq!(value["rule_sets"][0]["failures"][3]["kind"], "scene_change");
+    assert_eq!(
+        value["rule_sets"][0]["failures"][2]["measurements"][1],
+        serde_json::json!({
+            "quantity": "duration_seconds",
+            "measured": 2.25,
+            "lower_bound": false,
+            "limit": 2,
+            "comparison": "more_than"
+        })
+    );
+}
+
+#[test]
+fn gives_the_count_above_which_the_relaxed_tier_applies() {
+    let value = json_value(&nhk_report());
+
+    assert_eq!(
+        value["rule_sets"][0]["count_limits"],
+        serde_json::json!([
+            { "kind": "luminance_flash", "limit": 6, "effect": "relaxed_tier" },
+            { "kind": "luminance_flash", "limit": 10, "effect": "fails" },
+            { "kind": "red_flash", "limit": 6, "effect": "fails" },
+            { "kind": "scene_change", "limit": 3, "effect": "fails" }
+        ])
+    );
+}
+
+#[test]
+fn says_whether_the_clause_of_a_failure_is_a_recommendation() {
+    let mut recommended = iso();
+    recommended.verdict = Verdict::Fail;
+    recommended.failures = itu_pattern().failures;
+    recommended.failures[0].clause = "5.3.1".to_owned();
+    recommended.failures[0].recommendation = true;
+    recommended.pattern_rule = true;
+    let report = Report::new(
+        "0.1.0",
+        input(),
+        video(),
+        default_viewing_condition(),
+        Vec::new(),
+        vec![itu(), recommended],
+    )
+    .expect("consistent");
+
+    let value = json_value(&report);
+
+    assert_eq!(
+        value["rule_sets"][0]["failures"][0]["recommendation"],
+        false
+    );
+    assert_eq!(value["rule_sets"][1]["failures"][0]["recommendation"], true);
+}
+
+#[test]
+fn refuses_a_limit_that_does_not_fit_the_kind_of_failure() {
+    let cases = [
+        (FailureKind::RedFlash, Limit::RelaxedFlashes),
+        (FailureKind::LuminanceFlash, Limit::SceneChanges),
+        (FailureKind::SceneChange, Limit::FlashLimit),
+        (FailureKind::StationaryPattern, Limit::FlashLimit),
+        (FailureKind::LuminanceFlash, Limit::PatternArea),
+    ];
+    for (kind, limit) in cases {
+        let mut contradictory = itu();
+        contradictory.failures[0].kind = kind;
+        contradictory.failures[0].limit = limit.clone();
+        contradictory.count_limits = support::limits(&[
+            (FailureKind::LuminanceFlash, 6),
+            (FailureKind::RedFlash, 6),
+            (FailureKind::SceneChange, 3),
+        ]);
+        contradictory.pattern_rule = true;
+
+        let error = Report::new(
+            "0.1.0",
+            input(),
+            video(),
+            default_viewing_condition(),
+            Vec::new(),
+            vec![contradictory],
+        )
+        .expect_err("a limit names what it limits");
+
+        assert_eq!(
+            error,
+            ReportError::LimitContradictsKind {
+                rule_set: "itu-r-bt1702-3".to_owned(),
+                kind,
+            },
+            "{kind:?} with {limit:?}"
+        );
+    }
+}
+
+#[test]
+fn refuses_a_duration_limit_that_ends_before_it_starts() {
+    let mut backwards = nhk_failing();
+    backwards.failures[2].limit = Limit::RelaxedDuration {
+        since: time(11, 4),
+        until: time(2, 4),
+    };
+
+    let error = Report::new(
+        "0.1.0",
+        input(),
+        video(),
+        default_viewing_condition(),
+        Vec::new(),
+        vec![backwards],
+    )
+    .expect_err("a duration runs forwards");
+
+    assert!(
+        matches!(error, ReportError::EndBeforeStart { .. }),
+        "{error:?}"
+    );
+}
+
+#[test]
+fn accepts_two_count_limits_for_one_kind_with_different_effects() {
+    assert!(
+        Report::new(
+            "0.1.0",
+            input(),
+            video(),
+            default_viewing_condition(),
+            Vec::new(),
+            vec![nhk()],
+        )
+        .is_ok()
+    );
+}
+
+#[test]
+fn gives_what_the_pattern_check_found_in_a_failing_pattern() {
+    let report = Report::new(
+        "0.1.0",
+        input(),
+        video(),
+        default_viewing_condition(),
+        Vec::new(),
+        vec![itu_pattern()],
+    )
+    .expect("consistent");
+
+    let value = json_value(&report);
+
+    assert_eq!(
+        value["rule_sets"][0]["failures"][0]["pattern"],
+        serde_json::json!({
+            "onset": { "seconds": 0, "numerator": 0, "denominator": 30 },
+            "shortest_period": { "pixels": 9.9375, "cycles_per_degree": 5.587 },
+            "longest_period": { "pixels": 20, "cycles_per_degree": 2.776 },
+            "even_pixels": 687_360
+        })
+    );
+    assert_eq!(
+        value["rule_sets"][0]["warnings"][1]["uncounted"],
+        serde_json::json!({ "incoherent_pixels": 518_400, "checkerboard_pixels": 207_360 })
+    );
+    assert_eq!(
+        value["rule_sets"][0]["warnings"][0]["uncounted"],
+        serde_json::Value::Null
+    );
+}
+
+#[test]
+fn refuses_findings_that_do_not_fit_the_kind() {
+    let mut flash_with_pattern = itu();
+    flash_with_pattern.failures[0].pattern = itu_pattern().failures[0].pattern.clone();
+    let mut pattern_without = itu_pattern();
+    pattern_without.failures[0].pattern = None;
+    let mut late_onset = itu_pattern();
+    if let Some(found) = &mut late_onset.failures[0].pattern {
+        found.onset = time(61, 30);
+    }
+    let mut too_even = itu_pattern();
+    if let Some(found) = &mut too_even.failures[0].pattern {
+        found.even_pixels = 916_481;
+    }
+    let mut uncounted_elsewhere = itu_pattern();
+    uncounted_elsewhere.warnings[0].uncounted = uncounted_elsewhere.warnings[1].uncounted;
+    let mut uncounted_missing = itu_pattern();
+    uncounted_missing.warnings[1].uncounted = None;
+    let mut too_many_uncounted = itu_pattern();
+    if let Some(uncounted) = &mut too_many_uncounted.warnings[1].uncounted {
+        uncounted.checkerboard_pixels = 622_081;
+    }
+
+    for (case, rule_set) in [
+        ("a flash with pattern findings", flash_with_pattern),
+        ("a pattern without them", pattern_without),
+        ("an onset after the start", late_onset),
+        ("more even pixels than the area", too_even),
+        ("uncounted pixels on another warning", uncounted_elsewhere),
+        ("an uncounted pattern without them", uncounted_missing),
+        ("more uncounted pixels than the area", too_many_uncounted),
+    ] {
+        let error = Report::new(
+            "0.1.0",
+            input(),
+            video(),
+            default_viewing_condition(),
+            Vec::new(),
+            vec![rule_set],
+        )
+        .expect_err(case);
+
+        assert_eq!(
+            error,
+            ReportError::FindingsContradictKind {
+                rule_set: "itu-r-bt1702-3".to_owned()
+            },
+            "{case}"
+        );
+    }
 }

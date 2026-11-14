@@ -20,23 +20,23 @@ use core::ops::Range;
 
 use psecheck_core::analysis::{Failure, Verdict};
 use psecheck_core::rule_set::{
-    FlashKind, ISO_9241_391, ITU_R_BT1702_3, OFCOM_ANNEX_1, RuleSet, TRACE_2024, WCAG_2_3_1,
+    FlashKind, ISO_9241_391, ITU_R_BT1702_3, NHK_JBA_2020, OFCOM_ANNEX_1, RuleSet, TRACE_2024,
+    WCAG_2_3_1,
 };
 use psecheck_testgen::documented::{self, Expected, Kind, REBUILDS, Rebuild};
 use psecheck_testgen::trace::RuleSet as ListedRuleSet;
 
 use support::analyse;
 
-/// The rule set of the analysis that a rebuild's list name stands for, or
-/// `None` for one this build does not have yet.
-fn rule_set(listed: ListedRuleSet) -> Option<RuleSet> {
+/// The rule set of the analysis that a rebuild's list name stands for.
+const fn rule_set(listed: ListedRuleSet) -> RuleSet {
     match listed {
-        ListedRuleSet::ItuR => Some(ITU_R_BT1702_3),
-        ListedRuleSet::Ofcom => Some(OFCOM_ANNEX_1),
-        ListedRuleSet::Wcag => Some(WCAG_2_3_1),
-        ListedRuleSet::Iso => Some(ISO_9241_391),
-        ListedRuleSet::Trace2024 => Some(TRACE_2024),
-        ListedRuleSet::NhkJba => None,
+        ListedRuleSet::ItuR => ITU_R_BT1702_3,
+        ListedRuleSet::Ofcom => OFCOM_ANNEX_1,
+        ListedRuleSet::Wcag => WCAG_2_3_1,
+        ListedRuleSet::Iso => ISO_9241_391,
+        ListedRuleSet::Trace2024 => TRACE_2024,
+        ListedRuleSet::NhkJba => NHK_JBA_2020,
     }
 }
 
@@ -71,8 +71,7 @@ fn check(rebuild: &Rebuild) {
     let definition = rebuild.definition();
     let over_limits = rebuild.frames_over_limits();
     for &listed in rebuild.rule_sets() {
-        let rule_set = rule_set(listed)
-            .unwrap_or_else(|| panic!("{}: {listed:?} is not on this build", rebuild.name));
+        let rule_set = rule_set(listed);
         let analysis = analyse(&definition, &[rule_set]);
         let result = &analysis.results[0];
         let failures: Vec<String> = result.failures.iter().map(describe).collect();

@@ -42,7 +42,7 @@ precision = "A"
 pass = false
 time_range = "Around 18:50 broadcast time, for several seconds (study group report, chapter 1). A secondary source puts the scene at 18:51:34."
 kind = "red"
-expected = { itu-r = "fail", ofcom = "fail", iso = "fail", wcag = "fail", trace-2024 = "fail" }
+expected = { itu-r = "fail", ofcom = "fail", iso = "fail", wcag = "fail", trace-2024 = "fail", nhk-jba = "fail" }
 rebuilds = ["pokemon-episode-38"]
 obtain = ""
 sha3_256 = ""

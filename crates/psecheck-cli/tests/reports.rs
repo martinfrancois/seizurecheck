@@ -46,7 +46,7 @@ fn json_to_standard_output_replaces_the_summary() {
     assert_eq!(output.status.code(), Some(1), "{}", stderr(&output));
     assert_eq!(stderr(&output), "");
     let report = json(&output);
-    assert_eq!(report["schema_version"], "2.0");
+    assert_eq!(report["schema_version"], "2.1");
     assert_eq!(schema_errors(&report), Vec::<String>::new());
     assert_eq!(report["video"]["width"], 64);
     assert_eq!(report["video"]["height"], 36);
@@ -57,8 +57,9 @@ fn json_to_standard_output_replaces_the_summary() {
         .iter()
         .map(|entry| &entry["pattern_rule"])
         .collect();
-    // ITU-R, Ofcom, WCAG, ISO and the Trace proposal, in the order the command analyses them.
-    assert_eq!(pattern_rules, [true, true, false, true, false]);
+    // ITU-R, Ofcom, WCAG, ISO, the Trace proposal and NHK/JBA, in the order the command analyses
+    // them.
+    assert_eq!(pattern_rules, [true, true, false, true, false, true]);
 }
 
 #[test]
@@ -132,7 +133,8 @@ fn every_rule_set_is_reported_in_psecheck_s_order_once() {
             "ofcom-annex-1",
             "wcag-2-3-1",
             "iso-9241-391",
-            "trace-2024"
+            "trace-2024",
+            "nhk-jba-2020"
         ]
     );
     assert_eq!(
@@ -159,8 +161,8 @@ fn a_failure_carries_its_measurements_area_and_the_lower_bound() {
     assert_eq!(
         itu["count_limits"],
         serde_json::json!([
-            { "kind": "luminance_flash", "limit": 6 },
-            { "kind": "red_flash", "limit": 6 },
+            { "kind": "luminance_flash", "limit": 6, "effect": "fails" },
+            { "kind": "red_flash", "limit": 6, "effect": "fails" },
         ])
     );
     let failure = &itu["failures"][0];

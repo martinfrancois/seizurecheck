@@ -12,7 +12,7 @@ use std::path::{Path, PathBuf};
 use std::sync::mpsc;
 use std::thread;
 
-use psecheck_core::analysis::{Analysis, Analyzer, NOT_CHECKED_YET, Offered};
+use psecheck_core::analysis::{Analyzer, NOT_CHECKED_YET, Offered};
 use psecheck_core::frame::{Frame, Timestamp};
 use psecheck_core::time_range::{Margins, Seconds, TimeRange};
 use psecheck_decode::{DecodeError, Notes, Options, VideoFile};
@@ -146,7 +146,7 @@ fn check(check: &Check) -> Result<u8, NoVerdict> {
     }
     if let Some(html) = &check.html {
         progress.step("reading the still frames");
-        let wanted = wanted_stills(&analysis, &entries, file_read.clock).map_err(NoVerdict::run)?;
+        let wanted = wanted_stills(&entries, file_read.clock).map_err(NoVerdict::run)?;
         let stills = stills::read(path, &options, &wanted)?;
         let page = report
             .to_html(&stills)
@@ -419,21 +419,18 @@ fn input_file(path: &Path) -> Result<InputFile, NoVerdict> {
     })
 }
 
-/// The first frame of every failure, outlined where its window or its flash area is.
-fn wanted_stills(
-    analysis: &Analysis,
-    entries: &[Entry],
-    clock: Clock,
-) -> Result<Vec<Wanted>, mapping::MappingError> {
+/// The first frame of every failure of the report, outlined where its window, its flash area or
+/// its pattern is.
+fn wanted_stills(entries: &[Entry], clock: Clock) -> Result<Vec<Wanted>, mapping::MappingError> {
     let mut wanted = Vec::new();
-    for (result, entry) in analysis.results.iter().zip(entries) {
-        for (index, failure) in result.failures.iter().enumerate() {
+    for entry in entries {
+        for (index, still) in entry.stills.iter().enumerate() {
             wanted.push(Wanted {
                 rule_set: entry.result.id.clone(),
                 failure: index,
-                frame: failure.start,
-                time: clock.time(failure.start.timestamp)?,
-                outline: failure.window.unwrap_or(failure.bounds),
+                frame: still.frame,
+                time: clock.time(still.frame.timestamp)?,
+                outline: still.outline,
             });
         }
     }

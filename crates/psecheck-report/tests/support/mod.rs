@@ -5,10 +5,11 @@
 use std::num::{NonZeroU32, NonZeroU64};
 
 use psecheck_report::{
-    Area, ColourDescription, Comparison, CountLimit, CountScope, CountStretch, Curve, EvidenceNote,
-    Failure, FailureKind, InputFile, Interpretation, Measurement, Number, PhotometricModel,
-    Quantity, RuleSetKind, RuleSetResult, Sha3Digest, Still, StillImage, Time, TimeRange, Verdict,
-    Video, ViewingCondition, Warning, WarningKind, Window, WindowSize,
+    Area, ColourDescription, Comparison, CountEffect, CountLimit, CountScope, CountStretch, Curve,
+    DarkerStateShare, EvidenceNote, Failure, FailureKind, InputFile, Interpretation, Limit,
+    Measurement, Number, PatternFound, PhotometricModel, Quantity, RuleSetKind, RuleSetResult,
+    Sha3Digest, Still, StillImage, StripePeriod, Time, TimeRange, UncountedPixels, Verdict, Video,
+    ViewingCondition, Warning, WarningKind, Window, WindowSize,
 };
 
 pub fn time(numerator: u64, denominator: u64) -> Time {
@@ -70,8 +71,22 @@ pub fn default_viewing_condition() -> ViewingCondition {
 pub fn limits(kinds: &[(FailureKind, u32)]) -> Vec<CountLimit> {
     kinds
         .iter()
-        .map(|&(kind, limit)| CountLimit { kind, limit })
+        .map(|&(kind, limit)| CountLimit {
+            kind,
+            limit,
+            effect: CountEffect::Fails,
+        })
         .collect()
+}
+
+/// The whole frame of 1920 by 1080 pixels, every pixel of it over a limit of more than 25%.
+pub fn whole_frame_over_a_quarter() -> Area {
+    Area::whole_frame(
+        1920 * 1080,
+        frame_pixels(),
+        number(0.25),
+        Comparison::MoreThan,
+    )
 }
 
 fn broadcast_limits() -> Vec<CountLimit> {
@@ -129,6 +144,8 @@ pub fn itu() -> RuleSetResult {
             Failure {
                 kind: FailureKind::LuminanceFlash,
                 clause: "Annex 1, Guideline 1".to_owned(),
+                recommendation: false,
+                limit: Limit::FlashLimit,
                 start: time(67, 30),
                 end: time(105, 30),
                 measurements: vec![transitions(8)],
@@ -140,10 +157,13 @@ pub fn itu() -> RuleSetResult {
                 ),
                 interpretations: vec!["flash-area-per-pixel".to_owned()],
                 rests_on_interpretation: false,
+                pattern: None,
             },
             Failure {
                 kind: FailureKind::RedFlash,
                 clause: "Annex 1, Guideline 1".to_owned(),
+                recommendation: false,
+                limit: Limit::FlashLimit,
                 start: time(150, 30),
                 end: time(180, 30),
                 measurements: vec![transitions_at_least(7)],
@@ -155,6 +175,7 @@ pub fn itu() -> RuleSetResult {
                 ),
                 interpretations: vec!["saturated-red".to_owned()],
                 rests_on_interpretation: true,
+                pattern: None,
             },
         ],
         warnings: vec![],
@@ -207,6 +228,8 @@ pub fn wcag() -> RuleSetResult {
         failures: vec![Failure {
             kind: FailureKind::LuminanceFlash,
             clause: "Success Criterion 2.3.1, general flash threshold".to_owned(),
+            recommendation: false,
+            limit: Limit::FlashLimit,
             start: time(67, 30),
             end: time(105, 30),
             measurements: vec![transitions(8)],
@@ -223,6 +246,7 @@ pub fn wcag() -> RuleSetResult {
             ),
             interpretations: vec![],
             rests_on_interpretation: false,
+            pattern: None,
         }],
         warnings: vec![],
         interpretations: vec![],
@@ -261,7 +285,9 @@ pub fn nhk() -> RuleSetResult {
             clause: "rule 1 (3)".to_owned(),
             start: time(67, 30),
             end: time(105, 30),
+            area: whole_frame_over_a_quarter(),
             interpretations: vec![],
+            uncounted: None,
         }],
         interpretations: vec![],
         transition_counts: vec![CountStretch {
@@ -270,11 +296,7 @@ pub fn nhk() -> RuleSetResult {
             end: time(105, 30),
             count: 8,
         }],
-        count_limits: limits(&[
-            (FailureKind::LuminanceFlash, 6),
-            (FailureKind::RedFlash, 6),
-            (FailureKind::SceneChange, 3),
-        ]),
+        count_limits: nhk_limits(),
         transition_counts_scope: CountScope::WholeVideo,
         window: None,
         photometric_model: PhotometricModel {
@@ -283,6 +305,115 @@ pub fn nhk() -> RuleSetResult {
         },
         evidence_notes: vec![],
         pattern_rule: true,
+    }
+}
+
+/// The count limits of the NHK/JBA guideline: the relaxed tier above 6 luminance transitions,
+/// and the fails.
+pub fn nhk_limits() -> Vec<CountLimit> {
+    let mut limits = limits(&[
+        (FailureKind::LuminanceFlash, 10),
+        (FailureKind::RedFlash, 6),
+        (FailureKind::SceneChange, 3),
+    ]);
+    limits.insert(
+        0,
+        CountLimit {
+            kind: FailureKind::LuminanceFlash,
+            limit: 6,
+            effect: CountEffect::RelaxedTier,
+        },
+    );
+    limits
+}
+
+/// A failure of the NHK/JBA guideline for luminance flashes over the whole frame.
+fn nhk_failure(limit: Limit, start: u64, end: u64, measurements: Vec<Measurement>) -> Failure {
+    Failure {
+        kind: FailureKind::LuminanceFlash,
+        clause: "rule 1 (3)".to_owned(),
+        recommendation: false,
+        limit,
+        start: time(start, 4),
+        end: time(end, 4),
+        measurements,
+        area: whole_frame_over_a_quarter(),
+        interpretations: vec![],
+        rests_on_interpretation: false,
+        pattern: None,
+    }
+}
+
+/// The NHK/JBA guideline failing each limit of its relaxed tier and its limit on scene changes,
+/// on HDR content.
+pub fn nhk_failing() -> RuleSetResult {
+    let duration = Measurement {
+        quantity: Quantity::DurationSeconds,
+        measured: number(2.25),
+        lower_bound: false,
+        limit: Number::from(2),
+        comparison: Comparison::MoreThan,
+    };
+    let scene_change = Failure {
+        kind: FailureKind::SceneChange,
+        clause: "rule 2".to_owned(),
+        limit: Limit::SceneChanges,
+        measurements: vec![Measurement {
+            quantity: Quantity::SceneChangesInOneSecond,
+            measured: Number::from(4),
+            lower_bound: true,
+            limit: Number::from(3),
+            comparison: Comparison::MoreThan,
+        }],
+        area: Area::whole_frame(
+            1920 * 1080,
+            frame_pixels(),
+            number(0.8),
+            Comparison::AtLeast,
+        ),
+        ..nhk_failure(Limit::FlashLimit, 4, 6, vec![])
+    };
+    RuleSetResult {
+        verdict: Verdict::Fail,
+        failures: vec![
+            nhk_failure(
+                Limit::RelaxedStrength {
+                    change_cd_m2: 40,
+                    comparison: Comparison::MoreThan,
+                    darker_state_share: Some(DarkerStateShare {
+                        from_cd_m2: 160,
+                        numerator: 1,
+                        denominator: 4,
+                    }),
+                },
+                4,
+                12,
+                vec![transitions_at_least(7)],
+            ),
+            nhk_failure(
+                Limit::RelaxedFlashes,
+                6,
+                8,
+                vec![Measurement {
+                    limit: Number::from(10),
+                    ..transitions_at_least(11)
+                }],
+            ),
+            nhk_failure(
+                Limit::RelaxedDuration {
+                    since: time(2, 4),
+                    until: time(11, 4),
+                },
+                10,
+                11,
+                vec![transitions_at_least(7), duration],
+            ),
+            scene_change,
+        ],
+        warnings: vec![],
+        transition_counts: vec![],
+        transition_counts_scope: CountScope::FailuresOnly,
+        ..nhk()
     }
 }
 
@@ -301,7 +432,9 @@ pub fn iso() -> RuleSetResult {
             clause: "5.2.4".to_owned(),
             start: time(0, 1),
             end: time(6, 1),
+            area: whole_frame_over_a_quarter(),
             interpretations: vec![],
+            uncounted: None,
         }],
         interpretations: vec![],
         transition_counts: vec![CountStretch {
@@ -360,12 +493,19 @@ pub fn itu_pattern() -> RuleSetResult {
         clause: clause.to_owned(),
         start: time(start, 30),
         end: time(end, 30),
+        area: Area::whole_frame(622_080, frame_pixels(), number(0.25), Comparison::MoreThan),
         interpretations: vec![],
+        uncounted: (kind == WarningKind::UncountedPattern).then_some(UncountedPixels {
+            incoherent_pixels: 518_400,
+            checkerboard_pixels: 207_360,
+        }),
     };
     RuleSetResult {
         failures: vec![Failure {
             kind: FailureKind::StationaryPattern,
             clause: clause.to_owned(),
+            recommendation: false,
+            limit: Limit::PatternArea,
             start: time(15, 30),
             end: time(60, 30),
             measurements: vec![Measurement {
@@ -378,6 +518,18 @@ pub fn itu_pattern() -> RuleSetResult {
             area: Area::whole_frame(916_480, frame_pixels(), number(0.4), Comparison::MoreThan),
             interpretations: vec![],
             rests_on_interpretation: false,
+            pattern: Some(PatternFound {
+                onset: time(0, 30),
+                shortest_period: StripePeriod {
+                    pixels: number(9.9375),
+                    cycles_per_degree: number(5.587),
+                },
+                longest_period: StripePeriod {
+                    pixels: Number::from(20),
+                    cycles_per_degree: number(2.776),
+                },
+                even_pixels: 687_360,
+            }),
         }],
         warnings: vec![
             warning(WarningKind::PatternsAddUp, 63, 75),

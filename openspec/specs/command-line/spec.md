@@ -89,25 +89,8 @@ and MAY be given more than once.
 #### Scenario: No selection
 
 - **WHEN** a user runs `psecheck video.mp4`
-- **THEN** the output holds one verdict for each of the five rule sets the command offers and
-  none for the NHK/JBA guideline
-
-### Requirement: An unknown rule set is refused
-
-An identifier of no rule set the command offers SHALL end the run with exit code 2 before any file
-is read, with a message that lists the identifiers the command offers.
-
-#### Scenario: An unknown identifier
-
-- **WHEN** a user runs `psecheck --standard wcag-2-2 video.mp4`
-- **THEN** the exit code is 2
-- **AND** standard error lists the identifiers the command offers
-
-#### Scenario: A rule set the command does not offer yet
-
-- **WHEN** a user runs `psecheck --standard nhk-jba-2020 video.mp4`
-- **THEN** the exit code is 2
-- **AND** standard error lists the five identifiers the command offers
+- **THEN** the output holds one verdict for each of the six rule sets, the NHK/JBA guideline
+  last
 
 ### Requirement: Exit code from the selected rule sets
 
@@ -188,9 +171,7 @@ exit code 2 before the file is read.
 After a complete analysis, unless the JSON report goes to standard output, the command SHALL print
 a plain-text summary to standard output: one line per analysed rule set with its name, edition,
 analysis version and verdict in words, marked provisional where it is, and no verdict across
-rule sets. Under a failing rule set it SHALL give each failure with its kind, time span, clause,
-count and area against their limits, in the words of the HTML report. The summary SHALL NOT call a
-video safe.
+rule sets. The summary SHALL NOT call a video safe.
 
 #### Scenario: A failing video
 
@@ -199,6 +180,22 @@ video safe.
 - **THEN** standard output has one line that names ITU-R BT.1702-3 with the verdict "fail"
 - **AND** a line under it gives the luminance flash with its time span, "Annex 1, Guideline 1",
   at least 7 transitions in one second against the limit of 6, and 100% of the frame
+
+### Requirement: Each finding in the summary
+
+Under a rule set the summary SHALL give each failure with its kind, time span, clause, the limit
+it breaks where that is not the flash limit or the area limit of a pattern, its measurements and
+its area against their limits, what the pattern check found for a pattern failure, and whether
+its clause is a recommendation. It SHALL give each warning with its kind, time span, clause and
+area. Both SHALL be in the words of the HTML report.
+
+#### Scenario: A pass through the relaxed tier
+
+- **WHEN** a video whose whole frame flashes 4 times per second for 1 s with a change of 30 cd/m2
+  is checked with `--standard nhk-jba-2020`
+- **THEN** the NHK/JBA line says "pass"
+- **AND** a line under it gives the warning of the relaxed tier with its time span, "rule 1 (3)"
+  and 100% of the frame against the limit of 25%
 
 ### Requirement: The photometric model in the summary
 
@@ -322,17 +319,6 @@ prints the summary or an error.
 
 - **WHEN** standard error is a pipe
 - **THEN** the command writes nothing to standard error for a file it analyses in full
-
-### Requirement: The command offers the rule sets whose results the report can show
-
-The command SHALL offer each rule set of the analysis whose results the report can show. A rule
-set with a relaxed tier or a rule for scene changes is not offered yet, which leaves out the
-NHK/JBA guideline. This is recorded in ADR 0088.
-
-#### Scenario: The NHK/JBA guideline is not offered yet
-
-- **WHEN** a user runs `psecheck --help`
-- **THEN** standard output does not list `nhk-jba-2020`
 
 ### Requirement: A time range of the file
 
@@ -465,3 +451,64 @@ number above 0 SHALL end the run with exit code 2 before any file is read. See A
 - **WHEN** a user runs `psecheck --threads 0 video.mp4`
 - **THEN** the exit code is 2
 - **AND** standard output is empty
+
+### Requirement: An identifier of no rule set is refused
+
+An identifier of no rule set the command offers SHALL end the run with exit code 2 before any file
+is read, with a message that lists the identifiers the command offers.
+
+#### Scenario: An unknown identifier
+
+- **WHEN** a user runs `psecheck --standard wcag-2-2 video.mp4`
+- **THEN** the exit code is 2
+- **AND** standard error lists the six identifiers the command offers
+
+### Requirement: Every limit of the NHK/JBA guideline is reported
+
+The command SHALL report each failure of the NHK/JBA guideline with the limit it breaks, and each
+pass through its relaxed tier as a warning. The decision is recorded in ADR 0147.
+
+#### Scenario: A pass through the relaxed tier under the NHK/JBA guideline
+
+- **WHEN** the whole frame flashes 4 times per second for 1 s with a change of 30 cd/m2 under the
+  NHK/JBA guideline
+- **THEN** the run exits with 0 and the report has a warning of the relaxed tier
+
+### Requirement: The measurements of each NHK/JBA limit
+
+A failure of the tier's flashes SHALL give the count against 10 transitions in one second; one of
+the tier's strength SHALL give the strength limit and the pixels with a stronger run against 25%
+of the frame; one of the tier's duration SHALL give how long the flashing lasted against 2 s; one
+for scene changes SHALL give the count of scene changes against 3 in one second and the pixels of
+the largest scene change against 80% of the frame.
+
+#### Scenario: Flashing too strong for the relaxed tier
+
+- **WHEN** the whole frame flashes 4 times per second for 1 s between 0 and 50 cd/m2 under the
+  NHK/JBA guideline
+- **THEN** the run exits with 1 and the failure names the tier's strength limit of 40 cd/m2 and
+  100% of the frame with a stronger run
+
+#### Scenario: Scene changes
+
+- **WHEN** the whole frame changes between black and white 8 times in one second under the
+  NHK/JBA guideline
+- **THEN** the report has a failure of kind `scene_change` with at least 4 scene changes in one
+  second against the limit of 3
+
+### Requirement: A pattern finding is a verdict
+
+A failure or a warning of the pattern check SHALL reach the reports and the summary like any
+other finding, and the run SHALL end with exit code 0 or 1 by the verdicts. A pattern failure
+SHALL give its kind, clause, whether the clause is a recommendation, time span, stripe pairs
+against the pairs that count, pattern area against the area limit, onset, stripe periods and
+even stripes. A pattern warning SHALL give its kind, clause, time span and area against the
+limit it is over.
+
+#### Scenario: A stationary pattern over the whole frame
+
+- **WHEN** upright black and white stripes with a period of 10 pixels fill a 640 by 360 frame for
+  1 s and the file is checked with every rule set
+- **THEN** the exit code is 1
+- **AND** ITU-R BT.1702-3, Ofcom, ISO 9241-391 and the NHK/JBA guideline fail with a stationary
+  pattern over 100% of the frame, and WCAG 2.3.1 and the Trace Center 2024 proposal pass

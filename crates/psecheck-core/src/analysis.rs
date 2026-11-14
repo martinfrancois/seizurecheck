@@ -77,8 +77,10 @@ pub struct FrameTime {
 ///
 /// The limits of a relaxed tier and of scene changes are decided in
 /// `docs/adr/0050-nhk-jba-limits-in-candela-with-a-relaxed-tier-and-scene-changes.md`.
+///
+/// Not `#[non_exhaustive]`: the command's report names every variant, so a new one must stop
+/// its build, see `docs/adr/0148-the-mapping-matches-the-cores-enums-without-a-wildcard-arm.md`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-#[non_exhaustive]
 pub enum Limit {
     /// More flashes within one second than the flash limit, on more than the
     /// area limit.
@@ -162,8 +164,10 @@ impl Failure {
 }
 
 /// What a warning is about.
+///
+/// Not `#[non_exhaustive]`: the command's report names every variant, so a new one must stop
+/// its build, see `docs/adr/0148-the-mapping-matches-the-cores-enums-without-a-wildcard-arm.md`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-#[non_exhaustive]
 pub enum WarningKind {
     /// Flashing above the flash limit that the rule set does not fail,
     /// because it stayed within every limit of the relaxed tier.

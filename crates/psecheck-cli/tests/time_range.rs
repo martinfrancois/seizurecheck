@@ -99,10 +99,11 @@ fn a_time_range_around_a_failure_reports_it_as_the_whole_file_does() {
     assert_eq!(whole["time_range"], Value::Null);
     assert_eq!(range["time_range"]["from"]["seconds"], 2);
     assert_eq!(range["time_range"]["to"]["seconds"], 5);
-    // The Trace Center proposal looks back furthest: the counting window, its lookback, its
-    // merge interval and its synchrony interval, 1.101 s. Reading starts with the frame on
-    // screen 1.101 s before 2 s, which starts at 0.85 s. Its synchrony gate also reads 20 ms on.
-    assert_eq!(range["time_range"]["margin_before"]["seconds"], 1.15);
+    // NHK/JBA looks back furthest: the counting window, its lookback, the 2 s its relaxed tier
+    // allows flashing and one more counting window, 4.066 s. That reaches back past the start
+    // of the file, so reading starts at 0 s. The synchrony gate of the Trace Center proposal
+    // reads 20 ms on.
+    assert_eq!(range["time_range"]["margin_before"]["seconds"], 2);
     assert_eq!(range["time_range"]["margin_after"]["seconds"], 0.02);
     // Decoding stopped after the margin, so the file's length was not measured.
     assert_eq!(range["video"]["duration"], Value::Null);
@@ -159,7 +160,8 @@ fn a_time_range_after_the_flashing_passes() {
     let directory = scratch("a_time_range_after_the_flashing_passes");
     let video = video(&directory);
 
-    let (code, range) = json_of(&video, &["--from", "4.7", "--to", "8"]);
+    // The scene changes of NHK/JBA fail up to 0:04.80.
+    let (code, range) = json_of(&video, &["--from", "4.85", "--to", "8"]);
 
     assert_eq!(code, Some(0));
     assert_eq!(schema_errors(&range), Vec::<String>::new());
@@ -225,9 +227,9 @@ fn the_html_report_of_a_time_range_says_so() {
 
     let output = psecheck([
         OsStr::new("--from"),
-        OsStr::new("2"),
+        OsStr::new("9"),
         OsStr::new("--to"),
-        OsStr::new("5"),
+        OsStr::new("11"),
         OsStr::new("--html"),
         html.as_os_str(),
         video.as_os_str(),
@@ -235,10 +237,12 @@ fn the_html_report_of_a_time_range_says_so() {
 
     assert_eq!(output.status.code(), Some(1), "{}", stderr(&output));
     let page = std::fs::read_to_string(&html).expect("the report is written");
+    // Reading starts with the frame on screen 4.066 s before 9 s, the margin of NHK/JBA, which
+    // starts at 4.90 s.
     assert!(
         page.contains(
-            "Only part of the file was checked: from 0:02.00 to 0:05.00, as if the file began at \
-             0:00.85."
+            "Only part of the file was checked: from 0:09.00 to 0:11.00, as if the file began at \
+             0:04.90."
         ),
         "{page}"
     );

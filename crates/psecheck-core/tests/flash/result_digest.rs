@@ -78,7 +78,6 @@ fn limit_text(limit: Limit) -> String {
             since.frame, since.timestamp.pts, until.frame, until.timestamp.pts
         ),
         Limit::SceneChanges => "; scene changes".to_owned(),
-        other => panic!("a limit this digest has no text for: {other:?}"),
     }
 }
 
@@ -166,7 +165,6 @@ fn warning_line(warning: &Warning) -> String {
     } = warning;
     let kind = match kind {
         WarningKind::RelaxedTier => "relaxed tier",
-        other => panic!("a warning this digest has no text for: {other:?}"),
     };
     format!(
         "  warning: {kind}; {clause}; frames {}..={}; pts {}..={}; \
