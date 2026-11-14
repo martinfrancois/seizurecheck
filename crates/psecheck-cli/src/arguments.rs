@@ -11,11 +11,12 @@ use std::path::PathBuf;
 
 use clap::{CommandFactory as _, Parser};
 use psecheck_core::rule_set::RuleSet;
+use psecheck_core::time_range::{Seconds, TimeRange};
 use psecheck_core::viewing_condition::{
     DEFAULT_DISPLAY_HEIGHT, DEFAULT_DISPLAY_WIDTH, ViewingCondition,
 };
 
-use crate::mapping;
+use crate::{mapping, time_range};
 
 /// What the command was asked to do.
 #[derive(Debug)]
@@ -43,6 +44,8 @@ pub struct Check {
     pub json: Option<Destination>,
     /// Where the HTML report goes, if anywhere.
     pub html: Option<PathBuf>,
+    /// The part of the file to check, or `None` for the whole file.
+    pub time_range: Option<TimeRange>,
 }
 
 /// Where a report is written.
@@ -102,6 +105,19 @@ struct Arguments {
     #[arg(long, value_name = "PATH")]
     html: Option<PathBuf>,
 
+    /// Check only the part of the file from TIME on, counted from the first frame: seconds,
+    /// such as 90 or 90.5, minutes and seconds, such as 1:30.5, or hours, minutes and seconds,
+    /// such as 1:01:30. The part is checked as if the
+    /// file began a few seconds before it. Each verdict then covers that part only, is not the
+    /// file's verdict, and can differ from what a check of the whole file finds there.
+    #[arg(long, value_name = "TIME", value_parser = time_range::time)]
+    from: Option<Seconds>,
+
+    /// Check only the part of the file up to TIME, written as for --from. The frame shown at
+    /// TIME is checked.
+    #[arg(long, value_name = "TIME", value_parser = time_range::time)]
+    to: Option<Seconds>,
+
     /// Print this help. Takes no other argument.
     #[arg(long)]
     help: bool,
@@ -144,6 +160,10 @@ pub fn parse(arguments: Vec<OsString>) -> Request {
         // clap refuses one of the two without the other.
         _ => ViewingCondition::Default,
     };
+    let time_range = match time_range::range(parsed.from, parsed.to) {
+        Ok(range) => range,
+        Err(message) => return refused(&message),
+    };
     if parsed
         .html
         .as_deref()
@@ -164,6 +184,7 @@ pub fn parse(arguments: Vec<OsString>) -> Request {
         viewing_condition,
         json,
         html: parsed.html,
+        time_range,
     })
 }
 
@@ -243,7 +264,9 @@ pub fn help(ffmpeg_version: &str) -> String {
          {DEFAULT_DISPLAY_HEIGHT} CSS pixels.\n\
          \n\
          Exit codes: 0 when every checked rule set passes, 1 when at least one fails, and 2 when \
-         there is no verdict, for example because the file could not be read in full.\n\
+         there is no verdict, for example because the file could not be read in full or the time \
+         range lies outside it. With --from or --to, the codes speak of the time range only, not of \
+         the file.\n\
          \n\
          Decoding uses FFmpeg {ffmpeg_version}, built into this program. FFmpeg is free software \
          under the GNU Lesser General Public License (LGPL), version 2.1 or later: \

@@ -17,6 +17,7 @@ use psecheck_core::colour::{ColourDescription, Matrix, Primaries, Range, Transfe
 use psecheck_core::frame::{FrameFormat, TimeBase, Timestamp};
 use psecheck_core::photometry::{HLG_PEAK_CD_M2, PQ_PEAK_CD_M2, PhotometricModel, SDR_WHITE_CD_M2};
 use psecheck_core::rule_set::{AreaTest, Comparison, FlashKind, RULE_SETS, Region, RuleSet};
+use psecheck_core::time_range::Seconds;
 use psecheck_core::viewing_condition::{
     DEFAULT_DISPLAY_HEIGHT, DEFAULT_DISPLAY_WIDTH,
     DEFAULT_PATTERN_VIEWING_DISTANCE_TENTHS_OF_PICTURE_HEIGHTS, ViewingCondition,
@@ -51,6 +52,12 @@ pub struct Clock {
 impl Clock {
     /// The time from the first frame to `timestamp`, exact.
     pub fn time(self, timestamp: Timestamp) -> Result<report::Time, MappingError> {
+        self.seconds(timestamp)
+            .map(|seconds| report::Time::new(seconds.numerator(), seconds.denominator()))
+    }
+
+    /// The time from the first frame to `timestamp`, exact, as the core counts time.
+    pub fn seconds(self, timestamp: Timestamp) -> Result<Seconds, MappingError> {
         let time_base = self.first.time_base;
         if timestamp.time_base != time_base {
             return Err(error(
@@ -65,7 +72,7 @@ impl Clock {
         let numerator = ticks
             .checked_mul(u64::from(time_base.numerator()))
             .ok_or_else(|| error("a time is too large to write exactly"))?;
-        Ok(report::Time::new(numerator, denominator(time_base)))
+        Ok(Seconds::new(numerator, denominator(time_base)))
     }
 }
 
@@ -383,7 +390,7 @@ fn placed_window(bounds: Bounds) -> Result<report::Window, MappingError> {
 }
 
 /// What the report says about the decoded video.
-pub fn video(format: &FrameFormat, duration: report::Time) -> report::Video {
+pub fn video(format: &FrameFormat, duration: Option<report::Time>) -> report::Video {
     report::Video {
         width: format.width,
         height: format.height,

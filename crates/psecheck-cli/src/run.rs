@@ -10,9 +10,11 @@ use std::fs::File;
 use std::io::{self, IsTerminal as _, Read as _, Write as _};
 use std::path::{Path, PathBuf};
 
-use psecheck_core::analysis::{Analysis, Analyzer, NOT_CHECKED_YET};
+use psecheck_core::analysis::{Analysis, Analyzer, NOT_CHECKED_YET, Offered};
+use psecheck_core::frame::Frame;
+use psecheck_core::time_range::{Margins, Seconds, TimeRange};
 use psecheck_decode::{Options, VideoFile};
-use psecheck_report::{InputFile, Report, Sha3Digest, Verdict};
+use psecheck_report::{self as report, InputFile, Report, Sha3Digest, Verdict};
 use sha3::{Digest as _, Sha3_256};
 
 use crate::arguments::{self, Check, Destination, Request};
@@ -22,6 +24,7 @@ use crate::no_verdict::{EXIT_FAIL, EXIT_NO_VERDICT, EXIT_PASS, NoVerdict};
 use crate::progress::Progress;
 use crate::stills::{self, Wanted};
 use crate::summary;
+use crate::time_range;
 
 /// Runs the command with the arguments that follow the program name and gives the exit code.
 pub fn main(arguments: Vec<OsString>) -> u8 {
@@ -82,42 +85,37 @@ fn check(check: &Check) -> Result<u8, NoVerdict> {
     );
     let mut analyzer = Analyzer::new(&check.rule_sets, check.viewing_condition, info.format)
         .map_err(|error| NoVerdict::file(path, error))?;
-    let mut first = None;
-    let mut last = None;
-    let mut frames: u64 = 0;
-    for frame in video.by_ref() {
-        let frame = frame.map_err(|error| NoVerdict::file(path, error))?;
-        analyzer
-            .push(&frame)
-            .map_err(|error| NoVerdict::file(path, error))?;
-        first.get_or_insert(frame.timestamp());
-        last = Some(frame.timestamp());
-        frames += 1;
-        progress.analysed(frames);
-    }
-    let (Some(first), Some(last)) = (first, last) else {
-        return Err(NoVerdict::file(path, "the file has no frames"));
-    };
-    if frames < 2 {
-        return Err(NoVerdict::still(path));
-    }
+    let limited = check
+        .time_range
+        .map(|range| {
+            time_range::limit(&mut analyzer, range, &check.rule_sets)
+                .map(|margins| (range, margins))
+        })
+        .transpose()
+        .map_err(NoVerdict::run)?;
+    let file_read = decode(&mut video, &mut analyzer, &mut progress, path)?;
+    let end = file_read.end;
     let notes = video.notes();
-    let end = video.end().unwrap_or(last);
     drop(video);
+    if let (Some((range, _)), Some(end)) = (limited, end)
+        && let Some(beyond) = time_range::beyond_the_file(range, end)
+    {
+        return Err(NoVerdict::file(path, beyond));
+    }
     let analysis = analyzer
         .finish()
         .map_err(|error| NoVerdict::file(path, error))?;
-    let clock = Clock { first };
     let decided = decoder::interpretations(&info, &notes, &options);
-    let entries = mapping::entries(&analysis, clock, &decided).map_err(NoVerdict::run)?;
+    let entries = mapping::entries(&analysis, file_read.clock, &decided).map_err(NoVerdict::run)?;
     let viewing_condition =
         mapping::viewing_condition(analysis.viewing_condition).map_err(NoVerdict::run)?;
-    let duration = clock.time(end).map_err(NoVerdict::run)?;
+    let duration = end.map(|end| report::Time::new(end.numerator(), end.denominator()));
     let not_checked: Vec<String> = NOT_CHECKED_YET
         .iter()
         .map(|&item| item.to_owned())
         .collect();
-    let report = Report::new(
+    let inconsistent = |error| NoVerdict::run(format!("the report is inconsistent: {error}"));
+    let mut report = Report::new(
         env!("CARGO_PKG_VERSION"),
         input.clone(),
         mapping::video(&analysis.format, duration),
@@ -125,7 +123,11 @@ fn check(check: &Check) -> Result<u8, NoVerdict> {
         not_checked.clone(),
         entries.iter().map(|entry| entry.result.clone()).collect(),
     )
-    .map_err(|error| NoVerdict::run(format!("the report is inconsistent: {error}")))?;
+    .map_err(inconsistent)?;
+    let stated = limited.map(|(range, margins)| file_read.stated(range, margins));
+    if let Some(stated) = stated {
+        report = report.of_time_range(stated).map_err(inconsistent)?;
+    }
 
     let mut outputs: Vec<(PathBuf, String)> = Vec::new();
     let mut standard_output = None;
@@ -136,7 +138,7 @@ fn check(check: &Check) -> Result<u8, NoVerdict> {
     }
     if let Some(html) = &check.html {
         progress.step("reading the still frames");
-        let wanted = wanted_stills(&analysis, &entries, clock).map_err(NoVerdict::run)?;
+        let wanted = wanted_stills(&analysis, &entries, file_read.clock).map_err(NoVerdict::run)?;
         let stills = stills::read(path, &options, &wanted)?;
         let page = report
             .to_html(&stills)
@@ -152,6 +154,7 @@ fn check(check: &Check) -> Result<u8, NoVerdict> {
                 viewing_condition: &viewing_condition,
                 notices: decoder::several_streams_notice(&info).into_iter().collect(),
                 not_checked: &not_checked,
+                time_range: stated,
             },
             colour(),
         )
@@ -167,6 +170,92 @@ fn check(check: &Check) -> Result<u8, NoVerdict> {
             EXIT_PASS
         },
     )
+}
+
+/// What decoding the file gave besides the frames.
+struct Decoded {
+    /// Time from the first frame.
+    clock: Clock,
+    /// Where the file ends, or `None` when decoding stopped after a time range.
+    end: Option<Seconds>,
+    /// When the first frame the analysis read starts, the first frame of the file unless a time
+    /// range skipped frames before its margin.
+    read_from: Seconds,
+}
+
+impl Decoded {
+    /// The time range `range`, read with `margins`, as the report states it. Without --to the
+    /// range runs to the end of the file, which decoding then reached.
+    fn stated(&self, range: TimeRange, margins: Margins) -> report::TimeRange {
+        time_range::stated(
+            range,
+            margins,
+            self.read_from,
+            self.end.unwrap_or(Seconds::ZERO),
+        )
+    }
+}
+
+/// Decodes the frames and offers each to `analyzer`, with the timestamp of the frame after it,
+/// until the file ends or the analysis has read the margin after its time range.
+fn decode(
+    video: &mut VideoFile,
+    analyzer: &mut Analyzer,
+    progress: &mut Progress,
+    path: &Path,
+) -> Result<Decoded, NoVerdict> {
+    let mut first = None;
+    let mut first_read = None;
+    let mut last = None;
+    let mut frames: u64 = 0;
+    let mut stopped = false;
+    let mut frames_left = video.by_ref().peekable();
+    while let Some(frame) = frames_left.next() {
+        let frame = frame.map_err(|error| NoVerdict::file(path, error))?;
+        // A frame that can't be decoded ends the run on the next turn of the loop.
+        let next = frames_left
+            .peek()
+            .and_then(|next| next.as_ref().ok())
+            .map(Frame::timestamp);
+        first.get_or_insert(frame.timestamp());
+        let offered = analyzer
+            .offer(&frame, next)
+            .map_err(|error| NoVerdict::file(path, error))?;
+        if offered == Offered::Ended {
+            stopped = true;
+            break;
+        }
+        if offered == Offered::Analysed {
+            first_read.get_or_insert(frame.timestamp());
+        }
+        last = Some(frame.timestamp());
+        frames += 1;
+        progress.analysed(frames);
+    }
+    let (Some(first), Some(last)) = (first, last) else {
+        return Err(NoVerdict::file(path, "the file has no frames"));
+    };
+    if frames < 2 && !stopped {
+        return Err(NoVerdict::still(path));
+    }
+    let clock = Clock { first };
+    let read_from = clock
+        .seconds(first_read.unwrap_or(first))
+        .map_err(NoVerdict::run)?;
+    let end = if stopped {
+        None
+    } else {
+        Some(
+            clock
+                .seconds(video.end().unwrap_or(last))
+                .map_err(NoVerdict::run)?,
+        )
+    };
+    Ok(Decoded {
+        clock,
+        end,
+        read_from,
+    })
 }
 
 /// A report written over the input file, or both reports into one file, would destroy what the

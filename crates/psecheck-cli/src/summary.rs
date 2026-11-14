@@ -7,7 +7,7 @@
 use std::fmt::Write as _;
 
 use anstyle::{AnsiColor, Style};
-use psecheck_report::{Verdict, ViewingCondition};
+use psecheck_report::{TimeRange, Verdict, ViewingCondition};
 
 use crate::mapping::Entry;
 
@@ -20,11 +20,17 @@ pub struct Context<'a> {
     pub notices: Vec<String>,
     /// What psecheck does not check yet.
     pub not_checked: &'a [String],
+    /// The part of the file the verdicts cover, or `None` for the whole file.
+    pub time_range: Option<TimeRange>,
 }
 
 /// The summary, with the verdicts in colour when `colour` is true.
 pub fn text(entries: &[Entry], context: &Context<'_>, colour: bool) -> String {
     let mut text = String::new();
+    // A verdict for a time range says nothing about the rest of the file, so this comes first.
+    if let Some(range) = context.time_range {
+        let _ = writeln!(text, "{}\n", range.in_words());
+    }
     for entry in entries {
         let result = &entry.result;
         let _ = writeln!(

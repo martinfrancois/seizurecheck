@@ -677,7 +677,7 @@
           "$ref": "#/$defs/Time"
         },
         "margin_before": {
-          "description": "How long before `from` the analysis started to read, so that every window of a rule set\nthat ends inside the range saw what it looks back over. Nothing found there is reported.",
+          "description": "How long before `from` the analysis started to read, so that every window of a rule set\nthat ends inside the range saw what it looks back over. The verdicts are those of a video\nthat begins with the frame on screen then, so the whole file can give another result in\nthe range. Nothing found before `from` is reported.",
           "$ref": "#/$defs/Time"
         },
         "to": {

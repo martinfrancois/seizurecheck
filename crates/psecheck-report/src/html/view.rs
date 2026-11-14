@@ -13,7 +13,7 @@ use super::palette::{DARK, LIGHT, OUTLINE_INNER, OUTLINE_OUTER, Theme};
 use crate::model::{
     Area, Comparison, CountLimit, CountScope, CountStretch, Curve, Failure, FailureKind,
     Measurement, PhotometricModel, Quantity, Region, Report, RuleSetKind, RuleSetResult,
-    SCHEMA_VERSION, Time, Verdict, ViewingCondition, Warning, WarningKind,
+    SCHEMA_VERSION, Time, TimeRange, Verdict, ViewingCondition, Warning, WarningKind,
 };
 
 /// Where decision records are read, so the report can link each interpretation to its record.
@@ -170,14 +170,7 @@ impl Page {
         Self {
             title: format!("psecheck report: {}", report.input.name),
             counts: counts(&report.rule_sets),
-            time_range: report.time_range.map(|range| {
-                format!(
-                    "Only part of the file was checked: from {} to {}. Each verdict covers this \
-                     time range only and says nothing about the rest of the file.",
-                    format::time(range.from),
-                    format::time(range.to)
-                )
-            }),
+            time_range: report.time_range.map(time_range_note),
             not_checked: not_checked(&report.not_checked),
             summary: report.rule_sets.iter().map(summary_row).collect(),
             viewing: viewing(&report.viewing_condition),
@@ -435,6 +428,21 @@ fn viewing(condition: &ViewingCondition) -> Viewing {
             text: format!("Viewing condition: {description}, as you stated."),
         },
     }
+}
+
+/// The note that the verdicts cover a time range only, which the report and the summary print
+/// first. The analysis read the range as a video that begins where the margin before it begins,
+/// so the whole file can give another result there, see
+/// `docs/adr/0153-a-time-range-is-analysed-with-margins-the-rule-sets-set.md`.
+pub(crate) fn time_range_note(range: TimeRange) -> String {
+    format!(
+        "Only part of the file was checked: from {} to {}, as if the file began at {}. Each \
+         verdict covers this time range only. It says nothing about the rest of the file, and a \
+         check of the whole file can give another result in this time range.",
+        format::time(range.from),
+        format::time(range.to),
+        format::time(range.from.saturating_sub(range.margin_before))
+    )
 }
 
 /// The viewing condition in words, for the first screen and for the facts at the end.

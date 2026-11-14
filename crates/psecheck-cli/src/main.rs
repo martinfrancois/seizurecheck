@@ -14,6 +14,7 @@ mod progress;
 mod run;
 mod stills;
 mod summary;
+mod time_range;
 
 use std::io::Write as _;
 use std::panic::{self, UnwindSafe};

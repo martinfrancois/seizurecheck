@@ -16,7 +16,8 @@ use base64::Engine as _;
 
 use crate::ReportError;
 use crate::model::{
-    Area, FailureKind, Measurement, PhotometricModel, Report, Time, ViewingCondition, Window,
+    Area, FailureKind, Measurement, PhotometricModel, Report, Time, TimeRange, ViewingCondition,
+    Window,
 };
 
 /// A still frame from a failure, decoded by the caller. The report never decodes video.
@@ -107,6 +108,17 @@ impl Time {
     #[must_use]
     pub fn in_words(self) -> String {
         format::time(self)
+    }
+}
+
+impl TimeRange {
+    /// The note the HTML report starts with, for example "Only part of the file was checked:
+    /// from 0:02.00 to 0:05.00, as if the file began at 0:00.85. Each verdict covers this time
+    /// range only. It says nothing about the rest of the file, and a check of the whole file can
+    /// give another result in this time range."
+    #[must_use]
+    pub fn in_words(self) -> String {
+        view::time_range_note(self)
     }
 }
 

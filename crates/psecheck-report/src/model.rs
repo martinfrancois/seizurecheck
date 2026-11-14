@@ -196,7 +196,9 @@ pub struct TimeRange {
     /// Where the range ends.
     pub to: Time,
     /// How long before `from` the analysis started to read, so that every window of a rule set
-    /// that ends inside the range saw what it looks back over. Nothing found there is reported.
+    /// that ends inside the range saw what it looks back over. The verdicts are those of a video
+    /// that begins with the frame on screen then, so the whole file can give another result in
+    /// the range. Nothing found before `from` is reported.
     pub margin_before: Time,
     /// How long after `to` the analysis went on reading, for the rule sets that decide a frame
     /// only once the frames after it are known. Nothing found there is reported.
@@ -804,6 +806,31 @@ impl Time {
     /// Whether `self` is a later time than `other`, compared exactly.
     pub(crate) fn is_after(self, other: Self) -> bool {
         self.cmp_exact(other) == Ordering::Greater
+    }
+
+    /// `self` minus `other`, or 0 when `other` is the later time. Exact while the result's
+    /// denominator, the product of the two, fits in 64 bits, and rounded down to whole
+    /// nanoseconds when it does not.
+    pub(crate) fn saturating_sub(self, other: Self) -> Self {
+        if !self.is_after(other) {
+            return Self::new(0, NonZeroU64::MIN);
+        }
+        let (one, two) = (
+            u128::from(self.denominator.get()),
+            u128::from(other.denominator.get()),
+        );
+        let numerator = u128::from(self.numerator) * two - u128::from(other.numerator) * one;
+        let denominator = one * two;
+        match (u64::try_from(numerator), u64::try_from(denominator)) {
+            (Ok(numerator), Ok(denominator)) => Self::new(
+                numerator,
+                NonZeroU64::new(denominator).expect("a product of two nonzero numbers"),
+            ),
+            _ => Self::new(
+                u64::try_from(numerator * 1_000_000_000 / denominator).unwrap_or(u64::MAX),
+                NonZeroU64::new(1_000_000_000).expect("not 0"),
+            ),
+        }
     }
 
     /// Orders two times exactly, so that 1/2 s and 2/4 s are the same time. The derived

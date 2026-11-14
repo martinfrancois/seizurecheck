@@ -123,6 +123,8 @@ fn help_lists_every_rule_set_with_its_identifier_name_and_edition() {
         "--viewing-distance-mm",
         "--json",
         "--html",
+        "--from",
+        "--to",
         "--version",
     ] {
         assert!(help.contains(option), "{option} is missing from:\n{help}");

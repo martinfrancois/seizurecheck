@@ -613,8 +613,10 @@ fn says_first_that_only_a_time_range_was_checked() {
     .to_html(&stills())
     .expect("the stills match failures");
 
-    let note = "Only part of the file was checked: from 0:01.00 to 0:07.00. Each verdict covers \
-                this time range only and says nothing about the rest of the file.";
+    let note = "Only part of the file was checked: from 0:01.00 to 0:07.00, as if the file began \
+                at 0:00.00. Each verdict covers this time range only. It says nothing about the \
+                rest of the file, and a check of the whole file can give another result in this \
+                time range.";
     let header = &html[..html.find("</header>").expect("a header")];
     assert!(header.contains(note), "{header}");
     assert!(html.contains("<dt>Time range checked</dt>"));
