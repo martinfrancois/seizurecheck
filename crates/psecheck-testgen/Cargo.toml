@@ -11,6 +11,8 @@ publish.workspace = true
 
 [dependencies]
 csv = "=1.4.0"
+# The cosine and arctangent of the sine, radial and spiral patterns, the same on every platform.
+libm = { version = "=0.2.16", default-features = false }
 png = { version = "=0.18.1", default-features = false }
 serde = { version = "=1.0.229", default-features = false, features = ["derive", "std"] }
 serde_json = { version = "=1.0.154", default-features = false, features = ["std"] }

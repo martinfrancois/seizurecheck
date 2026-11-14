@@ -12,12 +12,14 @@
 //!
 //! A frame's digest covers its packed R'G'B' bytes, row by row, without padding.
 
+mod support;
+
 use std::collections::BTreeMap;
-use std::fmt::Write;
 use std::path::Path;
 
 use psecheck_testgen::{Frame, Rational, Samples, TraceMedia};
 use sha3::{Digest, Sha3_256};
+use support::{hex, video_digest};
 
 /// Trace's videos are 1920 x 1080 at 30 frames per second, 8 bit.
 const WIDTH: u32 = 1920;
@@ -61,14 +63,6 @@ fn expected_for_set(set: &str) -> BTreeMap<String, Expected> {
         entry.selected.push((frame, record[4].to_owned()));
     }
     tests
-}
-
-fn hex(bytes: &[u8]) -> String {
-    let mut text = String::with_capacity(bytes.len() * 2);
-    for byte in bytes {
-        write!(text, "{byte:02x}").expect("writing to a String can't fail");
-    }
-    text
 }
 
 /// The frame's digest. Most frames repeat an earlier picture, so a byte comparison with the
@@ -131,7 +125,7 @@ fn check_set(set: &str, definitions: usize) {
             );
         }
         assert_eq!(
-            hex(&Sha3_256::digest(digests.concat())),
+            video_digest(&digests),
             expected.video,
             "{set}/{name}: the video differs from Trace's generator"
         );

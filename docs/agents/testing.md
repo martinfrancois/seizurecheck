@@ -43,6 +43,13 @@ The reference set has three parts, and each is stored differently.
   `TraceTest::verdict`, which reads the set's list, never from the definition's own
   `expected_result`: the two disagree in 31 definitions, which `TraceMedia::contradictions`
   lists. The checksum of each Trace video is in `crates/psecheck-testgen/tests/data/`.
+
+  The regular-pattern tests are `docs/research/data/pattern-synthetic-set.json`, whose format
+  `docs/research/pattern-prototype.md` defines, and `psecheck_testgen::pattern::PatternSet`
+  reads and draws them. The file is the one place their definitions and expected verdicts live:
+  a test of the pattern check takes each test's definition and expected verdicts from it and
+  never copies them. The checksum of each of its videos is in
+  `crates/psecheck-testgen/tests/data/pattern-video-digests.csv`.
 - **Harmless real footage**, such as pans, grain, credits and distant fireworks, comes only from
   openly licensed sources. The files live in a separate public media repository with the source,
   the licence and a checksum for each clip. This repository downloads them by checksum.

@@ -37,7 +37,8 @@ pub enum RuleSet {
 }
 
 /// A pass or a fail of one video against one rule set.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Deserialize)]
+#[serde(rename_all = "lowercase")]
 pub enum Verdict {
     /// The video meets the rule set's limits.
     Pass,

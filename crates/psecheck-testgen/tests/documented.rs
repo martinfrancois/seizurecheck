@@ -1,12 +1,14 @@
 //! The list of real broadcasts and the rebuilds made from their findings.
 
-use std::fmt::Write;
+#[expect(dead_code, reason = "the video digest serves the tests of other files")]
+mod support;
 
 use psecheck_testgen::Samples;
 use psecheck_testgen::broadcasts::{Broadcasts, Checked, Kind, Precision};
 use psecheck_testgen::documented::{Basis, Covers, Expected, REBUILDS, Rebuild};
 use psecheck_testgen::trace::Verdict;
 use sha3::{Digest, Sha3_256};
+use support::hex;
 
 fn listed() -> Broadcasts {
     Broadcasts::listed().expect("the list in docs/reference-set reads")
@@ -159,14 +161,6 @@ fn a_sequence_flips_its_colour_as_evenly_as_whole_frames_allow() {
         .map(|(frame, _)| frame + 25)
         .collect();
     assert_eq!(bright, [28, 29, 32, 33, 36, 37, 40, 41, 44, 45, 48, 49]);
-}
-
-fn hex(bytes: &[u8]) -> String {
-    let mut text = String::with_capacity(bytes.len() * 2);
-    for byte in bytes {
-        write!(text, "{byte:02x}").expect("writing to a String can't fail");
-    }
-    text
 }
 
 /// The SHA3-256 digest of a rebuild's frames: the samples of every frame in order.

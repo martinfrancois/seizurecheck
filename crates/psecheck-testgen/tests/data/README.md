@@ -41,3 +41,20 @@ Pillow 13.0.0 and NumPy 2.5.4, on 2026-11-13:
 The same script also rendered every distinct frame a second way, by painting each layer's covered
 pixels over the background in list order, and found the two identical for all 346 definitions.
 The script is not part of the repository; the steps above are enough to rebuild it.
+
+## pattern-video-digests.csv
+
+One checksum per test of the pattern set, `docs/research/data/pattern-synthetic-set.json` in the
+repository, 118 rows. Columns: `id`, `frames` and `sha3_256` (lower-case hex), made like the
+checksums of `trace-video-digests.csv`: the SHA3-256 of the SHA3-256 digests of all the video's
+frames, each as 32 raw bytes, concatenated in frame order. A frame's digest covers its packed
+R'G'B' bytes, three equal bytes per pixel, row by row from the top left.
+
+### How the digests were made
+
+The digests come from the renderer of the throwaway prototype that measured the set, not from
+psecheck's: Python 3.13.16 and NumPy 2.5.4, on 2026-11-14. It draws each frame from the
+definition as `docs/research/pattern-prototype.md` describes under "Definition format", in NumPy
+arrays of 64-bit integers, with NumPy's own `cos`, `arctan2` and `sqrt` for the sine, radial and
+spiral patterns. `tests/pattern_frames.rs` renders every frame with psecheck's renderer and
+compares. The two agree on all 118 videos, the three with floating point included.

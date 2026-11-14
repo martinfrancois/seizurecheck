@@ -8,6 +8,11 @@
 //! flash rate and a duration, and [`broadcasts`] reads the list of those broadcasts from
 //! `docs/reference-set/broadcasts.toml`.
 //!
+//! The [`pattern`] module reads the synthetic set of regular-pattern tests from
+//! `docs/research/data/pattern-synthetic-set.json` and draws each test's frames from its
+//! definition, with the expected verdict per rule set. `tests/pattern_frames.rs` checks the frames
+//! against digests of the frames that the set's prototype drew.
+//!
 //! The [`trace`] module reads the Trace Center's published test definitions, vendored under
 //! `vendor/pse-test-media`, into that model and gives the expected verdict of each test per
 //! rule set. Rendering reproduces Trace's own generator bit for bit; `tests/trace_frames.rs`
@@ -19,6 +24,7 @@ pub mod broadcasts;
 pub mod definition;
 pub mod documented;
 pub mod frame;
+pub mod pattern;
 pub mod render;
 pub mod trace;
 
