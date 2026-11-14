@@ -14,7 +14,7 @@ use psecheck_core::rule_set::{Comparison, NHK_JBA_2020, RuleSet, StrengthLimit};
 use psecheck_testgen::TraceMedia;
 use psecheck_testgen::trace::Verdict as TraceVerdict;
 
-use crate::support::analyse;
+use crate::support::{analyse, analyse_with_patterns};
 
 pub const SET: &str = "scene_30fps_0p1rl";
 
@@ -57,7 +57,7 @@ pub fn results() -> &'static [SceneResult] {
                 SceneResult {
                     test: test.name().to_owned(),
                     expected: test.expected().verdict(),
-                    analysis: analyse(&definition, &[NHK_JBA_2020]),
+                    analysis: analyse_with_patterns(&definition, &[NHK_JBA_2020]),
                     with_traces_threshold: analyse(&definition, &[with_traces_threshold()]),
                 }
             })

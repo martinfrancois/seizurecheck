@@ -319,9 +319,16 @@ pub fn core_frame_as(frame: psecheck_testgen::Frame, colour: ColourDescription) 
 }
 
 /// Renders `definition` and analyses it against `rule_sets` under the
-/// default viewing condition.
+/// default viewing condition, without the pattern check.
 pub fn analyse(definition: &VideoDefinition, rule_sets: &[RuleSet]) -> Analysis {
     analyse_under(ViewingCondition::Default, definition, rule_sets)
+}
+
+/// Renders `definition` and analyses it against `rule_sets` under the
+/// default viewing condition, with the pattern rules of the rule sets.
+pub fn analyse_with_patterns(definition: &VideoDefinition, rule_sets: &[RuleSet]) -> Analysis {
+    let frames = rendered(definition, colour_of(definition.colour_encoding));
+    analyse_frames_with_patterns(ViewingCondition::Default, frames, rule_sets)
 }
 
 /// Renders `definition` and analyses it against `rule_sets` under
@@ -347,11 +354,18 @@ pub fn analyse_as(
     colour: ColourDescription,
     rule_sets: &[RuleSet],
 ) -> Analysis {
-    let frames = definition
+    analyse_frames(viewing_condition, rendered(definition, colour), rule_sets)
+}
+
+/// The frames of `definition`, tagged with `colour`.
+fn rendered(
+    definition: &VideoDefinition,
+    colour: ColourDescription,
+) -> impl Iterator<Item = Frame> {
+    definition
         .frames()
         .expect("a definition that renders")
-        .map(|frame| core_frame_as(frame, colour));
-    analyse_frames(viewing_condition, frames, rule_sets)
+        .map(move |frame| core_frame_as(frame, colour))
 }
 
 /// How many bytes the analyses of this test binary hold at once, by the
@@ -359,11 +373,12 @@ pub fn analyse_as(
 /// at once, and an analysis of a 1920 by 1080 frame holds hundreds of
 /// megabytes, so without a limit the memory of the binary grows with the
 /// number of cores. Two analyses of a 1920 by 1080 sRGB frame against the
-/// three broadcast rule sets fit, which share one pattern detector. An
-/// analysis that is larger than the limit runs alone. A test that analyses a
-/// large frame must go through `analyse_frames`. See
-/// `docs/adr/0089-the-flash-tests-analyse-within-a-memory-limit.md`.
-const ANALYSIS_BYTES_AT_ONCE: u64 = 1_300_000_000;
+/// three broadcast rule sets and NHK/JBA with their pattern rules fit, as
+/// the Trace tests run them, at 850 MB each. An analysis that is larger than
+/// the limit runs alone. A test that analyses a large frame must go through
+/// `analyse_frames` or `analyse_frames_with_patterns`. See
+/// `docs/adr/0118-the-flash-tests-analyse-without-the-pattern-check-within-a-1-8-gb-limit.md`.
+const ANALYSIS_BYTES_AT_ONCE: u64 = 1_800_000_000;
 
 /// The estimated bytes that the running analyses of this binary hold.
 static ANALYSIS_BYTES_HELD: Mutex<u64> = Mutex::new(0);
@@ -437,8 +452,34 @@ impl Drop for AnalysisMemory {
     }
 }
 
-/// Analyses `frames` against `rule_sets` under `viewing_condition`.
+/// Analyses `frames` against `rule_sets` under `viewing_condition`, without
+/// the pattern check. Most flash tests assert flash results alone, which the
+/// pattern check never changes, so they spare its time and memory. The tests
+/// whose digests pin whole results analyse with
+/// `analyse_frames_with_patterns`, so the two checks are still tested
+/// together, among them on Trace's videos at 1920 by 1080.
 pub fn analyse_frames(
+    viewing_condition: ViewingCondition,
+    frames: impl Iterator<Item = Frame>,
+    rule_sets: &[RuleSet],
+) -> Analysis {
+    let flash_only: Vec<RuleSet> = rule_sets
+        .iter()
+        .copied()
+        .map(without_pattern_rule)
+        .collect();
+    analyse_frames_with_patterns(viewing_condition, frames, &flash_only)
+}
+
+/// `rule_set` with its pattern rule taken out.
+fn without_pattern_rule(mut rule_set: RuleSet) -> RuleSet {
+    rule_set.pattern = None;
+    rule_set
+}
+
+/// Analyses `frames` against `rule_sets` under `viewing_condition`, with the
+/// pattern rules of the rule sets.
+pub fn analyse_frames_with_patterns(
     viewing_condition: ViewingCondition,
     frames: impl Iterator<Item = Frame>,
     rule_sets: &[RuleSet],

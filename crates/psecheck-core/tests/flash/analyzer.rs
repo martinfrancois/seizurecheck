@@ -19,8 +19,8 @@ use psecheck_core::viewing_condition::ViewingCondition;
 use psecheck_testgen::ColourEncoding;
 
 use crate::support::{
-    ALL_FAIL, ALL_PASS, BLACK, BROADCAST, Fail, Video, WHITE, WITHOUT_A_TIER, analyse, grey,
-    interpretation_ids, toggling,
+    ALL_FAIL, ALL_PASS, BLACK, BROADCAST, Fail, Video, WHITE, WITHOUT_A_TIER, analyse,
+    analyse_with_patterns, grey, interpretation_ids, toggling,
 };
 
 fn srgb_format(width: u32, height: u32) -> FrameFormat {
@@ -272,7 +272,8 @@ fn a_failure_that_lasts_to_the_end_of_the_video_is_reported() {
 #[test]
 fn results_come_in_the_order_the_rule_sets_were_selected() {
     let video = Video::full_frame((30, 1), vec![BLACK; 3]);
-    let analysis = analyse(&video.definition(), &[ISO_9241_391, ITU_R_BT1702_3]);
+    // With the pattern rules, so that each result carries the rule set as it was selected.
+    let analysis = analyse_with_patterns(&video.definition(), &[ISO_9241_391, ITU_R_BT1702_3]);
     let ids: Vec<RuleSetId> = analysis
         .results
         .iter()

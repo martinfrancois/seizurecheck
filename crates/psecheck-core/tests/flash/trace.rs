@@ -22,7 +22,7 @@ use psecheck_testgen::trace::{
     KindVerdicts, RuleSet as TraceRuleSet, TraceTest, Verdict as TraceVerdict,
 };
 
-use crate::support::{Fail, Pass, analyse, flash_verdict};
+use crate::support::{Fail, Pass, analyse_with_patterns, flash_verdict};
 
 /// The sets whose lists state a result for luminance flashes or red
 /// flashes: every set Trace has published for the five rule sets. The first
@@ -180,7 +180,7 @@ fn result_of(media: &TraceMedia, test: &TraceTest) -> TraceResult {
         expected: test.expected().verdict(),
         expected_kinds: test.expected().kinds(),
         rule_sets: names,
-        analysis: analyse(&definition, &rule_sets),
+        analysis: analyse_with_patterns(&definition, &rule_sets),
     }
 }
 

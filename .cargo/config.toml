@@ -15,5 +15,5 @@ MACOSX_DEPLOYMENT_TARGET = "11.0"
 # flash tests held 5.8 GB where their analyses used 2.2 GB. Naming the threshold keeps it at its
 # default of 128 KiB, and a larger block goes back to the system when it is freed. Other
 # allocators ignore the variable. Without the line the tests hold more memory with every core,
-# see docs/adr/0089-the-flash-tests-analyse-within-a-memory-limit.md
+# see docs/adr/0118-the-flash-tests-analyse-without-the-pattern-check-within-a-1-8-gb-limit.md
 MALLOC_MMAP_THRESHOLD_ = "131072"

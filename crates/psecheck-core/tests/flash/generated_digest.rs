@@ -24,7 +24,7 @@ use psecheck_testgen::workload::{Encoding, Palette, Picture, Workload, planes_42
 use sha3::{Digest, Sha3_256};
 
 use crate::result_digest::{flash_text, hex, result_text};
-use crate::support::analyse_frames;
+use crate::support::analyse_frames_with_patterns;
 
 /// The frame size: odd in both directions, so that the last column and row of 4:2:0 content
 /// have a chroma sample of their own. Under the default viewing condition the windows of WCAG
@@ -101,7 +101,7 @@ impl Case {
     }
 
     fn analysis(self) -> Analysis {
-        analyse_frames(ViewingCondition::Default, self.frames(), &RULE_SETS)
+        analyse_frames_with_patterns(ViewingCondition::Default, self.frames(), &RULE_SETS)
     }
 }
 
@@ -330,7 +330,8 @@ fn every_rule_set_finds_alone_what_it_finds_with_the_others() {
         let together = case.analysis();
         for with_the_others in &together.results {
             let rule_set = with_the_others.rule_set;
-            let alone = analyse_frames(ViewingCondition::Default, case.frames(), &[rule_set]);
+            let alone =
+                analyse_frames_with_patterns(ViewingCondition::Default, case.frames(), &[rule_set]);
             assert_eq!(
                 alone.results,
                 std::slice::from_ref(with_the_others),

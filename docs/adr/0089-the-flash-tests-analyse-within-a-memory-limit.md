@@ -1,5 +1,5 @@
 ---
-status: accepted
+status: superseded by [ADR 0118](0118-the-flash-tests-analyse-without-the-pattern-check-within-a-1-8-gb-limit.md)
 date: 2026-11-14
 decision-makers: ["implementing coding agent, under the owner's autonomy rule of 2026-11-13"]
 consulted: []
@@ -7,6 +7,9 @@ informed: [martinfrancois, Future maintainers and coding agents working on this 
 ---
 
 # The flash tests analyse within a memory limit
+
+[ADR 0118](0118-the-flash-tests-analyse-without-the-pattern-check-within-a-1-8-gb-limit.md)
+replaces this decision with flash-only analyses and a limit of 1.8 GB.
 
 ## Context and Problem Statement
 
