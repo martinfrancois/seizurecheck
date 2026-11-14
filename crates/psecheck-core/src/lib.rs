@@ -22,9 +22,8 @@
 //! Success Criterion 2.3.1, of ISO 9241-391 (provisional), of the Trace
 //! Center 2024 proposal, which is not a standard, and of the NHK/JBA
 //! guideline, with its relaxed tier and its limit on scene changes, for SDR
-//! and HDR content. ITU-R, Ofcom and ISO also hold their rules for regular
-//! patterns. NHK/JBA's rule for them is not here yet, and WCAG and the Trace
-//! proposal have none.
+//! and HDR content. ITU-R, Ofcom, ISO and NHK/JBA also hold their rules for
+//! regular patterns; WCAG and the Trace proposal have none.
 //! `docs/architecture/analysis-model.md` in the repository is the design of
 //! the flash check and `docs/architecture/pattern-model.md` of the pattern
 //! check.

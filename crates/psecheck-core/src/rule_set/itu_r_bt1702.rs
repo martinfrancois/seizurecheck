@@ -65,11 +65,11 @@ const RED_CHROMATICITY_DISTANCE: ChromaticityDistance = iso_9241_391::RED_CHROMA
 /// Attachment 1 to Annex 1 (informative), for Guideline 2: a regular pattern is harmful with
 /// "more than five light and dark pairs" of stripes, so it counts from 6 pairs, stationary or
 /// changing.
-const PATTERN_PAIRS: u8 = 6;
+pub(super) const PATTERN_PAIRS: u8 = 6;
 
 /// Attachment 1 to Annex 1: a stationary pattern must not cover "more than 40% of the displayed
 /// screen area".
-const STATIONARY_PATTERN_AREA: AreaLimit = AreaLimit {
+pub(super) const STATIONARY_PATTERN_AREA: AreaLimit = AreaLimit {
     region: Region::WholeFrame,
     numerator: 40,
     denominator: 100,
@@ -78,7 +78,7 @@ const STATIONARY_PATTERN_AREA: AreaLimit = AreaLimit {
 
 /// Attachment 1 to Annex 1: a pattern that changes, oscillates, flashes or reverses in contrast
 /// must not cover "more than 25% of the displayed screen area".
-const CHANGING_PATTERN_AREA: AreaLimit = AreaLimit {
+pub(super) const CHANGING_PATTERN_AREA: AreaLimit = AreaLimit {
     region: Region::WholeFrame,
     numerator: 25,
     denominator: 100,

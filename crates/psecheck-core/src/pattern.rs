@@ -1,6 +1,6 @@
 //! The pattern check: regular patterns of stripes, rings, spokes, spirals and rows of repeated
-//! elements, judged against the pattern rules of ITU-R BT.1702, Ofcom and ISO 9241-391. The
-//! NHK/JBA guideline has a pattern rule too, which psecheck does not check yet.
+//! elements, judged against the pattern rules of ITU-R BT.1702, Ofcom, ISO 9241-391 and the
+//! NHK/JBA guideline.
 //!
 //! `docs/architecture/pattern-model.md` in the repository is the design. Each frame goes through
 //! the scan, the frame map, the time on screen, motion and the pattern area once per detector,

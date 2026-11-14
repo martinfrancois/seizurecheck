@@ -60,8 +60,8 @@ const PINNED: [(RuleSetId, u32, &str); 6] = [
     ),
     (
         RuleSetId::NhkJba,
-        1,
-        "bd35645bd70903c54052de52b687996a15745138b8332c3d90416480c5e85160",
+        2,
+        "5de1804d3000933398c6d3ea57de422cf3c694b679cfc50c40276da6cf2d43d1",
     ),
 ];
 

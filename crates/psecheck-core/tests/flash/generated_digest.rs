@@ -138,7 +138,7 @@ const PINNED: [(Case, &str); 7] = [
             frames: 45,
             fast_flashes_merge: false,
         },
-        "391e56de214ee84e4d23694e617b8be6138b03ae008569fb331202d3036f0f81",
+        "d3e5e2108b4708e0b5511aa5984d7ceac98e8fee5a38e7e139ee67022a727410",
     ),
     (
         Case {
@@ -155,7 +155,7 @@ const PINNED: [(Case, &str); 7] = [
             frames: 160,
             fast_flashes_merge: true,
         },
-        "a124c461e645128a862f30042a82364f7c0e2bd3602c589cf6c5caa1c0150901",
+        "c2d808038b40cb4297f5b03764e4ce05c3945de3dc790a6af47dce1f3537f0a5",
     ),
     (
         Case {
@@ -172,7 +172,7 @@ const PINNED: [(Case, &str); 7] = [
             frames: 45,
             fast_flashes_merge: true,
         },
-        "117492ac4c4a5cf66d9cd1e2d7787869f5bf60e8a74433e27a69128ae2a629e1",
+        "6ef6a9355e300751f78005991df0e26057c6031bae13162259e9efd925a2a5bc",
     ),
     (
         Case {
@@ -189,7 +189,7 @@ const PINNED: [(Case, &str); 7] = [
             frames: 45,
             fast_flashes_merge: false,
         },
-        "291361ae1370191af568226008756c4c8e1126c0aa6577e3b4bb1f5dd4e82443",
+        "61bbf8a213e3473dda1e12d43625aa3213a032b8fbfa7c513a0cecb7c234d4ba",
     ),
     (
         Case {
@@ -206,7 +206,7 @@ const PINNED: [(Case, &str); 7] = [
             frames: 40,
             fast_flashes_merge: false,
         },
-        "c6b11ef15eff93d59aa02a614c13bdacd8033f56ec7df8e3dca24f3d5390ec92",
+        "33bf8777ae05936ced18923c0e624a5c8b2c95b03d0c95f072673a843986259e",
     ),
     (
         Case {
@@ -223,7 +223,7 @@ const PINNED: [(Case, &str); 7] = [
             frames: 80,
             fast_flashes_merge: false,
         },
-        "d4bb0ca61ac7a26e1e58d6b6ccb7f14116df8adaa74b432137c44e2a18d66d35",
+        "c07185573081d5d0383f2be6c2d60cc114068788e0eb9b7799b5dbac5df2c48e",
     ),
     (
         Case {
@@ -240,7 +240,7 @@ const PINNED: [(Case, &str); 7] = [
             frames: 70,
             fast_flashes_merge: false,
         },
-        "783481d7e6fde85b66326060990a3585f97bfc62167613da768ede19934e62a6",
+        "1fd363eafea5bb3a36d9dc5c23880c2baa9a7b75ea334b5a36a4193d20575a92",
     ),
 ];
 

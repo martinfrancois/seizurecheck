@@ -7,15 +7,13 @@
 //! `docs/adr/0117-turning-patterns-and-pans-across-unequal-stripes-stay-partly-changing.md`.
 
 use psecheck_core::analysis::Analysis;
-use psecheck_core::analysis::Verdict::{self, Fail, Pass};
 use psecheck_core::pattern::PatternKind;
 use psecheck_core::pattern::PatternWarningKind::FlowingPattern;
 use psecheck_testgen::pattern::{Motion, Pattern, Shape};
 
-use crate::support::{Found, Layered, WITH_A_PATTERN_RULE, drawn, found, layer};
-
-const ALL_FAIL: [Verdict; 3] = [Fail, Fail, Fail];
-const ALL_PASS: [Verdict; 3] = [Pass, Pass, Pass];
+use crate::support::{
+    ALL_FAIL, ALL_PASS, Found, Layered, Verdicts, WITH_A_PATTERN_RULE, drawn, found, layer,
+};
 
 /// The kind of each pattern failure under ITU-R and the largest share of the frame it covered,
 /// in tenths of a percent, rounded down.
@@ -38,11 +36,7 @@ fn failed_shares(analysis: &Analysis) -> Vec<(PatternKind, u64)> {
 fn flowing() -> Found {
     Found {
         verdicts: ALL_PASS,
-        warnings: [
-            vec![FlowingPattern],
-            vec![FlowingPattern],
-            vec![FlowingPattern],
-        ],
+        warnings: core::array::from_fn(|_| vec![FlowingPattern]),
     }
 }
 
@@ -100,7 +94,7 @@ fn shake(frame: u32, amplitude: u32) -> (i64, i64) {
 /// Upright stripes with a period of 20 pixels over 588 x 1,080 pixels, 30.6% of the frame, on
 /// black, the whole picture moved by camera shake of up to `amplitude` pixels each way, for
 /// 45 frames.
-fn shaken(amplitude: u32) -> [Verdict; 3] {
+fn shaken(amplitude: u32) -> Verdicts {
     drawn(1920, 1080, 45, |frame, x, y| {
         let (dx, dy) = shake(frame, amplitude);
         let (x, y) = (i64::from(x) - dx, i64::from(y) - dy);

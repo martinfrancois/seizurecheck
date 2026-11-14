@@ -2,29 +2,28 @@
 //! changes a verdict, so every video here passes. The table "Failures and warnings" of
 //! `docs/architecture/pattern-model.md` says when each is raised.
 
-use psecheck_core::analysis::Verdict::Pass;
 use psecheck_core::pattern::PatternWarningKind::{
     self, FlowingPattern, PatternsAddUp, ShortPattern, UncountedPattern,
 };
 use psecheck_testgen::pattern::{Motion, Pattern, Shape};
 
-use crate::support::{Found, Layered, layer, rect, upright_stripes};
+use crate::support::{ALL_PASS, Found, Layered, Warnings, layer, rect, upright_stripes};
 
-/// A pass of every rule set with `warnings`, in the order ITU-R, Ofcom, ISO.
-fn passes_with(warnings: [Vec<PatternWarningKind>; 3]) -> Found {
+/// A pass of every rule set with `warnings`, in the order ITU-R, Ofcom, ISO, NHK/JBA.
+fn passes_with(warnings: Warnings) -> Found {
     Found {
-        verdicts: [Pass, Pass, Pass],
+        verdicts: ALL_PASS,
         warnings,
     }
 }
 
 /// The same warning under every rule set.
-fn everywhere(kind: PatternWarningKind) -> [Vec<PatternWarningKind>; 3] {
-    [vec![kind], vec![kind], vec![kind]]
+fn everywhere(kind: PatternWarningKind) -> Warnings {
+    core::array::from_fn(|_| vec![kind])
 }
 
-fn none() -> [Vec<PatternWarningKind>; 3] {
-    [vec![], vec![], vec![]]
+fn none() -> Warnings {
+    Default::default()
 }
 
 #[test]
@@ -139,7 +138,12 @@ fn a_pattern_over_40_percent_shown_for_14_frames_is_short() {
     .found();
     assert_eq!(
         found,
-        passes_with([vec![ShortPattern], vec![ShortPattern], vec![]])
+        passes_with([
+            vec![ShortPattern],
+            vec![ShortPattern],
+            vec![],
+            vec![ShortPattern]
+        ])
     );
 }
 

@@ -4,17 +4,13 @@
 //! 1920/1080 times as many pixels per degree, 107.2. Its tiles are 28 pixels, 16 scaled with the
 //! frame. The area limits are shares of the video's own frame.
 
-use psecheck_core::analysis::Verdict::{self, Fail, Pass};
 use psecheck_testgen::pattern::{Pattern, Shape};
 
-use crate::support::{Layered, layer, rect, upright_stripes};
-
-const ALL_FAIL: [Verdict; 3] = [Fail, Fail, Fail];
-const ALL_PASS: [Verdict; 3] = [Pass, Pass, Pass];
+use crate::support::{ALL_FAIL, ALL_PASS, Layered, Verdicts, layer, rect, upright_stripes};
 
 /// The pattern verdicts on a still `width` x `height` picture of `pattern` on `shape`, 16
 /// frames at 30 frames per second.
-fn verdicts(width: u32, height: u32, pattern: Pattern, shape: Shape) -> [Verdict; 3] {
+fn verdicts(width: u32, height: u32, pattern: Pattern, shape: Shape) -> Verdicts {
     Layered {
         width,
         height,

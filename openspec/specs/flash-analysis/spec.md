@@ -32,8 +32,9 @@ viewing condition and colour description.
 
 - **WHEN** every frame of a video shows still upright stripes with a period of 20 pixels over
   the whole frame for 16 frames at 30 frames per second
-- **THEN** ITU-R BT.1702-3, Ofcom and ISO 9241-391 fail with a stationary pattern failure and no
-  flash failure, and WCAG 2.3.1 and the Trace Center 2024 proposal pass
+- **THEN** ITU-R BT.1702-3, Ofcom, ISO 9241-391 and the NHK/JBA guideline fail with a
+  stationary pattern failure and no flash failure, and WCAG 2.3.1 and the Trace Center 2024
+  proposal pass
 
 #### Scenario: A rule set with a window
 

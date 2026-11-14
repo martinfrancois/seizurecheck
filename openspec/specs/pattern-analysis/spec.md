@@ -36,8 +36,8 @@ under each rule set psecheck checks, and raise the warnings the test names.
 
 #### Scenario: The synthetic set
 
-- **WHEN** each of the 118 tests of the set is analysed against ITU-R BT.1702-3, Ofcom and ISO
-  9241-391
+- **WHEN** each of the 118 tests of the set is analysed against ITU-R BT.1702-3, Ofcom, ISO
+  9241-391 and the NHK/JBA guideline
 - **THEN** every verdict is the one the set expects, and every warning the set names is raised
 
 ### Requirement: A pattern counts once it has been on screen for half a second
@@ -51,13 +51,15 @@ the pixel's first frame and make it a flashing pattern.
 
 - **WHEN** stripes over 50.4% of the frame are shown for 11 frames at 24 frames per second, 12 at
   25, 14 at 30,000/1,001, 24 at 50 or 29 at 60, then black
-- **THEN** the video passes, with the warning for a short pattern under ITU-R BT.1702-3 and Ofcom
+- **THEN** the video passes, with the warning for a short pattern under ITU-R BT.1702-3, Ofcom
+  and the NHK/JBA guideline
 
 #### Scenario: The first frame at or over half a second
 
 - **WHEN** the same stripes are shown for 12 frames at 24 frames per second, 13 at 25, 15 at
   30,000/1,001, 25 at 50 or 30 at 60
-- **THEN** the video fails under ITU-R BT.1702-3, Ofcom and ISO 9241-391, with no warning
+- **THEN** the video fails under ITU-R BT.1702-3, Ofcom, ISO 9241-391 and the NHK/JBA guideline,
+  with no warning
 
 ### Requirement: Motion sorts each tile into stationary, changing or flowing
 
@@ -95,9 +97,9 @@ degree, and the pixels with even periods. A rule set SHALL fail when it has a pa
 
 - **WHEN** still upright stripes with a period of 20 pixels fill the frame for 16 frames at 30
   frames per second
-- **THEN** ITU-R BT.1702-3, Ofcom and ISO 9241-391 each fail with one stationary pattern failure,
-  only the one of ISO 9241-391 says its clause is a recommendation, and WCAG 2.3.1 and the Trace
-  proposal pass with none
+- **THEN** ITU-R BT.1702-3, Ofcom, ISO 9241-391 and the NHK/JBA guideline each fail with one
+  stationary pattern failure, only the one of ISO 9241-391 says its clause is a recommendation,
+  and WCAG 2.3.1 and the Trace proposal pass with none
 
 ### Requirement: Pattern warnings
 
@@ -132,5 +134,5 @@ read the luminance the flash check reads and change no flash result.
 
 #### Scenario: Flash results on Trace's test media
 
-- **WHEN** Trace's test media are analysed against the five rule sets
+- **WHEN** Trace's test media are analysed against the six rule sets
 - **THEN** the digests of their flash results are those from before the pattern check

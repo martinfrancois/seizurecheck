@@ -1,11 +1,10 @@
-//! What each rule set's result holds for a stationary pattern over the whole frame: ITU-R, Ofcom and
-//! ISO fail with a stationary pattern and no flash, and WCAG 2.3.1 and the Trace Center 2024
-//! proposal, whose texts have no pattern rule, hold no pattern result and pass. So does the
-//! NHK/JBA guideline, whose pattern rule psecheck does not check yet.
+//! What each rule set's result holds for a stationary pattern over the whole frame: ITU-R, Ofcom,
+//! ISO and NHK/JBA fail with a stationary pattern and no flash, and WCAG 2.3.1 and the Trace
+//! Center 2024 proposal, whose texts have no pattern rule, hold no pattern result and pass.
 
 use psecheck_core::analysis::Verdict;
 use psecheck_core::pattern::PatternKind;
-use psecheck_core::rule_set::RULE_SETS;
+use psecheck_core::rule_set::{ITU_R_BT1702_3, NHK_JBA_2020, RULE_SETS};
 use psecheck_testgen::pattern::Shape;
 
 use crate::support::{Layered, layer, upright_stripes};
@@ -66,7 +65,29 @@ fn a_stationary_pattern_fails_the_rule_sets_with_a_pattern_rule_only() {
                 Some(vec![(PatternKind::Stationary, "5.3.1", true)])
             ),
             ("trace-2024", Verdict::Pass, 0, None),
-            ("nhk-jba-2020", Verdict::Pass, 0, None),
+            (
+                "nhk-jba-2020",
+                Verdict::Fail,
+                0,
+                Some(vec![(
+                    PatternKind::Stationary,
+                    "rule 3, with the numbers of ITU-R BT.1702-3",
+                    false
+                )])
+            ),
         ]
     );
+}
+
+#[test]
+fn a_verdict_under_nhk_jba_relies_on_the_numbers_of_itu_r() {
+    let stripes = layer(upright_stripes(20, 255, 0), Shape::Full, None);
+    let analysis = Layered::hd(16, vec![stripes]).analysis(&[ITU_R_BT1702_3, NHK_JBA_2020]);
+    let relies = |index: usize| {
+        analysis.results[index]
+            .interpretations
+            .iter()
+            .any(|interpretation| interpretation.id == "nhk-jba-pattern-numbers-from-itu-r")
+    };
+    assert_eq!([relies(0), relies(1)], [false, true]);
 }

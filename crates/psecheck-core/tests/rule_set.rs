@@ -121,8 +121,9 @@ fn only_iso_9241_391_is_provisional() {
 }
 
 /// HDR content gets a verdict where it was refused before, so every rule set
-/// raised its analysis version for it. The broadcast rule sets raised it
-/// once more for their pattern rule.
+/// but NHK/JBA, which came with HDR content, raised its analysis version for
+/// it. The broadcast rule sets raised it once more for their pattern rule,
+/// and NHK/JBA once for its own.
 #[test]
 fn the_broadcast_rule_sets_are_at_analysis_version_4_and_the_others_at_2() {
     for rule_set in BROADCAST {
@@ -130,7 +131,7 @@ fn the_broadcast_rule_sets_are_at_analysis_version_4_and_the_others_at_2() {
     }
     assert_eq!(WCAG_2_3_1.analysis_version, 2);
     assert_eq!(TRACE_2024.analysis_version, 2);
-    assert_eq!(NHK_JBA_2020.analysis_version, 1);
+    assert_eq!(NHK_JBA_2020.analysis_version, 2);
 }
 
 #[test]

@@ -1,16 +1,15 @@
 //! The synthetic set of the pattern model: every test gives its expected verdict under ITU-R,
-//! Ofcom and ISO, and raises the warnings it names.
-//!
-//! The set also states a verdict under NHK/JBA, which psecheck does not check yet.
+//! Ofcom, ISO and NHK/JBA, and raises the warnings it names.
 
 use psecheck_core::analysis::{Analysis, RuleSetResult};
 use psecheck_core::pattern::PatternWarningKind;
-use psecheck_core::rule_set::{ISO_9241_391, ITU_R_BT1702_3, OFCOM_ANNEX_1};
 use psecheck_core::viewing_condition::ViewingCondition;
 use psecheck_testgen::pattern::{ExpectedWarning, PatternSet, PatternTest};
 use psecheck_testgen::trace::Verdict;
 
-use crate::support::{analyse_frames, core_frame, on_four_threads, pattern_failed, warning_kinds};
+use crate::support::{
+    WITH_A_PATTERN_RULE, analyse_frames, core_frame, on_four_threads, pattern_failed, warning_kinds,
+};
 
 fn analyse(test: &PatternTest) -> Analysis {
     let viewing_condition = test.viewing.map_or(ViewingCondition::Default, |viewing| {
@@ -25,11 +24,7 @@ fn analyse(test: &PatternTest) -> Analysis {
         .frames()
         .unwrap_or_else(|error| panic!("{}: {error}", test.id))
         .map(core_frame);
-    analyse_frames(
-        viewing_condition,
-        frames,
-        &[ITU_R_BT1702_3, OFCOM_ANNEX_1, ISO_9241_391],
-    )
+    analyse_frames(viewing_condition, frames, &WITH_A_PATTERN_RULE)
 }
 
 fn expected_kind(warning: ExpectedWarning) -> PatternWarningKind {
@@ -42,8 +37,8 @@ fn expected_kind(warning: ExpectedWarning) -> PatternWarningKind {
 }
 
 /// The warnings `test` names that `result` did not raise. Every rule set raises them, except
-/// that of the three rule sets here the pattern model raises the short-pattern warning under
-/// ITU-R and Ofcom only: ISO 9241-391 states the time on screen itself.
+/// that the pattern model raises the short-pattern warning under ITU-R, Ofcom and NHK/JBA only:
+/// ISO 9241-391 states the time on screen itself.
 fn missing_warnings<'a>(
     test: &PatternTest,
     result: &'a RuleSetResult,
@@ -62,7 +57,12 @@ fn missing_warnings<'a>(
 /// What one test gave, in words, when it differs from what it should give.
 fn mismatch(test: &PatternTest) -> Option<String> {
     let analysis = analyse(test);
-    let expected = [test.expect.itu, test.expect.ofcom, test.expect.iso];
+    let expected = [
+        test.expect.itu,
+        test.expect.ofcom,
+        test.expect.iso,
+        test.expect.nhk,
+    ];
     let found: Vec<Verdict> = analysis
         .results
         .iter()
@@ -81,7 +81,7 @@ fn mismatch(test: &PatternTest) -> Option<String> {
         .collect();
     (found != expected || !missing.is_empty()).then(|| {
         format!(
-            "{}: verdicts ITU-R, Ofcom, ISO {found:?}, expected {expected:?}; missing warnings {missing:?}",
+            "{}: verdicts ITU-R, Ofcom, ISO, NHK/JBA {found:?}, expected {expected:?}; missing warnings {missing:?}",
             test.id
         )
     })

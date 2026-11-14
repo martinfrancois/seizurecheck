@@ -1,27 +1,43 @@
 //! The NHK/JBA guideline on animation and similar visual techniques, as
-//! revised on 1 April 2020: luminance flashes, red flashes and scene changes
-//! on SDR content, and on PQ and HLG content by its reading for HDR content.
+//! revised on 1 April 2020: luminance flashes, red flashes, scene changes and
+//! regular patterns on SDR content, and on PQ and HLG content by its reading
+//! for HDR content.
 //!
 //! The guideline is short and leaves much to its reader. What psecheck reads
 //! into it is decided in
 //! `docs/adr/0050-nhk-jba-limits-in-candela-with-a-relaxed-tier-and-scene-changes.md`,
 //! and `docs/standards/nhk-jba-2020.md` restates the text clause by clause.
-//! Its rule 3 on regular patterns is not here yet.
+//! Rule 3 on regular patterns gives no numbers, so its limits are those of
+//! ITU-R BT.1702-3, see
+//! `docs/adr/0093-four-rule-sets-judge-regular-patterns-with-itu-r-numbers-for-nhk-jba.md`.
 
 use super::interpretation::{
-    CONSECUTIVE_FRAMES_ARE_ALWAYS_COMPARED, FLASH_AREA_IS_COUNTED_PER_PIXEL,
+    A_CHECKERBOARD_HAS_CROSSING_CHAINS, A_PATTERN_COUNTS_AFTER_HALF_A_SECOND,
+    A_SHORT_ABSENCE_MAKES_A_FLASHING_PATTERN, A_STRIPE_THE_FRAME_EDGE_CUTS_COUNTS,
+    ANY_STRIPES_COUNT, CHANGING_TILES_COUNT_TOWARD_THE_STATIONARY_LIMIT,
+    CHECKERBOARDS_ARE_NOT_COUNTED, CLEARLY_DISCERNIBLE_IS_DIFFERENCE_AND_BAND,
+    CONSECUTIVE_FRAMES_ARE_ALWAYS_COMPARED, EVERY_EDGE_NEEDS_THE_CRITICAL_DIFFERENCE,
+    FLASH_AREA_IS_COUNTED_PER_PIXEL, FOUR_RULE_SETS_JUDGE_PATTERNS,
     HDR_READING_FOR_PQ_AND_HLG_CONTENT, HLG_ON_A_1000_CD_M2_DISPLAY,
-    PERCENTAGES_ARE_SHARES_OF_THE_SDR_PEAK, PQ_AT_ITS_ABSOLUTE_LUMINANCE, RED_AGAINST_BLACK_COUNTS,
+    MOTION_CLASSES_FROM_POLARITY_FLIPS, NHK_JBA_PATTERN_NUMBERS_FROM_ITU_R,
+    NO_KIND_OF_PICTURE_IS_EXEMPT, PATTERN_AREA_IS_ONE_CONNECTED_PATTERN,
+    PATTERN_BAND_0_41_TO_18_5_CYCLES_PER_DEGREE, PATTERN_BAND_ENDS_WIDENED,
+    PATTERN_DEFAULT_VIEWING_DISTANCE, PATTERNS_ARE_CHAINS_OF_EDGES,
+    PATTERNS_ARE_ONE_WHEN_TILES_TOUCH, PERCENTAGES_ARE_SHARES_OF_THE_SDR_PEAK,
+    PERIODS_MAY_DIFFER_BY_3_8, PQ_AT_ITS_ABSOLUTE_LUMINANCE, RED_AGAINST_BLACK_COUNTS,
     RED_DISTANCE_HAS_THIN_EVIDENCE, RED_FLASH_BY_THE_ISO_DEFINITION, RED_HAS_NO_RELAXED_TIER,
     RED_ON_LINEAR_LIGHT_COUNTED_APART, RELAXED_DURATION_FROM_THE_START_OF_THE_SECOND,
     RELAXED_TIER_ABOVE_THREE_FLASHES, RUNS_IN_A_HALF_OPEN_SECOND,
     SCENE_CHANGE_ON_MOST_OF_THE_FRAME, SDR_VIDEO_ON_A_BT1886_DISPLAY,
-    SRGB_CONTENT_ON_A_200_CD_M2_SCREEN, THE_WHOLE_FRAME_IS_ANALYSED, TRANSITION_WITHIN_66_MS,
+    SRGB_CONTENT_ON_A_200_CD_M2_SCREEN, STRIPES_CONTINUE_ON_THE_NEXT_LINE,
+    STRIPES_DIFFER_BY_THE_FLASH_CRITICAL_DIFFERENCE, THE_WHOLE_FRAME_IS_ANALYSED,
+    TRANSITION_WITHIN_66_MS,
 };
 use super::{
     Admission, AreaLimit, ChromaticityDistance, Comparison, CriticalDifference, FlashRule,
-    Interval, MichelsonContrast, RedFlashRule, Region, RelaxedTier, RuleSet, RuleSetId,
-    SceneChangeRule, ShareOfTheDarkerState, StrengthLimit, TRANSITION_LOOKBACK, iso_9241_391,
+    Interval, MichelsonContrast, PATTERN_TIME_ON_SCREEN, PatternRule, RedFlashRule, Region,
+    RelaxedTier, RuleSet, RuleSetId, SceneChangeRule, ShareOfTheDarkerState, StrengthLimit,
+    TRANSITION_LOOKBACK, iso_9241_391, itu_r_bt1702,
 };
 use crate::photometry::SdrVideoDisplay;
 
@@ -127,7 +143,7 @@ pub const NHK_JBA_2020: RuleSet = RuleSet {
     standard: "NHK/JBA guideline",
     edition: "revision of 1 April 2020",
     provisional: false,
-    analysis_version: 1,
+    analysis_version: 2,
     // Note 1 sets the nominal peaks of ITU-R BT.1702, whose Annex 2 gives
     // SDR screen luminance through BT.1886.
     sdr_video_display: SdrVideoDisplay::Bt1886,
@@ -192,8 +208,46 @@ pub const NHK_JBA_2020: RuleSet = RuleSet {
         area: SCENE_CHANGE_AREA,
         run_limit: SCENE_CHANGE_LIMIT,
     }),
-    // The pattern rule, rule 3, waits for a change of its own.
-    pattern: None,
+    // Rule 3 asks that regular patterns not take up most of the screen and
+    // gives no numbers. Every number is ITU-R's, by step 1a.
+    pattern: Some(PatternRule {
+        clause: "rule 3, with the numbers of ITU-R BT.1702-3",
+        recommendation: false,
+        stationary_pairs: itu_r_bt1702::PATTERN_PAIRS,
+        changing_pairs: itu_r_bt1702::PATTERN_PAIRS,
+        stationary_area: itu_r_bt1702::STATIONARY_PATTERN_AREA,
+        changing_area: itu_r_bt1702::CHANGING_PATTERN_AREA,
+        time_on_screen: PATTERN_TIME_ON_SCREEN,
+        text_states_time: false,
+        // ITU-R exempts a pattern that flows smoothly in one direction.
+        flowing_exempt: true,
+        // The text is silent on checkerboards; ISO's note decides by step 1a.
+        checkerboards_exempt: true,
+        interpretations: &[
+            FOUR_RULE_SETS_JUDGE_PATTERNS,
+            NHK_JBA_PATTERN_NUMBERS_FROM_ITU_R,
+            STRIPES_DIFFER_BY_THE_FLASH_CRITICAL_DIFFERENCE,
+            EVERY_EDGE_NEEDS_THE_CRITICAL_DIFFERENCE,
+            CLEARLY_DISCERNIBLE_IS_DIFFERENCE_AND_BAND,
+            PATTERN_BAND_0_41_TO_18_5_CYCLES_PER_DEGREE,
+            PATTERN_DEFAULT_VIEWING_DISTANCE,
+            PATTERN_BAND_ENDS_WIDENED,
+            PATTERNS_ARE_CHAINS_OF_EDGES,
+            PERIODS_MAY_DIFFER_BY_3_8,
+            ANY_STRIPES_COUNT,
+            STRIPES_CONTINUE_ON_THE_NEXT_LINE,
+            A_STRIPE_THE_FRAME_EDGE_CUTS_COUNTS,
+            NO_KIND_OF_PICTURE_IS_EXEMPT,
+            CHECKERBOARDS_ARE_NOT_COUNTED,
+            A_CHECKERBOARD_HAS_CROSSING_CHAINS,
+            A_PATTERN_COUNTS_AFTER_HALF_A_SECOND,
+            A_SHORT_ABSENCE_MAKES_A_FLASHING_PATTERN,
+            PATTERN_AREA_IS_ONE_CONNECTED_PATTERN,
+            PATTERNS_ARE_ONE_WHEN_TILES_TOUCH,
+            MOTION_CLASSES_FROM_POLARITY_FLIPS,
+            CHANGING_TILES_COUNT_TOWARD_THE_STATIONARY_LIMIT,
+        ],
+    }),
     interpretations: &[
         SRGB_CONTENT_ON_A_200_CD_M2_SCREEN,
         SDR_VIDEO_ON_A_BT1886_DISPLAY,
@@ -215,3 +269,25 @@ pub const NHK_JBA_2020: RuleSet = RuleSet {
         RED_AGAINST_BLACK_COUNTS,
     ],
 };
+
+#[cfg(test)]
+mod tests {
+    use super::NHK_JBA_2020;
+    use crate::rule_set::interpretation::{
+        NHK_JBA_PATTERN_NUMBERS_FROM_ITU_R, PATTERN_INTERPRETATIONS,
+    };
+
+    #[test]
+    fn nhk_jba_lists_the_shared_pattern_interpretations_with_the_numbers_of_itu_r() {
+        // A pattern interpretation added to the shared list fails this until NHK/JBA lists it
+        // too.
+        let rule = NHK_JBA_2020.pattern.expect("NHK/JBA has a pattern rule");
+        // The numbers follow the first of the shared list, which says who judges patterns.
+        let mut expected = vec![
+            PATTERN_INTERPRETATIONS[0],
+            NHK_JBA_PATTERN_NUMBERS_FROM_ITU_R,
+        ];
+        expected.extend_from_slice(&PATTERN_INTERPRETATIONS[1..]);
+        assert_eq!(rule.interpretations, expected);
+    }
+}

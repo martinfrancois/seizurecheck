@@ -8,19 +8,36 @@ use psecheck_core::analysis::{Analysis, Analyzer, Verdict};
 use psecheck_core::colour::{ColourDescription, Matrix, Primaries, Range, Transfer};
 use psecheck_core::frame::{BitDepth, FieldOrder, Frame, FrameFormat, Pixels, TimeBase, Timestamp};
 use psecheck_core::pattern::{PatternResult, PatternWarningKind};
-use psecheck_core::rule_set::{ISO_9241_391, ITU_R_BT1702_3, OFCOM_ANNEX_1, RuleSet};
+use psecheck_core::rule_set::{ISO_9241_391, ITU_R_BT1702_3, NHK_JBA_2020, OFCOM_ANNEX_1, RuleSet};
 use psecheck_core::viewing_condition::ViewingCondition;
 use psecheck_testgen::pattern::{Expected, Motion, Pattern, PatternLayer, PatternTest, Shape};
 use psecheck_testgen::trace::Verdict as Expectation;
 use psecheck_testgen::{ColourEncoding, Samples};
 
 /// The rule sets with a pattern rule, in the order the tests write their verdicts and warnings.
-pub const WITH_A_PATTERN_RULE: [RuleSet; 3] = [ITU_R_BT1702_3, OFCOM_ANNEX_1, ISO_9241_391];
+pub const WITH_A_PATTERN_RULE: [RuleSet; 4] =
+    [ITU_R_BT1702_3, OFCOM_ANNEX_1, ISO_9241_391, NHK_JBA_2020];
+
+/// The pattern verdicts of the rule sets with a pattern rule, in the order of
+/// [`WITH_A_PATTERN_RULE`].
+pub type Verdicts = [Verdict; WITH_A_PATTERN_RULE.len()];
+
+/// A pattern failure under every rule set with a pattern rule.
+pub const ALL_FAIL: Verdicts = [Verdict::Fail; WITH_A_PATTERN_RULE.len()];
+
+/// No pattern failure under any rule set with a pattern rule.
+pub const ALL_PASS: Verdicts = [Verdict::Pass; WITH_A_PATTERN_RULE.len()];
+
+/// The kinds of the pattern warnings of the rule sets with a pattern rule, in the order of
+/// [`WITH_A_PATTERN_RULE`].
+pub type Warnings = [Vec<PatternWarningKind>; WITH_A_PATTERN_RULE.len()];
 
 /// The most pixels per frame, counted once per rule set, that the analyses running at once in
-/// this test binary may hold together: two 1920 x 1080 frames under three rule sets. Such an
-/// analysis holds about 420 MB, so two at once stay under 1 GB. A larger one runs alone.
-const PIXELS_AT_ONCE: u64 = 2 * 1920 * 1080 * 3;
+/// this test binary may hold together: two 1920 x 1080 frames under the four rule sets with a
+/// pattern rule. Such an analysis holds about 650 MB on sRGB content and 880 MB on SDR video,
+/// so two at once stay under 1.8 GB. A larger one runs alone: one of 3840 x 2160 under four
+/// rule sets holds 2.5 GB.
+const PIXELS_AT_ONCE: u64 = 2 * 1920 * 1080 * 4;
 
 static RUNNING: Mutex<u64> = Mutex::new(0);
 static FREED: Condvar = Condvar::new();
@@ -157,15 +174,16 @@ pub fn on_four_threads<T: Sync, R: Send>(items: &[T], check: impl Fn(&T) -> R + 
     found.into_iter().map(|(_, result)| result).collect()
 }
 
-/// The pattern verdicts of ITU-R, Ofcom and ISO, and the kinds of their pattern warnings, in the
-/// order of [`WITH_A_PATTERN_RULE`].
+/// The pattern verdicts of the rule sets with a pattern rule, and the kinds of their pattern
+/// warnings, in the order of [`WITH_A_PATTERN_RULE`].
 #[derive(Debug, PartialEq, Eq)]
 pub struct Found {
-    pub verdicts: [Verdict; 3],
-    pub warnings: [Vec<PatternWarningKind>; 3],
+    pub verdicts: Verdicts,
+    pub warnings: Warnings,
 }
 
-/// What ITU-R, Ofcom and ISO found in `analysis`, which analysed [`WITH_A_PATTERN_RULE`].
+/// What the rule sets with a pattern rule found in `analysis`, which analysed
+/// [`WITH_A_PATTERN_RULE`].
 pub fn found(analysis: &Analysis) -> Found {
     let pattern = |index: usize| analysis.results[index].pattern.as_ref();
     let verdict = |index| {
@@ -176,8 +194,8 @@ pub fn found(analysis: &Analysis) -> Found {
         }
     };
     Found {
-        verdicts: [verdict(0), verdict(1), verdict(2)],
-        warnings: [0, 1, 2].map(|index| warning_kinds(pattern(index))),
+        verdicts: core::array::from_fn(verdict),
+        warnings: core::array::from_fn(|index| warning_kinds(pattern(index))),
     }
 }
 
@@ -207,7 +225,7 @@ impl Layered {
         }
     }
 
-    /// What ITU-R, Ofcom and ISO find in it under the default viewing condition.
+    /// What the rule sets with a pattern rule find in it under the default viewing condition.
     pub fn found(self) -> Found {
         found(&self.analysis(&WITH_A_PATTERN_RULE))
     }
@@ -245,8 +263,8 @@ impl Layered {
     }
 }
 
-/// What ITU-R, Ofcom and ISO find in an 8-bit sRGB grey video at 30 frames per second whose
-/// code value at column `x` and row `y` of frame `frame` is `grey(frame, x, y)`.
+/// What the rule sets with a pattern rule find in an 8-bit sRGB grey video at 30 frames per
+/// second whose code value at column `x` and row `y` of frame `frame` is `grey(frame, x, y)`.
 pub fn drawn(width: u32, height: u32, frames: u32, grey: impl Fn(u32, u32, u32) -> u16) -> Found {
     let format = FrameFormat {
         width,

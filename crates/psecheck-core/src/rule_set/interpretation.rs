@@ -295,6 +295,13 @@ pub(super) const FOUR_RULE_SETS_JUDGE_PATTERNS: Interpretation = Interpretation 
     relied_on: ReliedOn::Always,
 };
 
+pub(super) const NHK_JBA_PATTERN_NUMBERS_FROM_ITU_R: Interpretation = Interpretation {
+    id: "nhk-jba-pattern-numbers-from-itu-r",
+    summary: "Rule 3 asks that regular patterns not take up most of the screen and gives no numbers, so ITU-R's apply: more than 5 stripe pairs over more than 40% of the frame for a stationary pattern and more than 25% for a changing one.",
+    record: ADR_0093,
+    relied_on: ReliedOn::Always,
+};
+
 pub(super) const PATTERN_RECOMMENDATION_IS_A_FAILURE: Interpretation = Interpretation {
     id: "pattern-recommendation-is-a-failure",
     summary: "A pattern over the limits of 5.3.1, which is a recommendation, is a failure, and the failure says that the clause is a recommendation.",

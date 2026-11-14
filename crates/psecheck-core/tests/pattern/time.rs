@@ -1,16 +1,15 @@
 //! The time on screen at the frame rates of film, PAL, NTSC and high frame rate video: a pattern
-//! over 40% of the frame shown one frame short of 0.5 s passes with a warning under ITU-R and
-//! Ofcom, and shown for the first frame count at or over 0.5 s fails. ISO 9241-391 states the
-//! time itself, so it gives no warning.
+//! over 40% of the frame shown one frame short of 0.5 s passes with a warning under ITU-R, Ofcom
+//! and NHK/JBA, and shown for the first frame count at or over 0.5 s fails. ISO 9241-391 states
+//! the time itself, so it gives no warning.
 //!
 //! A pattern pixel is on screen once the frame that shows it ends 0.5 s or more after the pixel
 //! became one, see the section "Time on screen" of `docs/architecture/pattern-model.md`.
 
-use psecheck_core::analysis::Verdict::{Fail, Pass};
 use psecheck_core::pattern::PatternWarningKind::ShortPattern;
 use psecheck_testgen::pattern::Motion;
 
-use crate::support::{Found, Layered, layer, rect, upright_stripes};
+use crate::support::{ALL_FAIL, ALL_PASS, Found, Layered, layer, rect, upright_stripes};
 
 /// Stripes over 968 x 1080 pixels, 50.4% of the frame, shown for the first `shown` frames of a
 /// video at `fps`, then four black frames.
@@ -35,16 +34,21 @@ fn shown_for(fps: [u32; 2], shown: u32) -> Found {
 /// A pass with a warning for a short pattern where the rule set's text does not state the time.
 fn short() -> Found {
     Found {
-        verdicts: [Pass, Pass, Pass],
-        warnings: [vec![ShortPattern], vec![ShortPattern], vec![]],
+        verdicts: ALL_PASS,
+        warnings: [
+            vec![ShortPattern],
+            vec![ShortPattern],
+            vec![],
+            vec![ShortPattern],
+        ],
     }
 }
 
 /// A failure of every rule set with no warning: the pattern stayed long enough.
 fn failed() -> Found {
     Found {
-        verdicts: [Fail, Fail, Fail],
-        warnings: [vec![], vec![], vec![]],
+        verdicts: ALL_FAIL,
+        warnings: Default::default(),
     }
 }
 
