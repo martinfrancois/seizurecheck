@@ -41,6 +41,7 @@ use crate::rule_set::{
     FlashKind, FlashRule, Interpretation, Interval, PatternRule, Region, RelaxedTier, ReliedOn,
     RuleSet, RuleSetId, SceneChangeRule, StrengthLimit,
 };
+use crate::time_range::{Limits, Margins, Place, TimeRange};
 use crate::viewing_condition::ViewingCondition;
 
 pub use crate::flash::counting::Bounds;
@@ -300,6 +301,11 @@ pub enum AnalysisError {
     TooManyFrames,
     /// No frame was given. A video without frames gets no verdict.
     NoFrames,
+    /// The analysis was limited to a time range after a frame was given.
+    TimeRangeAfterTheFirstFrame,
+    /// No frame of the video starts inside the time range the analysis was
+    /// limited to.
+    NoFrameInTheTimeRange,
 }
 
 impl fmt::Display for AnalysisError {
@@ -335,6 +341,12 @@ impl fmt::Display for AnalysisError {
             ),
             Self::NoFrames => formatter
                 .write_str("the video has no frames, so there is nothing to give a verdict on"),
+            Self::TimeRangeAfterTheFirstFrame => formatter.write_str(
+                "a time range must be set before the first frame of the video is given",
+            ),
+            Self::NoFrameInTheTimeRange => formatter.write_str(
+                "no frame of the video starts inside the time range, so there is nothing to give a verdict on",
+            ),
         }
     }
 }
@@ -781,6 +793,78 @@ impl Spans {
     }
 }
 
+/// Which analysed frames a result reports: all of them, or those of a time
+/// range. The frames of a range follow each other, so the first and the
+/// last of them are enough to tell. The gate is applied where a frame's
+/// finding is added to a failure or a warning, so a finding that waits for
+/// later frames, as under the synchrony gate, is judged by its own frame.
+#[derive(Clone, Copy, Debug)]
+struct Gate {
+    /// The frames skipped before the first analysed one.
+    skipped: u64,
+    /// Whether the analysis reports only a time range.
+    limited: bool,
+    /// The first frame reported, once it has been analysed.
+    first: Option<FrameTime>,
+    /// The position of the last frame reported, once a later frame has been
+    /// analysed.
+    last: Option<u64>,
+}
+
+impl Gate {
+    const EVERY_FRAME: Self = Self {
+        skipped: 0,
+        limited: false,
+        first: None,
+        last: None,
+    };
+
+    /// Whether a finding of the frame `at` is reported.
+    fn reports(self, at: FrameTime) -> bool {
+        if !self.limited {
+            return true;
+        }
+        self.first.is_some_and(|first| at.frame >= first.frame)
+            && self.last.is_none_or(|last| at.frame <= last)
+    }
+
+    /// `failure`, when its frame is reported.
+    fn pass(self, failure: Option<Failure>) -> Option<Failure> {
+        failure.filter(|failure| self.reports(failure.start))
+    }
+
+    /// `at`, or the first frame reported when `at` is earlier, so that a
+    /// time a result reports never lies before a time range.
+    fn clip(self, at: FrameTime) -> FrameTime {
+        match self.first {
+            Some(first) if self.limited && at.frame < first.frame => first,
+            _ => at,
+        }
+    }
+
+    /// The position in the video of the frame the clock numbers `number`.
+    fn position(self, number: FrameNumber) -> u64 {
+        self.skipped + u64::from(number - 1)
+    }
+
+    /// Fails with [`AnalysisError::NoFrameInTheTimeRange`] when the analysis
+    /// reports a time range and no frame of the video starts in it.
+    fn found_a_frame(self) -> Result<(), AnalysisError> {
+        if self.limited && self.first.is_none() {
+            return Err(AnalysisError::NoFrameInTheTimeRange);
+        }
+        Ok(())
+    }
+
+    /// `pattern` with no onset earlier than the first frame reported.
+    fn clip_onsets(self, mut pattern: PatternResult) -> PatternResult {
+        for failure in &mut pattern.failures {
+            failure.onset = self.clip(failure.onset);
+        }
+        pattern
+    }
+}
+
 /// One kind of flash under one rule set, with the failures found so far.
 #[derive(Debug)]
 struct KindState {
@@ -807,8 +891,9 @@ impl KindState {
 /// limit of a rule set with a relaxed tier.
 #[derive(Debug)]
 struct TierUse {
-    /// The warning the span draws when it breaks no limit of the tier.
-    warning: Warning,
+    /// The warning the span draws when it breaks no limit of the tier, over
+    /// the frames of the span that are reported.
+    warning: Option<Warning>,
     /// The oldest transition within the counting window of the first frame.
     since: FrameTime,
     /// The latest transition of the flash area.
@@ -856,7 +941,7 @@ impl TierState {
     fn close(&mut self) {
         let passed = self.open.take().filter(|tier_use| !tier_use.broke_a_limit);
         self.warnings
-            .extend(passed.map(|tier_use| tier_use.warning));
+            .extend(passed.and_then(|tier_use| tier_use.warning));
     }
 
     /// Applies the tier to the newest frame: `counter` holds the runs of
@@ -874,6 +959,7 @@ impl TierState {
         area: FlashArea,
         clock: &Clock,
         newest: Judged,
+        gate: Gate,
     ) {
         let entry_runs = runs_over(rule.transition_limit());
         let Some(bounds) = newest.over(area, rule.area) else {
@@ -896,17 +982,9 @@ impl TierState {
                     .expect("the flash area has a pixel");
                 self.dated_from_a_full_ring |= since.ring_was_full;
                 open.insert(TierUse {
-                    warning: Warning {
-                        kind: WarningKind::RelaxedTier,
-                        clause: self.tier.clause,
-                        start: newest.at,
-                        end: newest.at,
-                        area_pixels: area.pixels,
-                        region_pixels: newest.frame_pixels,
-                        bounds,
-                    },
+                    warning: None,
                     since: FrameTime {
-                        frame: u64::from(since.frame - 1),
+                        frame: gate.position(since.frame),
                         timestamp: clock.timestamp_of(since.frame),
                     },
                     until: newest.at,
@@ -914,10 +992,21 @@ impl TierState {
                 })
             }
         };
-        let warning = &mut tier_use.warning;
-        warning.end = newest.at;
-        warning.area_pixels = warning.area_pixels.max(area.pixels);
-        warning.bounds = warning.bounds.union(bounds);
+        let reported = gate.reports(newest.at);
+        if reported {
+            let warning = tier_use.warning.get_or_insert(Warning {
+                kind: WarningKind::RelaxedTier,
+                clause: self.tier.clause,
+                start: newest.at,
+                end: newest.at,
+                area_pixels: area.pixels,
+                region_pixels: newest.frame_pixels,
+                bounds,
+            });
+            warning.end = newest.at;
+            warning.area_pixels = warning.area_pixels.max(area.pixels);
+            warning.bounds = warning.bounds.union(bounds);
+        }
         if flashing.run_started {
             tier_use.until = newest.at;
         }
@@ -942,13 +1031,17 @@ impl TierState {
         let too_long = clock
             .is_longer_apart(since.timestamp, until.timestamp, self.tier.longest)
             .then(|| {
-                let found = found(Limit::RelaxedDuration { since, until }, entry_transitions);
-                newest.failure(found, area.pixels, bounds)
+                // A time range reports the times of its own frames only.
+                let limit = Limit::RelaxedDuration {
+                    since: gate.clip(since),
+                    until: gate.clip(until),
+                };
+                newest.failure(found(limit, entry_transitions), area.pixels, bounds)
             });
         tier_use.broke_a_limit |= too_fast.is_some() || too_strong.is_some() || too_long.is_some();
-        self.flashes.track(too_fast);
-        self.strength.track(too_strong);
-        self.duration.track(too_long);
+        self.flashes.track(gate.pass(too_fast));
+        self.strength.track(gate.pass(too_strong));
+        self.duration.track(gate.pass(too_long));
     }
 }
 
@@ -1083,6 +1176,23 @@ pub struct Analyzer {
     /// The timestamps of every frame, when a rule set checks patterns.
     timeline: Option<Timeline>,
     patterns: Vec<PatternDetector>,
+    /// The time range the analysis is limited to, when it is.
+    limits: Option<Limits>,
+    /// The frames whose findings are reported.
+    gate: Gate,
+}
+
+/// What [`Analyzer::offer`] did with a frame.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Offered {
+    /// The frame lies before the time range and its margin: it was counted,
+    /// not analysed.
+    Skipped,
+    /// The frame was analysed.
+    Analysed,
+    /// The frame lies after the time range and its margin. It was not
+    /// analysed, and no later frame will be: the caller can stop decoding.
+    Ended,
 }
 
 impl Analyzer {
@@ -1139,6 +1249,8 @@ impl Analyzer {
             scratch: Scratch::default(),
             timeline: None,
             patterns: Vec::new(),
+            limits: None,
+            gate: Gate::EVERY_FRAME,
         };
         // The band and the tile depend on the frame's size and the viewing
         // condition only, so one serves every detector.
@@ -1450,7 +1562,99 @@ impl Analyzer {
     /// the video has more frames than the analysis can number. A refused
     /// frame changes nothing.
     pub fn push(&mut self, frame: &Frame) -> Result<(), AnalysisError> {
-        let position = self.frames;
+        if self.limits.is_some() {
+            // Without the next frame's time no frame can be skipped.
+            return self.offer(frame, None).map(|_| ());
+        }
+        self.analyse(frame)
+    }
+
+    /// Limits what the analysis reports to the frames of `range`, and what it
+    /// reads to the range and `margins` around it. Every frame of the video
+    /// then goes through [`Analyzer::offer`], from the first one on: the
+    /// first frame is time 0, and the frames before the margin are counted
+    /// so that positions stay positions in the video.
+    ///
+    /// A failure or a warning that goes on across an edge of the range is
+    /// reported for the frames inside the range only, with its measured
+    /// values taken over those frames. The result is exactly that of a video
+    /// holding only the frames read, from the start of the margin before
+    /// the range to the end of the margin after it. The whole video can give
+    /// another result on the same frames, because a pixel's last direction
+    /// of change from before the margin is not known, see
+    /// `docs/adr/0153-a-time-range-is-analysed-with-margins-the-rule-sets-set.md`.
+    ///
+    /// # Errors
+    ///
+    /// [`AnalysisError::TimeRangeAfterTheFirstFrame`] when a frame was given
+    /// already.
+    pub fn limit_to(&mut self, range: TimeRange, margins: Margins) -> Result<(), AnalysisError> {
+        if self.frames > 0 || self.gate.skipped > 0 {
+            return Err(AnalysisError::TimeRangeAfterTheFirstFrame);
+        }
+        self.limits = Some(Limits::new(range, margins));
+        self.gate.limited = true;
+        Ok(())
+    }
+
+    /// Takes the next frame of the video, followed by a frame shown at `next`,
+    /// or by none when it is the last frame. Without a time range every frame
+    /// is analysed, as by [`Analyzer::push`].
+    ///
+    /// # Errors
+    ///
+    /// The errors of [`Analyzer::push`], also for a frame that is skipped:
+    /// a frame whose time base differs from the first frame's or whose
+    /// timestamp is not after the frame before it.
+    pub fn offer(
+        &mut self,
+        frame: &Frame,
+        next: Option<Timestamp>,
+    ) -> Result<Offered, AnalysisError> {
+        let Some(limits) = &mut self.limits else {
+            self.analyse(frame)?;
+            return Ok(Offered::Analysed);
+        };
+        let position = self.gate.skipped + self.frames;
+        let timestamp = frame.timestamp();
+        let time = limits.time_of(timestamp, position)?;
+        let next = next
+            .map(|next| limits.time_of(next, position + 1))
+            .transpose()?;
+        match limits.place(time, next) {
+            Place::Before => {
+                if self.frames > 0 {
+                    // Frames are skipped only before the first analysed one.
+                    return Err(AnalysisError::TimestampNotIncreasing { frame: position });
+                }
+                if next.is_some_and(|next| next <= time) {
+                    return Err(AnalysisError::TimestampNotIncreasing {
+                        frame: position + 1,
+                    });
+                }
+                self.gate.skipped += 1;
+                Ok(Offered::Skipped)
+            }
+            Place::After => Ok(Offered::Ended),
+            Place::Analysed { reported } => {
+                let at = FrameTime {
+                    frame: position,
+                    timestamp,
+                };
+                if reported {
+                    self.gate.first.get_or_insert(at);
+                } else if self.gate.first.is_some() && self.gate.last.is_none() {
+                    self.gate.last = Some(position - 1);
+                }
+                self.analyse(frame)?;
+                Ok(Offered::Analysed)
+            }
+        }
+    }
+
+    /// Analyses the next frame.
+    fn analyse(&mut self, frame: &Frame) -> Result<(), AnalysisError> {
+        let position = self.gate.skipped + self.frames;
         if *frame.format() != self.format {
             return Err(AnalysisError::FormatChanged { frame: position });
         }
@@ -1603,10 +1807,10 @@ impl Analyzer {
                 transitions: scene.rule.run_limit + 1,
             };
             let over_the_limit = scene.changes.are_over_the_limit(newest.window_from);
-            scene.spans.track(over_the_limit.then(|| {
+            scene.spans.track(self.gate.pass(over_the_limit.then(|| {
                 let pixels = taking_part.flatten().unwrap_or(0);
                 newest.failure(found, pixels, whole_frame)
-            }));
+            })));
         }
     }
 
@@ -1673,6 +1877,7 @@ impl Analyzer {
     /// in place of the flash limit.
     fn count_runs(&mut self, ended: bool) {
         let frame_pixels = frame_pixels(self.frame);
+        let gate = self.gate;
         let counting_for = self.countings_for();
         for (index, stage) in self.countings.iter_mut().enumerate() {
             while let Some(counted) = stage.count_next(ended, self.frame, &mut self.scratch) {
@@ -1704,7 +1909,7 @@ impl Analyzer {
                                 window_from: arrival.window_from,
                                 frame_pixels,
                             };
-                            tier.track(flash, &stage.counter, area, &self.clock, newest);
+                            tier.track(flash, &stage.counter, area, &self.clock, newest, gate);
                             continue;
                         }
                         let found = Found {
@@ -1723,7 +1928,7 @@ impl Analyzer {
                                 &mut self.scratch,
                             )
                             .map(|over| found.failure(arrival.at, over, region_pixels));
-                        rule.kinds[kind].spans.track(failure);
+                        rule.kinds[kind].spans.track(gate.pass(failure));
                     }
                 }
             }
@@ -1747,6 +1952,7 @@ impl Analyzer {
             timeline,
             i128::from(timestamp.pts),
             frame_pixels,
+            self.gate,
         );
         let number = timeline.frames();
         for detector in &mut self.patterns {
@@ -1764,6 +1970,7 @@ impl Analyzer {
         if self.frames == 0 {
             return Err(AnalysisError::NoFrames);
         }
+        self.gate.found_a_frame()?;
         self.count_runs(true);
         let counting_for = self.countings_for();
         let frame_pixels = frame_pixels(self.frame);
@@ -1775,6 +1982,7 @@ impl Analyzer {
                 timeline,
                 timeline.end_of_newest(),
                 frame_pixels,
+                self.gate,
             );
         }
         let patterns = &self.patterns;
@@ -1820,7 +2028,7 @@ impl Analyzer {
                 // A pattern rule has a detector, so the frames pushed made the timeline.
                 let pattern = rule.pattern.zip(timeline).map(|(state, timeline)| {
                     let band = patterns[state.detector].band();
-                    state.finish(timeline, band, frame_pixels)
+                    finish_pattern(state, timeline, band, frame_pixels, self.gate)
                 });
                 let [luminance, red] = rule.kinds.map(|state| state.spans);
                 let mut tier = rule.tier;
@@ -1873,23 +2081,41 @@ fn verdict(failures: &[Failure], pattern: Option<&PatternResult>) -> Verdict {
     }
 }
 
+/// The pattern result of `state` once the video has ended, at the positions
+/// in the video and with no onset before the first frame `gate` reports.
+fn finish_pattern(
+    state: PatternRuleState,
+    timeline: &Timeline,
+    band: &Band,
+    frame_pixels: u64,
+    gate: Gate,
+) -> PatternResult {
+    let found = state.finish(timeline, band, frame_pixels, |number| gate.position(number));
+    gate.clip_onsets(found)
+}
+
 /// Measures the patterns of the frame each detector scanned last, which
 /// ended at `end` in ticks of the timeline, and hands them to the rule sets
-/// that read the detector.
+/// that read the detector, with whether `gate` reports the frame.
 fn measure_patterns(
     detectors: &mut [PatternDetector],
     rules: &mut [RuleState],
     timeline: &Timeline,
     end: i128,
     frame_pixels: u64,
+    gate: Gate,
 ) {
     for (index, detector) in detectors.iter_mut().enumerate() {
         let Some(measured) = detector.measure(end, timeline) else {
             continue;
         };
+        let reported = gate.reports(FrameTime {
+            frame: gate.position(measured.number),
+            timestamp: timeline.timestamp(measured.number),
+        });
         for state in rules.iter_mut().filter_map(|rule| rule.pattern.as_mut()) {
             if state.detector == index {
-                state.track(&measured, frame_pixels);
+                state.track(&measured, frame_pixels, reported);
             }
         }
     }

@@ -16,6 +16,8 @@
 //!   analysis runs for the rule sets with a pattern rule.
 //! - [`analysis`]: the [`analysis::Analyzer`], which takes the frames of a
 //!   video and gives a verdict per rule set, with the failures behind it.
+//! - [`time_range`]: a part of a video to report on in place of the whole,
+//!   and the margins around it the analysis reads.
 //!
 //! The rule sets hold the limits for luminance flashes and red flashes of
 //! ITU-R BT.1702-3, of the Ofcom Guidance Notes, Section 2, Annex 1, of WCAG
@@ -50,4 +52,5 @@ pub mod frame;
 pub mod pattern;
 pub mod photometry;
 pub mod rule_set;
+pub mod time_range;
 pub mod viewing_condition;

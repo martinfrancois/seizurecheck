@@ -29,6 +29,7 @@ mod sdr_video;
 mod stated_viewing;
 mod support;
 mod synchrony;
+mod time_range;
 mod trace;
 mod transitions;
 mod windows;

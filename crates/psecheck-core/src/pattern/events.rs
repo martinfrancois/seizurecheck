@@ -28,13 +28,24 @@ struct Sighting {
     limit: AreaLimit,
 }
 
-/// An unbroken span of frames, numbered from 1.
+/// An unbroken span of frames, numbered from 1. All its frames decide whether it raises a
+/// warning, and the frames a result reports give what the result says about it.
 #[derive(Clone, Copy, Debug)]
 struct Span {
     start: u32,
     end: u32,
     /// The earliest onset at the first frame.
     onset: u32,
+    /// Its frames that the result reports, when it has any.
+    reported: Option<Reported>,
+}
+
+/// The frames of a span that a result reports: all of them, unless the analysis reports a time
+/// range only.
+#[derive(Clone, Copy, Debug)]
+struct Reported {
+    start: u32,
+    end: u32,
     /// The frame with the most pixels, and what it held.
     largest: Sighting,
     bounds: Option<Bounds>,
@@ -49,32 +60,29 @@ struct Spans {
 
 impl Spans {
     /// Adds frame `number` with what it held, or closes the open span where it held nothing.
-    fn track(&mut self, number: u32, sighting: Option<Sighting>) {
+    /// `reported` tells whether the result reports the frame.
+    fn track(&mut self, number: u32, sighting: Option<Sighting>, reported: bool) {
         let Some(sighting) = sighting else {
             self.closed.extend(self.open.take());
             return;
         };
-        let union = |bounds: Option<Bounds>, more: Option<Bounds>| match (bounds, more) {
-            (Some(one), Some(other)) => Some(one.union(other)),
-            (one, other) => one.or(other),
-        };
-        match &mut self.open {
-            Some(span) => {
-                span.end = number;
-                span.bounds = union(span.bounds, sighting.bounds);
-                if sighting.pixels > span.largest.pixels {
-                    span.largest = sighting;
-                }
-            }
-            None => {
-                self.open = Some(Span {
+        let span = self.open.get_or_insert(Span {
+            start: number,
+            end: number,
+            onset: sighting.stats.onset,
+            reported: None,
+        });
+        span.end = number;
+        if reported {
+            span.reported = Some(span.reported.map_or_else(
+                || Reported {
                     start: number,
                     end: number,
-                    onset: sighting.stats.onset,
                     largest: sighting,
                     bounds: sighting.bounds,
-                });
-            }
+                },
+                |shown| shown.with(number, sighting),
+            ));
         }
     }
 
@@ -86,6 +94,27 @@ impl Spans {
     fn finish(&mut self) -> Vec<Span> {
         self.closed.extend(self.open.take());
         core::mem::take(&mut self.closed)
+    }
+}
+
+impl Reported {
+    /// These frames and frame `number`, which held `sighting`.
+    fn with(self, number: u32, sighting: Sighting) -> Self {
+        let bounds = match (self.bounds, sighting.bounds) {
+            (Some(one), Some(other)) => Some(one.union(other)),
+            (one, other) => one.or(other),
+        };
+        let largest = if sighting.pixels > self.largest.pixels {
+            sighting
+        } else {
+            self.largest
+        };
+        Self {
+            end: number,
+            largest,
+            bounds,
+            ..self
+        }
     }
 }
 
@@ -117,8 +146,8 @@ impl PatternRuleState {
         }
     }
 
-    /// Takes the patterns of the next frame.
-    pub(crate) fn track(&mut self, measured: &Measured<'_>, frame_pixels: u64) {
+    /// Takes the patterns of the next frame. `reported` tells whether the result reports it.
+    pub(crate) fn track(&mut self, measured: &Measured<'_>, frame_pixels: u64, reported: bool) {
         let index = |least| {
             measured
                 .pairs
@@ -178,8 +207,8 @@ impl PatternRuleState {
             }
         }
         let number = measured.number;
-        self.stationary.track(number, over[0]);
-        self.changing.track(number, over[1]);
+        self.stationary.track(number, over[0], reported);
+        self.changing.track(number, over[1], reported);
         let add_up = over
             .iter()
             .all(Option::is_none)
@@ -191,8 +220,8 @@ impl PatternRuleState {
                     .map(|(limit, total)| plain(total, (0, 0), limit))
             })
             .flatten();
-        self.add_up.track(number, add_up);
-        self.flowing.track(number, flowing);
+        self.add_up.track(number, add_up, reported);
+        self.flowing.track(number, flowing, reported);
         let dropped = measured.dropped;
         let limit = self.rule.changing_area;
         self.uncounted.track(
@@ -201,6 +230,7 @@ impl PatternRuleState {
                 let split = (dropped.incoherent, dropped.two_directional);
                 plain(dropped.either, split, limit)
             }),
+            reported,
         );
         let not_on_screen = measured.patterns.not_on_screen;
         let short = (!self.rule.text_states_time && limit.is_exceeded(not_on_screen, frame_pixels))
@@ -210,22 +240,24 @@ impl PatternRuleState {
         if short.is_none() && limit.is_exceeded(on_screen, frame_pixels) {
             self.short.forget_open();
         }
-        self.short.track(number, short);
+        self.short.track(number, short, reported);
     }
 
-    /// The failures and warnings, once the video has ended.
+    /// The failures and warnings, once the video has ended. `position` gives the position in
+    /// the video of the frame the timeline numbers `number`.
     pub(crate) fn finish(
         mut self,
         timeline: &Timeline,
         band: &Band,
         frame_pixels: u64,
+        position: impl Fn(u32) -> u64,
     ) -> PatternResult {
         let at = |number: u32| FrameTime {
-            frame: u64::from(number - 1),
+            frame: position(number),
             timestamp: timeline.timestamp(number),
         };
         let rule = self.rule;
-        let mut failures: Vec<PatternFailure> = [
+        let failing = [
             (
                 PatternKind::Stationary,
                 self.stationary.finish(),
@@ -236,33 +268,30 @@ impl PatternRuleState {
                 self.changing.finish(),
                 rule.changing_area,
             ),
-        ]
-        .into_iter()
-        .flat_map(|(kind, spans, limit)| {
-            spans.into_iter().map(move |span| PatternFailure {
-                kind,
-                clause: rule.clause,
-                recommendation: rule.recommendation,
-                start: at(span.start),
-                end: at(span.end),
-                onset: at(span.onset),
-                area_pixels: span.largest.pixels,
-                region_pixels: frame_pixels,
-                limit,
-                bounds: span.bounds.expect("a failing pattern has tiles"),
-                pairs: u32::from(span.largest.stats.pairs),
-                shortest_period: period(span.largest.stats.shortest, band),
-                longest_period: period(span.largest.stats.longest, band),
-                even_pixels: span.largest.stats.even,
+        ];
+        let failure_starts: Vec<u32> = failing
+            .iter()
+            .flat_map(|(_, spans, _)| spans.iter().map(|span| span.start))
+            .collect();
+        let mut failures: Vec<PatternFailure> = failing
+            .into_iter()
+            .flat_map(|(kind, spans, limit)| {
+                spans.into_iter().filter_map(move |span| {
+                    let shown = span.reported?;
+                    let times = [at(shown.start), at(shown.end), at(span.onset)];
+                    Some(failure(
+                        (kind, limit),
+                        &rule,
+                        &shown,
+                        times,
+                        frame_pixels,
+                        band,
+                    ))
+                })
             })
-        })
-        .collect();
+            .collect();
         // The sort keeps stationary before changing where two begin at the same frame.
         failures.sort_by_key(|failure| failure.start.frame);
-        let failure_starts: Vec<u32> = failures
-            .iter()
-            .map(|failure| u32::try_from(failure.start.frame + 1).expect("a frame number"))
-            .collect();
         let ends = |number: u32| {
             if number < timeline.frames() {
                 timeline.ticks(number + 1)
@@ -311,7 +340,16 @@ impl PatternRuleState {
                 Keep::IfItLasts => lasts(span),
                 Keep::IfNoFailureFollows => !failed_soon(span),
             })
-            .map(|(kind, span, _)| warning(kind, &span, at(span.start), at(span.end), frame_pixels))
+            .filter_map(|(kind, span, _)| {
+                let shown = span.reported?;
+                Some(warning(
+                    kind,
+                    &shown,
+                    at(shown.start),
+                    at(shown.end),
+                    frame_pixels,
+                ))
+            })
             .collect();
         warnings.sort_by_key(|warning| warning.start.frame);
         PatternResult { failures, warnings }
@@ -328,10 +366,39 @@ enum Keep {
     IfNoFailureFollows,
 }
 
-/// The warning of `kind` that `span` raises, from frame `start` to frame `end`.
+/// The failure of `kind` against `limit` of `rule` that the frames `shown` of a span raise, at
+/// the frames `start` to `end`, with the onset `onset`.
+fn failure(
+    (kind, limit): (PatternKind, AreaLimit),
+    rule: &PatternRule,
+    shown: &Reported,
+    [start, end, onset]: [FrameTime; 3],
+    frame_pixels: u64,
+    band: &Band,
+) -> PatternFailure {
+    PatternFailure {
+        kind,
+        clause: rule.clause,
+        recommendation: rule.recommendation,
+        start,
+        end,
+        onset,
+        area_pixels: shown.largest.pixels,
+        region_pixels: frame_pixels,
+        limit,
+        bounds: shown.bounds.expect("a failing pattern has tiles"),
+        pairs: u32::from(shown.largest.stats.pairs),
+        shortest_period: period(shown.largest.stats.shortest, band),
+        longest_period: period(shown.largest.stats.longest, band),
+        even_pixels: shown.largest.stats.even,
+    }
+}
+
+/// The warning of `kind` that the frames `shown` of a span raise, from frame `start` to frame
+/// `end`.
 fn warning(
     kind: PatternWarningKind,
-    span: &Span,
+    span: &Reported,
     start: FrameTime,
     end: FrameTime,
     frame_pixels: u64,

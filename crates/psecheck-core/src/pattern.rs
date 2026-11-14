@@ -23,6 +23,7 @@ pub(crate) use band::Band;
 pub use band::DEFAULT_VIEWING_DISTANCE_PICTURE_HEIGHTS;
 pub(crate) use detector::{DetectorKey, PatternDetector};
 pub(crate) use events::PatternRuleState;
+pub(crate) use motion::WINDOW as MOTION_WINDOW;
 pub(crate) use timeline::Timeline;
 
 use crate::analysis::FrameTime;
