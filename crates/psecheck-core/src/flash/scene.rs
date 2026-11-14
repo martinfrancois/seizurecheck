@@ -7,6 +7,7 @@
 use super::clock::FrameNumber;
 use super::counting::Counter;
 use super::detection::Direction;
+use crate::bands::Bands;
 use crate::rule_set::{SceneChangeRule, StrengthLimit};
 
 /// The scene changes of one video under one rule.
@@ -67,7 +68,8 @@ impl SceneChanges {
         } else {
             Direction::Falling
         };
-        self.counter.record(&[Some(direction)], now, None);
+        self.counter
+            .record(&[Some(direction)], now, None, &whole_frame());
         Some(taking_part)
     }
 
@@ -76,6 +78,15 @@ impl SceneChanges {
     /// counting window.
     pub(crate) fn are_over_the_limit(&self, window_from: FrameNumber) -> bool {
         let runs = usize::try_from(self.rule.run_limit).expect("a count fits in usize") + 1;
-        self.counter.flash_area(runs, window_from).bounds.is_some()
+        self.counter
+            .flash_area(runs, window_from, &whole_frame())
+            .bounds
+            .is_some()
     }
+}
+
+/// The bands of the counter of scene changes, which counts the frame as a
+/// whole: one ring, one pixel wide, worked on by the calling thread.
+fn whole_frame() -> Bands {
+    Bands::new(1)
 }

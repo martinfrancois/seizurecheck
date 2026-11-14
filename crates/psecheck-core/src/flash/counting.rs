@@ -12,6 +12,7 @@
 
 use super::clock::{FrameNumber, LAST_FRAME_NUMBER};
 use super::detection::Direction;
+use crate::bands::Bands;
 
 /// One run: the frame of its first member and its direction, packed into 32
 /// bits so that a ring place costs four bytes per pixel. The memory per pixel
@@ -98,6 +99,17 @@ impl FlashArea {
         let pixel = Bounds::of_pixel(column, row);
         self.pixels += 1;
         self.bounds = Some(self.bounds.map_or(pixel, |bounds| bounds.union(pixel)));
+    }
+
+    /// The flash area of the pixels of both areas, which share no pixel.
+    fn join(self, other: Self) -> Self {
+        Self {
+            pixels: self.pixels + other.pixels,
+            bounds: match (self.bounds, other.bounds) {
+                (Some(bounds), Some(other)) => Some(bounds.union(other)),
+                (bounds, other) => bounds.or(other),
+            },
+        }
     }
 }
 
@@ -197,7 +209,9 @@ impl Counter {
         transitions: &[Option<Direction>],
         now: FrameNumber,
         merge_from: Option<FrameNumber>,
+        bands: &Bands,
     ) {
+        assert_eq!(transitions.len(), self.pixels, "one transition per pixel");
         if self.places.is_empty() {
             if transitions.iter().all(Option::is_none) {
                 return;
@@ -205,51 +219,31 @@ impl Counter {
             self.places = vec![vec![Run::NONE; self.pixels]; self.ring];
             self.last = vec![None; self.pixels];
         }
-        for (pixel, transition) in transitions.iter().enumerate() {
-            let Some(direction) = *transition else {
-                continue;
-            };
-            if self.last[pixel] == Some(direction) {
-                // The same run goes on. It was counted at its first member.
-                continue;
-            }
-            self.last[pixel] = Some(direction);
-            let run = Run::new(now, direction);
-            let merged_into =
-                merge_from.and_then(|from| self.place_to_merge_into(pixel, direction, from));
-            // A merge drops the run it refreshes, a new run the oldest.
-            let dropped = merged_into.unwrap_or(self.places.len() - 1);
-            self.merged |= merged_into.is_some();
-            self.make_newest(pixel, run, dropped);
-        }
-    }
-
-    /// The ring place of the newest run of `direction`, when that run is at
-    /// least as new as frame `from`.
-    fn place_to_merge_into(
-        &self,
-        pixel: usize,
-        direction: Direction,
-        from: FrameNumber,
-    ) -> Option<usize> {
-        let place = self
+        let mut planes: Vec<_> = self
             .places
-            .iter()
-            .position(|plane| plane[pixel].has_direction(direction))?;
-        (self.places[place][pixel].frame() >= from).then_some(place)
-    }
-
-    /// Makes `run` the pixel's newest run and drops the run at the place
-    /// `dropped`: the runs newer than that one each move one place on, so the
-    /// ring stays in the order of the runs' frames.
-    fn make_newest(&mut self, pixel: usize, run: Run, dropped: usize) {
-        let mut moving = run;
-        for plane in &mut self.places[..=dropped] {
-            moving = core::mem::replace(&mut plane[pixel], moving);
-        }
-        for asked in &mut self.asked {
-            if asked.place <= dropped {
-                asked.newest = asked.newest.max(self.places[asked.place][pixel].frame());
+            .iter_mut()
+            .map(|plane| bands.of_mut(plane))
+            .collect();
+        let jobs = bands
+            .of_mut(&mut self.last)
+            .zip(bands.of(transitions))
+            .map(|(last, transitions)| RingBand {
+                places: planes
+                    .iter_mut()
+                    .map(|plane| plane.next().expect("each plane has every band"))
+                    .collect(),
+                last,
+                transitions,
+            })
+            .collect();
+        let asked: Vec<usize> = self.asked.iter().map(|asked| asked.place).collect();
+        let recorded = bands.run(jobs, |band| band.record(now, merge_from, &asked));
+        // A merge anywhere and the newest frame anywhere: the order of the
+        // bands does not matter, and it is kept all the same.
+        for of_band in recorded {
+            self.merged |= of_band.merged;
+            for (asked, newest) in self.asked.iter_mut().zip(of_band.newest) {
+                asked.newest = asked.newest.max(newest);
             }
         }
     }
@@ -258,6 +252,19 @@ impl Counter {
     /// place 0 holds the newest run, or 0 when the ring has no run there.
     pub(crate) fn run_frame(&self, pixel: usize, place: usize) -> FrameNumber {
         self.places[place][pixel].frame()
+    }
+
+    /// The ring place that tells whether a pixel has `runs` runs.
+    ///
+    /// # Panics
+    ///
+    /// When `runs` is not one more than a limit the rings were made for.
+    fn asked_place(&self, runs: usize) -> AskedPlace {
+        *self
+            .asked
+            .iter()
+            .find(|asked| asked.place + 1 == runs)
+            .expect("a limit the rings were made for")
     }
 
     /// Calls `visit` with the index, the column and the row of every pixel
@@ -271,30 +278,14 @@ impl Counter {
         &self,
         runs: usize,
         window_from: FrameNumber,
-        mut visit: impl FnMut(usize, u32, u32),
+        visit: impl FnMut(usize, u32, u32),
     ) {
-        let asked = self
-            .asked
-            .iter()
-            .find(|asked| asked.place + 1 == runs)
-            .expect("a limit the rings were made for");
+        let asked = self.asked_place(runs);
         if asked.newest < window_from {
             return;
         }
-        let place = asked.place;
         let width = usize::try_from(self.width).expect("a width fits in usize");
-        let mut pixel = 0;
-        for (row, runs_of_row) in (0_u32..).zip(self.places[place].chunks_exact(width)) {
-            for (column, run) in (0_u32..).zip(runs_of_row) {
-                // The places of a ring are in the order of their frames, so
-                // when the run at this place is inside the window, all the
-                // newer ones are.
-                if run.frame() >= window_from {
-                    visit(pixel, column, row);
-                }
-                pixel += 1;
-            }
-        }
+        visit_runs_from(&self.places[asked.place], width, 0, window_from, visit);
     }
 
     /// For every pixel in row order, whether it has at least `runs` runs
@@ -316,12 +307,42 @@ impl Counter {
 
     /// The pixels with at least `runs` runs among the frames from
     /// `window_from` on: the flash area of a rule that allows one run less.
-    pub(crate) fn flash_area(&self, runs: usize, window_from: FrameNumber) -> FlashArea {
-        let mut area = FlashArea::default();
-        self.for_each_with_runs(runs, window_from, |_, column, row| {
-            area.include(column, row);
+    ///
+    /// # Panics
+    ///
+    /// When `runs` is not one more than a limit the rings were made for.
+    pub(crate) fn flash_area(
+        &self,
+        runs: usize,
+        window_from: FrameNumber,
+        bands: &Bands,
+    ) -> FlashArea {
+        let asked = self.asked_place(runs);
+        if asked.newest < window_from {
+            return FlashArea::default();
+        }
+        let width = usize::try_from(self.width).expect("a width fits in usize");
+        assert_eq!(bands.width(), width, "bands of frames as wide as the rings");
+        let jobs = bands.of(&self.places[asked.place]).enumerate().collect();
+        let areas = bands.run(jobs, |(index, runs_of_band)| {
+            let mut area = FlashArea::default();
+            let first_row = Bands::first_row(index);
+            visit_runs_from(
+                runs_of_band,
+                width,
+                first_row,
+                window_from,
+                |_, column, row| {
+                    area.include(column, row);
+                },
+            );
+            area
         });
-        area
+        // Pixel counts add up and rectangles join the same way in any order;
+        // the bands are combined in theirs.
+        areas
+            .into_iter()
+            .fold(FlashArea::default(), FlashArea::join)
     }
 
     /// The frame the flashing of the pixels with at least `runs` runs from
@@ -360,5 +381,111 @@ impl Counter {
             .map(|plane| plane[pixel].frame())
             .position(|frame| frame < window_from)
             .map(|older| self.places[place + older - 1][pixel].frame())
+    }
+}
+
+/// Calls `visit` with the index in `runs`, the column and the row of every
+/// run of `runs` from `window_from` on, in row order. `runs` is one ring
+/// place of whole rows of `width` pixels, the first of them row `first_row`.
+fn visit_runs_from(
+    runs: &[Run],
+    width: usize,
+    first_row: usize,
+    window_from: FrameNumber,
+    mut visit: impl FnMut(usize, u32, u32),
+) {
+    let mut pixel = 0;
+    for (row, runs_of_row) in (first_row..).zip(runs.chunks_exact(width)) {
+        let row = u32::try_from(row).expect("a row fits in 32 bits");
+        for (column, run) in (0_u32..).zip(runs_of_row) {
+            // The places of a ring are in the order of their frames, so when
+            // the run at this place is inside the window, all the newer ones
+            // are.
+            if run.frame() >= window_from {
+                visit(pixel, column, row);
+            }
+            pixel += 1;
+        }
+    }
+}
+
+/// The rings of the pixels of one band, and the transitions of the newest
+/// frame there.
+struct RingBand<'a> {
+    /// One slice per ring place, as in [`Counter`].
+    places: Vec<&'a mut [Run]>,
+    last: &'a mut [Option<Direction>],
+    transitions: &'a [Option<Direction>],
+}
+
+/// What recording a frame in one band found.
+struct Recorded {
+    /// Whether any run merged into an earlier one.
+    merged: bool,
+    /// The newest frame of any run that reached each asked place.
+    newest: Vec<FrameNumber>,
+}
+
+impl RingBand<'_> {
+    /// Records the transitions of frame `now` as [`Counter::record`] says,
+    /// for the ring places `asked`.
+    fn record(
+        mut self,
+        now: FrameNumber,
+        merge_from: Option<FrameNumber>,
+        asked: &[usize],
+    ) -> Recorded {
+        let mut recorded = Recorded {
+            merged: false,
+            newest: vec![0; asked.len()],
+        };
+        for (pixel, transition) in self.transitions.iter().enumerate() {
+            let Some(direction) = *transition else {
+                continue;
+            };
+            if self.last[pixel] == Some(direction) {
+                // The same run goes on. It was counted at its first member.
+                continue;
+            }
+            self.last[pixel] = Some(direction);
+            let run = Run::new(now, direction);
+            let merged_into =
+                merge_from.and_then(|from| self.place_to_merge_into(pixel, direction, from));
+            // A merge drops the run it refreshes, a new run the oldest.
+            let dropped = merged_into.unwrap_or(self.places.len() - 1);
+            recorded.merged |= merged_into.is_some();
+            self.make_newest(pixel, run, dropped);
+            for (newest, &place) in recorded.newest.iter_mut().zip(asked) {
+                if place <= dropped {
+                    *newest = (*newest).max(self.places[place][pixel].frame());
+                }
+            }
+        }
+        recorded
+    }
+
+    /// The ring place of the newest run of `direction`, when that run is at
+    /// least as new as frame `from`.
+    fn place_to_merge_into(
+        &self,
+        pixel: usize,
+        direction: Direction,
+        from: FrameNumber,
+    ) -> Option<usize> {
+        let place = self
+            .places
+            .iter()
+            .position(|plane| plane[pixel].has_direction(direction))?;
+        (self.places[place][pixel].frame() >= from).then_some(place)
+    }
+
+    /// Makes `run` the pixel's newest run and drops the run at the place
+    /// `dropped`: the runs newer than that one each move one place on, so the
+    /// ring stays in the order of the runs' frames.
+    fn make_newest(&mut self, pixel: usize, run: Run, dropped: usize) {
+        let mut moving = run;
+        for plane in &mut self.places[..=dropped] {
+            moving = core::mem::replace(&mut plane[pixel], moving);
+        }
     }
 }

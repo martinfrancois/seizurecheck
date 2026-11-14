@@ -667,6 +667,7 @@ impl CountingStage {
         ended: bool,
         frame: FrameSize,
         scratch: &mut Scratch,
+        bands: &Bands,
     ) -> Option<Counted> {
         let Waiting {
             number,
@@ -685,15 +686,17 @@ impl CountingStage {
         // A frame without a transition changes no run.
         if has_transitions {
             self.counter
-                .record(&self.admitted, number, arrival.merge_from);
+                .record(&self.admitted, number, arrival.merge_from, bands);
         }
         Some(Counted {
             number,
             arrival,
             has_transitions,
-            area: self
-                .counter
-                .flash_area(runs_over(self.transition_limit), arrival.window_from),
+            area: self.counter.flash_area(
+                runs_over(self.transition_limit),
+                arrival.window_from,
+                bands,
+            ),
         })
     }
 
@@ -967,6 +970,10 @@ impl TierState {
     /// window of the first frame over the area limit to the latest
     /// transition of the flash area while it stays over it, see
     /// `docs/adr/0086-a-relaxed-tier-measures-strength-and-duration-from-the-run-rings.md`.
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "one step with its inputs; a struct for them would be built for this call alone"
+    )]
     fn track(
         &mut self,
         rule: &FlashRule,
@@ -975,6 +982,7 @@ impl TierState {
         clock: &Clock,
         newest: Judged,
         gate: Gate,
+        bands: &Bands,
     ) {
         let entry_runs = runs_over(rule.transition_limit());
         let Some(bounds) = newest.over(area, rule.area) else {
@@ -1033,7 +1041,7 @@ impl TierState {
             transitions,
         };
         let entry_transitions = rule.transition_limit() + 1;
-        let fast = counter.flash_area(runs_over(self.tier.transition_limit()), window_from);
+        let fast = counter.flash_area(runs_over(self.tier.transition_limit()), window_from, bands);
         let too_fast = newest.over(fast, rule.area).map(|bounds| {
             let found = found(Limit::RelaxedFlashes, self.tier.transition_limit() + 1);
             newest.failure(found, fast.pixels, bounds)
@@ -1186,8 +1194,8 @@ pub struct Analyzer {
     red_detections: Vec<RedDetectionStage>,
     countings: Vec<CountingStage>,
     rules: Vec<RuleState>,
-    /// The bands the stages before counting split the frame into, and the
-    /// threads that work on them.
+    /// The bands that conversion, photometry, detection and counting split
+    /// the frame into, and the threads that work on them.
     bands: Bands,
     scratch: Scratch,
     /// The timestamps of every frame, when a rule set checks patterns.
@@ -1713,6 +1721,9 @@ impl Analyzer {
             timestamp: frame.timestamp(),
         };
         self.track_scene_changes(number, at);
+        // Detection and counting work on bands of rows. Admission runs between them on the
+        // whole frame, so a step that needs sums over the whole frame belongs there. The
+        // photometry history still holds the frame before, which every lookback reaches.
         self.admit_transitions(number, at);
         self.count_runs(false);
         self.check_patterns(frame.timestamp());
@@ -1952,7 +1963,9 @@ impl Analyzer {
         let gate = self.gate;
         let counting_for = self.countings_for();
         for (index, stage) in self.countings.iter_mut().enumerate() {
-            while let Some(counted) = stage.count_next(ended, self.frame, &mut self.scratch) {
+            while let Some(counted) =
+                stage.count_next(ended, self.frame, &mut self.scratch, &self.bands)
+            {
                 let Counted { arrival, area, .. } = counted;
                 for rule in &mut self.rules {
                     let flash = &rule.rule_set.luminance_flash;
@@ -1981,7 +1994,15 @@ impl Analyzer {
                                 window_from: arrival.window_from,
                                 frame_pixels,
                             };
-                            tier.track(flash, &stage.counter, area, &self.clock, newest, gate);
+                            tier.track(
+                                flash,
+                                &stage.counter,
+                                area,
+                                &self.clock,
+                                newest,
+                                gate,
+                                &self.bands,
+                            );
                             continue;
                         }
                         let found = Found {

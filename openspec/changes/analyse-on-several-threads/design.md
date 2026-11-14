@@ -9,13 +9,16 @@ depend on the number of threads through the order in which partial results are c
 
 **Goals:**
 
-- The stages before counting on all threads, with results that can't depend on the threads.
+- The work on each pixel on all threads, counting included, with results that can't depend on
+  the threads.
 - Decoding and analysis at the same time in the command.
 
 **Non-Goals:**
 
-- Counting, the admission rules and the area stage on several threads. Their structure waits for
-  the motion design of issue 37.
+- The admission rules, the windows of the area stage and scene changes on several threads. They
+  read sums over the whole frame and run between the band work of detection and that of
+  counting, where a later step on the whole frame, such as the motion design of issue 37, also
+  fits.
 - More decoder threads, or a change to how the decoder works.
 
 ## Decisions

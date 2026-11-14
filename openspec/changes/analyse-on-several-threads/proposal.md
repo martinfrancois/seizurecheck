@@ -4,13 +4,14 @@
 
 The analysis ran on one thread, and the command decoded and analysed one after the other. A
 1920 by 1080 video under all six rule sets ran at 2 to 40 frames per second on a 24-core machine
-that sat mostly idle. The stages before counting work on each pixel on its own and can run on
-several threads at once.
+that sat mostly idle. Most of the work is on each pixel on its own and can run on several threads
+at once.
 
 ## What Changes
 
-- `Analyzer::with_threads` splits the conversion to R'G'B', photometry and the detection of
-  luminance and red transitions over the threads asked for, in fixed bands of 16 rows. Every
+- `Analyzer::with_threads` splits the conversion to R'G'B', photometry, the detection of
+  luminance and red transitions, the run rings of counting and the flash area of the whole frame
+  over the threads asked for, in fixed bands of 16 rows. Every
   result is the same for every number of threads. `Analyzer::new` keeps working on the calling
   thread alone.
 - The command takes `--threads N`, a whole number above 0. Without it, it uses one thread per
@@ -31,7 +32,7 @@ None.
 
 ## Impact
 
-- `crates/psecheck-core`: the bands module, the stages before counting, the new error and the
+- `crates/psecheck-core`: the bands module, the stages that run on bands, the new error and the
   `with_threads` method. New dependency `rayon` with `rayon-core`, `crossbeam-deque`,
   `crossbeam-epoch`, `crossbeam-utils` and `either`.
 - `crates/psecheck-cli`: the option and the decoding thread.

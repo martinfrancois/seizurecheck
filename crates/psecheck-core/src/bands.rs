@@ -21,6 +21,8 @@ pub(crate) const BAND_ROWS: usize = 16;
 /// The bands of frames of one width, and the threads that work on them.
 #[derive(Debug)]
 pub(crate) struct Bands {
+    /// The width of the frames, in pixels.
+    width: usize,
     /// The pixels of a whole band.
     pixels: usize,
     /// The threads, or `None` to work on the calling thread alone.
@@ -32,6 +34,7 @@ impl Bands {
     /// alone.
     pub(crate) fn new(width: usize) -> Self {
         Self {
+            width,
             pixels: width * BAND_ROWS,
             pool: None,
         }
@@ -63,6 +66,27 @@ impl Bands {
         })
     }
 
+    /// The width of the frames, in pixels.
+    pub(crate) fn width(&self) -> usize {
+        self.width
+    }
+
+    /// The bands of `plane`, a plane of the frame, in order. The last band
+    /// may hold fewer rows.
+    pub(crate) fn of<'a, T>(&self, plane: &'a [T]) -> core::slice::Chunks<'a, T> {
+        plane.chunks(self.pixels)
+    }
+
+    /// The bands of `plane`, as [`Self::of`], to write.
+    pub(crate) fn of_mut<'a, T>(&self, plane: &'a mut [T]) -> core::slice::ChunksMut<'a, T> {
+        plane.chunks_mut(self.pixels)
+    }
+
+    /// The first row of the band at `index` in the order of the bands.
+    pub(crate) fn first_row(index: usize) -> usize {
+        index * BAND_ROWS
+    }
+
     /// Calls `work` once per item of `jobs`, which holds one item per band
     /// in the order of the bands, and returns what the calls returned, in
     /// the same order.
@@ -90,7 +114,7 @@ impl Bands {
         R: Send,
     {
         let pixels = self.pixels;
-        let jobs = plane.chunks_mut(pixels).enumerate().collect();
+        let jobs = self.of_mut(plane).enumerate().collect();
         self.run(jobs, |(band, of_band)| work(band * pixels, of_band))
     }
 
@@ -109,9 +133,9 @@ impl Bands {
     {
         assert_eq!(plane.len(), other.len(), "two planes of one frame");
         let pixels = self.pixels;
-        let jobs = plane
-            .chunks_mut(pixels)
-            .zip(other.chunks_mut(pixels))
+        let jobs = self
+            .of_mut(plane)
+            .zip(self.of_mut(other))
             .enumerate()
             .collect();
         self.run(jobs, |(band, (of_band, other_of_band))| {
@@ -136,6 +160,19 @@ mod tests {
             let bands = Bands::with_threads(5, threads(count)).expect("threads");
             let found = bands.map(&mut plane, |first, band| (first, band.len()));
             assert_eq!(found, [(0, 80), (80, 80), (160, 15)]);
+        }
+    }
+
+    #[test]
+    fn without_threads_the_calling_thread_works_on_every_band() {
+        let caller = std::thread::current().id();
+        let mut plane = vec![0_u8; 3 * 50];
+        for bands in [
+            Bands::new(3),
+            Bands::with_threads(3, threads(1)).expect("no thread to start"),
+        ] {
+            let workers = bands.map(&mut plane, |_, _| std::thread::current().id());
+            assert_eq!(workers, [caller; 4]);
         }
     }
 

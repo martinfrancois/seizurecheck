@@ -12,9 +12,10 @@ informed: [martinfrancois, Future maintainers and coding agents working on this 
 
 The analysis ran on one thread. A 1920 by 1080 frame under all six rule sets took 25 ms when
 nothing changed and over 100 ms when every pixel flashed, so a minute of video at 30 frames per
-second took between one and several minutes. The stages before counting work on each pixel on its
-own: the conversion to R'G'B', photometry, and the detection of luminance and red transitions. They
-can run on several threads at once. A verdict must not depend on the machine
+second took between one and several minutes. Most of the work is on each pixel on its own: the
+conversion to R'G'B', photometry, the detection of luminance and red transitions, and the run rings
+of counting, where the flash area is a sum of pixels and a rectangle around them. That work can
+run on several threads at once. A verdict must not depend on the machine
 ([ADR 0053](0053-integer-photometry-and-pixel-counts-for-identical-verdicts.md)), so every result
 must be the same for every number of threads. How is the work on a frame split, and how are the
 parts combined?
@@ -24,13 +25,14 @@ parts combined?
 * Every result is the same for every number of threads, by construction and not by chance.
 * Enough parts to keep 8 to 24 threads busy at 1920 by 1080, without a part so small that handing
   it out costs more than the work.
-* The area stage measures windows of rows and columns, so it can later work on the same parts once
-  its structure is settled.
+* The admission rules and the windows of the area stage read whole-frame sums, so they can later
+  work on the same parts, or build those sums once per frame between detection and counting.
 * No `unsafe` in `psecheck-core`.
 
 ## Considered Options
 
 * Bands of 16 whole rows, from rayon's ordered parallel iterators
+* Bands of 16 whole rows on scoped threads of the standard library
 * One part per thread
 * Columns or tiles
 
@@ -44,9 +46,10 @@ psecheck.
 * A band is 16 rows of the frame. The last band holds the rows left over, so a frame of 271 rows
   has 16 whole bands and one of 15.
 * The work on a band reads the planes of the frame and earlier frames, and writes the band's own
-  pixels and nothing else. Its result, such as whether any pixel of the band has a transition,
-  comes back in band order, and the stage combines the results in that order. All combinations are
-  integer or boolean.
+  pixels and nothing else, in planes or in run rings. Its result, such as whether any pixel of the
+  band has a transition, how many pixels flash or the rectangle around them, comes back in band
+  order, and the stage combines the results in that order. All combinations are integer or
+  boolean.
 * `crates/psecheck-core/src/bands.rs` is the one place that splits a plane into bands.
 
 ### Consequences
@@ -54,9 +57,11 @@ psecheck.
 * Good, because a result can't depend on the number of threads or on which thread took which band.
 * Good, because a 1920 by 1080 frame has 68 bands and a 3840 by 2160 frame 135, enough for any
   number of threads a desktop has.
-* Bad, because rayon and the four crates it brings are new dependencies of the core.
-* Neutral, because counting, the admission rules and the area stage still run on one thread. Their
-  structure waits for the motion design of issue 37.
+* Bad, because rayon and the five crates it brings are new dependencies of the core.
+* Neutral, because the admission rules, a scan of the area stage's windows, the scene changes and
+  the pattern check still run on one thread. A step that needs sums over the whole frame, such as
+  the integral images of a window, either builds them once per frame between detection and
+  counting, where the photometry history still holds the frame before, or stays on one thread.
 
 ### Confirmation
 
@@ -68,13 +73,23 @@ and 16 threads for every generated video it pins. `bands.rs` has unit tests for 
 
 ### Bands of 16 whole rows, from rayon's ordered parallel iterators
 
-`par_chunks_mut` over each plane, with the band's first pixel from its index.
+One job per band, with the band's slices of each plane it writes, handed to rayon's ordered
+`into_par_iter`; the band's first pixel comes from its index.
 
 * Good, because the work per band is a few thousand pixels or more, far above what handing out a
   part costs.
 * Good, because whole rows are what the area stage and a later pattern scan need.
 * Bad, because a stage that reads several planes of the same frame passes over the frame once per
   plane.
+
+### Bands of 16 whole rows on scoped threads of the standard library
+
+The same bands, with `std::thread::scope` starting threads for each step of each frame and a queue
+of bands of psecheck's own.
+
+* Good, because the core needs no new crate.
+* Bad, because every step of every frame starts and joins its threads again, or psecheck keeps a
+  pool of threads and a queue of its own, which is the part of rayon this would rewrite.
 
 ### One part per thread
 
