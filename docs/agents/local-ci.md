@@ -19,6 +19,13 @@ ci/run openspec status --change <name>  # OpenSpec without a local install
 broadcasts read-only, for the test that checks them; see
 [the reference set](../reference-set/README.md).
 
+`PSECHECK_FOOTAGE=/path/to/directory ci/run` mounts the directory that keeps the real footage
+and adds a last check, `cargo xtask real-footage --offline harmless`, which runs the harmless
+clips already in that directory through the command and compares the verdicts with the pinned
+ones. It takes about 8 minutes. Fill the directory once with
+`PSECHECK_FOOTAGE=/path/to/directory ci/run cargo xtask real-footage harmless`; see
+[Real footage](../reference-set/real-footage.md).
+
 `ci/run` needs `podman` or `docker` and nothing else. It keeps Cargo's downloads, the build output
 and the FFmpeg libraries in named volumes, so the checkout stays clean, a second run is fast, and
 the FFmpeg libraries are downloaded once per checkout. Set `PSECHECK_CONTAINER_ENGINE` to choose
@@ -49,6 +56,7 @@ The checks, in the order `ci/check.sh` runs them:
 | Lints | `cargo clippy --locked --workspace --all-targets`, warnings are errors |
 | Tests | `cargo test --locked --workspace` |
 | The program's report | `cargo xtask smoke-test`: the program's JSON report on a generated video has the digest pinned in `xtask/src/smoke.rs` |
+| Real footage, only where `PSECHECK_FOOTAGE` is set | `cargo xtask real-footage --offline harmless` |
 
 When a check fails, fix its cause. Never weaken a check, skip it or mark its finding as accepted
 to get a pass, unless the owner decides so and a decision record says why.

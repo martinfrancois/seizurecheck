@@ -201,6 +201,12 @@ interpretations: synthetic threshold tests, real broadcasts with a documented ou
 ordinary footage known to be harmless.
 _Avoid_: Corpus, test data, golden set
 
+**Footage finding**:
+A written-down difference between the verdict a clip of real footage is expected to get and the
+one psecheck gives it, or a clip that gets no verdict, with what is on screen and the issue that
+follows it up. It is a `[[finding]]` in `docs/reference-set/real-footage.toml`.
+_Avoid_: Known failure, exception, allowlist entry
+
 **Rebuild**:
 A synthetic video made from a published finding about a real broadcast: the flash rate, the
 duration and what else the finding states, with the values it leaves out chosen by a fixed rule.

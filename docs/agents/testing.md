@@ -68,7 +68,13 @@ The reference set has three parts, and each is stored differently.
   `crates/psecheck-testgen/tests/data/pattern-video-digests.csv`.
 - **Harmless real footage**, such as pans, grain, credits and distant fireworks, comes only from
   openly licensed sources. The files live in a separate public media repository with the source,
-  the licence and a checksum for each clip. This repository downloads them by checksum.
+  the licence and a checksum for each clip. `cargo xtask real-footage` downloads them by checksum
+  into the directory `PSECHECK_FOOTAGE` names, runs the built command on each, and compares the
+  verdicts with `docs/reference-set/real-footage-results.toml`. Openly licensed footage that
+  flashes is fetched the same way from its original source and never stored in a repository.
+  A harmless clip that does not pass is a finding: write it down in
+  `docs/reference-set/real-footage.toml`, never change the expectation to match psecheck.
+  [Real footage](../reference-set/real-footage.md) has the procedure.
 - **Real broadcasts with a documented outcome**, most of them failures, are copyrighted. This
   repository holds only a list, `docs/reference-set/broadcasts.toml`: what the clip is, where its
   outcome was documented, the time range, a checksum and the expected verdict. The files stay on

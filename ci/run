@@ -50,12 +50,20 @@ if [ -n "${PSECHECK_BROADCASTS:-}" ]; then
   broadcasts=(--volume "$PSECHECK_BROADCASTS:/broadcasts:ro,z" --env PSECHECK_BROADCASTS=/broadcasts)
 fi
 
+# The directory that keeps the real footage of docs/reference-set/real-footage.md, outside the
+# checkout. It is mounted writable so that `cargo xtask real-footage` can download missing clips.
+footage=()
+if [ -n "${PSECHECK_FOOTAGE:-}" ]; then
+  footage=(--volume "$PSECHECK_FOOTAGE:/footage:z" --env PSECHECK_FOOTAGE=/footage)
+fi
+
 # SOURCE_DATE_EPOCH, when set, is the time `cargo xtask dist` gives every file of a release
 # archive (docs/releasing.md).
 # :z relabels the checkout so a host with SELinux lets the container read it.
-# The expansions of `terminal` and `broadcasts` are written for bash 3.2, which
+# The expansions of `terminal`, `broadcasts` and `footage` are written for bash 3.2, which
 # macOS ships and which treats an empty array as unset.
 exec "$engine" run --rm ${terminal[@]+"${terminal[@]}"} ${broadcasts[@]+"${broadcasts[@]}"} \
+  ${footage[@]+"${footage[@]}"} \
   --volume "$repo_root:/work:z" \
   --volume psecheck-ci-cargo:/var/cache/psecheck/cargo \
   --volume "$target_volume:/var/cache/psecheck/target" \

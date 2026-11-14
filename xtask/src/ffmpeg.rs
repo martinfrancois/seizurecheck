@@ -135,12 +135,12 @@ impl Archive {
     }
 }
 
-fn is_name(text: &str) -> bool {
+pub(crate) fn is_name(text: &str) -> bool {
     text.chars()
         .all(|character| character.is_ascii_alphanumeric() || "._-".contains(character))
 }
 
-fn is_digest(text: &str) -> bool {
+pub(crate) fn is_digest(text: &str) -> bool {
     text.len() == DIGEST_HEX_DIGITS
         && text
             .chars()
@@ -258,7 +258,7 @@ pub(crate) fn run(command: &mut Command) -> Result<(), String> {
     }
 }
 
-fn download(url: &str, to: &Path) -> Result<(), String> {
+pub(crate) fn download(url: &str, to: &Path) -> Result<(), String> {
     run(Command::new("curl")
         .args(["--fail", "--silent", "--show-error", "--location"])
         // The address is https, and a redirect must not leave it.

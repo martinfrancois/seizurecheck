@@ -61,6 +61,11 @@ platform_checks() {
   # The program of this platform gives the report the release archives must give, see
   # docs/adr/0138-every-release-archive-checks-a-generated-video-against-a-pinned-digest.md
   step cargo xtask smoke-test
+  # The real footage runs only where its directory is named, and only from what that directory
+  # already holds: a check must not download about 75 MB on every run.
+  if [ -n "${PSECHECK_FOOTAGE:-}" ]; then
+    step cargo xtask real-footage --offline harmless
+  fi
 }
 
 case "${1:-all}" in
