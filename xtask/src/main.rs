@@ -11,6 +11,7 @@ mod smoke;
 use std::collections::BTreeMap;
 use std::env;
 use std::fs;
+use std::num::NonZeroUsize;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::time::Instant;
@@ -47,11 +48,14 @@ fn main() -> ExitCode {
 }
 
 const REAL_FOOTAGE_USAGE: &str = "
-cargo xtask real-footage [--offline] [--record] [harmless|flashing|CLIP...]
+cargo xtask real-footage [--offline] [--record] [--whole-file] [--jobs N] [harmless|flashing|CLIP...]
 
   The directory named by PSECHECK_FOOTAGE keeps the clips. Missing clips are downloaded and
   checked by digest; with --offline they are skipped. --record writes what psecheck said into
-  the results file instead of comparing. Without a selection every clip is checked.";
+  the results file instead of comparing. Without a selection every clip is checked.
+  A clip with time ranges in the list is checked in those ranges; --whole-file checks every
+  clip whole instead, as before a release. --jobs N checks up to N files side by side (default
+  4); a file with frames larger than 1080p is checked alone.";
 
 fn repository() -> &'static Path {
     Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -135,19 +139,35 @@ fn fetched_ffmpeg() -> Result<String, String> {
 }
 
 /// What `cargo xtask real-footage` was asked to do.
-#[derive(Debug, Default)]
+#[derive(Debug)]
 struct FootageRun {
     offline: bool,
     record: bool,
+    whole_file: bool,
+    jobs: NonZeroUsize,
     selection: Vec<String>,
 }
 
 fn footage_run(arguments: Vec<String>) -> Result<FootageRun, String> {
-    let mut run = FootageRun::default();
-    for argument in arguments {
+    let mut run = FootageRun {
+        offline: false,
+        record: false,
+        whole_file: false,
+        jobs: footage::DEFAULT_JOBS,
+        selection: Vec::new(),
+    };
+    let mut arguments = arguments.into_iter();
+    while let Some(argument) = arguments.next() {
         match argument.as_str() {
             "--offline" => run.offline = true,
             "--record" => run.record = true,
+            "--whole-file" => run.whole_file = true,
+            "--jobs" => {
+                let count = arguments.next().unwrap_or_default();
+                run.jobs = count
+                    .parse()
+                    .map_err(|_| format!("--jobs {count}: give a whole number above 0"))?;
+            }
             option if option.starts_with('-') => {
                 return Err(format!("unknown option {option}"));
             }
@@ -256,19 +276,19 @@ struct Observed {
     problems: Vec<String>,
 }
 
-/// Puts each clip in the cache and runs psecheck on it, one clip at a time: one analysis of a
-/// large file can take several GiB of memory.
+/// Puts each clip in the cache, then runs psecheck on what the run checks of each, side by side
+/// as `run.jobs` allows.
 fn observe(
     selected: &[&footage::Clip],
     cache: &Path,
     run: &FootageRun,
 ) -> Result<Observed, String> {
-    let mut psecheck: Option<PathBuf> = None;
     let mut observed = Observed {
         clips: BTreeMap::new(),
         skipped: 0,
         problems: Vec::new(),
     };
+    let mut present = Vec::new();
     for clip in selected {
         match footage::ensure(clip, cache, run.offline, ffmpeg::download) {
             Err(problem) => observed.problems.push(format!("{}: {problem}", clip.name)),
@@ -280,30 +300,43 @@ fn observe(
                     cache.display()
                 );
             }
-            Ok(footage::Present::At(path)) => {
-                // Built once, and only when a clip is there to run.
-                let program = if let Some(program) = &psecheck {
-                    program.clone()
-                } else {
-                    let built = footage::build_psecheck(repository())?;
-                    psecheck = Some(built.clone());
-                    built
-                };
-                let start = Instant::now();
-                match footage::run_psecheck(&program, &path, &clip.name) {
-                    Ok(observation) => {
-                        println!(
-                            "checked  {} in {:.1} s: {}",
-                            clip.name,
-                            start.elapsed().as_secs_f64(),
-                            footage::describe(&observation)
-                        );
-                        observed.clips.insert(clip.name.clone(), observation);
-                    }
-                    Err(problem) => observed.problems.push(format!("{}: {problem}", clip.name)),
-                }
-            }
+            Ok(footage::Present::At(path)) => present.push((*clip, path)),
         }
     }
+    if present.is_empty() {
+        return Ok(observed);
+    }
+    let program = footage::build_psecheck(repository())?;
+    let parts: Vec<(footage::Part<'_>, &Path)> = present
+        .iter()
+        .flat_map(|(clip, path)| {
+            clip.parts(run.whole_file)
+                .into_iter()
+                .map(move |part| (part, path.as_path()))
+        })
+        .collect();
+    footage::side_by_side(
+        &parts,
+        run.jobs,
+        |(part, _)| part.alone(),
+        |(part, path)| {
+            let start = Instant::now();
+            (footage::run_psecheck(&program, path, part), start.elapsed())
+        },
+        |(part, _), (outcome, took)| match outcome {
+            Ok(observation) => {
+                println!(
+                    "checked  {} in {:.1} s: {}",
+                    part.name(),
+                    took.as_secs_f64(),
+                    footage::describe(&observation)
+                );
+                observed.clips.insert(part.name(), observation);
+            }
+            Err(problem) => observed
+                .problems
+                .push(format!("{}: {problem}", part.name())),
+        },
+    );
     Ok(observed)
 }

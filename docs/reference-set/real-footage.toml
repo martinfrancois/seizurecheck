@@ -25,9 +25,14 @@
 #   page               where the source publishes it
 #   url                the address of the file itself
 #   size, sha3_256     size in bytes and digest of the whole source file
+#   width, height      the frame size in pixels; a file larger than 1080p is checked alone
 #   licence            the licence, the page that states it and the day that page was read
 #   ranges             where in the file it flashes, in seconds from the start, from the research
 #                      that found it (frame-average brightness only) or the source's description
+#   time_ranges        the time ranges a run checks in place of the whole file, as psecheck --from
+#                      and --to take them; each holds a span that fails on the whole file or that
+#                      real-footage.md discusses, with at least 3 s before and after it. A file
+#                      without them is checked whole, and --whole-file checks every file whole
 #
 # [[finding]]: a difference between what a clip is expected to get and what psecheck gives it.
 # Every harmless clip is expected to get `expected` under every rule set, and every clip is
@@ -55,6 +60,8 @@ page = "https://commons.wikimedia.org/wiki/File:Lightningblackout1.webm"
 url = "https://upload.wikimedia.org/wikipedia/commons/6/6f/Lightningblackout1.webm"
 size = 4183943
 sha3_256 = "9d9e7ac9c2839dc0fcd1b4aa8a090ab3eb9aba9b7b3985110af49cf1b8b3482a"
+width = 720
+height = 1280
 licence = { name = "CC BY 3.0", url = "https://creativecommons.org/licenses/by/3.0", statement_url = "https://commons.wikimedia.org/wiki/File:Lightningblackout1.webm", read_on = "2026-11-14" }
 ranges = [
   { start = 0.6, end = 1.2, what = "four lightning flashes light the whole sky" },
@@ -69,6 +76,8 @@ page = "https://archive.org/details/armstroboscoperaumzeitpiraten"
 url = "https://archive.org/download/armstroboscoperaumzeitpiraten/Arm-Stroboscope_RaumZeitPiraten.mp4"
 size = 47934019
 sha3_256 = "641c59709fd1a72b60c197aa963c38da493ee5525a0ddcccb696e23fbb8d17ae"
+width = 1920
+height = 1080
 licence = { name = "CC BY 4.0", url = "https://creativecommons.org/licenses/by/4.0/", statement_url = "https://archive.org/details/armstroboscoperaumzeitpiraten", read_on = "2026-11-14" }
 ranges = [
   { start = 6.2, end = 10.2, what = "the strobe lights the whole frame every one to three frames" },
@@ -83,10 +92,17 @@ page = "https://www.dvidshub.net/video/294941/m4-night-weapons-fire"
 url = "https://d34w7g4gy10iej.cloudfront.net/video/1306/DOD_100849516/DOD_100849516-720x406-800k.mp4"
 size = 40595798
 sha3_256 = "bb68e6849d0d96dd8f83751450d7a8d763560a8727abf277460b3f7b8cd10659"
+width = 720
+height = 406
 licence = { name = "Public domain (work of the US government)", url = "https://www.dvidshub.net/about/copyright", statement_url = "https://www.dvidshub.net/video/294941/m4-night-weapons-fire", read_on = "2026-11-14" }
 ranges = [
   { start = 144.8, end = 145.4, what = "a muzzle flash lights a dark frame" },
   { start = 151.2, end = 151.8, what = "three muzzle flashes in about 0.45 s" },
+]
+time_ranges = [
+  { from = "1:00", to = "1:10", what = "a stretch where no rule set fails on the whole file" },
+  { from = "2:21", to = "2:36", what = "the muzzle flash at 145 s, and the three at 151.3 to 151.7 s that fail WCAG and the Trace proposal" },
+  { from = "3:04", to = "3:11", what = "flashes at 187.1 s that fail the Trace proposal" },
 ]
 
 [[flashing]]
@@ -97,9 +113,16 @@ page = "https://commons.wikimedia.org/wiki/File:Lightningstorm01.webm"
 url = "https://upload.wikimedia.org/wikipedia/commons/3/37/Lightningstorm01.webm"
 size = 139293316
 sha3_256 = "2f06ec07be8919de9236c27a0a5a431caef6b9028efbe3374a0fe40fe7f412df"
+width = 1280
+height = 720
 licence = { name = "CC BY 2.5", url = "https://creativecommons.org/licenses/by/2.5", statement_url = "https://commons.wikimedia.org/wiki/File:Lightningstorm01.webm", read_on = "2026-11-14" }
 ranges = [
   { start = 0.0, end = 198.9, what = "lightning throughout, as the source describes it; not measured before" },
+]
+time_ranges = [
+  { from = "0:59", to = "1:13", what = "lightning at 65.5 s that fails every rule set, and at 62.2 and 69.1 s that fails WCAG or the Trace proposal" },
+  { from = "2:00", to = "2:10", what = "a stretch where no rule set fails on the whole file" },
+  { from = "3:11", to = "3:18", what = "lightning at 194.3 s that fails every rule set" },
 ]
 
 [[flashing]]
@@ -110,10 +133,31 @@ page = "https://mango.blender.org/download/"
 url = "https://download.blender.org/demo/movies/ToS/tears_of_steel_720p.mov"
 size = 372178639
 sha3_256 = "3f205b2b9fcf73e1b41f8b78d3b9b0fe59432b8568b2c553be49448f1f43c3a5"
+width = 1280
+height = 534
 licence = { name = "CC BY 3.0", url = "https://creativecommons.org/licenses/by/3.0/", statement_url = "https://mango.blender.org/sharing/", read_on = "2026-11-14" }
 ranges = [
   { start = 307.7, end = 308.5, what = "a blue hologram flickers every two frames" },
   { start = 491.6, end = 493.3, what = "rifle fire in the church: muzzle flashes light the whole frame" },
+]
+time_ranges = [
+  { from = "0:08", to = "0:17", what = "a flash at 11.1 s that fails WCAG" },
+  { from = "0:44", to = "0:57", what = "flashes from 47.5 to 53.4 s; the one at 48.3 s fails every rule set" },
+  { from = "1:23", to = "1:33", what = "flashes at 86.7 and 88.6 s that fail WCAG" },
+  { from = "2:37", to = "2:47", what = "flashes at 160.2 and 162.2 s that fail WCAG" },
+  { from = "2:51", to = "3:01", what = "a flash at 175.0 s that fails WCAG" },
+  { from = "3:27", to = "3:35", what = "a flash at 210.3 s that fails WCAG" },
+  { from = "4:28", to = "4:49", what = "the tracking shot from 271.6 to 283.5 s, which fails every rule set" },
+  { from = "5:05", to = "5:13", what = "the blue hologram at 308.4 s, which fails every rule set" },
+  { from = "5:28", to = "5:40", what = "flashes at 331.0 and 332.0 s that fail WCAG" },
+  { from = "6:53", to = "7:01", what = "a flash at 416.6 s that fails WCAG and the Trace proposal" },
+  { from = "7:11", to = "8:28", what = "the fight from 434.8 to 503.0 s, with the rifle fire in the church at 491.6 s; every rule set fails" },
+  { from = "8:38", to = "8:51", what = "flashes from 521.6 to 526.4 s that fail WCAG and the Trace proposal" },
+  { from = "8:59", to = "9:07", what = "flashes from 542.1 to 542.9 s that fail WCAG and the Trace proposal" },
+  { from = "9:27", to = "9:35", what = "flashes at 570.3 and 571.6 s that fail WCAG" },
+  { from = "9:51", to = "10:15", what = "flashes from 594.4 to 610.8 s that fail WCAG and the Trace proposal" },
+  { from = "10:49", to = "11:40", what = "flashes from 652.5 to 685.9 s in the credits that fail ITU-R, Ofcom, ISO and WCAG" },
+  { from = "11:50", to = "11:57", what = "a flash at 713.3 s that fails WCAG" },
 ]
 
 # Motion counts as flashing (issue #37). None of these clips flashes; the failing pixels see edges,

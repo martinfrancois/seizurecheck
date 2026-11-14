@@ -9,12 +9,21 @@
 //! psecheck said about each clip, so a change to the analysis shows which real clips changed
 //! verdict. The reasons are in
 //! `docs/adr/0130-real-footage-is-downloaded-by-digest-and-its-verdicts-are-pinned.md`.
+//!
+//! A long file that flashes names the time ranges to check in it, and a run checks those in place
+//! of the whole file unless it is asked for the whole files. Several files are checked side by
+//! side, and a file with frames larger than 1080p alone, so that memory stays under about 6 GB.
+//! Why: `docs/adr/0155-the-real-footage-check-reads-time-ranges-side-by-side.md`.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 use std::fs;
+use std::num::NonZeroUsize;
+use std::panic::{self, AssertUnwindSafe};
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::sync::mpsc;
+use std::thread;
 
 use serde::Deserialize;
 
@@ -36,6 +45,14 @@ const FILE_PLACEHOLDER: &str = "{file}";
 const MANIFEST_FILE: &str = "manifest.json";
 /// What a download is called until its digest has been checked.
 const PARTIAL_SUFFIX: &str = ".partial";
+
+/// How many files a run checks side by side unless told otherwise. An analysis of 1080p frames
+/// holds about 1 GB, so four stay under about 6 GB with the decoders' memory.
+pub const DEFAULT_JOBS: NonZeroUsize = NonZeroUsize::new(4).expect("4 is not 0");
+
+/// A file with more pixels in a frame than 1080p is checked alone: an analysis of 2160p frames
+/// holds about 4 GB.
+const ALONE_ABOVE_PIXELS: u64 = 1920 * 1080;
 
 /// The exit codes of `psecheck`, as `docs/reading-the-output.md` defines them. They repeat the
 /// constants of `crates/psecheck-cli/src/no_verdict.rs`, a binary crate this task can't import.
@@ -100,11 +117,28 @@ struct Flashing {
     #[expect(dead_code, reason = "read by people, not by the task")]
     size: u64,
     sha3_256: String,
+    /// The frame size, which decides whether the file is checked alone.
+    width: u32,
+    height: u32,
     #[expect(dead_code, reason = "read by people, not by the task")]
     licence: Licence,
     /// The parts of the file that flash, in seconds from its start.
     #[expect(dead_code, reason = "read by people, not by the task")]
     ranges: Vec<Range>,
+    /// The time ranges a run checks in place of the whole file. None: the whole file.
+    #[serde(default)]
+    time_ranges: Vec<TimeRange>,
+}
+
+/// A time range of a file, as `psecheck --from` and `--to` take it.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct TimeRange {
+    pub from: String,
+    pub to: String,
+    /// What the range holds, for readers.
+    #[serde(default)]
+    pub what: String,
 }
 
 #[derive(Debug, Deserialize)]
@@ -192,6 +226,15 @@ struct Manifest {
 struct ManifestClip {
     file: String,
     sha3_256: String,
+    #[serde(default)]
+    facts: Facts,
+}
+
+/// What the manifest says about a clip's video stream.
+#[derive(Debug, Default, Deserialize)]
+struct Facts {
+    width: Option<u32>,
+    height: Option<u32>,
 }
 
 /// Which list a clip comes from.
@@ -209,6 +252,87 @@ pub struct Clip {
     pub kind: Kind,
     pub url: String,
     pub sha3_256: String,
+    /// The pixels in a frame, when the list or the manifest says.
+    pub pixels: Option<u64>,
+    /// The time ranges a run checks in place of the whole file.
+    pub time_ranges: Vec<TimeRange>,
+}
+
+/// What one run of psecheck checks: a whole clip, or one time range of it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Part<'a> {
+    pub clip: &'a Clip,
+    pub range: Option<&'a TimeRange>,
+}
+
+impl Part<'_> {
+    /// The name the results know the part by: the clip's name, followed for a time range by the
+    /// range.
+    #[must_use]
+    pub fn name(&self) -> String {
+        match self.range {
+            None => self.clip.name.clone(),
+            Some(range) => format!("{} from {} to {}", self.clip.name, range.from, range.to),
+        }
+    }
+
+    /// Whether the part is checked with no other beside it.
+    #[must_use]
+    pub fn alone(&self) -> bool {
+        self.clip
+            .pixels
+            .is_none_or(|pixels| pixels == 0 || pixels > ALONE_ABOVE_PIXELS)
+    }
+}
+
+impl Clip {
+    /// What a run checks of this clip: its time ranges, or the whole clip when it has none or
+    /// `whole_file` asks for it.
+    #[must_use]
+    pub fn parts(&self, whole_file: bool) -> Vec<Part<'_>> {
+        if whole_file || self.time_ranges.is_empty() {
+            return vec![Part {
+                clip: self,
+                range: None,
+            }];
+        }
+        self.time_ranges
+            .iter()
+            .map(|range| Part {
+                clip: self,
+                range: Some(range),
+            })
+            .collect()
+    }
+
+    /// Every part a run may check, the whole clip and each of its time ranges.
+    fn every_part(&self) -> impl Iterator<Item = Part<'_>> {
+        self.parts(true)
+            .into_iter()
+            .chain(self.time_ranges.iter().map(|range| Part {
+                clip: self,
+                range: Some(range),
+            }))
+    }
+}
+
+/// The names of every part a run may check of `clips`.
+fn every_part_name(clips: &[Clip]) -> BTreeSet<String> {
+    clips
+        .iter()
+        .flat_map(Clip::every_part)
+        .map(|part| part.name())
+        .collect()
+}
+
+/// A time as `psecheck --from` takes it: digits, with colons and one decimal point. psecheck
+/// itself checks the rest, and a range it refuses gives no verdict.
+fn is_time(text: &str) -> bool {
+    !text.is_empty()
+        && text
+            .bytes()
+            .all(|byte| byte.is_ascii_digit() || byte == b':' || byte == b'.')
+        && text.bytes().filter(|&byte| byte == b'.').count() <= 1
 }
 
 impl List {
@@ -243,6 +367,21 @@ impl List {
                     flashing.file
                 ));
             }
+            let mut ranges = BTreeSet::new();
+            for range in &flashing.time_ranges {
+                if !is_time(&range.from) || !is_time(&range.to) {
+                    return Err(format!(
+                        "{}: the time range from {:?} to {:?} needs times such as 308.5 or 5:08.5",
+                        flashing.file, range.from, range.to
+                    ));
+                }
+                if !ranges.insert((&range.from, &range.to)) {
+                    return Err(format!(
+                        "{}: the time range from {} to {} is listed twice",
+                        flashing.file, range.from, range.to
+                    ));
+                }
+            }
         }
         Ok(list)
     }
@@ -254,6 +393,8 @@ impl List {
             kind: Kind::Harmless,
             url: self.media_url(MANIFEST_FILE),
             sha3_256: self.media.manifest_sha3_256.clone(),
+            pixels: None,
+            time_ranges: Vec::new(),
         }
     }
 
@@ -277,6 +418,12 @@ impl List {
                 name,
                 kind: Kind::Harmless,
                 sha3_256: clip.sha3_256,
+                pixels: clip
+                    .facts
+                    .width
+                    .zip(clip.facts.height)
+                    .map(|(width, height)| u64::from(width) * u64::from(height)),
+                time_ranges: Vec::new(),
             });
         }
         clips.extend(self.flashing.iter().map(|flashing| Clip {
@@ -284,6 +431,8 @@ impl List {
             kind: Kind::Flashing,
             url: flashing.url.clone(),
             sha3_256: flashing.sha3_256.clone(),
+            pixels: Some(u64::from(flashing.width) * u64::from(flashing.height)),
+            time_ranges: flashing.time_ranges.clone(),
         }));
         let mut names = BTreeSet::new();
         for clip in &clips {
@@ -316,8 +465,10 @@ impl List {
         observed: &BTreeMap<String, Observation>,
     ) -> Vec<String> {
         let mut differences = BTreeSet::new();
-        for clip in clips {
-            match observed.get(&clip.name) {
+        let mut checked = BTreeSet::new();
+        for part in clips.iter().flat_map(Clip::every_part) {
+            let clip = part.clip;
+            match observed.get(&part.name()) {
                 Some(Observation::NoVerdict { .. }) => {
                     differences.insert((clip.name.as_str(), None));
                 }
@@ -330,6 +481,9 @@ impl List {
                     }
                 }
                 Some(Observation::Verdicts(_)) | None => {}
+            }
+            if observed.contains_key(&part.name()) {
+                checked.insert(clip.name.as_str());
             }
         }
         let known: BTreeSet<(&str, Option<&str>)> = self
@@ -352,7 +506,7 @@ impl List {
             }
         }
         for (clip, rule_set) in &known {
-            if observed.contains_key(*clip) && !differences.contains(&(*clip, *rule_set)) {
+            if checked.contains(clip) && !differences.contains(&(*clip, *rule_set)) {
                 problems.push(format!(
                     "{clip}: the finding about {} in {LIST_FILE} no longer matches what psecheck gives; remove it",
                     rule_set.unwrap_or("the missing verdict")
@@ -400,11 +554,12 @@ impl Results {
         text
     }
 
-    /// These results with the observed clips replaced, and every clip that is no longer in the
-    /// list left out.
+    /// These results with the observed parts replaced, and every part that is no longer in the
+    /// list left out. A clip with time ranges keeps the result of its whole file and of each
+    /// range, whichever the run checked.
     #[must_use]
     pub fn recorded(&self, clips: &[Clip], observed: &BTreeMap<String, Observation>) -> Self {
-        let names: BTreeSet<&str> = clips.iter().map(|clip| clip.name.as_str()).collect();
+        let names = every_part_name(clips);
         let mut recorded: BTreeMap<String, Observation> = self
             .clips
             .iter()
@@ -428,7 +583,7 @@ impl Results {
         observed: &BTreeMap<String, Observation>,
     ) -> Vec<String> {
         let mut lines = Vec::new();
-        let names: BTreeSet<&str> = clips.iter().map(|clip| clip.name.as_str()).collect();
+        let names = every_part_name(clips);
         for name in self.clips.keys() {
             if !names.contains(name.as_str()) {
                 lines.push(format!(
@@ -616,9 +771,14 @@ impl Clip {
     }
 }
 
-/// Runs `psecheck --json - <path>` and reads what it says.
-pub fn run_psecheck(psecheck: &Path, path: &Path, name: &str) -> Result<Observation, String> {
-    let output = Command::new(psecheck)
+/// Runs `psecheck --json - <path>`, with `--from` and `--to` for a time range, and reads what
+/// it says.
+pub fn run_psecheck(psecheck: &Path, path: &Path, part: &Part<'_>) -> Result<Observation, String> {
+    let mut command = Command::new(psecheck);
+    if let Some(range) = part.range {
+        command.args(["--from", &range.from, "--to", &range.to]);
+    }
+    let output = command
         .args(["--json", "-"])
         .arg(path)
         .output()
@@ -628,8 +788,71 @@ pub fn run_psecheck(psecheck: &Path, path: &Path, name: &str) -> Result<Observat
         &String::from_utf8_lossy(&output.stdout),
         &String::from_utf8_lossy(&output.stderr),
         &path.display().to_string(),
-        name,
+        &part.clip.name,
     )
+}
+
+/// Runs `work` on every task, up to `jobs` at a time, and a task that is `alone` with no other
+/// beside it. `done` gets each result in the order of `tasks`, as soon as the results of the
+/// tasks before it are in, so the output does not depend on the number of jobs.
+///
+/// # Panics
+///
+/// When `work` panics, once the tasks already started have ended.
+pub fn side_by_side<T: Sync, R: Send>(
+    tasks: &[T],
+    jobs: NonZeroUsize,
+    alone: impl Fn(&T) -> bool,
+    work: impl Fn(&T) -> R + Sync,
+    mut done: impl FnMut(&T, R),
+) {
+    let (sender, receiver) = mpsc::channel();
+    thread::scope(|scope| {
+        let mut next = 0;
+        let mut running = 0;
+        let mut running_alone = false;
+        let mut finished = BTreeMap::new();
+        let mut reported = 0;
+        while reported < tasks.len() {
+            while let Some(task) = tasks.get(next) {
+                let lone = alone(task);
+                let fits = if lone {
+                    running == 0
+                } else {
+                    !running_alone && running < jobs.get()
+                };
+                if !fits {
+                    break;
+                }
+                let sender = sender.clone();
+                let work = &work;
+                let index = next;
+                scope.spawn(move || {
+                    let result = panic::catch_unwind(AssertUnwindSafe(|| work(task)));
+                    // The receiver lives until every task has sent.
+                    let _ = sender.send((index, result));
+                });
+                running += 1;
+                running_alone = lone;
+                next += 1;
+            }
+            let (index, result) = receiver
+                .recv()
+                .expect("a started task sends its result before it ends");
+            running -= 1;
+            if running == 0 {
+                running_alone = false;
+            }
+            match result {
+                Ok(result) => finished.insert(index, result),
+                Err(payload) => panic::resume_unwind(payload),
+            };
+            while let Some(result) = finished.remove(&reported) {
+                done(&tasks[reported], result);
+                reported += 1;
+            }
+        }
+    });
 }
 
 /// Builds the `psecheck` command in the release profile and returns where it is.
@@ -687,7 +910,7 @@ mod tests {
     const MANIFEST: &str = r#"{
       "schema_version": 1,
       "clips": [
-        { "file": "clips/meadow.mp4", "sha3_256": "a7ffc6f8bf1ed76651c14756a061d662f580ff4de43b49fa82d80a4b80f8434a", "size": 10, "title": "Meadow" },
+        { "file": "clips/meadow.mp4", "sha3_256": "a7ffc6f8bf1ed76651c14756a061d662f580ff4de43b49fa82d80a4b80f8434a", "size": 10, "title": "Meadow", "facts": { "width": 3840, "height": 2160 } },
         { "file": "clips/clock.webp", "sha3_256": "bfe7663e16ba0a07efe698c6009d6c2602d6ba8192f5cdf08273eb457b1ef109", "size": 20 }
       ]
     }"#;
@@ -713,8 +936,14 @@ page = "https://example.org/storm"
 url = "https://example.org/storm.webm"
 size = 30
 sha3_256 = "{DIGEST_C}"
+width = 1280
+height = 720
 licence = {{ name = "CC BY 4.0", url = "https://creativecommons.org/licenses/by/4.0/", statement_url = "https://example.org/storm", read_on = "2026-11-14" }}
 ranges = [{{ start = 0.5, end = 1.5, what = "lightning" }}]
+time_ranges = [
+  {{ from = "0:01", to = "0:03", what = "lightning" }},
+  {{ from = "40", to = "45.5", what = "nothing" }},
+]
 {findings}"#
         )
     }
@@ -784,18 +1013,35 @@ ranges = [{{ start = 0.5, end = 1.5, what = "lightning" }}]
                     kind: Kind::Harmless,
                     url: "https://example.org/media/raw/0123abc/clips/meadow.mp4".to_owned(),
                     sha3_256: DIGEST_A.to_owned(),
+                    pixels: Some(3840 * 2160),
+                    time_ranges: Vec::new(),
                 },
                 Clip {
                     name: "clock.webp".to_owned(),
                     kind: Kind::Harmless,
                     url: "https://example.org/media/raw/0123abc/clips/clock.webp".to_owned(),
                     sha3_256: DIGEST_B.to_owned(),
+                    pixels: None,
+                    time_ranges: Vec::new(),
                 },
                 Clip {
                     name: "storm.webm".to_owned(),
                     kind: Kind::Flashing,
                     url: "https://example.org/storm.webm".to_owned(),
                     sha3_256: DIGEST_C.to_owned(),
+                    pixels: Some(1280 * 720),
+                    time_ranges: vec![
+                        TimeRange {
+                            from: "0:01".to_owned(),
+                            to: "0:03".to_owned(),
+                            what: "lightning".to_owned(),
+                        },
+                        TimeRange {
+                            from: "40".to_owned(),
+                            to: "45.5".to_owned(),
+                            what: "nothing".to_owned(),
+                        },
+                    ],
                 },
             ]
         );
@@ -1011,7 +1257,7 @@ ranges = [{{ start = 0.5, end = 1.5, what = "lightning" }}]
 
     #[test]
     fn reads_the_verdicts_of_a_json_report() {
-        let report = r#"{"schema_version": "1.2", "rule_sets": [
+        let report = r#"{"schema_version": "2.0", "rule_sets": [
             {"id": "itu-r-bt1702-3", "verdict": "pass", "analysis_version": 3, "failures": []},
             {"id": "wcag-2-3-1", "verdict": "fail", "analysis_version": 2, "failures": [{}]}
         ]}"#;
@@ -1071,6 +1317,8 @@ ranges = [{{ start = 0.5, end = 1.5, what = "lightning" }}]
             kind: Kind::Flashing,
             url: "https://example.org/abc.bin".to_owned(),
             sha3_256: "3a985da74fe225b2045c172d6bd390bd855f086e3e9d525b46bfe24511431532".to_owned(),
+            pixels: None,
+            time_ranges: Vec::new(),
         };
         let present = ensure(&clip, &scratch.0, false, |url, to| {
             assert_eq!(url, "https://example.org/abc.bin");
@@ -1150,6 +1398,138 @@ ranges = [{{ start = 0.5, end = 1.5, what = "lightning" }}]
             names(&["meadow.mp4", "lake.mp4"]),
             Err("no clip is called lake.mp4".to_owned())
         );
+    }
+
+    #[test]
+    fn a_clip_with_time_ranges_is_checked_in_them_unless_the_run_asks_for_whole_files() {
+        let clips = clips();
+        let names = |whole_file: bool| {
+            clips
+                .iter()
+                .flat_map(|clip| clip.parts(whole_file))
+                .map(|part| part.name())
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            names(false),
+            [
+                "meadow.mp4",
+                "clock.webp",
+                "storm.webm from 0:01 to 0:03",
+                "storm.webm from 40 to 45.5"
+            ]
+        );
+        assert_eq!(names(true), ["meadow.mp4", "clock.webp", "storm.webm"]);
+    }
+
+    #[test]
+    fn a_file_larger_than_1080p_or_of_unknown_size_is_checked_alone() {
+        let clips = clips();
+        let alone: Vec<bool> = clips
+            .iter()
+            .map(|clip| clip.parts(true)[0].alone())
+            .collect();
+        assert_eq!(alone, [true, true, false]);
+    }
+
+    #[test]
+    fn refuses_a_time_range_that_is_not_written_as_times_or_is_listed_twice() {
+        let unreadable = List::parse(&list_text("").replace("\"45.5\"", "\"45 s\""))
+            .expect_err("a time with a unit is refused");
+        assert!(
+            unreadable.contains("needs times such as 308.5"),
+            "{unreadable}"
+        );
+
+        let twice =
+            List::parse(&list_text("").replace("\"40\", to = \"45.5\"", "\"0:01\", to = \"0:03\""))
+                .expect_err("a range listed twice is refused");
+        assert!(twice.contains("is listed twice"), "{twice}");
+    }
+
+    #[test]
+    fn a_time_range_without_a_verdict_needs_a_finding() {
+        let refused = observed(&[(
+            "storm.webm from 40 to 45.5",
+            Observation::NoVerdict {
+                no_verdict: "error: the time range ends at 0:45.50, after the file ends".to_owned(),
+            },
+        )]);
+        assert_eq!(
+            list("").unexplained(&clips(), &refused),
+            vec![String::from(
+                "storm.webm: psecheck gave no verdict, and no finding in docs/reference-set/real-footage.toml says why"
+            )]
+        );
+    }
+
+    #[test]
+    fn recording_ranges_keeps_the_result_of_the_whole_file_and_the_other_way_round() {
+        let whole = verdicts(&[("wcag-2-3-1", Verdict::Fail, 2)]);
+        let range = verdicts(&[("wcag-2-3-1", Verdict::Fail, 3)]);
+        let pinned = Results {
+            clips: observed(&[
+                ("storm.webm", whole.clone()),
+                ("storm.webm from 9 to 10", whole.clone()),
+            ]),
+        };
+        let now = observed(&[("storm.webm from 0:01 to 0:03", range.clone())]);
+        assert_eq!(
+            pinned.recorded(&clips(), &now),
+            Results {
+                clips: observed(&[
+                    ("storm.webm", whole),
+                    ("storm.webm from 0:01 to 0:03", range),
+                ]),
+            }
+        );
+        assert_eq!(
+            pinned.differences(&clips(), &BTreeMap::new()),
+            [
+                "storm.webm from 9 to 10: pinned in docs/reference-set/real-footage-results.toml but no longer in the list"
+            ]
+        );
+    }
+
+    #[test]
+    fn side_by_side_gives_the_results_in_the_order_of_the_tasks_whatever_the_jobs() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        use std::time::Duration;
+
+        // A task is (its number, whether it runs alone); later tasks take less time, so they
+        // end first when they run side by side.
+        let tasks: Vec<(u64, bool)> = (0..12).map(|number| (number, number % 5 == 2)).collect();
+        for jobs in [1, 3, 8] {
+            let running = AtomicUsize::new(0);
+            let most = AtomicUsize::new(0);
+            let alone_with_others = AtomicUsize::new(0);
+            let mut order = Vec::new();
+            side_by_side(
+                &tasks,
+                NonZeroUsize::new(jobs).expect("not 0"),
+                |&(_, alone)| alone,
+                |&(number, alone)| {
+                    let now = running.fetch_add(1, Ordering::SeqCst) + 1;
+                    most.fetch_max(now, Ordering::SeqCst);
+                    thread::sleep(Duration::from_millis(2 * (12 - number)));
+                    if alone && (now != 1 || running.load(Ordering::SeqCst) != 1) {
+                        alone_with_others.fetch_add(1, Ordering::SeqCst);
+                    }
+                    running.fetch_sub(1, Ordering::SeqCst);
+                    number * 10
+                },
+                |&(number, _), result| order.push((number, result)),
+            );
+            assert_eq!(
+                order,
+                (0..12)
+                    .map(|number| (number, number * 10))
+                    .collect::<Vec<_>>(),
+                "{jobs} jobs"
+            );
+            assert!(most.load(Ordering::SeqCst) <= jobs, "{jobs} jobs");
+            assert_eq!(alone_with_others.load(Ordering::SeqCst), 0, "{jobs} jobs");
+        }
     }
 
     #[test]
