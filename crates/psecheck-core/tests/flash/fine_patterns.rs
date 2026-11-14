@@ -19,8 +19,8 @@ use psecheck_testgen::VideoDefinition;
 
 use crate::support::{self, BLACK, Fail, Pass, WHITE, analyse, swapping, verdicts, verdicts_of};
 
-const WIDTH: u32 = 1920;
-const HEIGHT: u32 = 1080;
+pub const WIDTH: u32 = 1920;
+pub const HEIGHT: u32 = 1080;
 
 /// ITU-R BT.1702-3 and WCAG, in that order. Without the exception the two
 /// agree on a pattern that covers the whole frame.
@@ -150,7 +150,7 @@ fn a_verdict_that_dropped_a_fine_pattern_says_so() {
 /// Whether the pixel `index` of frame `frame` of the noise is white: one bit
 /// of the `SplitMix64` mix of the two numbers, so every run and the model
 /// outside this code base see the same noise.
-fn noise(frame: u64, index: u64) -> bool {
+pub fn noise(frame: u64, index: u64) -> bool {
     let mut mixed = ((frame << 32) + index).wrapping_mul(0x9E37_79B9_7F4A_7C15);
     mixed ^= mixed >> 30;
     mixed = mixed.wrapping_mul(0xBF58_476D_1CE4_E5B9);
@@ -160,10 +160,14 @@ fn noise(frame: u64, index: u64) -> bool {
     mixed & 1 == 1
 }
 
-/// The verdicts of ITU-R BT.1702-3 and WCAG on 1920 by 1080 frames of black
-/// and white pixels at 30 frames per second. `white` says for a frame and a
+/// The analysis of 1920 by 1080 frames of black and white pixels at 30
+/// frames per second against `rule_sets`. `white` says for a frame and a
 /// pixel, counted in row order, whether the pixel is white.
-fn verdicts_on_frames(frames: u64, white: impl Fn(u64, u64) -> bool) -> [Verdict; 2] {
+pub fn analysis_of_frames(
+    frames: u64,
+    white: impl Fn(u64, u64) -> bool,
+    rule_sets: &[RuleSet],
+) -> Analysis {
     let format = FrameFormat {
         width: WIDTH,
         height: HEIGHT,
@@ -189,7 +193,12 @@ fn verdicts_on_frames(frames: u64, white: impl Fn(u64, u64) -> bool) -> [Verdict
     });
     // Through the helper, so that this large analysis waits for its share
     // of the memory the tests hold at once.
-    let analysis = support::analyse_frames(ViewingCondition::Default, frames, &ITU_R_AND_WCAG);
+    support::analyse_frames(ViewingCondition::Default, frames, rule_sets)
+}
+
+/// The verdicts of ITU-R BT.1702-3 and WCAG on such frames.
+fn verdicts_on_frames(frames: u64, white: impl Fn(u64, u64) -> bool) -> [Verdict; 2] {
+    let analysis = analysis_of_frames(frames, white, &ITU_R_AND_WCAG);
     [analysis.results[0].verdict, analysis.results[1].verdict]
 }
 

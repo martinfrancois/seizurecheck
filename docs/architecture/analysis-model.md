@@ -947,7 +947,7 @@ one stage or one number.
 
 | Open point | Where it lives | State until measured |
 | --- | --- | --- |
-| Camera motion: a pan across a high-contrast edge makes per-pixel transitions | motion compensation stage before photometry | stage does nothing |
+| Camera motion: a pan across a high-contrast edge makes per-pixel transitions | motion compensation stage before photometry | stage does nothing; a candidate that drops transitions which balance inside a box was measured and not adopted, because it passes lights that are lit in turn and coarse noise ([ADR 0140](../adr/0140-motion-stays-in-the-flash-count.md), [motion prototype](../research/motion-prototype.md)) |
 | Film grain and compression noise | spatial pre-filter stage; a tolerance in the new-extreme test of the detector | no filter, tolerance 0 |
 | Interlaced video | de-interlacing stage; ITU-R Annex 3 says to de-interlace first | frames are analysed as decoded |
 | Spatial pre-filtering in general | spatial pre-filter stage | none; a blur would move Trace's WCAG area results across the limit |
