@@ -1,4 +1,4 @@
-//! Pins every lookup table of the SDR photometric models.
+//! Pins every lookup table of the photometric models.
 //!
 //! A table is the only part of photometry that is built with floating-point
 //! functions, so it is the only part that could differ between platforms. The
@@ -15,7 +15,7 @@ use sha3::{Digest, Sha3_256};
 
 /// Model, range, bit depth and the SHA3-256 digest of the table: every entry
 /// as four little-endian bytes, from code value 0 upwards.
-const TABLE_DIGESTS: [(PhotometricModel, Range, u8, &str); 54] = [
+const TABLE_DIGESTS: [(PhotometricModel, Range, u8, &str); 90] = [
     (
         PhotometricModel::Srgb,
         Range::Full,
@@ -340,6 +340,222 @@ const TABLE_DIGESTS: [(PhotometricModel, Range, u8, &str); 54] = [
         16,
         "d15a98f0de2041fe10e2e1e0548e6b82bb86bdbcd1ba703eccfa1bef3517b381",
     ),
+    (
+        PhotometricModel::Pq,
+        Range::Full,
+        8,
+        "f072688ebd1681ca850060fea28fb3c932bb5188a9812eeea2629e2ea7856550",
+    ),
+    (
+        PhotometricModel::Pq,
+        Range::Full,
+        9,
+        "0814bbea80f9b8709b7b2fb3555cbe727596992b3a4e6d22aa9c2a91602a6c9b",
+    ),
+    (
+        PhotometricModel::Pq,
+        Range::Full,
+        10,
+        "2fed07570c0df9600b641b38d96e37e09245320616800c967029f3f7c272e41b",
+    ),
+    (
+        PhotometricModel::Pq,
+        Range::Full,
+        11,
+        "3b954c76e07a17b2daa49b387128cf34b7df69b4510db51cd4bc0f6054c4db85",
+    ),
+    (
+        PhotometricModel::Pq,
+        Range::Full,
+        12,
+        "9e5b60f8c9f1a18b0f98f9e89168f3b88e6d7a8bb65bc489a5fd764c7093b6d9",
+    ),
+    (
+        PhotometricModel::Pq,
+        Range::Full,
+        13,
+        "ef0fbd59d68584397c14ade315881c062672ad5101ec33347cd58c93520ba313",
+    ),
+    (
+        PhotometricModel::Pq,
+        Range::Full,
+        14,
+        "92f352ce65c2d985e4a421367440ae39cc47837895bbabc925cee046d64625a7",
+    ),
+    (
+        PhotometricModel::Pq,
+        Range::Full,
+        15,
+        "26f4a31a40ef1a2f2cd90c03ed08cd57dcb2e3514552786746812d2296de8986",
+    ),
+    (
+        PhotometricModel::Pq,
+        Range::Full,
+        16,
+        "1a87dad95405c2d14391f7a052b3e8fb283d6a517ef6c54a6e57be0c082bbb43",
+    ),
+    (
+        PhotometricModel::Pq,
+        Range::Narrow,
+        8,
+        "cd7a3ebbdb8650aa167d3a9d3fbf0f28a00a1e8ecddf9e4a713a49d76fb3d668",
+    ),
+    (
+        PhotometricModel::Pq,
+        Range::Narrow,
+        9,
+        "625708151af09d36732e19bfb00f811c7bb0a7763a54bf2d3393e3a7db3b0213",
+    ),
+    (
+        PhotometricModel::Pq,
+        Range::Narrow,
+        10,
+        "7e8cf12ef65fd6fd7f864ae07d488c97b30398a196418e1beb9794a0e0b5f372",
+    ),
+    (
+        PhotometricModel::Pq,
+        Range::Narrow,
+        11,
+        "e114b7c50915e84132636a6bc660758efdfd7bb13938a8c60f867250c79e31cb",
+    ),
+    (
+        PhotometricModel::Pq,
+        Range::Narrow,
+        12,
+        "c6fd4fb3b02040ea6c32e4d9603d569a80c675c7397f1a8516defbf9d652e63d",
+    ),
+    (
+        PhotometricModel::Pq,
+        Range::Narrow,
+        13,
+        "d13a04d306574062e1da0f085bea4cca69d54146577a44ac086f8cdd5b43896c",
+    ),
+    (
+        PhotometricModel::Pq,
+        Range::Narrow,
+        14,
+        "85f514df61367f7948a8260447ff3595511f67072a30575a1b430a6cfa2065de",
+    ),
+    (
+        PhotometricModel::Pq,
+        Range::Narrow,
+        15,
+        "841e1ba26b08055bdb0423182f4a1bc16d0087a4705c6ea481f2cb3e37d963ec",
+    ),
+    (
+        PhotometricModel::Pq,
+        Range::Narrow,
+        16,
+        "8251c7f94cdf19b45f79c61b39ed323540612d2902448bfcc0910d52bd318455",
+    ),
+    (
+        PhotometricModel::Hlg,
+        Range::Full,
+        8,
+        "b293b11de158e236fd40bffeb04b22d9997c9f566cf0ed457c3b2e3405edfa87",
+    ),
+    (
+        PhotometricModel::Hlg,
+        Range::Full,
+        9,
+        "9d5564f961e512e7ffed3a58c83bf9a7c60f9527d66617e63f243288334daa09",
+    ),
+    (
+        PhotometricModel::Hlg,
+        Range::Full,
+        10,
+        "4602e7d9da212ae93cdf8f8296fa8ddf766631a4927d87db5a6f93c6c65cd1a9",
+    ),
+    (
+        PhotometricModel::Hlg,
+        Range::Full,
+        11,
+        "2a4f61d3d2423f95653d1acb3d61d4353c0c36c203e83014973355e7f15d4b6b",
+    ),
+    (
+        PhotometricModel::Hlg,
+        Range::Full,
+        12,
+        "d8a2e3afa8e9db0bf108bb25f5628a20515864d0f76264384b820b186a30c7be",
+    ),
+    (
+        PhotometricModel::Hlg,
+        Range::Full,
+        13,
+        "35e8518a312df592be7147100cc144510f4361e5009ab2854f49c60a089dac57",
+    ),
+    (
+        PhotometricModel::Hlg,
+        Range::Full,
+        14,
+        "58b31e4335ea7f54fe7d1ffbd62b65d8529bbe098fb166206b5be14cfb457fe7",
+    ),
+    (
+        PhotometricModel::Hlg,
+        Range::Full,
+        15,
+        "6e5dedb173eab38a936909ca5a853bf2b061d752f37404a4b00b68f8368c80c6",
+    ),
+    (
+        PhotometricModel::Hlg,
+        Range::Full,
+        16,
+        "29183ae37297233bd8a9b2b8df15005981da2a814dcbabb05f701db3867cf50b",
+    ),
+    (
+        PhotometricModel::Hlg,
+        Range::Narrow,
+        8,
+        "3a46eb53cbbc1bf158737501d92e4817a6535dc49931d677492a9c779143c6d8",
+    ),
+    (
+        PhotometricModel::Hlg,
+        Range::Narrow,
+        9,
+        "63f09e32a4cf779bd080fb1b1b93eccb58ed22e685016604ac96e040bac2cd6e",
+    ),
+    (
+        PhotometricModel::Hlg,
+        Range::Narrow,
+        10,
+        "b2ccc25e904ec6600a5d95b6bc99101c77ef95c5af0e4e93c7ec93d678c3bbfd",
+    ),
+    (
+        PhotometricModel::Hlg,
+        Range::Narrow,
+        11,
+        "a207b512231add850a8cfd32687ad44767923959e6fe1a0059f40b82c6fd1694",
+    ),
+    (
+        PhotometricModel::Hlg,
+        Range::Narrow,
+        12,
+        "47eab05779c3738e9fd4b5d8652844b66a2b8dfc112864c752a4921a4f6a38b5",
+    ),
+    (
+        PhotometricModel::Hlg,
+        Range::Narrow,
+        13,
+        "8a8127fc5206f80ad9368eacc449e8f93b663198b00db99ad2051baaa5b084d0",
+    ),
+    (
+        PhotometricModel::Hlg,
+        Range::Narrow,
+        14,
+        "63570d45ecdd8b60a96b4b758fad4a84df9981072976e416af0d7df1ccd1de71",
+    ),
+    (
+        PhotometricModel::Hlg,
+        Range::Narrow,
+        15,
+        "1a372b166736c22635049532072a4721ca361128184df5707da0b6d8ce235ec4",
+    ),
+    (
+        PhotometricModel::Hlg,
+        Range::Narrow,
+        16,
+        "0170d8671236a0c0b9136c12677f08d6d7072a3fc59dd6ce47758121a6fbeee2",
+    ),
 ];
 
 fn photometer(model: PhotometricModel, range: Range, bits: u8) -> Photometer {
@@ -383,6 +599,8 @@ fn every_model_range_and_bit_depth_is_pinned() {
         PhotometricModel::Srgb,
         PhotometricModel::Bt1886,
         PhotometricModel::OfcomTable,
+        PhotometricModel::Pq,
+        PhotometricModel::Hlg,
     ];
 
     for model in models {
@@ -398,10 +616,11 @@ fn every_model_range_and_bit_depth_is_pinned() {
     }
 }
 
-/// The chromaticity division multiplies light by 9 * 65,536 * 65,536 in 64
-/// bits. That holds while no table entry exceeds `MAX_LIGHT`.
+/// The chromaticity division and the luminance sum are wide enough while no
+/// table entry exceeds `MAX_LIGHT`. PQ reaches 10,000 cd/m2, 655,360,000
+/// units, the most of any model.
 #[test]
-fn no_sdr_table_exceeds_the_light_the_chromaticity_division_can_hold() {
+fn no_table_exceeds_the_light_photometry_can_hold() {
     for (model, range, bits, _) in TABLE_DIGESTS {
         let photometer = photometer(model, range, bits);
         let brightest = photometer.table().iter().copied().max();
@@ -409,6 +628,42 @@ fn no_sdr_table_exceeds_the_light_the_chromaticity_division_can_hold() {
         assert!(
             brightest <= Some(MAX_LIGHT),
             "{model:?} {range:?} {bits} bit reaches {brightest:?}"
+        );
+    }
+}
+
+/// The display luminance of HLG at 65,537 steps of scene luminance, from 0
+/// to nominal peak: `1,000 * 65,536 * (i / 65,536) ^ 1.2`, rounded half up.
+/// It is the same for every bit depth and range.
+const SYSTEM_GAMMA_DIGEST: &str =
+    "6ffe7a84319ea39b291bcd57c10e0ef00cdc5962629b27dee7e444a46579efbf";
+
+#[test]
+fn the_hlg_system_gamma_table_has_its_pinned_digest() {
+    for range in [Range::Full, Range::Narrow] {
+        for bits in BitDepth::MIN..=BitDepth::MAX {
+            let photometer = photometer(PhotometricModel::Hlg, range, bits);
+            let table = photometer
+                .system_gamma_table()
+                .expect("HLG has a system gamma table");
+            assert_eq!(table.len(), 65_537, "{range:?} {bits} bit");
+            assert_eq!(digest(table), SYSTEM_GAMMA_DIGEST, "{range:?} {bits} bit");
+        }
+    }
+}
+
+#[test]
+fn only_hlg_has_a_system_gamma_table() {
+    for model in [
+        PhotometricModel::Srgb,
+        PhotometricModel::Bt1886,
+        PhotometricModel::OfcomTable,
+        PhotometricModel::Pq,
+    ] {
+        assert_eq!(
+            photometer(model, Range::Narrow, 10).system_gamma_table(),
+            None,
+            "{model:?}"
         );
     }
 }

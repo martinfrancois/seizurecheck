@@ -20,6 +20,7 @@ mod wcag_2_3_1;
 
 use core::fmt;
 
+use crate::colour::Transfer;
 use crate::photometry::{
     CHROMATICITY_UNITS, Chromaticity, LUMINANCE_UNITS_PER_CD_M2, SdrVideoDisplay,
 };
@@ -152,7 +153,7 @@ impl MichelsonContrast {
 }
 
 /// The least change between a darker and a brighter state that counts as a
-/// transition, on SDR content.
+/// transition.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct CriticalDifference {
     /// The brighter state must exceed the darker one by this many cd/m2 or
@@ -162,7 +163,7 @@ pub struct CriticalDifference {
     pub darker_state_below_cd_m2: u32,
     /// The contrast that makes a transition when the darker state is not
     /// below that level. `None` when the text has no rule for such states
-    /// on SDR content, so that they have no transition.
+    /// on this content, so that they have no transition.
     pub bright_state_contrast: Option<MichelsonContrast>,
 }
 
@@ -431,8 +432,10 @@ impl fmt::Display for FlashKind {
 pub struct FlashRule {
     /// The clause a failure of this rule breaks.
     pub clause: &'static str,
-    /// The least change that counts as a transition.
+    /// The least change that counts as a transition on SDR content.
     pub critical_difference: CriticalDifference,
+    /// The least change that counts as a transition on PQ and HLG content.
+    pub hdr_critical_difference: CriticalDifference,
     /// How long a change may take to reach the critical difference.
     pub lookback: Interval,
     /// More flashes than this within [`COUNTING_WINDOW`] break the rule.
@@ -447,6 +450,15 @@ pub struct FlashRule {
 }
 
 impl FlashRule {
+    /// The critical difference for content with this transfer function.
+    #[must_use]
+    pub const fn critical_difference_for(&self, transfer: Transfer) -> CriticalDifference {
+        match transfer {
+            Transfer::Srgb | Transfer::SdrVideo => self.critical_difference,
+            Transfer::Pq | Transfer::Hlg => self.hdr_critical_difference,
+        }
+    }
+
     /// The most transitions a pixel may see within [`COUNTING_WINDOW`]
     /// without joining the flash area.
     #[must_use]

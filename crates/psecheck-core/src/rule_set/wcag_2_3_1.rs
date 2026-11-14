@@ -1,5 +1,5 @@
 //! WCAG Success Criterion 2.3.1, "Three Flashes or Below Threshold":
-//! luminance and red flashes on SDR content.
+//! luminance and red flashes on SDR, PQ and HLG content.
 //!
 //! The criterion reads the same in WCAG 2.0, 2.1 and 2.2, so one rule set
 //! covers the three, see
@@ -9,14 +9,16 @@
 
 use super::interpretation::{
     CONSECUTIVE_FRAMES_ARE_ALWAYS_COMPARED, FINE_BALANCED_PATTERNS_DO_NOT_COUNT,
-    FLASH_AREA_IS_COUNTED_PER_PIXEL, RED_AGAINST_BLACK_COUNTS, RED_DISTANCE_HAS_THIN_EVIDENCE,
-    RED_ON_LINEAR_LIGHT_COUNTED_APART, RUNS_IN_A_HALF_OPEN_SECOND, SDR_VIDEO_ON_A_BT1886_DISPLAY,
-    TEN_DEGREE_FIELD_AS_A_SQUARE, TRANSITION_WITHIN_66_MS, WINDOW_SCALES_WITH_THE_FRAME,
+    FLASH_AREA_IS_COUNTED_PER_PIXEL, HDR_LIMITS_OF_THE_UNDERSTANDING_PAGE,
+    HLG_ON_A_1000_CD_M2_DISPLAY, PQ_AT_ITS_ABSOLUTE_LUMINANCE, RED_AGAINST_BLACK_COUNTS,
+    RED_DISTANCE_HAS_THIN_EVIDENCE, RED_ON_LINEAR_LIGHT_COUNTED_APART, RUNS_IN_A_HALF_OPEN_SECOND,
+    SDR_VIDEO_ON_A_BT1886_DISPLAY, TEN_DEGREE_FIELD_AS_A_SQUARE, TRANSITION_WITHIN_66_MS,
+    WINDOW_SCALES_WITH_THE_FRAME,
 };
 use super::{
     Admission, AreaLimit, BalanceLimit, ChromaticityDistance, Comparison, CriticalDifference,
-    FinePatternTest, FlashRule, RedFlashRule, Region, RuleSet, RuleSetId, TRANSITION_LOOKBACK,
-    VisualAngle,
+    FinePatternTest, FlashRule, MichelsonContrast, RedFlashRule, Region, RuleSet, RuleSetId,
+    TRANSITION_LOOKBACK, VisualAngle,
 };
 use crate::photometry::{SDR_WHITE_CD_M2, SdrVideoDisplay};
 
@@ -27,6 +29,22 @@ const LEAST_CHANGE_PERCENT: u32 = 10;
 /// Definition of a general flash: "the relative luminance of the darker
 /// image is below 0.80".
 const DARKER_STATE_BELOW_PERCENT: u32 = 80;
+
+/// The Understanding page for 2.3.1, content in other colour spaces than
+/// sRGB, citing ITU-R BT.1702: a general flash is "a change in luminance of
+/// 20 cd/m2 or more where the darker image is below 160 cd/m2", and for HDR
+/// content with the darker image at "160 cd/m2 or more" a Michelson contrast
+/// of "1/17 or greater". WCAG's own wording decides the boundary, see
+/// `docs/adr/0042-photometric-model-per-standard-and-content-type.md`.
+const HDR_CRITICAL_DIFFERENCE: CriticalDifference = CriticalDifference {
+    least_change_cd_m2: 20,
+    darker_state_below_cd_m2: 160,
+    bright_state_contrast: Some(MichelsonContrast {
+        numerator: 1,
+        denominator: 17,
+        comparison: Comparison::OrMore,
+    }),
+};
 
 /// The definition of the thresholds: "no more than three general flashes"
 /// within any one-second period.
@@ -82,7 +100,7 @@ pub const WCAG_2_3_1: RuleSet = RuleSet {
     standard: "WCAG 2.0, 2.1 and 2.2, Success Criterion 2.3.1",
     edition: "text of WCAG 2.2, measured with the current red definition",
     provisional: false,
-    analysis_version: 1,
+    analysis_version: 2,
     // The Understanding page for 2.3.1 sends content outside sRGB to the
     // limits of ITU-R BT.1702, whose Annex 2 Table 1 uses BT.1886.
     sdr_video_display: SdrVideoDisplay::Bt1886,
@@ -97,6 +115,7 @@ pub const WCAG_2_3_1: RuleSet = RuleSet {
             // images, for HDR content only.
             bright_state_contrast: None,
         },
+        hdr_critical_difference: HDR_CRITICAL_DIFFERENCE,
         lookback: TRANSITION_LOOKBACK,
         flash_limit: FLASH_LIMIT,
         // The text has no upper limit on the flash rate.
@@ -116,6 +135,9 @@ pub const WCAG_2_3_1: RuleSet = RuleSet {
     },
     interpretations: &[
         SDR_VIDEO_ON_A_BT1886_DISPLAY,
+        PQ_AT_ITS_ABSOLUTE_LUMINANCE,
+        HLG_ON_A_1000_CD_M2_DISPLAY,
+        HDR_LIMITS_OF_THE_UNDERSTANDING_PAGE,
         TRANSITION_WITHIN_66_MS,
         CONSECUTIVE_FRAMES_ARE_ALWAYS_COMPARED,
         RUNS_IN_A_HALF_OPEN_SECOND,

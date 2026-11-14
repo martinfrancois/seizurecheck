@@ -31,6 +31,10 @@ pub enum Primaries {
     Bt601Line625,
     /// ITU-R BT.2020, which BT.2100 shares.
     Bt2020,
+    /// The P3 primaries of SMPTE EG 432-1 with the D65 white, as HDR
+    /// masters often are. P3 with the white of digital cinema is not one of
+    /// these sets.
+    P3D65,
 }
 
 /// The transfer function of the content, grouped by the display it is made for.
@@ -43,9 +47,11 @@ pub enum Transfer {
     /// All three are made for the same reference display, and the display is
     /// what photometry models.
     SdrVideo,
-    /// SMPTE ST 2084 perceptual quantizer. No photometric model exists yet.
+    /// SMPTE ST 2084 perceptual quantizer, as ITU-R BT.2100 defines it: HDR
+    /// content coded in absolute luminance up to 10,000 cd/m2.
     Pq,
-    /// ITU-R BT.2100 hybrid log-gamma. No photometric model exists yet.
+    /// ITU-R BT.2100 hybrid log-gamma: HDR content coded relative to the
+    /// peak of the display.
     Hlg,
 }
 
@@ -61,6 +67,10 @@ impl fmt::Display for Transfer {
 }
 
 /// How the three stored components of a pixel encode R'G'B'.
+///
+/// Constant-luminance Y'CbCr of BT.2020 and `ICtCp` of BT.2100 have no
+/// variant: the analysis can't convert them, so a decoder refuses such
+/// content before it builds a frame.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Matrix {
     /// The components are R', G' and B' themselves.

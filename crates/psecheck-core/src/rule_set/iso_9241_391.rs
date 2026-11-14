@@ -1,4 +1,5 @@
-//! ISO 9241-391, provisional: luminance and red flashes on SDR content.
+//! ISO 9241-391, provisional: luminance and red flashes on SDR, PQ and HLG
+//! content.
 //!
 //! The limits come from the 2014 draft and secondary sources, because the
 //! published 2016 text has not been read. The draft is restated here in our
@@ -6,6 +7,7 @@
 
 use super::interpretation::{
     CONSECUTIVE_FRAMES_ARE_ALWAYS_COMPARED, FAST_FLASHES_MERGE, FLASH_AREA_IS_COUNTED_PER_PIXEL,
+    HLG_ON_A_1000_CD_M2_DISPLAY, NO_HDR_RULE_SO_THE_SDR_LIMITS_APPLY, PQ_AT_ITS_ABSOLUTE_LUMINANCE,
     RED_AGAINST_BLACK_COUNTS, RED_DISTANCE_HAS_THIN_EVIDENCE, RED_ON_LINEAR_LIGHT_COUNTED_APART,
     RUNS_IN_A_HALF_OPEN_SECOND, SDR_VIDEO_ON_THE_OFCOM_TABLE, SRGB_CONTENT_ON_A_200_CD_M2_SCREEN,
     THE_WHOLE_FRAME_IS_ANALYSED, TRANSITION_WITHIN_66_MS,
@@ -22,6 +24,14 @@ const LEAST_CHANGE_CD_M2: u32 = 20;
 
 /// 5.2.1 i of the 2014 draft: the darker image is below 160 cd/m2.
 const DARKER_STATE_BELOW_CD_M2: u32 = 160;
+
+/// 5.2.1 i of the 2014 draft: the two numbers above. The draft has no rule
+/// for a darker image at 160 cd/m2 or above.
+const CRITICAL_DIFFERENCE: CriticalDifference = CriticalDifference {
+    least_change_cd_m2: LEAST_CHANGE_CD_M2,
+    darker_state_below_cd_m2: DARKER_STATE_BELOW_CD_M2,
+    bright_state_contrast: None,
+};
 
 /// 5.2.1 iii of the 2014 draft: more than 3 flashes in any one second.
 const FLASH_LIMIT: u32 = 3;
@@ -56,18 +66,17 @@ pub const ISO_9241_391: RuleSet = RuleSet {
     standard: "ISO 9241-391",
     edition: "provisional, from the 2014 draft ISO/DIS 9241-391",
     provisional: true,
-    analysis_version: 2,
+    analysis_version: 3,
     // Annex D only draws a typical curve. The limits and the 200 cd/m2 screen
     // are Ofcom's, so the display is Ofcom's too.
     sdr_video_display: SdrVideoDisplay::OfcomTable,
     luminance_flash: FlashRule {
         clause: "5.2.1",
-        critical_difference: CriticalDifference {
-            least_change_cd_m2: LEAST_CHANGE_CD_M2,
-            darker_state_below_cd_m2: DARKER_STATE_BELOW_CD_M2,
-            // 5.2.1 i has no rule for a darker image at 160 cd/m2 or above.
-            bright_state_contrast: None,
-        },
+        critical_difference: CRITICAL_DIFFERENCE,
+        // The text has no rule for HDR content. Its SDR limits apply to the
+        // displayed luminance, the stricter of the two readings, see
+        // `docs/adr/0042-photometric-model-per-standard-and-content-type.md`.
+        hdr_critical_difference: CRITICAL_DIFFERENCE,
         lookback: TRANSITION_LOOKBACK,
         flash_limit: FLASH_LIMIT,
         merge_interval: Some(Interval::fraction(1, FASTEST_COUNTED_FLASHES_PER_SECOND)),
@@ -82,6 +91,9 @@ pub const ISO_9241_391: RuleSet = RuleSet {
     interpretations: &[
         SRGB_CONTENT_ON_A_200_CD_M2_SCREEN,
         SDR_VIDEO_ON_THE_OFCOM_TABLE,
+        PQ_AT_ITS_ABSOLUTE_LUMINANCE,
+        HLG_ON_A_1000_CD_M2_DISPLAY,
+        NO_HDR_RULE_SO_THE_SDR_LIMITS_APPLY,
         TRANSITION_WITHIN_66_MS,
         CONSECUTIVE_FRAMES_ARE_ALWAYS_COMPARED,
         RUNS_IN_A_HALF_OPEN_SECOND,

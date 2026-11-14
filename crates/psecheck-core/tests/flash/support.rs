@@ -257,29 +257,41 @@ pub fn repeated(pattern: &[[u16; 3]], times: usize) -> Vec<[u16; 3]> {
     pattern.repeat(times)
 }
 
+/// The colour description of a test generator encoding.
+pub fn colour_of(encoding: ColourEncoding) -> ColourDescription {
+    let (primaries, transfer, range) = match encoding {
+        ColourEncoding::Srgb => (Primaries::Bt709, Transfer::Srgb, Range::Full),
+        ColourEncoding::Bt709Video => (Primaries::Bt709, Transfer::SdrVideo, Range::Narrow),
+        ColourEncoding::Bt2100Pq => (Primaries::Bt2020, Transfer::Pq, Range::Narrow),
+        ColourEncoding::Bt2100Hlg => (Primaries::Bt2020, Transfer::Hlg, Range::Narrow),
+    };
+    ColourDescription {
+        primaries,
+        transfer,
+        matrix: Matrix::Identity,
+        range,
+    }
+}
+
 /// The frame format the analysis reads a test generator frame as.
 pub fn format_of(frame: &psecheck_testgen::Frame) -> FrameFormat {
-    let (transfer, range) = match frame.colour_encoding {
-        ColourEncoding::Srgb => (Transfer::Srgb, Range::Full),
-        ColourEncoding::Bt709Video => (Transfer::SdrVideo, Range::Narrow),
-    };
     FrameFormat {
         width: frame.width,
         height: frame.height,
         bit_depth: BitDepth::new(frame.bit_depth).expect("a bit depth the generator renders"),
-        colour: ColourDescription {
-            primaries: Primaries::Bt709,
-            transfer,
-            matrix: Matrix::Identity,
-            range,
-        },
+        colour: colour_of(frame.colour_encoding),
         field_order: FieldOrder::Progressive,
     }
 }
 
-/// A test generator frame as a frame of the analysis.
-pub fn core_frame(frame: psecheck_testgen::Frame) -> Frame {
-    let format = format_of(&frame);
+/// A test generator frame as a frame of the analysis with the colour
+/// description `colour`, as a decoder that reads wrong tags or none hands it
+/// over.
+pub fn core_frame_as(frame: psecheck_testgen::Frame, colour: ColourDescription) -> Frame {
+    let format = FrameFormat {
+        colour,
+        ..format_of(&frame)
+    };
     let timestamp = Timestamp {
         pts: frame.timestamp,
         time_base: TimeBase::new(frame.time_base.numerator, frame.time_base.denominator)
@@ -305,11 +317,36 @@ pub fn analyse_under(
     definition: &VideoDefinition,
     rule_sets: &[RuleSet],
 ) -> Analysis {
-    let mut frames = definition
+    analyse_as(
+        viewing_condition,
+        definition,
+        colour_of(definition.colour_encoding),
+        rule_sets,
+    )
+}
+
+/// Renders `definition`, tags its frames with `colour` and analyses them
+/// against `rule_sets` under `viewing_condition`.
+pub fn analyse_as(
+    viewing_condition: ViewingCondition,
+    definition: &VideoDefinition,
+    colour: ColourDescription,
+    rule_sets: &[RuleSet],
+) -> Analysis {
+    let frames = definition
         .frames()
         .expect("a definition that renders")
-        .map(core_frame)
-        .peekable();
+        .map(|frame| core_frame_as(frame, colour));
+    analyse_frames(viewing_condition, frames, rule_sets)
+}
+
+/// Analyses `frames` against `rule_sets` under `viewing_condition`.
+pub fn analyse_frames(
+    viewing_condition: ViewingCondition,
+    frames: impl Iterator<Item = Frame>,
+    rule_sets: &[RuleSet],
+) -> Analysis {
+    let mut frames = frames.peekable();
     let format = *frames.peek().expect("at least one frame").format();
     let mut analyzer = Analyzer::new(rule_sets, viewing_condition, format)
         .expect("content the rule sets can measure");
@@ -321,8 +358,8 @@ pub fn analyse_under(
 
 /// The ids of the interpretations a verdict of `rule_set` on `video` relied
 /// on.
-pub fn interpretation_ids(video: &Video, rule_set: RuleSet) -> Vec<&'static str> {
-    analyse(&video.definition(), &[rule_set]).results[0]
+pub fn interpretation_ids(video: &Video, rule_set: &RuleSet) -> Vec<&'static str> {
+    analyse(&video.definition(), &[*rule_set]).results[0]
         .interpretations
         .iter()
         .map(|interpretation| interpretation.id)
@@ -366,8 +403,8 @@ pub fn windowed_verdicts(definition: &VideoDefinition) -> WindowedVerdicts {
 }
 
 /// The kind of each failure of `rule_set` on `definition`.
-pub fn kinds_under(definition: &VideoDefinition, rule_set: RuleSet) -> Vec<FlashKind> {
-    analyse(definition, &[rule_set]).results[0]
+pub fn kinds_under(definition: &VideoDefinition, rule_set: &RuleSet) -> Vec<FlashKind> {
+    analyse(definition, &[*rule_set]).results[0]
         .failures
         .iter()
         .map(|failure| failure.kind)

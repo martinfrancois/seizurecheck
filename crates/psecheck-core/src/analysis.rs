@@ -27,7 +27,7 @@ use crate::flash::detection::{Direction, detect};
 use crate::flash::history::History;
 use crate::flash::red::{self, RedPlanes};
 use crate::frame::{Frame, FrameError, FrameFormat, Timestamp};
-use crate::photometry::{Photometer, PhotometricModel, PhotometryError};
+use crate::photometry::{Photometer, PhotometricModel};
 use crate::rule_set::{
     Admission, AreaLimit, AreaTest, COUNTING_WINDOW, ChromaticityDistance, CriticalDifference,
     FlashKind, FlashRule, Interpretation, Interval, Region, ReliedOn, RuleSet, RuleSetId,
@@ -107,6 +107,10 @@ pub struct RuleSetResult {
     /// The failures in the order they began. Where a luminance flash and a
     /// red flash begin at the same frame, the luminance flash comes first.
     pub failures: Vec<Failure>,
+    /// The photometric model the verdict measured the video with. The
+    /// content's transfer function and the rule set's display for SDR video
+    /// decide it.
+    pub photometric_model: PhotometricModel,
     /// The interpretations this verdict relied on.
     pub interpretations: Vec<Interpretation>,
     /// The window the area limit was measured in, in pixels of the frame,
@@ -168,8 +172,6 @@ pub enum AnalysisError {
     /// The format has 2^32 pixels or more, and a selected rule set measures
     /// windows, whose pixels are counted in 32 bits.
     TooManyPixels,
-    /// The content can't be measured, for example PQ or HLG content.
-    Photometry(PhotometryError),
     /// A frame's size, bit depth, colour description or field order differs
     /// from the format the analysis was started with.
     FormatChanged {
@@ -201,7 +203,6 @@ impl fmt::Display for AnalysisError {
                 "the frame has more than {} pixels, the most a rule set that measures windows can count",
                 u32::MAX
             ),
-            Self::Photometry(error) => error.fmt(formatter),
             Self::FormatChanged { frame } => write!(
                 formatter,
                 "frame {frame} has another size, bit depth, colour description or field order than the video started with"
@@ -599,6 +600,8 @@ impl KindState {
 #[derive(Debug)]
 struct RuleState {
     rule_set: RuleSet,
+    /// The photometric model its verdict is measured with.
+    photometric_model: PhotometricModel,
     /// The index of the detection stage of its luminance transitions.
     detection: usize,
     /// The index of the detection stage of its red transitions.
@@ -715,11 +718,9 @@ impl Analyzer {
     ///
     /// # Errors
     ///
-    /// [`AnalysisError::Photometry`] when no photometric model exists for
-    /// the content, as for PQ and HLG. [`AnalysisError::Format`] when the
-    /// format has no pixels or more than the platform can address.
-    /// [`AnalysisError::TooManyPixels`] when it has 2^32 pixels or more and
-    /// a selected rule set measures windows.
+    /// [`AnalysisError::Format`] when the format has no pixels or more than
+    /// the platform can address. [`AnalysisError::TooManyPixels`] when it
+    /// has 2^32 pixels or more and a selected rule set measures windows.
     pub fn new(
         rule_sets: &[RuleSet],
         viewing_condition: ViewingCondition,
@@ -748,17 +749,19 @@ impl Analyzer {
             scratch: Scratch::default(),
         };
         for rule_set in rule_sets {
-            let model =
-                PhotometricModel::for_content(format.colour.transfer, rule_set.sdr_video_display)
-                    .map_err(AnalysisError::Photometry)?;
+            let transfer = format.colour.transfer;
+            let model = PhotometricModel::for_content(transfer, rule_set.sdr_video_display);
             let photometry = analyzer.photometry_stage(model, pixels);
             // A red flash is counted within the limits of the luminance
             // flash, see
             // docs/adr/0068-a-red-flash-rule-holds-what-differs-from-the-luminance-rule.md
             let rule = &rule_set.luminance_flash;
             let red_rule = &rule_set.red_flash;
-            let detection =
-                analyzer.detection_stage(photometry, rule.critical_difference, rule.lookback);
+            let detection = analyzer.detection_stage(
+                photometry,
+                rule.critical_difference_for(transfer),
+                rule.lookback,
+            );
             let red_detection = analyzer.red_detection_stage(
                 photometry,
                 red_rule.chromaticity_distance,
@@ -783,6 +786,7 @@ impl Analyzer {
             });
             analyzer.rules.push(RuleState {
                 rule_set: *rule_set,
+                photometric_model: model,
                 detection,
                 red_detection,
                 window: window_of(rule.area.region, viewing_condition, &format),
@@ -1147,6 +1151,7 @@ impl Analyzer {
                         Verdict::Fail
                     },
                     failures,
+                    photometric_model: rule.photometric_model,
                     interpretations,
                     window: rule.window,
                 }
@@ -1248,6 +1253,9 @@ impl ReliedOn {
             Self::Always => true,
             Self::SrgbContent => seen.transfer == Transfer::Srgb,
             Self::SdrVideoContent => seen.transfer == Transfer::SdrVideo,
+            Self::PqContent => seen.transfer == Transfer::Pq,
+            Self::HlgContent => seen.transfer == Transfer::Hlg,
+            Self::HdrContent => matches!(seen.transfer, Transfer::Pq | Transfer::Hlg),
             Self::FrameGapAboveLookback => seen.gap_above_lookback,
             Self::FastFlashesMerged => seen.merged,
             Self::RedAgainstBlack => seen.red_against_black,

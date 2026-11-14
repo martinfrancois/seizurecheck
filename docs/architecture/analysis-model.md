@@ -7,8 +7,8 @@ standards themselves.
 
 Status: design, written before the analysis code. `psecheck-core` implements the luminance
 flashes and the red flashes of ITU-R BT.1702-3, Ofcom, ISO 9241-391, WCAG 2.3.1 and the Trace
-Center 2024 proposal on SDR content, with the viewing condition and the windows. The NHK/JBA rule
-set, HDR content and warnings are design only. A throwaway prototype tested every choice on
+Center 2024 proposal on SDR and HDR content, with the viewing condition and the windows. The
+NHK/JBA rule set and warnings are design only. A throwaway prototype tested every choice on
 this page that Trace's test media can test. [Trace test media](../research/trace-test-media.md)
 holds the results. Regular patterns are out of scope here and get their own page; the section on
 the shape of the core says what this design leaves ready for them.
@@ -125,7 +125,10 @@ Where the numbers come from:
   whenever it applied.
 - Bit depth and range. `V` comes from the code value at the file's bit depth `n`. Narrow
   range: `V = (D - 64 * 2^(n-10)) / (876 * 2^(n-10))`, clamped to at least 0 and allowed to exceed
-  1 up to the highest code. Full range: `V = D / (2^n - 1)`.
+  1 up to the highest code. Full range: `V = D / (2^n - 1)`. PQ and HLG take a level above 1 as
+  1, so a code value above nominal peak shows nominal peak, and their mastering-display and
+  content-light-level metadata change nothing
+  ([ADR 0090](../adr/0090-hdr-signals-end-at-their-nominal-peak-and-ignore-their-metadata.md)).
 
 ### What photometry produces per pixel
 
@@ -163,7 +166,16 @@ The steps, all in integers ([ADR
    `v = round(9 * Y * 65,536 / d)`, rounding half up.
 
 HLG needs one more step because its display light depends on the pixel's own luminance: the
-system gamma is applied through a second table indexed by scene luminance.
+system gamma is applied through a second table indexed by scene luminance
+([ADR 0090](../adr/0090-hdr-signals-end-at-their-nominal-peak-and-ignore-their-metadata.md)).
+The table of step 2 holds scene light, the inverse of the HLG curve, in units of 2^-24 of nominal
+peak and at most 1. Step 3 gives the scene luminance `Ys` in the same units. A second table holds
+`G[i] = round(1,000 * 65,536 * (i / 65,536) ^ 1.2)` for `i` from 0 to 65,536. With
+`i = Ys >> 8`, the display luminance is
+`G[i] + (((G[i + 1] - G[i]) * (Ys & 255) + 128) >> 8)`. Steps 4 and 5 use the scene light: the
+system gamma scales the three components by one factor, which cancels in the red share and in u'
+and v'. PQ needs no extra step: its table holds the absolute luminance of each component, up to
+10,000 cd/m2, 655,360,000 units.
 
 Worked example, sRGB content, 8 bit:
 
@@ -816,6 +828,9 @@ What the code has of this today, and where it differs:
   in a window, the failure's area is the most a single window holds, and the failure names the
   first such window in row order. Under the Trace proposal the area is every pixel over the
   count, and no window is named.
+- A result names the photometric model its verdict used, and the analysis the colour description
+  it measured, so a report can say which display a verdict assumed. A file with wrong tags is
+  measured as its tags say: PQ content without tags is read as SDR video.
 - A result lists the interpretations it relied on: those of the content's kind, the merge of fast
   flashes only when a run merged, the rule for the frame before only when two frames were
   more than 66 ms apart, the rule for red against black only when a red transition against
@@ -841,8 +856,11 @@ What the code has of this today, and where it differs:
   that all stages share. With all five rule sets, sRGB content has one photometric model and,
   per kind of flash, two detection stages and four counting stages: 293 bytes per pixel or
   608 MB for 1920 by 1080. SDR video has two models, three detection stages and five counting
-  stages per kind: 370 bytes per pixel or 767 MB. Eight tenths of that are the run rings, which
-  exist for both kinds in every video.
+  stages per kind: 370 bytes per pixel or 767 MB. PQ and HLG content has one model, three
+  detection stages and five counting stages for luminance flashes, and two and four for red
+  flashes: 324 bytes per pixel or 672 MB, at any bit depth, since code values take 16 bits each.
+  Eight tenths of each figure are the run rings, which exist for both kinds in every video. HLG
+  adds its system gamma table of 256 KiB once per analysis.
 - Time per 1920 by 1080 frame with all five rule sets, measured like the table in ADR 0065 with
   `cargo run --release -p psecheck-core --example analysis_speed` on one core of a shared x86-64
   machine: 27 ms for a still picture, 129 ms when the whole frame flashes between black and
@@ -852,6 +870,12 @@ What the code has of this today, and where it differs:
   ADR 0067, so the five rule sets take 1.8 to 2.4 times as long as those three. The peak memory
   was 609 MB and 765 MB. On noise every pixel goes through the fine pattern test or the gate at
   every frame.
+- 10-bit PQ and HLG content with all five rule sets, in one run on the same machine at a load
+  of about 2.5: 18.9 and 20.6 ms for a still picture, 76.0 and 77.6 ms when the whole frame
+  flashes between black and white, 174.9 and 175.4 ms between black and red, and 312.0 and
+  273.3 ms for noise. 10-bit SDR video took 24.2, 81.7, 222.0 and 288.7 ms in the same run. HDR
+  content has one photometry stage where SDR video has two, so it is no slower apart from noise
+  under PQ. The peak memory was 672 MB, against 765 MB for SDR video.
 - Shared in one pass: colour conversion once; photometry once per photometric model; detection
   and counting once per detector, where detectors that differ only in merge interval or admission
   rule share the detection; only the area stage and the events are per rule set.

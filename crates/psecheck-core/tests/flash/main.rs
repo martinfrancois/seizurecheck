@@ -15,6 +15,7 @@ mod count;
 mod fast_flashes;
 mod fine_patterns;
 mod frame_rates;
+mod hdr;
 mod luminance;
 mod pacing;
 mod red;

@@ -115,27 +115,28 @@ fn a_merged_run_stays_among_the_newest_runs() {
 #[test]
 fn a_verdict_that_merged_fast_flashes_says_so() {
     assert!(
-        interpretation_ids(&alternating_frames(144), ISO_9241_391).contains(&"fast-flashes-merge")
+        interpretation_ids(&alternating_frames(144), &ISO_9241_391).contains(&"fast-flashes-merge")
     );
     assert!(
-        !interpretation_ids(&alternating_frames(120), ISO_9241_391).contains(&"fast-flashes-merge")
+        !interpretation_ids(&alternating_frames(120), &ISO_9241_391)
+            .contains(&"fast-flashes-merge")
     );
     assert!(
-        !interpretation_ids(&alternating_frames(144), ITU_R_BT1702_3)
+        !interpretation_ids(&alternating_frames(144), &ITU_R_BT1702_3)
             .contains(&"fast-flashes-merge")
     );
     for frames_per_second in [144, 240] {
         assert!(
-            interpretation_ids(&alternating_frames(frames_per_second), TRACE_2024)
+            interpretation_ids(&alternating_frames(frames_per_second), &TRACE_2024)
                 .contains(&"fast-flashes-within-15-ms-merge")
         );
     }
     assert!(
-        !interpretation_ids(&alternating_frames(120), TRACE_2024)
+        !interpretation_ids(&alternating_frames(120), &TRACE_2024)
             .contains(&"fast-flashes-within-15-ms-merge")
     );
     assert_eq!(
-        interpretation_ids(&alternating_frames(144), WCAG_2_3_1),
-        interpretation_ids(&alternating_frames(120), WCAG_2_3_1)
+        interpretation_ids(&alternating_frames(144), &WCAG_2_3_1),
+        interpretation_ids(&alternating_frames(120), &WCAG_2_3_1)
     );
 }

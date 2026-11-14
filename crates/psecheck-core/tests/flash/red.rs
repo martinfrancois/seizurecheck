@@ -108,7 +108,7 @@ fn kinds_at_a_distance_of(mut rule_set: RuleSet, units: u32) -> Vec<FlashKind> {
     rule_set.red_flash.chromaticity_distance.numerator = units;
     rule_set.red_flash.chromaticity_distance.denominator = 65_536;
     let video = flashing(8, [246, 20, 54], [160, 115, 83]);
-    kinds_under(&video.definition(), rule_set)
+    kinds_under(&video.definition(), &rule_set)
 }
 
 #[test]
@@ -145,12 +145,12 @@ fn a_verdict_that_counted_red_against_black_says_so() {
     let against_grey = flashing(8, RED, GREY);
     for rule_set in RULE_SETS {
         assert!(
-            interpretation_ids(&against_black, rule_set).contains(&"red-against-black-counts"),
+            interpretation_ids(&against_black, &rule_set).contains(&"red-against-black-counts"),
             "{}",
             rule_set.standard
         );
         assert!(
-            !interpretation_ids(&against_grey, rule_set).contains(&"red-against-black-counts"),
+            !interpretation_ids(&against_grey, &rule_set).contains(&"red-against-black-counts"),
             "{}",
             rule_set.standard
         );
@@ -351,8 +351,8 @@ fn fast_red_flashes_merge_under_iso_and_the_proposal() {
     // ISO merges within 1/65 s and the Trace Center 2024 proposal within
     // 15 ms.
     assert_eq!(video.verdicts(), [Fail, Fail, Fail, Pass, Pass]);
-    assert!(interpretation_ids(&video, ISO_9241_391).contains(&"fast-flashes-merge"));
-    assert!(!interpretation_ids(&video, OFCOM_ANNEX_1).contains(&"fast-flashes-merge"));
+    assert!(interpretation_ids(&video, &ISO_9241_391).contains(&"fast-flashes-merge"));
+    assert!(!interpretation_ids(&video, &OFCOM_ANNEX_1).contains(&"fast-flashes-merge"));
 }
 
 #[test]
@@ -362,8 +362,8 @@ fn red_flashes_at_120_frames_per_second_do_not_merge() {
     let changes: Vec<usize> = (1..180).collect();
     let video = Video::full_frame((120, 1), toggling(GREY, RED, &changes, 180));
     assert_eq!(video.kinds(), all_fail_for(&[Red]));
-    assert!(!interpretation_ids(&video, ISO_9241_391).contains(&"fast-flashes-merge"));
-    assert!(!interpretation_ids(&video, TRACE_2024).contains(&"fast-flashes-within-15-ms-merge"));
+    assert!(!interpretation_ids(&video, &ISO_9241_391).contains(&"fast-flashes-merge"));
+    assert!(!interpretation_ids(&video, &TRACE_2024).contains(&"fast-flashes-within-15-ms-merge"));
 }
 
 // What a failure reports.

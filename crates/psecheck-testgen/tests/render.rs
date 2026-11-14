@@ -235,3 +235,29 @@ fn sdr_video_code_values_reach_the_frames_as_they_are_defined() {
     assert_eq!(pixels(&frames[3]), vec![BG; 6]);
     assert_eq!(pixels(&frames[4]), vec![B, B, BG, BG, B, BG]);
 }
+
+#[test]
+fn hdr_code_values_reach_the_frames_at_10_bit_as_they_are_defined() {
+    for colour_encoding in [ColourEncoding::Bt2100Pq, ColourEncoding::Bt2100Hlg] {
+        let mut definition = VideoDefinition {
+            bit_depth: 10,
+            colour_encoding,
+            background: [64, 64, 64],
+            ..definition()
+        };
+        definition.layers[0].colours = vec![Some([940, 552, 64])];
+        definition.layers[1].colours = vec![None];
+        let frames: Vec<Frame> = definition.frames().expect("valid").collect();
+
+        assert!(
+            frames
+                .iter()
+                .all(|frame| frame.colour_encoding == colour_encoding && frame.bit_depth == 10),
+            "{colour_encoding:?}"
+        );
+        let Samples::Sixteen(samples) = &frames[0].samples else {
+            panic!("10-bit samples are stored in 16 bits");
+        };
+        assert_eq!(&samples[..3], &[940, 552, 64], "{colour_encoding:?}");
+    }
+}

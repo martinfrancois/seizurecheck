@@ -1,5 +1,6 @@
 //! Photometry: from R'G'B' code values to screen luminance, the saturated-red
-//! flag and the chromaticity on the CIE 1976 u'v' diagram.
+//! flag and the chromaticity on the CIE 1976 u'v' diagram, for SDR content
+//! and for PQ and HLG content.
 //!
 //! `docs/architecture/analysis-model.md` in the repository is the design this
 //! module implements. Everything here is integer arithmetic. The one
@@ -32,13 +33,22 @@ pub const LUMINANCE_UNITS_PER_CD_M2: u32 = 1 << FRACTION_BITS;
 /// 10% and 80% of the maximum are 20 and 160 cd/m2.
 pub const SDR_WHITE_CD_M2: u32 = 200;
 
-/// The largest light a lookup table may hold, 4,096 cd/m2.
+/// The highest luminance PQ content codes, in cd/m2: SMPTE ST 2084 as ITU-R
+/// BT.2100 Table 4 uses it, and the PQ peak of ITU-R BT.1702-3 Annex 2.
+pub const PQ_PEAK_CD_M2: u32 = 10_000;
+
+/// The peak of the display HLG content is measured on, in cd/m2: ITU-R
+/// BT.1702-3 Annex 1 note 3 and Annex 2, and the nominal peak of the
+/// reference display of ITU-R BT.2100 Table 5.
+pub const HLG_PEAK_CD_M2: u32 = 1_000;
+
+/// The largest light a lookup table may hold, 16,384 cd/m2.
 ///
-/// The chromaticity division multiplies light by up to `9 * 65,536 * 65,536`
-/// in 64 bits, which holds below 2^28.8 units. Every SDR table stays below
-/// 250 cd/m2. A model for PQ, which reaches 10,000 cd/m2, has to widen that
-/// division first.
-pub const MAX_LIGHT: u32 = 1 << 28;
+/// PQ reaches 10,000 cd/m2, 655,360,000 units, the most of any model; the
+/// SDR tables stay below 250 cd/m2. A weighted sum of three such values fits
+/// 64 bits with room to spare, and the chromaticity division multiplies them
+/// by up to `9 * 65,536 * 65,536` in 128 bits.
+pub const MAX_LIGHT: u32 = 1 << 30;
 
 /// The u'v' diagram is measured in units of 1/65,536.
 pub const CHROMATICITY_UNITS: u32 = 1 << FRACTION_BITS;
@@ -48,6 +58,16 @@ const FRACTION_BITS: u32 = 16;
 
 /// Half a unit before a shift by [`FRACTION_BITS`], to round half up.
 const HALF: u64 = 1 << (FRACTION_BITS - 1);
+
+/// The HLG table holds scene light in units of 2^-24 of the light at nominal
+/// peak. The scene luminance of a pixel, the weighted sum of the three, is
+/// in the same units and at most 2^24.
+const HLG_SCENE_FRACTION_BITS: u32 = 24;
+
+/// The system gamma table has one entry per 2^8 units of scene luminance,
+/// 65,537 entries from black to nominal peak. A scene luminance between two
+/// entries is interpolated linearly.
+const SYSTEM_GAMMA_STEP_BITS: u32 = 8;
 
 /// A saturated red has a red share R/(R+G+B) of at least 4/5 on linear light:
 /// ISO 9241-391 Annex C (2014 draft) and the WCAG 2.2 definition of general
@@ -70,42 +90,45 @@ pub enum SdrVideoDisplay {
     OfcomTable,
 }
 
-/// How stored colour values map to the light of a screen with white at
-/// [`SDR_WHITE_CD_M2`].
+/// How stored colour values map to the light of a screen.
 ///
 /// Which model a standard uses for which content is decided in
-/// `docs/adr/0042-photometric-model-per-standard-and-content-type.md`.
+/// `docs/adr/0042-photometric-model-per-standard-and-content-type.md`, and
+/// what the two HDR models do with levels above nominal peak and with HDR
+/// metadata in
+/// `docs/adr/0090-hdr-signals-end-at-their-nominal-peak-and-ignore-their-metadata.md`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum PhotometricModel {
-    /// The transfer function of IEC 61966-2-1.
+    /// The transfer function of IEC 61966-2-1, white at [`SDR_WHITE_CD_M2`].
     Srgb,
-    /// A power of 2.4 with black at 0 (ITU-R BT.1886).
+    /// A power of 2.4 with black at 0 (ITU-R BT.1886), white at
+    /// [`SDR_WHITE_CD_M2`].
     Bt1886,
     /// `((v + 19) / 719) ^ 2.2` with `v` in millivolts from 0 to 700, fitted
-    /// to Ofcom's voltage table.
+    /// to Ofcom's voltage table, white at [`SDR_WHITE_CD_M2`].
     OfcomTable,
+    /// The PQ curve of ITU-R BT.2100 at the absolute luminance it codes, up to
+    /// [`PQ_PEAK_CD_M2`].
+    Pq,
+    /// HLG on the reference display of ITU-R BT.2100 with its peak at
+    /// [`HLG_PEAK_CD_M2`], black at 0 and a system gamma of 1.2 on the
+    /// luminance of each pixel.
+    Hlg,
 }
 
 impl PhotometricModel {
     /// The model for content with this transfer function, under a rule set
-    /// that assumes `display` for SDR video.
-    ///
-    /// # Errors
-    ///
-    /// [`PhotometryError::UnsupportedTransfer`] for PQ and HLG content, which
-    /// has no model yet. Measuring it with an SDR model would give a verdict
-    /// about the wrong luminance.
-    pub fn for_content(
-        transfer: Transfer,
-        display: SdrVideoDisplay,
-    ) -> Result<Self, PhotometryError> {
+    /// that assumes `display` for SDR video. PQ and HLG content has the same
+    /// model under every rule set.
+    #[must_use]
+    pub fn for_content(transfer: Transfer, display: SdrVideoDisplay) -> Self {
         match (transfer, display) {
-            (Transfer::Srgb, _) => Ok(Self::Srgb),
-            (Transfer::SdrVideo, SdrVideoDisplay::Bt1886) => Ok(Self::Bt1886),
-            (Transfer::SdrVideo, SdrVideoDisplay::OfcomTable) => Ok(Self::OfcomTable),
-            (Transfer::Pq | Transfer::Hlg, _) => {
-                Err(PhotometryError::UnsupportedTransfer(transfer))
-            }
+            (Transfer::Srgb, _) => Self::Srgb,
+            (Transfer::SdrVideo, SdrVideoDisplay::Bt1886) => Self::Bt1886,
+            (Transfer::SdrVideo, SdrVideoDisplay::OfcomTable) => Self::OfcomTable,
+            (Transfer::Pq, _) => Self::Pq,
+            (Transfer::Hlg, _) => Self::Hlg,
         }
     }
 
@@ -114,6 +137,8 @@ impl PhotometricModel {
         match self {
             Self::Srgb => Transfer::Srgb,
             Self::Bt1886 | Self::OfcomTable => Transfer::SdrVideo,
+            Self::Pq => Transfer::Pq,
+            Self::Hlg => Transfer::Hlg,
         }
     }
 }
@@ -143,7 +168,7 @@ impl Chromaticity {
 
     /// The chromaticity of light with these tristimulus values, or `None`
     /// when there is no light.
-    const fn of_tristimulus([x, y, z]: [u64; 3]) -> Option<Self> {
+    fn of_tristimulus([x, y, z]: [u64; 3]) -> Option<Self> {
         let sum = x + 15 * y + 3 * z;
         if sum == 0 {
             return None;
@@ -157,17 +182,13 @@ impl Chromaticity {
 
 /// `part / whole` in units of 1/65,536, rounded half up. A share above the
 /// largest `u16` is limited to it; u' and v' of real light stay below 0.63.
-const fn rounded_share(part: u64, whole: u64) -> u16 {
-    let share = ((part << FRACTION_BITS) + whole / 2) / whole;
-    if share > u16::MAX as u64 {
-        return u16::MAX;
-    }
-    #[expect(
-        clippy::cast_possible_truncation,
-        reason = "checked against u16::MAX on the lines above"
-    )]
-    let share = share as u16;
-    share
+///
+/// The division runs in 128 bits: light of 10,000 cd/m2 makes `part` reach
+/// 2^48.5, and the shift by 16 bits would leave 64 bits.
+fn rounded_share(part: u64, whole: u64) -> u16 {
+    let whole = u128::from(whole);
+    let share = ((u128::from(part) << FRACTION_BITS) + whole / 2) / whole;
+    u16::try_from(share).unwrap_or(u16::MAX)
 }
 
 /// What photometry gives for one pixel.
@@ -333,12 +354,23 @@ const BT2020: PrimaryConstants = PrimaryConstants::with_printed_weights(
     ],
 );
 
+/// P3 primaries with the D65 white (SMPTE EG 432-1): red 0.680, 0.320,
+/// green 0.265, 0.690, blue 0.150, 0.060, white 0.3127, 0.3290. No standard
+/// prints their luminance weights, so the weights come from the matrix's Y
+/// row: 15,006, 45,334 and 5,196 units.
+const P3_D65: PrimaryConstants = PrimaryConstants::with_weights_of_the_matrix([
+    [31_888, 17_411, 12_990],
+    [15_006, 45_334, 5_196],
+    [0, 2_957, 68_416],
+]);
+
 fn constants(primaries: Primaries) -> &'static PrimaryConstants {
     match primaries {
         Primaries::Bt709 => &BT709,
         Primaries::Bt601Line525 => &BT601_LINE_525,
         Primaries::Bt601Line625 => &BT601_LINE_625,
         Primaries::Bt2020 => &BT2020,
+        Primaries::P3D65 => &P3_D65,
     }
 }
 
@@ -355,6 +387,8 @@ pub struct Photometer {
     primaries: Primaries,
     /// See [`Self::table`].
     table: Vec<u32>,
+    /// See [`Self::system_gamma_table`].
+    system_gamma: Option<Vec<u32>>,
 }
 
 impl Photometer {
@@ -373,27 +407,44 @@ impl Photometer {
             range,
             primaries,
             table: table::build(model, bit_depth, range),
+            system_gamma: (model == PhotometricModel::Hlg).then(table::build_system_gamma),
         }
     }
 
     /// The lookup table: for each code value from 0 to the highest of the bit
     /// depth, the light of one component in units of 1/65,536 cd/m2 for a
-    /// white of that level. The tests pin its SHA3-256 digest.
+    /// white of that level. Under HLG an entry is scene light instead, in
+    /// units of 2^-24 of the light at nominal peak, because the display
+    /// light of a component depends on the luminance of the whole pixel. The
+    /// tests pin its SHA3-256 digest.
     #[must_use]
     pub fn table(&self) -> &[u32] {
         &self.table
+    }
+
+    /// Under HLG, the second lookup table: the display luminance in units of
+    /// 1/65,536 cd/m2 of a grey whose scene luminance is `i / 65,536` of
+    /// nominal peak, for `i` from 0 to 65,536. It applies the system gamma,
+    /// and the luminance of a pixel lies on a straight line between its two
+    /// nearest entries. `None` for the other models. The tests pin its
+    /// SHA3-256 digest.
+    #[must_use]
+    pub fn system_gamma_table(&self) -> Option<&[u32]> {
+        self.system_gamma.as_deref()
     }
 
     /// Measures one pixel from its R'G'B' code values. A code value above the
     /// highest of the bit depth is read as the highest.
     #[must_use]
     pub fn measure(&self, rgb: [u16; 3]) -> PixelPhotometry {
-        let constants = constants(self.primaries);
         let light = rgb.map(|code| self.light(code));
         PixelPhotometry {
-            luminance: luminance(&constants.luminance_weights, light),
+            luminance: self.luminance_of(light),
             saturated_red: is_saturated_red(light),
-            chromaticity: Chromaticity::of_tristimulus(tristimulus(&constants.xyz, light)),
+            chromaticity: Chromaticity::of_tristimulus(tristimulus(
+                &constants(self.primaries).xyz,
+                light,
+            )),
         }
     }
 
@@ -401,8 +452,7 @@ impl Photometer {
     /// code values: the `luminance` of [`Self::measure`] without the rest.
     #[must_use]
     pub fn luminance(&self, rgb: [u16; 3]) -> u32 {
-        let light = rgb.map(|code| self.light(code));
-        luminance(&constants(self.primaries).luminance_weights, light)
+        self.luminance_of(rgb.map(|code| self.light(code)))
     }
 
     /// The luminance and the saturated-red flag of one pixel: what
@@ -411,10 +461,7 @@ impl Photometer {
     #[must_use]
     pub fn luminance_and_saturated_red(&self, rgb: [u16; 3]) -> (u32, bool) {
         let light = rgb.map(|code| self.light(code));
-        (
-            luminance(&constants(self.primaries).luminance_weights, light),
-            is_saturated_red(light),
-        )
+        (self.luminance_of(light), is_saturated_red(light))
     }
 
     /// Where the colour of one pixel lies on the CIE 1976 u'v' diagram, or
@@ -431,23 +478,19 @@ impl Photometer {
     ///
     /// # Errors
     ///
-    /// [`PhotometryError::UnsupportedTransfer`] for a PQ or HLG frame, under
-    /// any model. [`PhotometryError::FormatMismatch`] when the frame's bit
-    /// depth, range or primaries differ from the ones this photometer was
-    /// built for, or when its transfer function is not the one the model
-    /// measures: sRGB content under a video model, video under the sRGB
-    /// model. The planes are left as they were.
+    /// [`PhotometryError::FormatMismatch`] when the frame's bit depth, range
+    /// or primaries differ from the ones this photometer was built for, or
+    /// when its transfer function is not the one the model measures: sRGB
+    /// content under a video model, SDR video under the sRGB model, HDR
+    /// content under an SDR model, PQ under HLG. The planes are left as they
+    /// were.
     pub fn measure_frame(
         &self,
         frame: &Frame,
         planes: &mut PhotometryPlanes,
     ) -> Result<(), PhotometryError> {
         let format = frame.format();
-        let transfer = format.colour.transfer;
-        if matches!(transfer, Transfer::Pq | Transfer::Hlg) {
-            return Err(PhotometryError::UnsupportedTransfer(transfer));
-        }
-        if transfer != self.model.content()
+        if format.colour.transfer != self.model.content()
             || format.bit_depth != self.bit_depth
             || format.colour.range != self.range
             || format.colour.primaries != self.primaries
@@ -469,17 +512,49 @@ impl Photometer {
         let index = usize::from(code.min(self.bit_depth.max_code()));
         u64::from(self.table[index])
     }
+
+    /// The luminance of a pixel with this light per component. Under HLG
+    /// the weighted sum is the scene luminance, which the system gamma table
+    /// turns into display luminance.
+    fn luminance_of(&self, light: [u64; 3]) -> u32 {
+        let weighted = weighted_mean(&constants(self.primaries).luminance_weights, light);
+        match &self.system_gamma {
+            Some(system_gamma) => hlg_display_luminance(system_gamma, weighted),
+            None => weighted,
+        }
+    }
 }
 
-/// The weighted sum of the three components' light, rounded half up.
-fn luminance(weights: &[u64; 3], [red, green, blue]: [u64; 3]) -> u32 {
+/// The weighted mean of the three components' light, with weights that sum
+/// to 65,536, rounded half up.
+fn weighted_mean(weights: &[u64; 3], [red, green, blue]: [u64; 3]) -> u32 {
     let sum = weights[0] * red + weights[1] * green + weights[2] * blue;
     #[expect(
         clippy::cast_possible_truncation,
         reason = "a mean of three u32 values with weights that sum to 65,536 fits u32"
     )]
-    let luminance = ((sum + HALF) >> FRACTION_BITS) as u32;
-    luminance
+    let mean = ((sum + HALF) >> FRACTION_BITS) as u32;
+    mean
+}
+
+/// The display luminance of an HLG pixel from its scene luminance in units
+/// of 2^-24 of nominal peak: the entry of the system gamma table at or below
+/// it, plus the share of the step to the next entry, rounded half up. The
+/// curve `x ^ 1.2` bends so little within one step that the line between two
+/// entries stays within 8 units of 1/65,536 cd/m2 of it, and within 1.01 units
+/// above 1 cd/m2.
+fn hlg_display_luminance(system_gamma: &[u32], scene: u32) -> u32 {
+    let step = usize::try_from(scene >> SYSTEM_GAMMA_STEP_BITS).expect("at most 65,536 steps");
+    let below = system_gamma[step];
+    // The scene luminance of nominal peak, 2^24, is the last entry itself.
+    let Some(&above) = system_gamma.get(step + 1) else {
+        return below;
+    };
+    let fraction = u64::from(scene & ((1 << SYSTEM_GAMMA_STEP_BITS) - 1));
+    let rise = u64::from(above - below);
+    let half_step = 1 << (SYSTEM_GAMMA_STEP_BITS - 1);
+    let share = (rise * fraction + half_step) >> SYSTEM_GAMMA_STEP_BITS;
+    below + u32::try_from(share).expect("no more than one step of a u32 table")
 }
 
 /// `R / (R + G + B) >= 4/5` without a division. A pixel without light has no
@@ -490,11 +565,10 @@ fn is_saturated_red([red, green, blue]: [u64; 3]) -> bool {
             >= (red + green + blue) * SATURATED_RED_SHARE_NUMERATOR
 }
 
-/// Why content or a frame can't be measured.
+/// Why a frame can't be measured.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum PhotometryError {
-    /// No photometric model exists for content with this transfer function.
-    UnsupportedTransfer(Transfer),
     /// The frame's transfer function, bit depth, range or primaries differ
     /// from the ones the photometer was built for.
     FormatMismatch,
@@ -503,10 +577,6 @@ pub enum PhotometryError {
 impl fmt::Display for PhotometryError {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::UnsupportedTransfer(transfer) => write!(
-                formatter,
-                "{transfer} content can't be measured yet: no photometric model exists for it"
-            ),
             Self::FormatMismatch => formatter.write_str(
                 "the frame's transfer function, bit depth, range or primaries differ from the ones the photometer was built for",
             ),

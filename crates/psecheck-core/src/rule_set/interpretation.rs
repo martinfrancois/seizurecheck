@@ -14,6 +14,12 @@ pub enum ReliedOn {
     SrgbContent,
     /// When the content is SDR video.
     SdrVideoContent,
+    /// When the content has the PQ transfer function.
+    PqContent,
+    /// When the content has the HLG transfer function.
+    HlgContent,
+    /// When the content has the PQ or the HLG transfer function.
+    HdrContent,
     /// When two consecutive frames were further apart than the lookback.
     FrameGapAboveLookback,
     /// When fast flashes merged at some pixel.
@@ -83,6 +89,34 @@ pub(super) const SDR_VIDEO_ON_THE_OFCOM_TABLE: Interpretation = Interpretation {
     summary: "SDR video is measured with a curve fitted to the voltage table of the Ofcom Guidance Notes, Section 2, Annex 1.",
     record: "docs/adr/0042-photometric-model-per-standard-and-content-type.md",
     relied_on: ReliedOn::SdrVideoContent,
+};
+
+pub(super) const PQ_AT_ITS_ABSOLUTE_LUMINANCE: Interpretation = Interpretation {
+    id: "pq-at-its-absolute-luminance",
+    summary: "PQ content is measured at the luminance the PQ curve of ITU-R BT.2100 codes, up to 10,000 cd/m2, with no tone mapping and with its HDR metadata ignored.",
+    record: "docs/adr/0090-hdr-signals-end-at-their-nominal-peak-and-ignore-their-metadata.md",
+    relied_on: ReliedOn::PqContent,
+};
+
+pub(super) const HLG_ON_A_1000_CD_M2_DISPLAY: Interpretation = Interpretation {
+    id: "hlg-on-a-1000-cd-m2-display",
+    summary: "HLG content is measured on the ITU-R BT.2100 reference display with its peak at 1,000 cd/m2, black at 0 and a system gamma of 1.2 on the luminance of each pixel.",
+    record: "docs/adr/0090-hdr-signals-end-at-their-nominal-peak-and-ignore-their-metadata.md",
+    relied_on: ReliedOn::HlgContent,
+};
+
+pub(super) const NO_HDR_RULE_SO_THE_SDR_LIMITS_APPLY: Interpretation = Interpretation {
+    id: "no-hdr-rule-so-the-sdr-limits-apply",
+    summary: "The text has no rule for HDR content, so its SDR limits apply to the displayed luminance: a change of 20 cd/m2 or more with the darker state below 160 cd/m2, and no transition between two brighter states.",
+    record: "docs/adr/0042-photometric-model-per-standard-and-content-type.md",
+    relied_on: ReliedOn::HdrContent,
+};
+
+pub(super) const HDR_LIMITS_OF_THE_UNDERSTANDING_PAGE: Interpretation = Interpretation {
+    id: "hdr-limits-of-the-understanding-page",
+    summary: "HDR content gets the limits the Understanding page for 2.3.1 takes from ITU-R BT.1702: a change of 20 cd/m2 or more with the darker state below 160 cd/m2, and above that a Michelson contrast of 1/17 or greater, as the page words it.",
+    record: "docs/adr/0042-photometric-model-per-standard-and-content-type.md",
+    relied_on: ReliedOn::HdrContent,
 };
 
 pub(super) const TRANSITION_WITHIN_66_MS: Interpretation = Interpretation {

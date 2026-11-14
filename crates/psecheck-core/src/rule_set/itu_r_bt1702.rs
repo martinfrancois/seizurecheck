@@ -1,15 +1,16 @@
-//! ITU-R BT.1702-3 (11/2023), luminance and red flashes on SDR content.
+//! ITU-R BT.1702-3 (11/2023), luminance and red flashes on SDR, PQ and HLG
+//! content.
 
 use super::interpretation::{
     CONSECUTIVE_FRAMES_ARE_ALWAYS_COMPARED, FLASH_AREA_IS_COUNTED_PER_PIXEL,
-    PACING_FOLLOWS_FROM_THE_COUNT, RED_AGAINST_BLACK_COUNTS, RED_DISTANCE_HAS_THIN_EVIDENCE,
-    RED_FLASH_BY_THE_ISO_DEFINITION, RED_ON_LINEAR_LIGHT_COUNTED_APART, RUNS_IN_A_HALF_OPEN_SECOND,
-    SDR_VIDEO_ON_A_BT1886_DISPLAY, SRGB_CONTENT_ON_A_200_CD_M2_SCREEN, THE_WHOLE_FRAME_IS_ANALYSED,
-    TRANSITION_WITHIN_66_MS,
+    HLG_ON_A_1000_CD_M2_DISPLAY, PACING_FOLLOWS_FROM_THE_COUNT, PQ_AT_ITS_ABSOLUTE_LUMINANCE,
+    RED_AGAINST_BLACK_COUNTS, RED_DISTANCE_HAS_THIN_EVIDENCE, RED_FLASH_BY_THE_ISO_DEFINITION,
+    RED_ON_LINEAR_LIGHT_COUNTED_APART, RUNS_IN_A_HALF_OPEN_SECOND, SDR_VIDEO_ON_A_BT1886_DISPLAY,
+    SRGB_CONTENT_ON_A_200_CD_M2_SCREEN, THE_WHOLE_FRAME_IS_ANALYSED, TRANSITION_WITHIN_66_MS,
 };
 use super::{
     Admission, AreaLimit, ChromaticityDistance, Comparison, CriticalDifference, FlashRule,
-    RedFlashRule, Region, RuleSet, RuleSetId, TRANSITION_LOOKBACK, iso_9241_391,
+    MichelsonContrast, RedFlashRule, Region, RuleSet, RuleSetId, TRANSITION_LOOKBACK, iso_9241_391,
 };
 use crate::photometry::SdrVideoDisplay;
 
@@ -21,6 +22,24 @@ const LEAST_CHANGE_CD_M2: u32 = 20;
 /// "below 160 cd/m2". Above that the guideline has a contrast rule for HDR
 /// programmes only, so SDR content has no transition there.
 const DARKER_STATE_BELOW_CD_M2: u32 = 160;
+
+/// Annex 1, Guideline 1: the two numbers above. Guideline 1 has a contrast
+/// rule for brighter images for HDR programmes only, so SDR content has none.
+const CRITICAL_DIFFERENCE: CriticalDifference = CriticalDifference {
+    least_change_cd_m2: LEAST_CHANGE_CD_M2,
+    darker_state_below_cd_m2: DARKER_STATE_BELOW_CD_M2,
+    bright_state_contrast: None,
+};
+
+/// Annex 1, Guideline 1: for HDR programmes with a darker image "not less
+/// than 160 cd/m2", a flash is a pair of opposing changes with a Michelson
+/// contrast of "more than 1/17". A contrast of exactly 1/17 is not one, see
+/// `docs/adr/0052-itu-r-guideline-1-wording-decides-the-hdr-flash-boundary.md`.
+const HDR_BRIGHT_STATE_CONTRAST: MichelsonContrast = MichelsonContrast {
+    numerator: 1,
+    denominator: 17,
+    comparison: Comparison::MoreThan,
+};
 
 /// Annex 1, Guideline 1: a sequence is not permitted with "more than three
 /// flashes" within any one second.
@@ -51,17 +70,18 @@ pub const ITU_R_BT1702_3: RuleSet = RuleSet {
     standard: "ITU-R BT.1702-3",
     edition: "11/2023",
     provisional: false,
-    analysis_version: 2,
+    analysis_version: 3,
     // Annex 2 Table 1 gives SDR screen luminance through BT.1886.
     sdr_video_display: SdrVideoDisplay::Bt1886,
     luminance_flash: FlashRule {
         clause: "Annex 1, Guideline 1",
-        critical_difference: CriticalDifference {
-            least_change_cd_m2: LEAST_CHANGE_CD_M2,
-            darker_state_below_cd_m2: DARKER_STATE_BELOW_CD_M2,
-            // Guideline 1 has a contrast rule for brighter images, for HDR
-            // programmes only.
-            bright_state_contrast: None,
+        critical_difference: CRITICAL_DIFFERENCE,
+        // Annex 2 Table 1 gives PQ and HLG screen luminance, so the same
+        // numbers apply to the displayed light of HDR content, with the
+        // contrast rule for brighter images.
+        hdr_critical_difference: CriticalDifference {
+            bright_state_contrast: Some(HDR_BRIGHT_STATE_CONTRAST),
+            ..CRITICAL_DIFFERENCE
         },
         lookback: TRANSITION_LOOKBACK,
         flash_limit: FLASH_LIMIT,
@@ -78,6 +98,8 @@ pub const ITU_R_BT1702_3: RuleSet = RuleSet {
     interpretations: &[
         SRGB_CONTENT_ON_A_200_CD_M2_SCREEN,
         SDR_VIDEO_ON_A_BT1886_DISPLAY,
+        PQ_AT_ITS_ABSOLUTE_LUMINANCE,
+        HLG_ON_A_1000_CD_M2_DISPLAY,
         TRANSITION_WITHIN_66_MS,
         CONSECUTIVE_FRAMES_ARE_ALWAYS_COMPARED,
         RUNS_IN_A_HALF_OPEN_SECOND,

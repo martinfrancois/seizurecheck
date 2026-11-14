@@ -7,7 +7,7 @@
 //!   timestamp and colour description.
 //! - [`conversion`]: `Y'CbCr` to R'G'B' code values, in integers.
 //! - [`photometry`]: R'G'B' code values to screen luminance, the
-//!   saturated-red flag and chromaticity, for SDR content.
+//!   saturated-red flag and chromaticity, for SDR, PQ and HLG content.
 //! - [`rule_set`]: the limits of each standard as data.
 //! - [`viewing_condition`]: the screen size and viewing distance a verdict
 //!   assumes, for the rule sets that limit flashes to a share of the
@@ -18,9 +18,9 @@
 //! The rule sets hold the limits for luminance flashes and red flashes of
 //! ITU-R BT.1702-3, of the Ofcom Guidance Notes, Section 2, Annex 1, of WCAG
 //! Success Criterion 2.3.1, of ISO 9241-391 (provisional) and of the Trace
-//! Center 2024 proposal, which is not a standard, for SDR content. Regular
-//! patterns, HDR content and the NHK/JBA guideline are not checked yet, so a
-//! pass is not yet a pass against a whole standard.
+//! Center 2024 proposal, which is not a standard, for SDR and HDR content.
+//! Regular patterns and the NHK/JBA guideline are not checked yet, so a pass
+//! is not yet a pass against a whole standard.
 //! `docs/architecture/analysis-model.md` in the repository is the design.
 //!
 //! Three rules apply to everything added here:

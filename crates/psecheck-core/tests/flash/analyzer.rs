@@ -11,7 +11,6 @@ use psecheck_core::frame::{
     BitDepth, ChromaSubsampling, FieldOrder, Frame, FrameError, FrameFormat, Pixels, TimeBase,
     Timestamp,
 };
-use psecheck_core::photometry::PhotometryError;
 use psecheck_core::rule_set::{
     FlashKind, ISO_9241_391, ITU_R_BT1702_3, OFCOM_ANNEX_1, RULE_SETS, RuleSet, RuleSetId,
     TRACE_2024, WCAG_2_3_1,
@@ -60,16 +59,23 @@ fn analyzer() -> Analyzer {
 }
 
 #[test]
-fn pq_and_hlg_content_is_refused_by_name() {
+fn pq_and_hlg_content_gets_a_verdict_under_every_rule_set() {
     for transfer in [Transfer::Pq, Transfer::Hlg] {
         let mut format = srgb_format(2, 2);
+        format.bit_depth = BitDepth::new(10).expect("10 bits");
+        format.colour.primaries = Primaries::Bt2020;
         format.colour.transfer = transfer;
-        let error = Analyzer::new(&RULE_SETS, ViewingCondition::Default, format)
-            .expect_err("no HDR model exists");
-        assert_eq!(
-            error,
-            AnalysisError::Photometry(PhotometryError::UnsupportedTransfer(transfer))
-        );
+        format.colour.range = Range::Narrow;
+        let mut analyzer = Analyzer::new(&RULE_SETS, ViewingCondition::Default, format)
+            .expect("PQ and HLG have photometric models");
+        let frame = Frame::new(format, time(0, 25), Pixels::PackedRgb(vec![552; 12]))
+            .expect("a valid frame");
+        analyzer.push(&frame).expect("the first frame");
+        let analysis = analyzer.finish().expect("one frame");
+        assert_eq!(analysis.results.len(), 5, "{transfer}");
+        for result in &analysis.results {
+            assert_eq!(result.verdict, Verdict::Pass, "{transfer}");
+        }
     }
 }
 
@@ -293,7 +299,7 @@ fn only_the_iso_verdict_is_provisional() {
 fn a_verdict_lists_the_interpretations_it_relied_on() {
     let video = Video::full_frame((30, 1), vec![BLACK; 3]);
     assert_eq!(
-        interpretation_ids(&video, ITU_R_BT1702_3),
+        interpretation_ids(&video, &ITU_R_BT1702_3),
         [
             "srgb-content-on-a-200-cd-m2-screen",
             "transition-within-66-ms",
@@ -306,13 +312,13 @@ fn a_verdict_lists_the_interpretations_it_relied_on() {
         ]
     );
     assert_eq!(
-        interpretation_ids(&video, OFCOM_ANNEX_1),
-        interpretation_ids(&video, ITU_R_BT1702_3)
+        interpretation_ids(&video, &OFCOM_ANNEX_1),
+        interpretation_ids(&video, &ITU_R_BT1702_3)
     );
     // ISO 9241-391 has no pacing allowance, and the red flash definition is
     // its own.
     assert_eq!(
-        interpretation_ids(&video, ISO_9241_391),
+        interpretation_ids(&video, &ISO_9241_391),
         [
             "srgb-content-on-a-200-cd-m2-screen",
             "transition-within-66-ms",
@@ -325,7 +331,7 @@ fn a_verdict_lists_the_interpretations_it_relied_on() {
     // WCAG and the Trace Center 2024 proposal define their limits on sRGB
     // content and measure windows of the frame.
     assert_eq!(
-        interpretation_ids(&video, WCAG_2_3_1),
+        interpretation_ids(&video, &WCAG_2_3_1),
         [
             "transition-within-66-ms",
             "runs-in-a-half-open-second",
@@ -335,7 +341,7 @@ fn a_verdict_lists_the_interpretations_it_relied_on() {
         ]
     );
     assert_eq!(
-        interpretation_ids(&video, TRACE_2024),
+        interpretation_ids(&video, &TRACE_2024),
         [
             "transition-within-66-ms",
             "runs-in-a-half-open-second",
@@ -351,26 +357,75 @@ fn sdr_video_lists_the_display_each_rule_set_assumes() {
     let mut video = Video::full_frame((25, 1), vec![grey(16); 3]);
     video.colour_encoding = ColourEncoding::Bt709Video;
     assert_eq!(
-        interpretation_ids(&video, ITU_R_BT1702_3)[0],
+        interpretation_ids(&video, &ITU_R_BT1702_3)[0],
         "sdr-video-on-a-bt1886-display"
     );
     assert_eq!(
-        interpretation_ids(&video, OFCOM_ANNEX_1)[0],
+        interpretation_ids(&video, &OFCOM_ANNEX_1)[0],
         "sdr-video-on-the-ofcom-table"
     );
     assert_eq!(
-        interpretation_ids(&video, ISO_9241_391)[0],
+        interpretation_ids(&video, &ISO_9241_391)[0],
         "sdr-video-on-the-ofcom-table"
     );
     assert_eq!(
-        interpretation_ids(&video, WCAG_2_3_1)[0],
+        interpretation_ids(&video, &WCAG_2_3_1)[0],
         "sdr-video-on-a-bt1886-display"
     );
     // The proposal names the BT.1886 display itself, so nothing is assumed.
     assert_eq!(
-        interpretation_ids(&video, TRACE_2024)[0],
+        interpretation_ids(&video, &TRACE_2024)[0],
         "transition-within-66-ms"
     );
+}
+
+/// The interpretations of an HDR verdict: the PQ or HLG display under every
+/// rule set, Ofcom's and ISO's SDR limits for lack of an HDR rule, and the
+/// HDR limits WCAG's Understanding page gives.
+#[test]
+fn hdr_content_lists_its_display_and_the_hdr_rule_of_each_rule_set() {
+    for (encoding, display) in [
+        (ColourEncoding::Bt2100Pq, "pq-at-its-absolute-luminance"),
+        (ColourEncoding::Bt2100Hlg, "hlg-on-a-1000-cd-m2-display"),
+    ] {
+        let mut video = Video::full_frame((25, 1), vec![grey(64); 3]);
+        video.bit_depth = 10;
+        video.background = grey(64);
+        video.colour_encoding = encoding;
+        let ids = |rule_set| interpretation_ids(&video, &rule_set);
+        assert_eq!(
+            ids(ITU_R_BT1702_3)[..2],
+            [display, "transition-within-66-ms"]
+        );
+        assert_eq!(ids(TRACE_2024)[..2], [display, "transition-within-66-ms"]);
+        for rule_set in [OFCOM_ANNEX_1, ISO_9241_391] {
+            assert_eq!(
+                ids(rule_set)[..3],
+                [
+                    display,
+                    "no-hdr-rule-so-the-sdr-limits-apply",
+                    "transition-within-66-ms"
+                ]
+            );
+        }
+        assert_eq!(
+            ids(WCAG_2_3_1)[..3],
+            [
+                display,
+                "hdr-limits-of-the-understanding-page",
+                "transition-within-66-ms"
+            ]
+        );
+        for rule_set in RULE_SETS {
+            for sdr in [
+                "srgb-content-on-a-200-cd-m2-screen",
+                "sdr-video-on-a-bt1886-display",
+                "sdr-video-on-the-ofcom-table",
+            ] {
+                assert!(!ids(rule_set).contains(&sdr), "{}", rule_set.standard);
+            }
+        }
+    }
 }
 
 #[test]
@@ -378,7 +433,8 @@ fn frames_further_apart_than_the_lookback_are_named_in_the_interpretations() {
     let slow = Video::full_frame((10, 1), vec![BLACK; 3]);
     for rule_set in RULE_SETS {
         assert!(
-            interpretation_ids(&slow, rule_set).contains(&"consecutive-frames-are-always-compared")
+            interpretation_ids(&slow, &rule_set)
+                .contains(&"consecutive-frames-are-always-compared")
         );
     }
 }
@@ -457,7 +513,7 @@ fn sdr_video_format() -> FrameFormat {
 /// luminance transitions.
 fn stage_counts(rule_sets: &[RuleSet], format: FrameFormat) -> (usize, usize, usize) {
     let stages = Analyzer::new(rule_sets, ViewingCondition::Default, format)
-        .expect("SDR content")
+        .expect("content with a photometric model")
         .stages();
     (stages.luminance, stages.detection, stages.counting)
 }
@@ -465,7 +521,7 @@ fn stage_counts(rule_sets: &[RuleSet], format: FrameFormat) -> (usize, usize, us
 /// The detection and counting stages for red transitions.
 fn red_stage_counts(rule_sets: &[RuleSet], format: FrameFormat) -> (usize, usize) {
     let stages = Analyzer::new(rule_sets, ViewingCondition::Default, format)
-        .expect("SDR content")
+        .expect("content with a photometric model")
         .stages();
     (stages.red_detection, stages.red_counting)
 }
@@ -505,6 +561,37 @@ fn sdr_video_is_measured_once_per_assumed_display() {
         stage_counts(&[OFCOM_ANNEX_1, ISO_9241_391], sdr_video_format()),
         (1, 1, 2)
     );
+}
+
+fn hdr_format(transfer: Transfer) -> FrameFormat {
+    FrameFormat {
+        bit_depth: BitDepth::new(10).expect("10 bits"),
+        colour: ColourDescription {
+            primaries: Primaries::Bt2020,
+            transfer,
+            matrix: Matrix::Identity,
+            range: Range::Narrow,
+        },
+        ..srgb_format(2, 2)
+    }
+}
+
+#[test]
+fn hdr_content_is_measured_once_and_detected_per_contrast_rule() {
+    // Every rule set measures PQ and HLG with the same model. ITU-R needs
+    // more than 1/17 between bright states, WCAG and the Trace proposal 1/17
+    // or more, Ofcom and ISO have no rule there: three detection stages.
+    // Counting splits as for SDR video. Red detection does not depend on the
+    // critical difference.
+    for transfer in [Transfer::Pq, Transfer::Hlg] {
+        assert_eq!(stage_counts(&RULE_SETS, hdr_format(transfer)), (1, 3, 5));
+        assert_eq!(stage_counts(&BROADCAST, hdr_format(transfer)), (1, 2, 3));
+        assert_eq!(
+            stage_counts(&[WCAG_2_3_1, TRACE_2024], hdr_format(transfer)),
+            (1, 1, 2)
+        );
+        assert_eq!(red_stage_counts(&RULE_SETS, hdr_format(transfer)), (2, 4));
+    }
 }
 
 #[test]

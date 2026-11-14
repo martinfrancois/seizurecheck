@@ -3,6 +3,7 @@
 
 use std::path::Path;
 
+use psecheck_core::colour::Transfer;
 use psecheck_core::photometry::{Chromaticity, SdrVideoDisplay};
 use psecheck_core::rule_set::{
     Admission, AreaLimit, AreaTest, BalanceLimit, COUNTING_WINDOW, ChromaticityDistance,
@@ -92,13 +93,15 @@ fn only_iso_9241_391_is_provisional() {
     assert_eq!(provisional, [false, false, false, true, false]);
 }
 
+/// HDR content gets a verdict where it was refused before, so every rule set
+/// raised its analysis version for it.
 #[test]
-fn the_broadcast_rule_sets_are_at_analysis_version_2_and_the_new_ones_at_1() {
+fn the_broadcast_rule_sets_are_at_analysis_version_3_and_the_others_at_2() {
     for rule_set in BROADCAST {
-        assert_eq!(rule_set.analysis_version, 2, "{}", rule_set.standard);
+        assert_eq!(rule_set.analysis_version, 3, "{}", rule_set.standard);
     }
-    assert_eq!(WCAG_2_3_1.analysis_version, 1);
-    assert_eq!(TRACE_2024.analysis_version, 1);
+    assert_eq!(WCAG_2_3_1.analysis_version, 2);
+    assert_eq!(TRACE_2024.analysis_version, 2);
 }
 
 #[test]
@@ -503,4 +506,97 @@ fn every_red_rule_says_that_its_distance_rests_on_thin_evidence() {
         );
         assert!(repository.join(note.record).is_file());
     }
+}
+
+/// The rule for HDR content, per rule set: ITU-R BT.1702-3 Guideline 1 has a
+/// contrast rule of "more than 1/17" for bright HDR images (ADR 0052), WCAG's
+/// Understanding page "1/17 or greater", the Trace proposal its own rule with
+/// a reference of 200 cd/m2, and Ofcom and ISO 9241-391 no HDR rule, so their
+/// SDR limits apply to the displayed luminance (ADR 0042).
+#[test]
+fn each_rule_set_has_an_explicit_rule_for_hdr_content() {
+    let more_than = Some(MichelsonContrast {
+        numerator: 1,
+        denominator: 17,
+        comparison: Comparison::MoreThan,
+    });
+    let or_more = Some(MichelsonContrast {
+        numerator: 1,
+        denominator: 17,
+        comparison: Comparison::OrMore,
+    });
+    let contrast = |rule_set: RuleSet| {
+        rule_set
+            .luminance_flash
+            .hdr_critical_difference
+            .bright_state_contrast
+    };
+    assert_eq!(contrast(ITU_R_BT1702_3), more_than);
+    assert_eq!(contrast(WCAG_2_3_1), or_more);
+    assert_eq!(contrast(TRACE_2024), or_more);
+    assert_eq!(contrast(OFCOM_ANNEX_1), None);
+    assert_eq!(contrast(ISO_9241_391), None);
+    for rule_set in RULE_SETS {
+        let hdr = rule_set.luminance_flash.hdr_critical_difference;
+        assert_eq!(hdr.least_change_cd_m2, 20, "{}", rule_set.standard);
+        assert_eq!(hdr.darker_state_below_cd_m2, 160, "{}", rule_set.standard);
+    }
+}
+
+#[test]
+fn the_content_picks_the_critical_difference() {
+    for rule_set in RULE_SETS {
+        let rule = rule_set.luminance_flash;
+        for transfer in [Transfer::Srgb, Transfer::SdrVideo] {
+            assert_eq!(
+                rule.critical_difference_for(transfer),
+                rule.critical_difference,
+                "{} {transfer}",
+                rule_set.standard
+            );
+        }
+        for transfer in [Transfer::Pq, Transfer::Hlg] {
+            assert_eq!(
+                rule.critical_difference_for(transfer),
+                rule.hdr_critical_difference,
+                "{} {transfer}",
+                rule_set.standard
+            );
+        }
+    }
+}
+
+/// 160 and 180 cd/m2 are exactly 1/17 apart, the one point where ITU-R and
+/// WCAG differ: ITU-R needs more than 1/17, WCAG and the Trace proposal 1/17
+/// or more. One unit below 160 cd/m2 the rule of 20 cd/m2 applies.
+#[test]
+fn bright_hdr_states_need_a_michelson_contrast_compared_as_each_text_words_it() {
+    let hdr = |rule_set: RuleSet| rule_set.luminance_flash.hdr_critical_difference;
+    assert!(!hdr(ITU_R_BT1702_3).is_reached(CD_M2_160, CD_M2_180));
+    assert!(hdr(ITU_R_BT1702_3).is_reached(CD_M2_160, CD_M2_180 + 1));
+    for rule_set in [WCAG_2_3_1, TRACE_2024] {
+        assert!(hdr(rule_set).is_reached(CD_M2_160, CD_M2_180));
+        assert!(!hdr(rule_set).is_reached(CD_M2_160, CD_M2_180 - 1));
+    }
+    for rule_set in [OFCOM_ANNEX_1, ISO_9241_391] {
+        assert!(!hdr(rule_set).is_reached(CD_M2_160, CD_M2_180 + 1));
+        assert!(!hdr(rule_set).is_reached(CD_M2_160, 655_360_000));
+    }
+    for rule_set in RULE_SETS {
+        assert!(hdr(rule_set).is_reached(CD_M2_160 - 1, CD_M2_180 - 1));
+        assert!(!hdr(rule_set).is_reached(CD_M2_160 - 1, CD_M2_180 - 2));
+    }
+}
+
+/// 10,000 cd/m2 is 655,360,000 units, and the comparisons hold for it.
+#[test]
+fn the_hdr_critical_differences_hold_at_the_pq_peak() {
+    // Two luminances in the ratio 8 to 9 are exactly 1/17 apart. The
+    // brighter one, 655,359,993 units, is 7 units below 10,000 cd/m2.
+    let darker = 8 * 72_817_777;
+    let brighter = 9 * 72_817_777;
+    let hdr = |rule_set: RuleSet| rule_set.luminance_flash.hdr_critical_difference;
+    assert!(!hdr(ITU_R_BT1702_3).is_reached(darker, brighter));
+    assert!(hdr(WCAG_2_3_1).is_reached(darker, brighter));
+    assert!(hdr(ITU_R_BT1702_3).is_reached(darker, brighter + 1));
 }

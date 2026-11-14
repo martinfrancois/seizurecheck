@@ -88,7 +88,7 @@ fn a_red_area_of_exactly_a_quarter_of_the_trace_window_fails_and_one_pixel_less_
 fn two_red_halves(frame_rate: (u32, u32), late: usize) -> Vec<FlashKind> {
     let halves = [(GREY, RED), (GREY, RED)];
     let definition = two_areas_between(frame_rate, &CHANGES, late, halves, 21_632);
-    kinds_under(&definition, TRACE_2024)
+    kinds_under(&definition, &TRACE_2024)
 }
 
 #[test]
@@ -120,8 +120,8 @@ fn a_luminance_area_and_a_red_area_in_step_do_not_add_up() {
     let both = [(BLACK, RED), (BLACK, RED)];
     let definition = two_areas_between((30, 1), &CHANGES, 0, both, 21_632);
     assert_eq!(windowed_verdicts(&definition), BOTH_FAIL);
-    assert_eq!(kinds_under(&definition, TRACE_2024), [Luminance, Red]);
-    assert_eq!(kinds_under(&definition, WCAG_2_3_1), [Luminance, Red]);
+    assert_eq!(kinds_under(&definition, &TRACE_2024), [Luminance, Red]);
+    assert_eq!(kinds_under(&definition, &WCAG_2_3_1), [Luminance, Red]);
 }
 
 #[test]

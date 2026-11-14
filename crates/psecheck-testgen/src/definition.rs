@@ -29,8 +29,7 @@ impl Rational {
 
 /// How a definition's code values are to be read.
 ///
-/// The colour encoding travels with every frame so that a later definition with HDR content adds
-/// a variant here instead of a second frame type.
+/// The colour encoding travels with every frame, so SDR and HDR content share one frame type.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum ColourEncoding {
     /// sRGB primaries and transfer function, full range R'G'B', as IEC 61966-2-1 defines it.
@@ -38,6 +37,13 @@ pub enum ColourEncoding {
     /// SDR video as R'G'B': BT.709 primaries and transfer function, narrow range, with black at
     /// code value 16 and white at 235 of an 8-bit signal, scaled to the bit depth.
     Bt709Video,
+    /// PQ content as R'G'B': BT.2020 primaries and the PQ transfer function of ITU-R BT.2100,
+    /// narrow range, with black at code value 64 and nominal peak at 940 of a 10-bit signal,
+    /// scaled to the bit depth.
+    Bt2100Pq,
+    /// HLG content as R'G'B': BT.2020 primaries and the HLG transfer function of ITU-R BT.2100,
+    /// narrow range, with the same code values as [`Self::Bt2100Pq`].
+    Bt2100Hlg,
 }
 
 /// Which pixels a layer covers, row by row from the top left.

@@ -1,6 +1,6 @@
 //! The Trace Center 2024 proposal, "Proposed Photosensitive Epilepsy Hazard
-//! guidance" by Jordan and Vanderheiden: luminance and red flashes on SDR
-//! content.
+//! guidance" by Jordan and Vanderheiden: luminance and red flashes on SDR,
+//! PQ and HLG content.
 //!
 //! This is a proposal and not a standard. Its text is `pseGuidelines.md` in
 //! <https://github.com/traceRERC/pseGuidelines>, read at the commit of
@@ -9,9 +9,10 @@
 
 use super::interpretation::{
     CONSECUTIVE_FRAMES_ARE_ALWAYS_COMPARED, FAST_FLASHES_WITHIN_15_MS_MERGE,
-    RED_AGAINST_BLACK_COUNTS, RED_DISTANCE_HAS_THIN_EVIDENCE, RED_ON_LINEAR_LIGHT_COUNTED_APART,
-    RUNS_IN_A_HALF_OPEN_SECOND, TEN_DEGREE_FIELD_AS_A_SQUARE, TRANSITION_WITHIN_66_MS,
-    TRANSITIONS_PASS_A_SYNCHRONY_GATE, WINDOW_SCALES_WITH_THE_FRAME,
+    HLG_ON_A_1000_CD_M2_DISPLAY, PQ_AT_ITS_ABSOLUTE_LUMINANCE, RED_AGAINST_BLACK_COUNTS,
+    RED_DISTANCE_HAS_THIN_EVIDENCE, RED_ON_LINEAR_LIGHT_COUNTED_APART, RUNS_IN_A_HALF_OPEN_SECOND,
+    TEN_DEGREE_FIELD_AS_A_SQUARE, TRANSITION_WITHIN_66_MS, TRANSITIONS_PASS_A_SYNCHRONY_GATE,
+    WINDOW_SCALES_WITH_THE_FRAME,
 };
 use super::{
     Admission, AreaLimit, ChromaticityDistance, Comparison, CriticalDifference, FlashRule,
@@ -27,6 +28,11 @@ const LEAST_CHANGE_PERCENT: u32 = 10;
 /// "Critical transition difference", luminance: the 10% rule applies when
 /// the lower state is below 80% of the reference luminance.
 const DARKER_STATE_BELOW_PERCENT: u32 = 80;
+
+/// "Reference luminance", PQ and HLG HDR: a reference of 200 cd/m2 with the
+/// BT.2100 transfer functions, the reference white HDR content is taken to
+/// be mastered with.
+const HDR_REFERENCE_CD_M2: u32 = 200;
 
 /// "Critical transition difference", luminance: with the lower state at 80%
 /// of the reference luminance or above, a Michelson contrast of 1/17, which
@@ -83,7 +89,7 @@ pub const TRACE_2024: RuleSet = RuleSet {
     standard: "Trace Center 2024 proposal",
     edition: "proposal of 17 December 2024, not a standard",
     provisional: false,
-    analysis_version: 1,
+    analysis_version: 2,
     // "Reference luminance": SDR television is measured with the BT.1886
     // EOTF, with white at 200 cd/m2 and black at 0.
     sdr_video_display: SdrVideoDisplay::Bt1886,
@@ -94,6 +100,13 @@ pub const TRACE_2024: RuleSet = RuleSet {
         critical_difference: CriticalDifference {
             least_change_cd_m2: SDR_WHITE_CD_M2 * LEAST_CHANGE_PERCENT / 100,
             darker_state_below_cd_m2: SDR_WHITE_CD_M2 * DARKER_STATE_BELOW_PERCENT / 100,
+            bright_state_contrast: Some(BRIGHT_STATE_CONTRAST),
+        },
+        // The same shares of the HDR reference luminance, on the displayed
+        // light of PQ and HLG content.
+        hdr_critical_difference: CriticalDifference {
+            least_change_cd_m2: HDR_REFERENCE_CD_M2 * LEAST_CHANGE_PERCENT / 100,
+            darker_state_below_cd_m2: HDR_REFERENCE_CD_M2 * DARKER_STATE_BELOW_PERCENT / 100,
             bright_state_contrast: Some(BRIGHT_STATE_CONTRAST),
         },
         // "Qualifying duration": 66 ms or less to reach the critical
@@ -110,6 +123,8 @@ pub const TRACE_2024: RuleSet = RuleSet {
         distance_evidence: RED_DISTANCE_HAS_THIN_EVIDENCE,
     },
     interpretations: &[
+        PQ_AT_ITS_ABSOLUTE_LUMINANCE,
+        HLG_ON_A_1000_CD_M2_DISPLAY,
         TRANSITION_WITHIN_66_MS,
         CONSECUTIVE_FRAMES_ARE_ALWAYS_COMPARED,
         RUNS_IN_A_HALF_OPEN_SECOND,

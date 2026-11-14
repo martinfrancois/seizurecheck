@@ -6,7 +6,10 @@
 //! the `libm` crate, never from `std`, whose `powf` calls the platform's maths
 //! library. See `docs/agents/rust-style.md` in the repository.
 
-use super::{LUMINANCE_UNITS_PER_CD_M2, MAX_LIGHT, PhotometricModel, SDR_WHITE_CD_M2};
+use super::{
+    HLG_PEAK_CD_M2, HLG_SCENE_FRACTION_BITS, LUMINANCE_UNITS_PER_CD_M2, MAX_LIGHT, PQ_PEAK_CD_M2,
+    PhotometricModel, SDR_WHITE_CD_M2, SYSTEM_GAMMA_STEP_BITS,
+};
 use crate::colour::{NARROW_RANGE_BLACK_8_BIT, NARROW_RANGE_LUMA_SPAN_8_BIT, Range};
 use crate::frame::BitDepth;
 
@@ -33,6 +36,27 @@ const OFCOM_WHITE_MILLIVOLTS: f64 = 700.0;
 /// `docs/adr/0042-photometric-model-per-standard-and-content-type.md`.
 const OFCOM_OFFSET_MILLIVOLTS: f64 = 19.0;
 
+// The constants of the PQ curve, ITU-R BT.2100 Table 4. Each is a fraction
+// with a power of two below it, so each literal is exact in binary.
+/// `m1 = 2610 / 16384`.
+const PQ_M1: f64 = 0.159_301_757_812_5;
+/// `m2 = 2523 / 4096 * 128`.
+const PQ_M2: f64 = 78.843_75;
+/// `c1 = 3424 / 4096`.
+const PQ_C1: f64 = 0.835_937_5;
+/// `c2 = 2413 / 4096 * 32`.
+const PQ_C2: f64 = 18.851_562_5;
+/// `c3 = 2392 / 4096 * 32`.
+const PQ_C3: f64 = 18.687_5;
+
+/// ITU-R BT.2100 Table 5: the constant `a` of the HLG curve. `b = 1 - 4a`
+/// and `c = 0.5 - a ln(4a)` follow from it.
+const HLG_A: f64 = 0.178_832_77;
+
+/// ITU-R BT.2100 Table 5: the system gamma of the HLG reference display at
+/// its nominal peak of 1,000 cd/m2.
+const HLG_SYSTEM_GAMMA: f64 = 1.2;
+
 /// The light of every code value of one component under `model`, in units of
 /// 1/65,536 cd/m2 for a white of that level, rounded half up.
 pub(super) fn build(model: PhotometricModel, bit_depth: BitDepth, range: Range) -> Vec<u32> {
@@ -48,7 +72,7 @@ pub(super) fn build(model: PhotometricModel, bit_depth: BitDepth, range: Range) 
 
 /// The signal level `V` of a code value: 0 at black and 1 at nominal white.
 /// A level below black is black. A level above white is kept, up to the
-/// highest code value.
+/// highest code value; the HDR models end it at 1 in [`light`].
 #[expect(
     clippy::float_arithmetic,
     reason = "table building; one IEEE 754 subtraction and division, the same on every platform"
@@ -67,22 +91,83 @@ fn signal_level(code: u16, bit_depth: BitDepth, range: Range) -> f64 {
 }
 
 /// The table entry for a signal level: the screen's light in units of
-/// 1/65,536 cd/m2, rounded half up.
+/// 1/65,536 cd/m2, rounded half up. Under HLG it is scene light in units of
+/// 2^-24 of nominal peak instead. PQ and HLG levels above 1 are taken as 1.
+fn light(model: PhotometricModel, level: f64) -> u32 {
+    let full_scale = match model {
+        PhotometricModel::Pq => PQ_PEAK_CD_M2 * LUMINANCE_UNITS_PER_CD_M2,
+        PhotometricModel::Hlg => 1 << HLG_SCENE_FRACTION_BITS,
+        PhotometricModel::Srgb | PhotometricModel::Bt1886 | PhotometricModel::OfcomTable => {
+            SDR_WHITE_CD_M2 * LUMINANCE_UNITS_PER_CD_M2
+        }
+    };
+    rounded(f64::from(full_scale), relative_light(model, level))
+}
+
+/// `scale * share`, rounded half up.
 #[expect(
     clippy::float_arithmetic,
-    reason = "table building; IEEE 754 operations and libm functions, pinned by the digest tests"
+    reason = "table building; one IEEE 754 multiplication and addition"
 )]
 #[expect(
     clippy::cast_possible_truncation,
     clippy::cast_sign_loss,
-    reason = "the light of an SDR screen is between 0 and 2^28 units"
+    reason = "every table entry is between 0 and MAX_LIGHT"
 )]
-fn light(model: PhotometricModel, level: f64) -> u32 {
-    let white = f64::from(SDR_WHITE_CD_M2 * LUMINANCE_UNITS_PER_CD_M2);
-    libm::floor(white * relative_light(model, level) + 0.5) as u32
+fn rounded(scale: f64, share: f64) -> u32 {
+    libm::floor(scale * share + 0.5) as u32
 }
 
-/// The light of a signal level as a share of the light of nominal white.
+/// The PQ EOTF of ITU-R BT.2100 Table 4: the luminance of a signal level from
+/// 0 to 1 as a share of 10,000 cd/m2.
+#[expect(
+    clippy::float_arithmetic,
+    reason = "table building; IEEE 754 operations and libm functions, pinned by the digest tests"
+)]
+fn pq_relative_light(level: f64) -> f64 {
+    let power = libm::pow(level, 1.0 / PQ_M2);
+    let numerator = f64::max(power - PQ_C1, 0.0);
+    libm::pow(numerator / (PQ_C2 - PQ_C3 * power), 1.0 / PQ_M1)
+}
+
+/// The inverse of the HLG OETF of ITU-R BT.2100 Table 5: the scene light of
+/// a signal level from 0 to 1 as a share of the light at nominal peak.
+#[expect(
+    clippy::float_arithmetic,
+    reason = "table building; IEEE 754 operations and libm functions, pinned by the digest tests"
+)]
+fn hlg_scene_light(level: f64) -> f64 {
+    if level <= 0.5 {
+        return level * level / 3.0;
+    }
+    let b = 1.0 - 4.0 * HLG_A;
+    let c = 0.5 - HLG_A * libm::log(4.0 * HLG_A);
+    (libm::exp((level - c) / HLG_A) + b) / 12.0
+}
+
+/// The system gamma table of the HLG reference display: for `i` from 0 to
+/// 65,536, the display luminance of a grey with a scene luminance of
+/// `i / 65,536` of nominal peak, `1,000 cd/m2 * (i / 65,536) ^ 1.2`, in units
+/// of 1/65,536 cd/m2, rounded half up.
+#[expect(
+    clippy::float_arithmetic,
+    reason = "table building; IEEE 754 operations and libm functions, pinned by the digest tests"
+)]
+pub(super) fn build_system_gamma() -> Vec<u32> {
+    let steps = 1_u32 << (HLG_SCENE_FRACTION_BITS - SYSTEM_GAMMA_STEP_BITS);
+    let peak = f64::from(HLG_PEAK_CD_M2 * LUMINANCE_UNITS_PER_CD_M2);
+    (0..=steps)
+        .map(|step| {
+            rounded(
+                peak,
+                libm::pow(f64::from(step) / f64::from(steps), HLG_SYSTEM_GAMMA),
+            )
+        })
+        .collect()
+}
+
+/// The light of a signal level as a share of the light of nominal white, or
+/// of nominal peak under PQ and HLG.
 #[expect(
     clippy::float_arithmetic,
     reason = "table building; IEEE 754 operations and libm functions, pinned by the digest tests"
@@ -99,5 +184,9 @@ fn relative_light(model: PhotometricModel, level: f64) -> f64 {
                 / (OFCOM_WHITE_MILLIVOLTS + OFCOM_OFFSET_MILLIVOLTS),
             OFCOM_EXPONENT,
         ),
+        PhotometricModel::Pq => pq_relative_light(f64::min(level, 1.0)),
+        // BT.2100's constants give a scene light a little above 1 at the
+        // highest level, and 1 is the most the system gamma table covers.
+        PhotometricModel::Hlg => f64::min(hlg_scene_light(f64::min(level, 1.0)), 1.0),
     }
 }

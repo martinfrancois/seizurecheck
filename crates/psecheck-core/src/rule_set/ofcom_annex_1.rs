@@ -1,12 +1,13 @@
 //! Ofcom Guidance Notes, Section 2, Annex 1 (issue of 18 July 2017),
-//! luminance and red flashes on SDR content.
+//! luminance and red flashes on SDR, PQ and HLG content.
 
 use super::interpretation::{
     CONSECUTIVE_FRAMES_ARE_ALWAYS_COMPARED, FLASH_AREA_IS_COUNTED_PER_PIXEL,
-    PACING_FOLLOWS_FROM_THE_COUNT, RED_AGAINST_BLACK_COUNTS, RED_DISTANCE_HAS_THIN_EVIDENCE,
-    RED_FLASH_BY_THE_ISO_DEFINITION, RED_ON_LINEAR_LIGHT_COUNTED_APART, RUNS_IN_A_HALF_OPEN_SECOND,
-    SDR_VIDEO_ON_THE_OFCOM_TABLE, SRGB_CONTENT_ON_A_200_CD_M2_SCREEN, THE_WHOLE_FRAME_IS_ANALYSED,
-    TRANSITION_WITHIN_66_MS,
+    HLG_ON_A_1000_CD_M2_DISPLAY, NO_HDR_RULE_SO_THE_SDR_LIMITS_APPLY,
+    PACING_FOLLOWS_FROM_THE_COUNT, PQ_AT_ITS_ABSOLUTE_LUMINANCE, RED_AGAINST_BLACK_COUNTS,
+    RED_DISTANCE_HAS_THIN_EVIDENCE, RED_FLASH_BY_THE_ISO_DEFINITION,
+    RED_ON_LINEAR_LIGHT_COUNTED_APART, RUNS_IN_A_HALF_OPEN_SECOND, SDR_VIDEO_ON_THE_OFCOM_TABLE,
+    SRGB_CONTENT_ON_A_200_CD_M2_SCREEN, THE_WHOLE_FRAME_IS_ANALYSED, TRANSITION_WITHIN_66_MS,
 };
 use super::{
     Admission, AreaLimit, ChromaticityDistance, Comparison, CriticalDifference, FlashRule,
@@ -21,6 +22,14 @@ const LEAST_CHANGE_CD_M2: u32 = 20;
 /// Annex 1, paragraph 3: the rule "applies only when the screen luminance of
 /// the darker image is below 160" cd/m2.
 const DARKER_STATE_BELOW_CD_M2: u32 = 160;
+
+/// Annex 1, paragraph 3: the two numbers above. The paragraph has no rule
+/// for a darker image at 160 cd/m2 or above.
+const CRITICAL_DIFFERENCE: CriticalDifference = CriticalDifference {
+    least_change_cd_m2: LEAST_CHANGE_CD_M2,
+    darker_state_below_cd_m2: DARKER_STATE_BELOW_CD_M2,
+    bright_state_contrast: None,
+};
 
 /// Annex 1, paragraph 3.1.1 (ii): "more than three flashes within any
 /// one-second period".
@@ -52,18 +61,16 @@ pub const OFCOM_ANNEX_1: RuleSet = RuleSet {
     standard: "Ofcom Guidance Notes, Section 2, Annex 1",
     edition: "issue of 18 July 2017",
     provisional: false,
-    analysis_version: 2,
+    analysis_version: 3,
     // Footnotes 1 and 2 and the voltage table of the annex.
     sdr_video_display: SdrVideoDisplay::OfcomTable,
     luminance_flash: FlashRule {
         clause: "Annex 1, paragraph 3.1.1",
-        critical_difference: CriticalDifference {
-            least_change_cd_m2: LEAST_CHANGE_CD_M2,
-            darker_state_below_cd_m2: DARKER_STATE_BELOW_CD_M2,
-            // Paragraph 3 has no rule for a darker image at 160 cd/m2 or
-            // above.
-            bright_state_contrast: None,
-        },
+        critical_difference: CRITICAL_DIFFERENCE,
+        // The text has no rule for HDR content. Its SDR limits apply to the
+        // displayed luminance, the stricter of the two readings, see
+        // `docs/adr/0042-photometric-model-per-standard-and-content-type.md`.
+        hdr_critical_difference: CRITICAL_DIFFERENCE,
         lookback: TRANSITION_LOOKBACK,
         flash_limit: FLASH_LIMIT,
         // The text has no upper limit on the flash rate.
@@ -79,6 +86,9 @@ pub const OFCOM_ANNEX_1: RuleSet = RuleSet {
     interpretations: &[
         SRGB_CONTENT_ON_A_200_CD_M2_SCREEN,
         SDR_VIDEO_ON_THE_OFCOM_TABLE,
+        PQ_AT_ITS_ABSOLUTE_LUMINANCE,
+        HLG_ON_A_1000_CD_M2_DISPLAY,
+        NO_HDR_RULE_SO_THE_SDR_LIMITS_APPLY,
         TRANSITION_WITHIN_66_MS,
         CONSECUTIVE_FRAMES_ARE_ALWAYS_COMPARED,
         RUNS_IN_A_HALF_OPEN_SECOND,

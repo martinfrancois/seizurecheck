@@ -33,7 +33,8 @@ _Avoid_: Flash (for a single change), flicker
 
 **Critical difference**:
 The least change between a darker and a brighter state that a rule set counts as a transition, for
-example 20 cd/m2 with the darker state below 160 cd/m2.
+example 20 cd/m2 with the darker state below 160 cd/m2. A rule set has one for SDR content and one
+for HDR content.
 _Avoid_: Delta, step size
 
 **Run**:
@@ -113,6 +114,11 @@ _Avoid_: Colour pipeline, display profile
 The four properties that say how a frame's stored values relate to light: the primaries, the
 transfer function, the matrix and the range. A verdict lists the colour description it used.
 _Avoid_: Colour space, colour profile, pixel format
+
+**HDR content**:
+Content whose colour description has the PQ or the HLG transfer function. All other content is SDR
+content. The tags decide, not how bright the pictures are.
+_Avoid_: HDR video when a file's brightness is meant, wide colour gamut
 
 **Code value**:
 The whole number a file stores for one component of one pixel, from 0 to the highest value of its

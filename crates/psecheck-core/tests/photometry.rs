@@ -66,7 +66,7 @@ fn srgb_content_uses_the_srgb_model_under_either_display() {
     for display in [SdrVideoDisplay::Bt1886, SdrVideoDisplay::OfcomTable] {
         assert_eq!(
             PhotometricModel::for_content(Transfer::Srgb, display),
-            Ok(PhotometricModel::Srgb)
+            PhotometricModel::Srgb
         );
     }
 }
@@ -75,33 +75,11 @@ fn srgb_content_uses_the_srgb_model_under_either_display() {
 fn sdr_video_uses_the_model_of_the_assumed_display() {
     assert_eq!(
         PhotometricModel::for_content(Transfer::SdrVideo, SdrVideoDisplay::Bt1886),
-        Ok(PhotometricModel::Bt1886)
+        PhotometricModel::Bt1886
     );
     assert_eq!(
         PhotometricModel::for_content(Transfer::SdrVideo, SdrVideoDisplay::OfcomTable),
-        Ok(PhotometricModel::OfcomTable)
-    );
-}
-
-#[test]
-fn hdr_content_is_refused_by_name() {
-    for display in [SdrVideoDisplay::Bt1886, SdrVideoDisplay::OfcomTable] {
-        assert_eq!(
-            PhotometricModel::for_content(Transfer::Pq, display),
-            Err(PhotometryError::UnsupportedTransfer(Transfer::Pq))
-        );
-        assert_eq!(
-            PhotometricModel::for_content(Transfer::Hlg, display),
-            Err(PhotometryError::UnsupportedTransfer(Transfer::Hlg))
-        );
-    }
-    assert_eq!(
-        PhotometryError::UnsupportedTransfer(Transfer::Pq).to_string(),
-        "PQ content can't be measured yet: no photometric model exists for it"
-    );
-    assert_eq!(
-        PhotometryError::UnsupportedTransfer(Transfer::Hlg).to_string(),
-        "HLG content can't be measured yet: no photometric model exists for it"
+        PhotometricModel::OfcomTable
     );
 }
 
@@ -821,8 +799,10 @@ fn a_frame_with_the_transfer_function_of_another_model_is_refused() {
     assert_eq!(planes.luminance(), []);
 }
 
+/// HDR content read with an SDR model would get the luminance of another
+/// display.
 #[test]
-fn an_hdr_frame_is_refused_by_every_model() {
+fn an_hdr_frame_is_refused_by_every_sdr_model() {
     let mut planes = PhotometryPlanes::default();
 
     for transfer in [Transfer::Pq, Transfer::Hlg] {
@@ -834,7 +814,7 @@ fn an_hdr_frame_is_refused_by_every_model() {
         ] {
             assert_eq!(
                 full_range(model).measure_frame(&frame, &mut planes),
-                Err(PhotometryError::UnsupportedTransfer(transfer)),
+                Err(PhotometryError::FormatMismatch),
                 "{transfer} content under {model:?}"
             );
         }

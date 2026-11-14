@@ -63,8 +63,8 @@ fn video_black_is_black_on_a_bt1886_display_only() {
     // 0.1543 from this red.
     let video = flashing([26, 16, 16], VIDEO_BLACK);
     assert_eq!(video.verdicts(), ONLY_BT1886);
-    assert!(interpretation_ids(&video, ITU_R_BT1702_3).contains(&"red-against-black-counts"));
-    assert!(!interpretation_ids(&video, OFCOM_ANNEX_1).contains(&"red-against-black-counts"));
+    assert!(interpretation_ids(&video, &ITU_R_BT1702_3).contains(&"red-against-black-counts"));
+    assert!(!interpretation_ids(&video, &OFCOM_ANNEX_1).contains(&"red-against-black-counts"));
 }
 
 #[test]
@@ -73,8 +73,8 @@ fn a_brighter_red_against_video_black_fails_under_every_rule_set() {
     // Only the BT.1886 display needs the rule for black.
     let video = flashing([40, 16, 16], VIDEO_BLACK);
     assert_eq!(video.kinds(), all_fail_for(&[Red]));
-    assert!(interpretation_ids(&video, ITU_R_BT1702_3).contains(&"red-against-black-counts"));
-    assert!(!interpretation_ids(&video, ISO_9241_391).contains(&"red-against-black-counts"));
+    assert!(interpretation_ids(&video, &ITU_R_BT1702_3).contains(&"red-against-black-counts"));
+    assert!(!interpretation_ids(&video, &ISO_9241_391).contains(&"red-against-black-counts"));
 }
 
 // 4:2:0 video. A chroma sample belongs to all four pixels of its two by two

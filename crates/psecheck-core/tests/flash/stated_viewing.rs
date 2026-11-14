@@ -188,9 +188,12 @@ fn the_whole_frame_rule_sets_do_not_depend_on_the_viewing_condition() {
     }
 }
 
-fn interpretation_ids(viewing_condition: ViewingCondition, rule_set: RuleSet) -> Vec<&'static str> {
+fn interpretation_ids(
+    viewing_condition: ViewingCondition,
+    rule_set: &RuleSet,
+) -> Vec<&'static str> {
     let definition = flashing_block((1920, 1080), (0, 0), 416, 1);
-    analyse_under(viewing_condition, &definition, &[rule_set]).results[0]
+    analyse_under(viewing_condition, &definition, &[*rule_set]).results[0]
         .interpretations
         .iter()
         .map(|interpretation| interpretation.id)
@@ -200,7 +203,7 @@ fn interpretation_ids(viewing_condition: ViewingCondition, rule_set: RuleSet) ->
 #[test]
 fn a_verdict_says_which_viewing_condition_sized_its_window() {
     assert_eq!(
-        interpretation_ids(desktop(), WCAG_2_3_1),
+        interpretation_ids(desktop(), &WCAG_2_3_1),
         [
             "transition-within-66-ms",
             "runs-in-a-half-open-second",
@@ -210,7 +213,7 @@ fn a_verdict_says_which_viewing_condition_sized_its_window() {
         ]
     );
     assert_eq!(
-        interpretation_ids(desktop(), TRACE_2024),
+        interpretation_ids(desktop(), &TRACE_2024),
         [
             "transition-within-66-ms",
             "runs-in-a-half-open-second",
@@ -220,11 +223,11 @@ fn a_verdict_says_which_viewing_condition_sized_its_window() {
         ]
     );
     assert!(
-        interpretation_ids(ViewingCondition::Default, WCAG_2_3_1)
+        interpretation_ids(ViewingCondition::Default, &WCAG_2_3_1)
             .contains(&"window-scales-with-the-frame")
     );
     assert!(
-        interpretation_ids(ViewingCondition::Default, TRACE_2024)
+        interpretation_ids(ViewingCondition::Default, &TRACE_2024)
             .contains(&"window-scales-with-the-frame")
     );
 }
