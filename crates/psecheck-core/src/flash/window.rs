@@ -158,6 +158,34 @@ impl Cover {
         self.passed.total() > 0
     }
 
+    /// PROTOTYPE: like `mark`, with the counts of two sets per position.
+    pub(crate) fn mark_pair(
+        &mut self,
+        set: &Integral,
+        other: &Integral,
+        width: u32,
+        height: u32,
+        passes: impl Fn(u32, u32) -> bool,
+    ) -> bool {
+        let positions = set.positions(width, height);
+        self.positions = positions;
+        self.passed.fill(
+            positions.columns,
+            positions.rows,
+            (0..positions.rows).flat_map(|top| {
+                let passes = &passes;
+                (0..positions.columns).map(move |left| {
+                    let (right, bottom) = (left + positions.width, top + positions.height);
+                    passes(
+                        set.count(left, top, right, bottom),
+                        other.count(left, top, right, bottom),
+                    )
+                })
+            }),
+        );
+        self.passed.total() > 0
+    }
+
     /// Whether the pixel lies in a window that passed.
     pub(crate) fn covers(&self, column: usize, row: usize) -> bool {
         let Positions {

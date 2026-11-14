@@ -142,6 +142,82 @@ impl FinePatternFilter {
     }
 }
 
+/// PROTOTYPE: the motion gate. `PSECHECK_MOTION=box,rnum,rden,xnum,xden`.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct MotionGate {
+    pub(crate) side: u32,
+    pub(crate) balance: (u64, u64),
+    pub(crate) dense: (u64, u64),
+}
+
+impl MotionGate {
+    pub(crate) fn from_env() -> Option<(u32, (u64, u64), (u64, u64))> {
+        static PARAMS: std::sync::OnceLock<Option<(u32, (u64, u64), (u64, u64))>> =
+            std::sync::OnceLock::new();
+        *PARAMS.get_or_init(|| {
+            let text = std::env::var("PSECHECK_MOTION").ok()?;
+            let v: Vec<u64> = text.split(',').filter_map(|part| part.trim().parse().ok()).collect();
+            (v.len() == 5).then(|| (u32::try_from(v[0]).unwrap_or(u32::MAX), (v[1], v[2]), (v[3], v[4])))
+        })
+    }
+
+    /// Copies the transitions to `admitted` without those of balanced
+    /// motion, and returns whether any is left.
+    pub(crate) fn admit(
+        self,
+        transitions: &[Option<Direction>],
+        frame: FrameSize,
+        scratch: &mut Scratch,
+        admitted: &mut Vec<Option<Direction>>,
+    ) -> bool {
+        admitted.clear();
+        admitted.extend_from_slice(transitions);
+        let has = |direction| transitions.contains(&Some(direction));
+        if !has(Direction::Rising) || !has(Direction::Falling) {
+            return true;
+        }
+        let is = |direction: Direction| {
+            transitions
+                .iter()
+                .map(move |&transition| transition == Some(direction))
+        };
+        scratch
+            .set
+            .fill(frame.width, frame.height, is(Direction::Rising));
+        scratch
+            .other_set
+            .fill(frame.width, frame.height, is(Direction::Falling));
+        let side_w = usize::try_from(self.side).unwrap_or(usize::MAX).min(frame.width);
+        let side_h = usize::try_from(self.side).unwrap_or(usize::MAX).min(frame.height);
+        let window_pixels = (side_w as u64) * (side_h as u64);
+        let (rnum, rden) = self.balance;
+        let (xnum, xden) = self.dense;
+        let mut any = false;
+        for direction in DIRECTIONS {
+            let (own, other) = match direction {
+                Direction::Rising => (&scratch.set, &scratch.other_set),
+                Direction::Falling => (&scratch.other_set, &scratch.set),
+            };
+            let marked = scratch.cover.mark_pair(own, other, self.side, self.side, |a, b| {
+                let (a, b) = (u64::from(a), u64::from(b));
+                (a > b && rden * (a - b) > rnum * (a + b))
+                    || (xnum > 0 && xden * (a + b) >= xnum * window_pixels)
+            });
+            for (pixel, kept) in admitted.iter_mut().enumerate() {
+                if *kept != Some(direction) {
+                    continue;
+                }
+                if marked && scratch.cover.covers(pixel % frame.width, pixel / frame.width) {
+                    any = true;
+                } else {
+                    *kept = None;
+                }
+            }
+        }
+        any
+    }
+}
+
 /// One frame the synchrony gate holds.
 #[derive(Clone, Debug)]
 struct GateFrame<T> {

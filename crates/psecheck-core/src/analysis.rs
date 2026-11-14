@@ -575,6 +575,8 @@ struct CountingStage {
     admitter: Admitter,
     /// The admitted transitions of the frame that is counted next.
     admitted: Vec<Option<Direction>>,
+    /// PROTOTYPE: the transitions the motion gate left.
+    motion: Vec<Option<Direction>>,
     /// The frame that is counted next, under an admission rule that decides
     /// a frame as it arrives.
     waiting: Option<Waiting>,
@@ -594,6 +596,19 @@ impl CountingStage {
         frame: FrameSize,
         scratch: &mut Scratch,
     ) {
+        let mut found = found;
+        if let (true, Some((side, balance, dense))) = (found.any, crate::flash::admission::MotionGate::from_env()) {
+            // The side is given for a 1920 x 1080 frame and scales like a window.
+            let (num, den) = if frame.width as u64 * 1080 >= frame.height as u64 * 1920 {
+                (frame.width as u64, 1920_u64)
+            } else {
+                (frame.height as u64, 1080_u64)
+            };
+            let side = u32::try_from((u64::from(side) * num / den).max(1)).unwrap_or(u32::MAX);
+            let gate = crate::flash::admission::MotionGate { side, balance, dense };
+            let any = gate.admit(found.of_pixels, frame, scratch, &mut self.motion);
+            found = FrameTransitions { of_pixels: &self.motion, any };
+        }
         let waiting = Waiting {
             number,
             arrival,
@@ -940,6 +955,8 @@ struct SceneState {
 /// One rule set with what was found so far.
 #[derive(Debug)]
 struct RuleState {
+    /// PROTOTYPE: the largest flash area per kind: pixels, region pixels, frame.
+    debug_max: [(u64, u64, u64); 2],
     rule_set: RuleSet,
     /// The photometric model its verdict is measured with.
     photometric_model: PhotometricModel,
@@ -1159,6 +1176,7 @@ impl Analyzer {
                 KindState::new(kind, clause, counting)
             });
             analyzer.rules.push(RuleState {
+                debug_max: [(0, 1, 0); 2],
                 rule_set: *rule_set,
                 photometric_model: model,
                 detection,
@@ -1296,6 +1314,7 @@ impl Analyzer {
                 }
             },
             admitted: Vec::new(),
+            motion: Vec::new(),
             waiting: None,
             counter: Counter::new(
                 self.format.width,
@@ -1539,6 +1558,32 @@ impl Analyzer {
                         if state.counting != index {
                             continue;
                         }
+                        if std::env::var_os("PSECHECK_DEBUG_AREA").is_some() && area.pixels > 0 {
+                            let (pixels, region) = match rule.window {
+                                Some(window) if flash.area_test() == AreaTest::FlashArea => {
+                                    self.scratch.set.fill(
+                                        self.frame.width,
+                                        self.frame.height,
+                                        stage.counter.has_runs(
+                                            runs_over(flash.transition_limit()),
+                                            arrival.window_from,
+                                        ),
+                                    );
+                                    let (pixels, _) =
+                                        self.scratch.set.densest_window(window.width, window.height);
+                                    (u64::from(pixels), window.pixels())
+                                }
+                                _ => (area.pixels, frame_pixels),
+                            };
+                            eprintln!(
+                                "TL {:?} kind{} frame {} pixels {} region {}",
+                                rule.rule_set.id, kind, counted.arrival.at.frame, pixels, region
+                            );
+                            let best = &mut rule.debug_max[kind];
+                            if pixels * best.1 > best.0 * region {
+                                *best = (pixels, region, counted.arrival.at.frame);
+                            }
+                        }
                         if let (FlashKind::Luminance, Some(tier)) = (state.kind, &mut rule.tier) {
                             // A rule set with a tier admits every transition,
                             // so the frame is counted as it arrives: the
@@ -1605,6 +1650,14 @@ impl Analyzer {
             .into_iter()
             .map(|rule| {
                 let stages = || rule.kinds.iter().map(|state| &countings[state.counting]);
+                if std::env::var_os("PSECHECK_DEBUG_AREA").is_some() {
+                    for (kind, best) in rule.debug_max.iter().enumerate() {
+                        eprintln!(
+                            "DEBUGAREA {:?} kind{} pixels {} region {} frame {}",
+                            rule.rule_set.id, kind, best.0, best.1, best.2
+                        );
+                    }
+                }
                 let seen = Seen {
                     transfer,
                     gap_above_lookback: detections[rule.detection].gap_above_lookback,
