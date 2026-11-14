@@ -4,34 +4,45 @@
 use std::num::NonZeroUsize;
 
 use psecheck_core::analysis::{Analysis, RuleSetResult};
+use psecheck_core::frame::Frame;
 use psecheck_core::pattern::PatternWarningKind;
 use psecheck_core::viewing_condition::ViewingCondition;
 use psecheck_testgen::pattern::{ExpectedWarning, PatternSet, PatternTest};
 use psecheck_testgen::trace::Verdict;
 
 use crate::support::{
-    WITH_A_PATTERN_RULE, analyse_frames_on_threads, core_frame, on_four_threads, pattern_failed,
-    warning_kinds,
+    WITH_A_PATTERN_RULE, analyse_frames, analyse_frames_on_threads, core_frame, on_four_threads,
+    pattern_failed, warning_kinds,
 };
 
 fn analyse(test: &PatternTest) -> Analysis {
-    analyse_on_threads(test, NonZeroUsize::MIN)
+    analyse_frames(viewing_condition(test), frames(test), &WITH_A_PATTERN_RULE)
 }
 
 fn analyse_on_threads(test: &PatternTest, threads: NonZeroUsize) -> Analysis {
-    let viewing_condition = test.viewing.map_or(ViewingCondition::Default, |viewing| {
+    analyse_frames_on_threads(
+        viewing_condition(test),
+        frames(test),
+        &WITH_A_PATTERN_RULE,
+        threads,
+    )
+}
+
+fn viewing_condition(test: &PatternTest) -> ViewingCondition {
+    test.viewing.map_or(ViewingCondition::Default, |viewing| {
         ViewingCondition::stated(
             viewing.screen_width_mm,
             viewing.screen_height_mm,
             viewing.viewing_distance_mm,
         )
         .expect("a screen of the set")
-    });
-    let frames = test
-        .frames()
+    })
+}
+
+fn frames(test: &PatternTest) -> impl Iterator<Item = Frame> + '_ {
+    test.frames()
         .unwrap_or_else(|error| panic!("{}: {error}", test.id))
-        .map(core_frame);
-    analyse_frames_on_threads(viewing_condition, frames, &WITH_A_PATTERN_RULE, threads)
+        .map(core_frame)
 }
 
 fn expected_kind(warning: ExpectedWarning) -> PatternWarningKind {
@@ -134,7 +145,7 @@ fn every_number_of_threads_gives_the_same_analysis_of_patterns() {
         })
         .collect();
     let differ: Vec<String> = on_four_threads(&tests, |test| {
-        let on_one_thread = analyse(test);
+        let on_one_thread = analyse_on_threads(test, NonZeroUsize::MIN);
         [2, 3, 16]
             .into_iter()
             .filter(|&threads| {

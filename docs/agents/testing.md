@@ -54,6 +54,12 @@ the order of a directory listing, the number of processor cores, or a random val
 seed. A test that fails on one platform only is a finding about the code. Find the cause; never
 mark it as flaky and rerun it.
 
+The number of threads is the one exception that may depend on the cores, because it changes no
+result. An analysis in the flash and pattern tests of the core takes the share of the processors
+that it holds of its binary's memory limit, at least one thread
+([ADR 0129](../adr/0129-a-test-analysis-takes-its-memory-s-share-of-the-processors.md)), and the
+thread tests compare 2, 3 and 16 threads against one.
+
 ## The reference set
 
 The reference set has three parts, and each is stored differently.

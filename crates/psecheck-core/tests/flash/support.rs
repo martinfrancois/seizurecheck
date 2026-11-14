@@ -2,6 +2,7 @@
 
 use std::num::NonZeroUsize;
 use std::sync::{Condvar, Mutex, PoisonError};
+use std::thread;
 
 use psecheck_core::analysis::{Analysis, Analyzer, RuleSetResult, Verdict};
 use psecheck_core::colour::{ColourDescription, Matrix, Primaries, Range, Transfer};
@@ -458,6 +459,26 @@ fn pattern_detectors(format: &FrameFormat, rule_sets: &[RuleSet]) -> usize {
     detectors.len()
 }
 
+impl AnalysisMemory {
+    /// The same share of the processors as of `ANALYSIS_BYTES_AT_ONCE`, at
+    /// least one thread, so that the analyses that hold memory at once start
+    /// no more threads than there are processors. On one thread each, the two
+    /// analyses of 1920 by 1080 frames that fit would leave most processors
+    /// idle. The result is the same on any number of threads, as
+    /// `every_number_of_threads_gives_the_same_analysis` checks. See
+    /// `docs/adr/0129-a-test-analysis-takes-its-memory-s-share-of-the-processors.md`.
+    fn threads(&self) -> NonZeroUsize {
+        let processors = thread::available_parallelism().unwrap_or(NonZeroUsize::MIN);
+        let share = u64::try_from(processors.get()).expect("a count of processors fits in u64")
+            * self.bytes.min(ANALYSIS_BYTES_AT_ONCE)
+            / ANALYSIS_BYTES_AT_ONCE;
+        usize::try_from(share)
+            .ok()
+            .and_then(NonZeroUsize::new)
+            .unwrap_or(NonZeroUsize::MIN)
+    }
+}
+
 impl Drop for AnalysisMemory {
     fn drop(&mut self) {
         *ANALYSIS_BYTES_HELD
@@ -493,13 +514,14 @@ fn without_pattern_rule(mut rule_set: RuleSet) -> RuleSet {
 }
 
 /// Analyses `frames` against `rule_sets` under `viewing_condition`, with the
-/// pattern rules of the rule sets.
+/// pattern rules of the rule sets, on the share of the processors that its
+/// share of `ANALYSIS_BYTES_AT_ONCE` gives it.
 pub fn analyse_frames_with_patterns(
     viewing_condition: ViewingCondition,
     frames: impl Iterator<Item = Frame>,
     rule_sets: &[RuleSet],
 ) -> Analysis {
-    analyse_frames_on_threads(viewing_condition, frames, rule_sets, NonZeroUsize::MIN)
+    analyse_on(viewing_condition, frames, rule_sets, None)
 }
 
 /// Analyses `frames` like [`analyse_frames_with_patterns`], with the work on
@@ -510,9 +532,21 @@ pub fn analyse_frames_on_threads(
     rule_sets: &[RuleSet],
     threads: NonZeroUsize,
 ) -> Analysis {
+    analyse_on(viewing_condition, frames, rule_sets, Some(threads))
+}
+
+/// Analyses `frames` on `threads` threads, or on its memory's share of the
+/// processors.
+fn analyse_on(
+    viewing_condition: ViewingCondition,
+    frames: impl Iterator<Item = Frame>,
+    rule_sets: &[RuleSet],
+    threads: Option<NonZeroUsize>,
+) -> Analysis {
     let mut frames = frames.peekable();
     let format = *frames.peek().expect("at least one frame").format();
-    let _memory = AnalysisMemory::of(&format, rule_sets);
+    let memory = AnalysisMemory::of(&format, rule_sets);
+    let threads = threads.unwrap_or_else(|| memory.threads());
     let mut analyzer = Analyzer::new(rule_sets, viewing_condition, format)
         .and_then(|analyzer| analyzer.with_threads(threads))
         .expect("content the rule sets can measure");

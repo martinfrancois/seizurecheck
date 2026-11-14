@@ -59,6 +59,25 @@ impl Slot {
     }
 }
 
+impl Slot {
+    /// The same share of the processors as of [`PIXELS_AT_ONCE`], at least one thread, so that
+    /// the analyses that hold slots at once start no more threads than there are processors. On
+    /// one thread each, the two analyses of 1920 x 1080 frames that fit would leave most
+    /// processors idle. The result is the same on any number of threads, as
+    /// `every_number_of_threads_gives_the_same_analysis_of_patterns` checks. See
+    /// `docs/adr/0129-a-test-analysis-takes-its-memory-s-share-of-the-processors.md`.
+    fn threads(&self) -> NonZeroUsize {
+        let processors = thread::available_parallelism().unwrap_or(NonZeroUsize::MIN);
+        let share = u64::try_from(processors.get()).expect("a count of processors fits in u64")
+            * self.0.min(PIXELS_AT_ONCE)
+            / PIXELS_AT_ONCE;
+        usize::try_from(share)
+            .ok()
+            .and_then(NonZeroUsize::new)
+            .unwrap_or(NonZeroUsize::MIN)
+    }
+}
+
 impl Drop for Slot {
     fn drop(&mut self) {
         // A test that panicked while holding a slot still gives it back.
@@ -107,13 +126,14 @@ pub fn core_frame(frame: psecheck_testgen::Frame) -> Frame {
     Frame::new(format, timestamp, Pixels::PackedRgb(samples)).expect("a rendered frame is valid")
 }
 
-/// Analyses `frames` against `rule_sets` under `viewing_condition`.
+/// Analyses `frames` against `rule_sets` under `viewing_condition` on the share of the processors
+/// that its share of [`PIXELS_AT_ONCE`] gives it.
 pub fn analyse_frames(
     viewing_condition: ViewingCondition,
     frames: impl Iterator<Item = Frame>,
     rule_sets: &[RuleSet],
 ) -> Analysis {
-    analyse_frames_on_threads(viewing_condition, frames, rule_sets, NonZeroUsize::MIN)
+    analyse_on(viewing_condition, frames, rule_sets, None)
 }
 
 /// Analyses `frames` against `rule_sets` under `viewing_condition` on `threads` threads.
@@ -123,10 +143,21 @@ pub fn analyse_frames_on_threads(
     rule_sets: &[RuleSet],
     threads: NonZeroUsize,
 ) -> Analysis {
+    analyse_on(viewing_condition, frames, rule_sets, Some(threads))
+}
+
+/// Analyses `frames` on `threads` threads, or on its slot's share of the processors.
+fn analyse_on(
+    viewing_condition: ViewingCondition,
+    frames: impl Iterator<Item = Frame>,
+    rule_sets: &[RuleSet],
+    threads: Option<NonZeroUsize>,
+) -> Analysis {
     let mut frames = frames.peekable();
     let format = *frames.peek().expect("at least one frame").format();
     let rule_sets_count = u64::try_from(rule_sets.len()).expect("a handful of rule sets");
-    let _slot = Slot::take(u64::from(format.width) * u64::from(format.height) * rule_sets_count);
+    let slot = Slot::take(u64::from(format.width) * u64::from(format.height) * rule_sets_count);
+    let threads = threads.unwrap_or_else(|| slot.threads());
     let mut analyzer = Analyzer::new(rule_sets, viewing_condition, format)
         .and_then(|analyzer| analyzer.with_threads(threads))
         .expect("content the rule sets can measure");

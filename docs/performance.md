@@ -359,6 +359,12 @@ The Trace sample test, `cargo test -p psecheck-cli --test trace`, takes 78 s wit
 check on bands, against 133 s with the stages on bands alone and 193 s on `main` at b139f7f, one
 run each in the CI container.
 
+The flash and pattern test binaries analyse two videos of 1920 by 1080 at once under their memory
+limits. With an analysis on its memory's share of the processors
+([ADR 0129](adr/0129-a-test-analysis-takes-its-memory-s-share-of-the-processors.md)) instead of
+one thread, the flash binary took 254 s instead of 530 s and the pattern binary 191 s instead of
+428 s, one run of each in turn in the CI container, both with the pattern check on bands, at a
+one-minute load average of 1.2 to 7.5, sampled each minute.
 
 The targets are SDR video at 1920 by 1080 under all rule sets at 60 frames per second or more on 8
 cores, and 3840 by 2160 within 2 GB. Neither is met. At 3840 by 2160 the analysis of moving

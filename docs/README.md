@@ -136,6 +136,8 @@ The program:
   command analyses on one thread per processor, the core on one unless asked
 - [ADR 0128](adr/0128-commands-that-run-side-by-side-share-the-processors-equally.md): commands
   that run side by side share the processors equally
+- [ADR 0129](adr/0129-a-test-analysis-takes-its-memory-s-share-of-the-processors.md): a test
+  analysis takes its memory's share of the processors
 
 Platform, language and decoding:
 
