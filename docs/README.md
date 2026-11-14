@@ -142,6 +142,10 @@ Evidence and publication:
 
 - [ADR 0019](adr/0019-go-public-bar.md): the bar for making the repository public
 - [ADR 0031](adr/0031-reference-set-storage.md): where each part of the reference set lives
+- [ADR 0103](adr/0103-rebuilds-of-documented-broadcasts-take-the-weakest-stimulus-the-finding-allows.md):
+  rebuilds of documented broadcasts take the weakest stimulus the finding allows
+- [ADR 0104](adr/0104-the-list-of-real-broadcasts-is-a-toml-file-and-their-files-are-found-by-id.md):
+  the list of real broadcasts is a TOML file, and their files are found by id
 - [ADR 0011](adr/0011-standards-texts-stay-out-of-the-repository.md): standards texts stay out of the repository
 - [ADR 0034](adr/0034-longevity-measures.md): measures against decay
 - [ADR 0040](adr/0040-vendor-the-trace-center-test-definitions.md): the Trace Center's test
@@ -154,6 +158,12 @@ How the work is run:
 - [ADR 0038](adr/0038-agent-choices-under-the-owners-autonomy-rule.md): what agents may decide alone
 - [ADR 0039](adr/0039-review-loop-then-agent-merges.md): review loop, then the agent merges
 - [ADR 0037](adr/0037-build-order.md): the build order
+
+## Reference set
+
+- [Reference set](reference-set/README.md): the three kinds of video psecheck is tested against,
+  the list of real broadcasts with a documented outcome, how the owner checks his copies, and the
+  rebuilds made from the findings
 
 ## Architecture
 

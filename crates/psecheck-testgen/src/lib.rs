@@ -4,6 +4,10 @@
 //! rate, a background and layers of masks with a colour per frame. [`VideoDefinition::frames`]
 //! renders it one frame at a time, without any video file or encoder.
 //!
+//! The [`documented`] module rebuilds broadcasts whose outcome a regulator documented with a
+//! flash rate and a duration, and [`broadcasts`] reads the list of those broadcasts from
+//! `docs/reference-set/broadcasts.toml`.
+//!
 //! The [`trace`] module reads the Trace Center's published test definitions, vendored under
 //! `vendor/pse-test-media`, into that model and gives the expected verdict of each test per
 //! rule set. Rendering reproduces Trace's own generator bit for bit; `tests/trace_frames.rs`
@@ -11,7 +15,9 @@
 
 #![forbid(unsafe_code)]
 
+pub mod broadcasts;
 pub mod definition;
+pub mod documented;
 pub mod frame;
 pub mod render;
 pub mod trace;

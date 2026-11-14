@@ -148,9 +148,16 @@ _Avoid_: Background colour, matte
 
 **Reference set**:
 The videos with a known expected result that the project tests against and uses to decide
-interpretations: synthetic threshold tests, real broadcasts known to have failed, and ordinary
-footage known to be harmless.
+interpretations: synthetic threshold tests, real broadcasts with a documented outcome, and
+ordinary footage known to be harmless.
 _Avoid_: Corpus, test data, golden set
+
+**Rebuild**:
+A synthetic video made from a published finding about a real broadcast: the flash rate, the
+duration and what else the finding states, with the values it leaves out chosen by a fixed rule.
+It shows that the described flashing gets the regulator's verdict; it does not stand for the
+broadcast itself.
+_Avoid_: Reconstruction, replica, recreation
 
 **Test definition**:
 The data a synthetic test video is rendered from: size, bit depth, colour encoding, frame rate, a

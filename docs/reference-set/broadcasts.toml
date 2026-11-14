@@ -1,0 +1,632 @@
+# Real broadcasts with a documented outcome: the list that decision record 0031 asks for.
+#
+# The files are copyrighted and never enter this repository. docs/reference-set/README.md says
+# what each field means, how the owner adds a file and how the tests use this list.
+#
+# Fields of each [[broadcast]]:
+#   id           the file's name without its extension, and the name the tests print
+#   title        what the clip is
+#   broadcaster  the channel that showed it
+#   shown        date and time of the broadcast, as the finding gives them
+#   precision    A: the finding states a flash rate and a duration; B: it states durations or
+#                counts but no rate; C: it says only that the clip failed or passed. B and C
+#                cases can't be rebuilt from a rate, and their verdict under other rule sets is
+#                not yet predictable. A documented pass whose stated area alone rules out a
+#                breach is rebuilt all the same (decision record 0103)
+#   pass         true for a broadcast documented to pass, false for one documented to fail
+#   time_range   where in the broadcast the finding places the flashing, or what is known of it
+#   kind         "luminance" or "red": the kind of flash the finding describes, "" if it says none
+#   expected     the verdict per rule set that the finding supports, keyed by itu-r, ofcom, iso,
+#                wcag, trace-2024 and nhk-jba; empty where no regulator applied a standard
+#   rebuilds     the synthetic rebuilds of psecheck_testgen::documented made from this finding
+#   obtain       how someone could lawfully obtain the clip, where a source says; "" if none does
+#   sha3_256     the SHA3-256 digest of the owner's file, filled in once he holds it
+#   [broadcast.finding]
+#     by         who judged the broadcast
+#     reference  bulletin, ruling or report, with pages
+#     date       publication date of the finding
+#     url        where the finding is published
+#     outcome    the decision, in the finding's terms
+#     states     what the finding says failed, restated, with short quotes from freely published
+#                texts
+#     checked    "finding": read in the finding itself; "secondary": no primary text was found,
+#                the entry rests on the sources named in `states`; "report": taken from the
+#                research summary and not yet read in the finding
+
+[[broadcast]]
+id = "tv-tokyo-1997-pokemon-38"
+title = "Pokemon, episode 38, \"Denno Senshi Porygon\""
+broadcaster = "TV Tokyo and 5 other network stations"
+shown = "1997-12-16 18:30"
+precision = "A"
+pass = false
+time_range = "Around 18:50 broadcast time, for several seconds (study group report, chapter 1). A secondary source puts the scene at 18:51:34."
+kind = "red"
+expected = { itu-r = "fail", ofcom = "fail", iso = "fail", wcag = "fail", trace-2024 = "fail" }
+rebuilds = ["pokemon-episode-38"]
+obtain = ""
+sha3_256 = ""
+
+[broadcast.finding]
+by = "Ministry of Posts and Telecommunications, study group on broadcasting and visual and auditory functions"
+reference = "Report of 26 June 1998, chapter 1 and chapter 3 item 9"
+date = "1998-06-26"
+url = "https://www.soumu.go.jp/johotsusintokei/whitepaper/ja/h11/press/japanese/housou/0626j15.htm"
+outcome = "No standard applied: the report finds the scene caused the seizures. The verdicts in `expected` come from the red flash rule of each rule set, not from the finding."
+states = "The images that harmed viewers were a 12 Hz combined red and blue flashing stimulus (chapter 3, item 9), made with transmitted-light photography and shown for several seconds around 18:50 (chapter 1, 0626j13.htm). The four-second duration comes from a secondary source: a co-author of a 2004 study in the New England Journal of Medicine, quoted by HealthDay on 21 July 2004, describes \"a four-second scene, in which red and blue light alternated at 12 hertz\". The flash area is not published."
+checked = "finding"
+
+[[broadcast]]
+id = "nhk-1997-yat-anshin-25"
+title = "YAT Anshin! Uchuu Ryokou, episode 25"
+broadcaster = "NHK"
+shown = "1997-03-29"
+precision = "C"
+pass = false
+time_range = "Not published"
+kind = ""
+expected = {}
+rebuilds = []
+obtain = ""
+sha3_256 = ""
+
+[broadcast.finding]
+by = "Ministry of Posts and Telecommunications, study group on broadcasting and visual and auditory functions"
+reference = "Report of 26 June 1998, chapter 1"
+date = "1998-06-26"
+url = "https://www.soumu.go.jp/johotsusintokei/whitepaper/ja/h11/press/japanese/housou/0626j13.htm"
+outcome = "No standard applied: the report records similar symptoms on a smaller scale after this episode."
+states = "No numbers."
+checked = "finding"
+
+[[broadcast]]
+id = "ofcom-obb-054-girls-and-boys-2005"
+title = "Girls & Boys"
+broadcaster = "BBC Two"
+shown = "2005-11-13 21:00"
+precision = "C"
+pass = false
+time_range = "Not published"
+kind = "luminance"
+expected = { ofcom = "fail" }
+rebuilds = []
+obtain = ""
+sha3_256 = ""
+
+[broadcast.finding]
+by = "Ofcom"
+reference = "Broadcast Bulletin 54, pages 21 and 22"
+date = "2006-02-20"
+url = "https://www.ofcom.org.uk/__data/assets/pdf_file/0022/45355/issue54.pdf"
+outcome = "Resolved"
+states = "Several sequences did not comply with the guidance. The BBC's automated checker passed the programme before broadcast; a second machine failed it."
+checked = "report"
+
+[[broadcast]]
+id = "ofcom-obb-092-bbc-news-london-2012-logo"
+title = "BBC News, report on the London 2012 logo film"
+broadcaster = "BBC1"
+shown = "2007-06-04 18:00"
+precision = "B"
+pass = false
+time_range = "The diving sequence of the logo film, 45 frames, about 2 s. The broadcast of 6 June 2007 left that sequence out."
+kind = "luminance"
+expected = { ofcom = "fail" }
+rebuilds = []
+obtain = ""
+sha3_256 = ""
+
+[broadcast.finding]
+by = "Ofcom"
+reference = "Broadcast Bulletin 92, pages 4 and 5"
+date = "2007-09-10"
+url = "https://www.ofcom.org.uk/__data/assets/pdf_file/0022/45157/issue92.pdf"
+outcome = "In breach of Rule 2.13"
+states = "\"a brief diving sequence of 45 frames (around 2 seconds in length) contained an excessive number of 'flashes'\"; the majority of the excerpt was unproblematic. No flash count."
+checked = "finding"
+
+[[broadcast]]
+id = "ofcom-obb-141-midlands-today-2009"
+title = "Midlands Today, report with strobe lighting at a gig"
+broadcaster = "BBC1 Midlands"
+shown = "2009-06-26 18:30"
+precision = "B"
+pass = false
+time_range = "Six sequences, about 13 s in total; positions not published"
+kind = "luminance"
+expected = { ofcom = "fail" }
+rebuilds = []
+obtain = ""
+sha3_256 = ""
+
+[broadcast.finding]
+by = "Ofcom"
+reference = "Broadcast Bulletin 141, pages 32 and 33"
+date = "2009-09-14"
+url = "https://www.ofcom.org.uk/__data/assets/pdf_file/0031/47794/issue141.pdf"
+outcome = "In breach of Rule 2.13"
+states = "\"six distinct sequences (totalling approximately 13 seconds)\" in which brightness, frequency and screen area exceeded the limits. No flash rate."
+checked = "finding"
+
+[[broadcast]]
+id = "ofcom-obb-148-dm-digital-music-videos-2009"
+title = "Two Bollywood music videos"
+broadcaster = "DM Digital"
+shown = "2009-09-22 12:06 and 12:17"
+precision = "B"
+pass = false
+time_range = "12:06: six sequences; 12:17: one sequence of 7 s"
+kind = "luminance"
+expected = { ofcom = "fail" }
+rebuilds = []
+obtain = ""
+sha3_256 = ""
+
+[broadcast.finding]
+by = "Ofcom"
+reference = "Broadcast Bulletin 148, pages 15 and 16"
+date = "2009-12-21"
+url = "https://www.ofcom.org.uk/__data/assets/pdf_file/0018/47160/issue148.pdf"
+outcome = "In breach of Rule 2.13"
+states = "Six distinct sequences of flashing in the first video and one seven-second sequence in the second. No flash rate."
+checked = "finding"
+
+[[broadcast]]
+id = "ofcom-obb-148-people-from-space-2009"
+title = "People from Space, film in The Unexplained"
+broadcaster = "The Unexplained"
+shown = "2009-10-30 15:00"
+precision = "B"
+pass = false
+time_range = "A sequence of about 19 s of rapid cuts, of which 4 s exceeded the limits"
+kind = "luminance"
+expected = { ofcom = "fail" }
+rebuilds = []
+obtain = ""
+sha3_256 = ""
+
+[broadcast.finding]
+by = "Ofcom"
+reference = "Broadcast Bulletin 148, pages 13 and 14"
+date = "2009-12-21"
+url = "https://www.ofcom.org.uk/__data/assets/pdf_file/0018/47160/issue148.pdf"
+outcome = "In breach of Rule 2.13"
+states = "A sequence \"lasting approximately 19 seconds\" of rapid cuts; \"for a total of four seconds the film contained flashing\" over the limits. No flash rate."
+checked = "finding"
+
+[[broadcast]]
+id = "ofcom-obb-150-the-x-factor-2009"
+title = "The X Factor Results Show, Westlife performance with laser lighting"
+broadcaster = "ITV1"
+shown = "2009-10-25 20:00"
+precision = "A"
+pass = false
+time_range = "Two sequences during the performance, just over 3 s in total; positions not published"
+kind = "luminance"
+expected = { ofcom = "fail" }
+rebuilds = ["the-x-factor-2009"]
+obtain = ""
+sha3_256 = ""
+
+[broadcast.finding]
+by = "Ofcom"
+reference = "Broadcast Bulletin 150, pages 7 and 8"
+date = "2010-01-25"
+url = "https://www.ofcom.org.uk/__data/assets/pdf_file/0024/45168/issue150.pdf"
+outcome = "In breach of Rule 2.13"
+states = "\"two sequences during the Westlife performance, lasting just over three seconds in total\", in which brightness, frequency and screen area exceeded the limits, \"at an average rate of approximately 15 flashes per second\". A studio device passed the performance at rehearsal; a test after broadcast with other equipment failed it."
+checked = "finding"
+
+[[broadcast]]
+id = "ofcom-obb-178-the-x-factor-2010"
+title = "The X Factor, Cheryl Cole performance with lasers"
+broadcaster = "ITV1"
+shown = "2010-10-24 20:00"
+precision = "B"
+pass = false
+time_range = "One sequence of just over 5.5 s, nearly 4 s of it over the limits"
+kind = "luminance"
+expected = { ofcom = "fail" }
+rebuilds = []
+obtain = ""
+sha3_256 = ""
+
+[broadcast.finding]
+by = "Ofcom"
+reference = "Broadcast Bulletin 178, pages 5 to 8"
+date = "2011-03-21"
+url = "https://www.ofcom.org.uk/siteassets/resources/documents/about-ofcom/bulletins/broadcast-bulletins/archive/obb178/obb178.pdf?v=332668"
+outcome = "In breach of Rule 2.12"
+states = "One sequence \"lasting just over five and a half seconds in total\", with \"nearly four seconds of non-compliant material\" over the brightness, frequency and area limits. No flash rate."
+checked = "finding"
+
+[[broadcast]]
+id = "ofcom-obb-176-bbc-news-at-ten-2010"
+title = "BBC News at Ten, photo call of a royal engagement"
+broadcaster = "BBC1"
+shown = "2010-11-23 22:00"
+precision = "A"
+pass = false
+time_range = "One sequence of flash photography, 13 s; position not published"
+kind = "luminance"
+expected = { ofcom = "fail" }
+rebuilds = ["bbc-news-at-ten-2010"]
+obtain = ""
+sha3_256 = ""
+
+[broadcast.finding]
+by = "Ofcom"
+reference = "Broadcast Bulletin 176, pages 4 and 5"
+date = "2011-02-21"
+url = "https://www.ofcom.org.uk/__data/assets/pdf_file/0023/45707/issue176.pdf"
+outcome = "In breach of Rule 2.12, for the missing warning"
+states = "The sequence \"contained 13 seconds of flashing where the brightness transitions ('flashes') exceeded the 'intensity' limits\", \"at an average rate of approximately 11 flashes per second\". The finding does not name the area; a breach of the guidance needs more than a quarter of the screen."
+checked = "finding"
+
+[[broadcast]]
+id = "ofcom-obb-181-itv-news-2011"
+title = "ITV News, photo call with flash photography"
+broadcaster = "ITV1"
+shown = "2011-02-14 18:30"
+precision = "A"
+pass = false
+time_range = "One sequence of just under 4 s; position not published"
+kind = "luminance"
+expected = { ofcom = "fail" }
+rebuilds = ["itv-news-2011"]
+obtain = ""
+sha3_256 = ""
+
+[broadcast.finding]
+by = "Ofcom"
+reference = "Broadcast Bulletin 181, pages 14 to 16"
+date = "2011-05-09"
+url = "https://www.ofcom.org.uk/__data/assets/pdf_file/0021/47325/obb181.pdf"
+outcome = "In breach of Rule 2.12"
+states = "\"approximately four seconds of flashing where the brightness transitions ('flashes') exceeded the 'intensity' limits\"; \"On one occasion the sequence contained flashing at a rate of approximately seven flashes in one second\". The broadcaster's analogue test device passed the footage before and after broadcast."
+checked = "finding"
+
+[[broadcast]]
+id = "ofcom-obb-200-flava-kelly-rowland-2011"
+title = "Kelly Rowland, \"Down for Whatever\", music video"
+broadcaster = "Flava"
+shown = "2011-11-10 13:55"
+precision = "B"
+pass = false
+time_range = "Several sequences, about 40 s in total; a warning appeared after 20 s"
+kind = "luminance"
+expected = { ofcom = "fail" }
+rebuilds = []
+obtain = ""
+sha3_256 = ""
+
+[broadcast.finding]
+by = "Ofcom"
+reference = "Broadcast Bulletin 200, pages 19 to 21"
+date = "2012-02-20"
+url = "https://www.ofcom.org.uk/__data/assets/pdf_file/0026/46880/obb200.pdf"
+outcome = "In breach of Rule 2.12"
+states = "\"a total of approximately 40 seconds of material\" over the brightness and area limits. No flash rate. The licensee normally broadcasts a \"safe version\" from the label; none existed for this video."
+checked = "finding"
+
+[[broadcast]]
+id = "ofcom-obb-210-channel-starz-nicki-minaj-2012"
+title = "Nicki Minaj, \"Beez in the Trap\", music video"
+broadcaster = "Channel Starz"
+shown = "2012-04-27 14:20"
+precision = "B"
+pass = false
+time_range = "Five sequences of fast cuts, about 8 s in total"
+kind = "luminance"
+expected = { ofcom = "fail" }
+rebuilds = []
+obtain = ""
+sha3_256 = ""
+
+[broadcast.finding]
+by = "Ofcom"
+reference = "Broadcast Bulletin 210, pages 6 and 7"
+date = "2012-07-23"
+url = "https://www.ofcom.org.uk/siteassets/resources/documents/about-ofcom/bulletins/broadcast-bulletins/archive/obb210/obb210.pdf?v=332768"
+outcome = "In breach of Rule 2.12"
+states = "\"five distinct sequences\" of fast cuts over the brightness change and screen area limits, \"approximately 8 seconds\" in total. No flash rate."
+checked = "finding"
+
+[[broadcast]]
+id = "ofcom-obb-275-clubaholic-trailer-2014"
+title = "Clubaholic.tv trailer in The Launch Show"
+broadcaster = "Made in Leeds"
+shown = "2014-11-06 20:45 and 2014-11-07 08:00"
+precision = "A"
+pass = false
+time_range = "About 25 s into the trailer, about 1.5 s. The rest of the trailer's flashing stayed below the limits."
+kind = "luminance"
+expected = { ofcom = "fail" }
+rebuilds = ["clubaholic-trailer-2014"]
+obtain = ""
+sha3_256 = ""
+
+[broadcast.finding]
+by = "Ofcom"
+reference = "Broadcast Bulletin 275, pages 18 and 19"
+date = "2015-03-16"
+url = "https://www.ofcom.org.uk/siteassets/resources/documents/about-ofcom/bulletins/broadcast-bulletins/archive/obb275/issue275.pdf?lang=en&v=332387"
+outcome = "In breach of Rule 2.12"
+states = "\"The majority of these flashes were at a relatively low level and fell below the limits\". \"at around 25 seconds into the trailer a sequence of approximately 1.5 seconds\" had flashing \"at a rate of approximately nine flashes per second at an intensity which significantly exceeded the limits\"."
+checked = "finding"
+
+[[broadcast]]
+id = "ofcom-obb-280-air-crash-investigation-2014"
+title = "Air Crash Investigation, Adam Air flight 574, lightning reconstruction"
+broadcaster = "National Geographic"
+shown = "2014-11-26 10:00"
+precision = "B"
+pass = false
+time_range = "45 separate instances, 27 s in total, in the first 10 and the last 15 minutes"
+kind = "luminance"
+expected = { ofcom = "fail" }
+rebuilds = []
+obtain = ""
+sha3_256 = ""
+
+[broadcast.finding]
+by = "Ofcom"
+reference = "Broadcast Bulletin 280, pages 8 to 10"
+date = "2015-06-01"
+url = "https://www.ofcom.org.uk/siteassets/resources/documents/about-ofcom/bulletins/broadcast-bulletins/archive/obb280/issue_280_of_ofcoms_broadcast_bulletin.pdf?v=334742"
+outcome = "In breach of Rule 2.12"
+states = "\"45 separate instances of flashing images, totalling 27 seconds of broadcast material\" over the limits. No flash rate."
+checked = "finding"
+
+[[broadcast]]
+id = "ofcom-obb-276-south-east-today-2014"
+title = "South East Today, clip with flash photography"
+broadcaster = "BBC1 South East"
+shown = "2014-11-22 18:00"
+precision = "A"
+pass = false
+time_range = "A clip of about 11 s; position not published"
+kind = "luminance"
+expected = { ofcom = "fail" }
+rebuilds = ["south-east-today-2014"]
+obtain = ""
+sha3_256 = ""
+
+[broadcast.finding]
+by = "Ofcom"
+reference = "Broadcast Bulletin 276, pages 12 and 13"
+date = "2015-03-30"
+url = "https://www.ofcom.org.uk/__data/assets/pdf_file/0021/46425/issue276.pdf"
+outcome = "In breach of Rule 2.12"
+states = "The clip \"lasted for approximately 11 seconds\" and \"materially exceeded the maximum limits\" in the screen area and the brightness change, \"at an average rate of approximately six flashes per second\". The complainant reported seizures."
+checked = "finding"
+
+[[broadcast]]
+id = "ofcom-obb-287-the-voice-uk-2015"
+title = "The Voice UK: the Live Final, Emmanuel Nwamadi performance"
+broadcaster = "BBC1"
+shown = "2015-04-04 19:00"
+precision = "A"
+pass = false
+time_range = "Two failures, over 5 s in total; positions not published"
+kind = "luminance"
+expected = { ofcom = "fail" }
+rebuilds = ["the-voice-uk-2015"]
+obtain = ""
+sha3_256 = ""
+
+[broadcast.finding]
+by = "Ofcom"
+reference = "Broadcast Bulletin 287, pages 7 and 8"
+date = "2015-09-14"
+url = "https://www.ofcom.org.uk/__data/assets/pdf_file/0020/51662/issue_287.pdf"
+outcome = "In breach of Rule 2.12"
+states = "\"The first failure lasted just over a second and a half, during which there were approximately 12 distinct flashes.\" The second \"involved more intense brightness changes over a larger area of the screen\" and \"lasted over three and a half seconds, during which there were approximately 20 flashes\". The production's own test at the dress rehearsal had failed it."
+checked = "finding"
+
+[[broadcast]]
+id = "ofcom-obb-297-big-church-day-out-2015"
+title = "Big Church Day Out, LZ7 performance of \"Strobot\""
+broadcaster = "TBN UK"
+shown = "2015-10-17 10:00, repeated 2015-11-02 01:30"
+precision = "A"
+pass = false
+time_range = "Two sequences, just over 3 s in total; positions not published"
+kind = "luminance"
+expected = { ofcom = "fail" }
+rebuilds = ["big-church-day-out-2015"]
+obtain = ""
+sha3_256 = ""
+
+[broadcast.finding]
+by = "Ofcom"
+reference = "Broadcast and On Demand Bulletin 297, pages 43 to 45"
+date = "2016-01-25"
+url = "https://www.ofcom.org.uk/__data/assets/pdf_file/0027/51975/issue_297.pdf"
+outcome = "In breach of Rule 2.12, for both broadcasts"
+states = "Strobe lighting created \"rapid and pronounced changes in brightness over the whole screen area\" in two sequences that \"lasted just over three seconds in total\" and \"contained an average rate of nine flashes per second\"."
+checked = "finding"
+
+[[broadcast]]
+id = "ofcom-obb-383-geo-news-2019"
+title = "News item with flicker added to still photographs"
+broadcaster = "Geo News"
+shown = "2019-03-16 16:35"
+precision = "A"
+pass = false
+time_range = "Three sequences, just over 3 s in total; the third less than a minute after the first"
+kind = "luminance"
+expected = { ofcom = "fail" }
+rebuilds = ["geo-news-2019"]
+obtain = ""
+sha3_256 = ""
+
+[broadcast.finding]
+by = "Ofcom"
+reference = "Broadcast and On Demand Bulletin 383, pages 85 to 87"
+date = "2019-07-22"
+url = "https://www.ofcom.org.uk/__data/assets/pdf_file/0024/157830/issue-383-of-ofcoms-broadcast-and-on-demand-bulletin.pdf"
+outcome = "In breach of Rule 2.12"
+states = "\"The first sequence contained six flashes in one second of footage, the second sequence contained four flashes and was broadcast immediately after the first. The third sequence that we identified was a repeat of the first sequence, and broadcast less than a minute later.\" Just over three seconds did not comply."
+checked = "finding"
+
+[[broadcast]]
+id = "ofcom-2025-sony-tv-kaun-banega-crorepati-2024"
+title = "Kaun Banega Crorepati, flash effect added at mastering"
+broadcaster = "Sony TV"
+shown = "2024-11-26"
+precision = "C"
+pass = false
+time_range = "An effect of just under one second"
+kind = "luminance"
+expected = { ofcom = "fail" }
+rebuilds = []
+obtain = ""
+sha3_256 = ""
+
+[broadcast.finding]
+by = "Ofcom"
+reference = "Finding not found; a press report of 6 May 2025 describes it"
+date = "2025-05-06"
+url = "https://www.bizasialive.com/sony-tvs-kaun-banega-crorepati-in-breach-with-ofcom-over-flashing-lights/"
+outcome = "In breach of Rule 2.12, according to the press report"
+states = "A flash effect of \"just under one second\" that \"significantly exceeded\" the limits, according to the press report."
+checked = "secondary"
+
+[[broadcast]]
+id = "asa-2012-citroen-yes"
+title = "Citroen UK \"YES\" television advertisement"
+broadcaster = "Several UK channels; the ruling lists where the complainants saw it"
+shown = "Before the ruling of 18 January 2012; dates not published"
+precision = "A"
+pass = false
+time_range = "The sequence of small \"YES\" words, just over half a second; position in the advertisement not published"
+kind = "luminance"
+expected = { ofcom = "fail" }
+rebuilds = ["citroen-yes-small-words-2012", "citroen-yes-large-word-2012"]
+obtain = ""
+sha3_256 = ""
+
+[broadcast.finding]
+by = "Advertising Standards Authority, with a technical analysis by Ofcom"
+reference = "Ruling on Citroen UK Ltd, complaint A11-164759"
+date = "2012-01-18"
+url = "https://www.asa.org.uk/rulings/citroen-uk-ltd-a11-164759.html"
+outcome = "Upheld under BCAP Code rule 4.6; the advertisement \"must not appear again in its current form\""
+states = "Ofcom tested the advertisement against its Guidance Note on flashing images: about 304 small \"YES\" words alternated between black and white, with \"seven pairs of changes in just over half a second\", and \"occupied nearly 40% of the screen area\", which met all three conditions of a breach. The large \"YES\" covered \"approximately 15%\" and on its own \"did not constitute a breach\". The Harding FPA had passed the advertisement with caution."
+checked = "finding"
+
+[[broadcast]]
+id = "asa-2007-dolce-gabbana-watches"
+title = "Dolce & Gabbana watches television advertisement"
+broadcaster = "Not named in the ruling"
+shown = "Before the adjudication of 1 August 2007; dates not published"
+precision = "B"
+pass = true
+time_range = "Two sequences with more than three flashes in one second; positions not published"
+kind = "luminance"
+expected = { ofcom = "pass" }
+rebuilds = ["dolce-gabbana-watches-2007"]
+obtain = ""
+sha3_256 = ""
+
+[broadcast.finding]
+by = "Advertising Standards Authority, with an analysis by Ofcom"
+reference = "Adjudication on Dolce & Gabbana, BCAP TV Advertising Code 6.7"
+date = "2007-08-01"
+url = "https://web.archive.org/web/2008id_/http://www.asa.org.uk/asa/adjudications/Public/TF_ADJ_42945.htm"
+outcome = "Not upheld"
+states = "The clearance centre's Harding test \"detected flashing above the guideline criteria for amplitude (20 cd/m2) and frequency (3 Hz) but the permitted flash area of 25% was not exceeded\". Ofcom found two sequences with more than three flashes in one second, could not say whether they exceeded the area and luminance limits, and found \"no clear breaches\": the material \"could be borderline\", but the manual analysis \"gave no evidence to suggest that the material was actually in breach\". The advertisement had a Harding \"PASSED (with caution)\" certificate. The complainant had a seizure."
+checked = "finding"
+
+[[broadcast]]
+id = "itc-1993-pot-noodle-computer-graphic"
+title = "Pot Noodle \"Computer Graphic\" television advertisement"
+broadcaster = "Not named in the sources read"
+shown = "1993"
+precision = "C"
+pass = false
+time_range = "Not published"
+kind = "luminance"
+expected = {}
+rebuilds = []
+obtain = ""
+sha3_256 = ""
+
+[broadcast.finding]
+by = "Independent Television Commission"
+reference = "Finding not found; an encyclopedia article describes it"
+date = "1993"
+url = "https://en.wikipedia.org/wiki/Computer_Graphic_(advertisement)"
+outcome = "Banned, according to the article; a less intense edit was later shown"
+states = "29 complaints and 3 reported seizures, according to the article. No numbers. The ITC guidance of 1993 predates the Ofcom guidance, so no verdict is listed."
+checked = "secondary"
+
+[[broadcast]]
+id = "kanye-west-all-of-the-lights-2011"
+title = "Kanye West, \"All of the Lights\", music video"
+broadcaster = "Online release; no broadcast finding"
+shown = "2011-02"
+precision = "C"
+pass = false
+time_range = "Not published"
+kind = "luminance"
+expected = {}
+rebuilds = []
+obtain = ""
+sha3_256 = ""
+
+[broadcast.finding]
+by = "Cambridge Research Systems with the Harding FPA, at the request of Epilepsy Action"
+reference = "Press reports"
+date = "2011-02-25"
+url = "https://www.npr.org/sections/thetwo-way/2011/02/25/134031825/kanye-west-video-is-pulled-elsewhere-tweets-start-furor"
+outcome = "No regulator decided; a tool test found a flash rate that could trigger seizures"
+states = "No numbers. No standard was applied by a regulator, so no verdict is listed."
+checked = "secondary"
+
+[[broadcast]]
+id = "o2-2024-only-on-priority"
+title = "O2 \"Only on Priority\" advertisement"
+broadcaster = "UK television and social media; Epilepsy Action reports people \"paying to watch Channel 4 ad-free to avoid the advert\""
+shown = "From early April 2024 until a removal reported on 2024-05-10; dates not published"
+precision = "C"
+pass = true
+time_range = "Flashing \"from a few seconds in\" (Epilepsy Society) or \"from the start\" (Epilepsy Action); positions not published"
+kind = ""
+expected = {}
+rebuilds = []
+obtain = ""
+sha3_256 = ""
+
+[broadcast.finding]
+by = "O2, through a Harding test and Clearcast clearance; reviewed by the Epilepsy Society"
+reference = "Epilepsy Society news, 17 April 2024; Epilepsy Action news, 10 May 2024"
+date = "2024-04-17"
+url = "https://epilepsysociety.org.uk/node/4424"
+outcome = "Passed the Harding test and cleared by Clearcast; O2 withdrew it after complaints"
+states = "O2 told the Epilepsy Society that the advertisement \"has passed the Photosensitive Epilepsy (PSE) test\", the Harding test, and Epilepsy Action quotes O2 as saying that it \"passed the PSE test and was cleared by Clearcast\". The Epilepsy Society found it \"most likely compliant with safety standards\", with flashing \"at no more than 5 hertz and not sustained\". No regulator ruled on it, so no verdict is listed. Epilepsy Action (https://www.epilepsy.org.uk/news/epilepsy-action-praises-o2-after-flashing-lights-ad-is-removed) reports the withdrawal."
+checked = "secondary"
+
+[[broadcast]]
+id = "ufotable-2021-demon-slayer-mugen-train-tv-opening"
+title = "Demon Slayer: Mugen Train Arc, television series, opening, the version made for broadcast"
+broadcaster = "Japanese television; the source does not name the channel"
+shown = "On air on 2021-11-05, the date of the source; episode dates not given"
+precision = "C"
+pass = true
+time_range = "One shot of the opening, its stretch from 3+01 to 4+10 in seconds and frames"
+kind = ""
+expected = {}
+rebuilds = []
+obtain = "The broadcast version only; the Blu-ray and DVD hold the master, which was not adjusted"
+sha3_256 = ""
+
+[broadcast.finding]
+by = "ufotable, the studio, about its own broadcast takes"
+reference = "ufotable digital team blog, \"vs Harding\""
+date = "2021-11-05"
+url = "https://web.archive.org/web/2022id_/https://www.digitalteam.ufotable.co.jp/2021/11/vs-harding.html"
+outcome = "Adjusted until it passed the Harding check that broadcast requires"
+states = "The studio blends a master and a luminance-suppressed version frame by frame and repeats the Harding check until the shot reaches its pass line. No numbers, and the check's rule set is not named, so no verdict is listed. The same blog describes the practice for earlier series without naming a clip that passed."
+checked = "finding"

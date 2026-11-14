@@ -15,6 +15,10 @@ ci/run cargo test -p psecheck-cli       # one command with the pinned tools
 ci/run openspec status --change <name>  # OpenSpec without a local install
 ```
 
+`PSECHECK_BROADCASTS=/path/to/directory ci/run` also mounts the owner's copies of real
+broadcasts read-only, for the test that checks them; see
+[the reference set](../reference-set/README.md).
+
 `ci/run` needs `podman` or `docker` and nothing else. It keeps Cargo's downloads, the build output
 and the FFmpeg libraries in named volumes, so the checkout stays clean, a second run is fast, and
 the FFmpeg libraries are downloaded once per checkout. Set `PSECHECK_CONTAINER_ENGINE` to choose

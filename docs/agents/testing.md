@@ -46,10 +46,21 @@ The reference set has three parts, and each is stored differently.
 - **Harmless real footage**, such as pans, grain, credits and distant fireworks, comes only from
   openly licensed sources. The files live in a separate public media repository with the source,
   the licence and a checksum for each clip. This repository downloads them by checksum.
-- **Real broadcasts known to have failed** are copyrighted. This repository holds only a list:
-  what the clip is, where its failure was documented, the time range, a checksum and the expected
-  verdict. The files stay on the owner's storage. Tests that need them run locally before each
-  release. Everywhere else they are skipped, and the skip is printed so nobody reads it as a pass.
+- **Real broadcasts with a documented outcome**, most of them failures, are copyrighted. This
+  repository holds only a list, `docs/reference-set/broadcasts.toml`: what the clip is, where its
+  outcome was documented, the time range, a checksum and the expected verdict. The files stay on
+  the owner's storage.
+  `crates/psecheck-decode/tests/broadcasts.rs` checks them where `PSECHECK_BROADCASTS` names their
+  directory, which the owner does before each release. Everywhere else they are skipped, and the
+  skip is printed so nobody reads it as a pass. `docs/reference-set/README.md` has the procedure.
+
+  Where a finding states a flash rate and a duration, `psecheck_testgen::documented` holds a
+  rebuild of it, checked in `crates/psecheck-core/tests/documented_cases.rs`. A value the finding
+  does not state is the weakest the finding allows for an expected fail and the strongest for an
+  expected pass, and it says so in its `Basis`
+  ([ADR 0103](../adr/0103-rebuilds-of-documented-broadcasts-take-the-weakest-stimulus-the-finding-allows.md)).
+  A rebuild that does not get the finding's verdict is a finding about the engine or the
+  description: write down the numbers, never tune the rebuild until it passes.
 
 ## Decoder fixtures
 
