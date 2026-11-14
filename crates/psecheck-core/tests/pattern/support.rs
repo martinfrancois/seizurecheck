@@ -1,5 +1,6 @@
 //! The glue that feeds rendered frames to the analysis.
 
+use std::num::NonZeroUsize;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Condvar, Mutex};
 use std::thread;
@@ -112,11 +113,22 @@ pub fn analyse_frames(
     frames: impl Iterator<Item = Frame>,
     rule_sets: &[RuleSet],
 ) -> Analysis {
+    analyse_frames_on_threads(viewing_condition, frames, rule_sets, NonZeroUsize::MIN)
+}
+
+/// Analyses `frames` against `rule_sets` under `viewing_condition` on `threads` threads.
+pub fn analyse_frames_on_threads(
+    viewing_condition: ViewingCondition,
+    frames: impl Iterator<Item = Frame>,
+    rule_sets: &[RuleSet],
+    threads: NonZeroUsize,
+) -> Analysis {
     let mut frames = frames.peekable();
     let format = *frames.peek().expect("at least one frame").format();
     let rule_sets_count = u64::try_from(rule_sets.len()).expect("a handful of rule sets");
     let _slot = Slot::take(u64::from(format.width) * u64::from(format.height) * rule_sets_count);
     let mut analyzer = Analyzer::new(rule_sets, viewing_condition, format)
+        .and_then(|analyzer| analyzer.with_threads(threads))
         .expect("content the rule sets can measure");
     for frame in frames {
         analyzer.push(&frame).expect("frames in order");

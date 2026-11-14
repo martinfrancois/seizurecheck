@@ -387,7 +387,7 @@ fn rendered(
 /// megabytes, so without a limit the memory of the binary grows with the
 /// number of cores. Two analyses of a 1920 by 1080 sRGB frame against the
 /// three broadcast rule sets and NHK/JBA with their pattern rules fit, as
-/// the Trace tests run them, at 850 MB each. An analysis that is larger than
+/// the Trace tests run them, at 871 MB each. An analysis that is larger than
 /// the limit runs alone. A test that analyses a large frame must go through
 /// `analyse_frames`, `analyse_frames_with_patterns` or
 /// `analyse_frames_on_threads`. See
@@ -413,13 +413,14 @@ impl AnalysisMemory {
     /// `docs/adr/0067-red-detection-keeps-code-values-and-measures-chromaticity-on-demand.md`
     /// and
     /// `docs/adr/0086-a-relaxed-tier-measures-strength-and-duration-from-the-run-rings.md`.
-    /// Each pattern detector adds 50, above the 46 that one held on sRGB
-    /// frames of 1920 by 1080 when the pattern check came.
+    /// Each pattern detector adds 55, above the 53 that one held on sRGB
+    /// frames of 1920 by 1080 once it scanned on bands, with its staging
+    /// plane, by `pattern_speed`.
     fn of(format: &FrameFormat, rule_sets: &[RuleSet]) -> Self {
         let pixels = u64::from(format.width) * u64::from(format.height);
         let count = |items: usize| u64::try_from(items).expect("a count fits in u64");
         let bytes = pixels
-            * (70 + 60 * count(rule_sets.len()) + 50 * count(pattern_detectors(format, rule_sets)));
+            * (70 + 60 * count(rule_sets.len()) + 55 * count(pattern_detectors(format, rule_sets)));
         let mut held = ANALYSIS_BYTES_HELD
             .lock()
             .unwrap_or_else(PoisonError::into_inner);

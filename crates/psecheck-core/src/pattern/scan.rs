@@ -6,6 +6,7 @@
 //! each direction, so the lines of a direction can be scanned in any order.
 
 use super::band::{Band, CHAIN_PERIOD_UNITS, PERIOD_UNITS};
+use crate::bands::{BAND_ROWS, Bands};
 use crate::rule_set::CriticalDifference;
 
 /// The four scan directions, in the order in which a tie between them is broken.
@@ -117,13 +118,6 @@ fn within(a: usize, b: usize, (numerator, denominator): (usize, usize)) -> bool 
 struct Edge {
     at: usize,
     rising: bool,
-}
-
-/// The work buffers of one line, kept between lines.
-#[derive(Debug, Default)]
-pub(crate) struct LineScratch {
-    samples: Vec<u32>,
-    edges: Vec<Edge>,
 }
 
 /// Finds the edges of `samples` into `edges`, with the frame's edge as an edge at the first
@@ -295,16 +289,22 @@ fn keep(edges: &[Edge], start: usize, end: usize, limits: ChainLimits, out: &mut
     }
 }
 
-/// The chains of one line of samples.
+/// The chains of one line of samples, written to `out`, one entry per sample, and whether the
+/// line has an edge. A line without one writes nothing.
 fn scan_line(
     samples: &[u32],
     critical: CriticalDifference,
     limits: ChainLimits,
     edges: &mut Vec<Edge>,
     out: &mut [ChainSample],
-) {
+) -> bool {
     find_edges(samples, critical, edges);
+    if edges.is_empty() {
+        return false;
+    }
+    out.fill(ChainSample::default());
     write_chains(edges, limits, out);
+    true
 }
 
 /// The first pixel, the step between pixels and the length of each line of a direction.
@@ -368,60 +368,216 @@ struct Line {
     length: usize,
 }
 
-/// The chains of every line of `direction` over the luminance plane `luminance`, written to
-/// `out`, one entry per pixel in row order.
-pub(crate) fn scan(
-    luminance: &[u32],
-    width: usize,
-    direction: Direction,
-    critical: CriticalDifference,
-    band: &Band,
-    scratch: &mut LineScratch,
-    out: &mut [ChainSample],
-) {
-    let height = luminance.len() / width;
-    let limits = ChainLimits::new(direction, band);
-    out.fill(ChainSample::default());
-    let mut line_out: Vec<ChainSample> = Vec::new();
-    for line in lines(direction, width, height) {
-        let pixel = |at: usize| match direction {
-            Direction::Rows | Direction::Columns | Direction::DownRight => {
-                let (column, row) = match direction {
-                    Direction::Rows => (line.column + at, line.row),
-                    Direction::Columns => (line.column, line.row + at),
-                    _ => (line.column + at, line.row + at),
-                };
-                row * width + column
-            }
-            Direction::DownLeft => (line.row + at) * width + line.column - at,
+impl Line {
+    /// The index in the frame of the sample `at` steps from the line's first pixel.
+    fn pixel(self, direction: Direction, width: usize, at: usize) -> usize {
+        let (column, row) = match direction {
+            Direction::Rows => (self.column + at, self.row),
+            Direction::Columns => (self.column, self.row + at),
+            Direction::DownRight => (self.column + at, self.row + at),
+            Direction::DownLeft => (self.column - at, self.row + at),
         };
-        scratch.samples.clear();
-        scratch
-            .samples
-            .extend((0..line.length).map(|at| luminance[pixel(at)]));
-        line_out.clear();
-        line_out.resize(line.length, ChainSample::default());
-        scan_line(
-            &scratch.samples,
-            critical,
-            limits,
-            &mut scratch.edges,
-            &mut line_out,
-        );
-        if scratch.edges.is_empty() {
-            continue;
+        row * width + column
+    }
+}
+
+/// The chain samples of the four directions of a frame, in the order of the pixels.
+#[derive(Debug)]
+pub(crate) struct Chains {
+    width: usize,
+    samples: [Vec<ChainSample>; 4],
+    /// The lines of each direction but rows, whose lines are the rows of the bands.
+    lines: [StagedLines; 3],
+}
+
+/// The samples of one direction with its lines end to end, as the lines wrote them. Each
+/// direction is read back into its [`Chains`] before the next one is scanned, so the detectors,
+/// which scan one after the other, share one.
+#[derive(Debug, Default)]
+pub(crate) struct Staging(Vec<ChainSample>);
+
+/// The lines of one direction, in the order of [`lines`], and where each one's samples lie when
+/// they lie end to end.
+#[derive(Debug)]
+struct StagedLines {
+    direction: Direction,
+    lines: Vec<Line>,
+    /// The position of each line's first sample.
+    starts: Vec<usize>,
+    /// Whether each line had an edge in the frame scanned last. A line without one wrote no
+    /// samples, so its staged samples are left over from an earlier scan, of this direction or
+    /// of another one or another detector that shares the staging plane.
+    edged: Vec<bool>,
+}
+
+impl StagedLines {
+    fn new(direction: Direction, width: usize, height: usize) -> Self {
+        let lines: Vec<Line> = lines(direction, width, height).collect();
+        let starts = lines
+            .iter()
+            .scan(0, |start, line| {
+                let this = *start;
+                *start += line.length;
+                Some(this)
+            })
+            .collect();
+        Self {
+            direction,
+            edged: vec![false; lines.len()],
+            lines,
+            starts,
         }
-        for (at, &sample) in line_out.iter().enumerate() {
-            if sample.pairs > 0 {
-                out[pixel(at)] = sample;
+    }
+
+    /// The sample of the pixel at `column` and `row` in `staged`, frames being `width` wide.
+    fn sample(
+        &self,
+        staged: &[ChainSample],
+        width: usize,
+        column: usize,
+        row: usize,
+    ) -> ChainSample {
+        // The line the pixel lies on, in the order of `lines`, and its steps from the line's
+        // first pixel.
+        let (line, at) = match self.direction {
+            Direction::Rows => (row, column),
+            Direction::Columns => (column, row),
+            Direction::DownRight if column >= row => (column - row, row),
+            Direction::DownRight => (width + row - column - 1, column),
+            Direction::DownLeft if column + row < width => (column + row, row),
+            Direction::DownLeft => (column + row, width - 1 - column),
+        };
+        if self.edged[line] {
+            staged[self.starts[line] + at]
+        } else {
+            ChainSample::default()
+        }
+    }
+
+    /// Scans every line into its stretch of `staged`, in groups of [`BAND_ROWS`] lines on the
+    /// threads of `bands`.
+    fn scan(
+        &mut self,
+        luminance: &[u32],
+        width: usize,
+        critical: CriticalDifference,
+        limits: ChainLimits,
+        bands: &Bands,
+        staged: &mut [ChainSample],
+    ) {
+        let direction = self.direction;
+        let mut rest = staged;
+        let mut jobs = Vec::new();
+        let groups = self
+            .lines
+            .chunks(BAND_ROWS)
+            .zip(self.edged.chunks_mut(BAND_ROWS));
+        for (group, edged) in groups {
+            let length = group.iter().map(|line| line.length).sum();
+            let (of_group, after) = rest.split_at_mut(length);
+            jobs.push((group, edged, of_group));
+            rest = after;
+        }
+        bands.run(jobs, |(group, edged, of_group)| {
+            let mut samples = Vec::new();
+            let mut edges = Vec::new();
+            let mut rest = of_group;
+            for (line, edged) in group.iter().zip(edged) {
+                samples.clear();
+                samples
+                    .extend((0..line.length).map(|at| luminance[line.pixel(direction, width, at)]));
+                let (of_line, after) = rest.split_at_mut(line.length);
+                *edged = scan_line(&samples, critical, limits, &mut edges, of_line);
+                rest = after;
             }
+        });
+    }
+}
+
+impl Chains {
+    /// No chains yet on frames of `width` x `height` pixels.
+    pub(crate) fn new(width: usize, height: usize) -> Self {
+        let [_, columns, down_right, down_left] = DIRECTIONS;
+        Self {
+            width,
+            samples: DIRECTIONS.map(|_| vec![ChainSample::default(); width * height]),
+            lines: [columns, down_right, down_left]
+                .map(|direction| StagedLines::new(direction, width, height)),
         }
+    }
+
+    /// The sample of `direction` at the pixel at `column` and `row`.
+    pub(crate) fn at(&self, direction: Direction, column: usize, row: usize) -> ChainSample {
+        self.samples[direction.index()][row * self.width + column]
+    }
+
+    /// Finds the chains of every line of the four directions over the luminance plane
+    /// `luminance`.
+    ///
+    /// Each line reads the plane and finds its chains on its own, and every pixel lies on one
+    /// line of each direction, so each sample comes from one line, whichever thread scanned it.
+    /// The rows of a band are its lines, so a band scans them into its own samples. The lines
+    /// of the other directions go to the threads of `bands` in groups of [`BAND_ROWS`], each
+    /// writing its stretch of `staging`; then each band reads its samples from there, unless no
+    /// line of the direction had an edge.
+    // Any other split could make a sample depend on the number of threads, see
+    // docs/adr/0126-the-pattern-scan-hands-out-16-lines-of-a-direction-at-a-time.md.
+    pub(crate) fn scan(
+        &mut self,
+        luminance: &[u32],
+        critical: CriticalDifference,
+        band: &Band,
+        bands: &Bands,
+        staging: &mut Staging,
+    ) {
+        let width = self.width;
+        assert_eq!(bands.width(), width, "bands of this frame");
+        let [rows, others @ ..] = &mut self.samples;
+        let limits = ChainLimits::new(Direction::Rows, band);
+        bands.map(rows, |first, of_band| {
+            let mut edges = Vec::new();
+            let luminance = luminance[first..first + of_band.len()].chunks(width);
+            for (row, of_row) in luminance.zip(of_band.chunks_mut(width)) {
+                if !scan_line(row, critical, limits, &mut edges, of_row) {
+                    of_row.fill(ChainSample::default());
+                }
+            }
+        });
+        let staged = &mut staging.0;
+        staged.resize(luminance.len(), ChainSample::default());
+        for (lines, samples) in self.lines.iter_mut().zip(others) {
+            let limits = ChainLimits::new(lines.direction, band);
+            lines.scan(luminance, width, critical, limits, bands, staged);
+            let (lines, staged) = (&*lines, staged.as_slice());
+            if !lines.edged.contains(&true) {
+                bands.map(samples, |_, of_band| of_band.fill(ChainSample::default()));
+                continue;
+            }
+            bands.map(samples, |first, of_band| {
+                for (offset, of_row) in of_band.chunks_mut(width).enumerate() {
+                    let row = first / width + offset;
+                    for (column, sample) in of_row.iter_mut().enumerate() {
+                        *sample = lines.sample(staged, width, column, row);
+                    }
+                }
+            });
+        }
+    }
+
+    /// Chains whose samples of each direction are `samples`, on frames `width` pixels wide.
+    #[cfg(test)]
+    pub(crate) fn of(width: usize, samples: [Vec<ChainSample>; 4]) -> Self {
+        let mut chains = Self::new(width, samples[0].len() / width);
+        chains.samples = samples;
+        chains
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{ChainLimits, ChainSample, Direction, Edge, find_edges, scan_line, within};
+    use super::{
+        ChainLimits, ChainSample, Direction, Edge, StagedLines, find_edges, scan_line, within,
+    };
     use crate::photometry::LUMINANCE_UNITS_PER_CD_M2;
     use crate::rule_set::CriticalDifference;
 
@@ -554,5 +710,59 @@ mod tests {
     fn diagonal_steps_are_the_longer_ones() {
         assert_eq!(Direction::Rows.step(), 256);
         assert_eq!(Direction::DownLeft.step(), 362);
+    }
+
+    #[test]
+    fn every_pixel_reads_the_sample_its_line_wrote() {
+        for (width, height) in [(5, 3), (3, 5), (4, 4), (1, 3), (3, 1)] {
+            for direction in [
+                Direction::Columns,
+                Direction::DownRight,
+                Direction::DownLeft,
+            ] {
+                let mut lines = StagedLines::new(direction, width, height);
+                lines.edged.fill(true);
+                let mut staged = vec![ChainSample::default(); width * height];
+                for (line, &start) in lines.lines.iter().zip(&lines.starts) {
+                    for at in 0..line.length {
+                        let pixel = line.pixel(direction, width, at);
+                        let pairs = u8::try_from(pixel).expect("a small frame");
+                        staged[start + at] = ChainSample::striped(pairs, 320, true);
+                    }
+                }
+                for pixel in 0..width * height {
+                    let pairs = u8::try_from(pixel).expect("a small frame");
+                    assert_eq!(
+                        lines.sample(&staged, width, pixel % width, pixel / width),
+                        ChainSample::striped(pairs, 320, true),
+                        "{direction:?} on {width} x {height}"
+                    );
+                }
+                for cleared in 0..lines.lines.len() {
+                    lines.edged[cleared] = false;
+                    for (line, staged_line) in lines.lines.iter().enumerate() {
+                        for at in 0..staged_line.length {
+                            let pixel = staged_line.pixel(direction, width, at);
+                            let expected = if line == cleared {
+                                ChainSample::default()
+                            } else {
+                                ChainSample::striped(
+                                    u8::try_from(pixel).expect("a small frame"),
+                                    320,
+                                    true,
+                                )
+                            };
+                            assert_eq!(
+                                lines.sample(&staged, width, pixel % width, pixel / width),
+                                expected,
+                                "line {line} with line {cleared} without an edge, \
+                                 {direction:?} on {width} x {height}"
+                            );
+                        }
+                    }
+                    lines.edged[cleared] = true;
+                }
+            }
+        }
     }
 }

@@ -10,8 +10,9 @@ use super::area::{self, AreaScratch, FramePatterns};
 use super::band::Band;
 use super::frame_map::{self, Dropped, MapPixel, MapRule, Tiles};
 use super::motion::{Class, MotionWindow};
-use super::scan::{self, ChainSample, DIRECTIONS, LineScratch};
+use super::scan::{Chains, Staging};
 use super::timeline::Timeline;
+use crate::bands::Bands;
 use crate::rule_set::{CriticalDifference, Interval};
 
 /// What makes two detectors the same.
@@ -58,8 +59,7 @@ pub(crate) struct PatternDetector {
     width: usize,
     band: Band,
     tiles: Tiles,
-    line: LineScratch,
-    chains: [Vec<ChainSample>; 4],
+    chains: Chains,
     map: Vec<MapPixel>,
     before: Vec<MapPixel>,
     /// The frame at which each pixel became a pattern pixel, from 1; 0 for never.
@@ -83,8 +83,7 @@ impl PatternDetector {
             width,
             band,
             tiles,
-            line: LineScratch::default(),
-            chains: [(); 4].map(|()| vec![ChainSample::default(); pixels]),
+            chains: Chains::new(width, pixels / width),
             map: vec![MapPixel::default(); pixels],
             before: Vec::new(),
             first: vec![0; pixels],
@@ -107,18 +106,21 @@ impl PatternDetector {
     }
 
     /// Scans frame `number`, the newest frame of `timeline`, whose luminance is `luminance`.
-    pub(crate) fn scan(&mut self, number: u32, luminance: &[u32], timeline: &Timeline) {
-        for direction in DIRECTIONS {
-            scan::scan(
-                luminance,
-                self.width,
-                direction,
-                self.key.critical_difference,
-                &self.band,
-                &mut self.line,
-                &mut self.chains[direction.index()],
-            );
-        }
+    pub(crate) fn scan(
+        &mut self,
+        number: u32,
+        luminance: &[u32],
+        timeline: &Timeline,
+        bands: &Bands,
+        staging: &mut Staging,
+    ) {
+        self.chains.scan(
+            luminance,
+            self.key.critical_difference,
+            &self.band,
+            bands,
+            staging,
+        );
         let has_before = number > 1;
         if has_before {
             core::mem::swap(&mut self.map, &mut self.before);
@@ -126,13 +128,13 @@ impl PatternDetector {
         }
         let dropped = frame_map::build(
             &self.chains,
-            self.width,
             self.tiles,
             MapRule {
                 strong_pairs: self.key.least_pairs,
                 finest: self.band.finest,
                 checkerboards_exempt: self.key.checkerboards_exempt,
             },
+            bands,
             &mut self.map,
         );
         // An absence counts as a gap while the frame after the last showing started less than

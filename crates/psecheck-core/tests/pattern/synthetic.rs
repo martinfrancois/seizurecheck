@@ -1,6 +1,8 @@
 //! The synthetic set of the pattern model: every test gives its expected verdict under ITU-R,
 //! Ofcom, ISO and NHK/JBA, and raises the warnings it names.
 
+use std::num::NonZeroUsize;
+
 use psecheck_core::analysis::{Analysis, RuleSetResult};
 use psecheck_core::pattern::PatternWarningKind;
 use psecheck_core::viewing_condition::ViewingCondition;
@@ -8,10 +10,15 @@ use psecheck_testgen::pattern::{ExpectedWarning, PatternSet, PatternTest};
 use psecheck_testgen::trace::Verdict;
 
 use crate::support::{
-    WITH_A_PATTERN_RULE, analyse_frames, core_frame, on_four_threads, pattern_failed, warning_kinds,
+    WITH_A_PATTERN_RULE, analyse_frames_on_threads, core_frame, on_four_threads, pattern_failed,
+    warning_kinds,
 };
 
 fn analyse(test: &PatternTest) -> Analysis {
+    analyse_on_threads(test, NonZeroUsize::MIN)
+}
+
+fn analyse_on_threads(test: &PatternTest, threads: NonZeroUsize) -> Analysis {
     let viewing_condition = test.viewing.map_or(ViewingCondition::Default, |viewing| {
         ViewingCondition::stated(
             viewing.screen_width_mm,
@@ -24,7 +31,7 @@ fn analyse(test: &PatternTest) -> Analysis {
         .frames()
         .unwrap_or_else(|error| panic!("{}: {error}", test.id))
         .map(core_frame);
-    analyse_frames(viewing_condition, frames, &WITH_A_PATTERN_RULE)
+    analyse_frames_on_threads(viewing_condition, frames, &WITH_A_PATTERN_RULE, threads)
 }
 
 fn expected_kind(warning: ExpectedWarning) -> PatternWarningKind {
@@ -100,5 +107,48 @@ fn every_test_of_the_set_gives_its_expected_verdicts_and_warnings() {
         mismatches.len(),
         set.tests().len(),
         mismatches.join("\n")
+    );
+}
+
+/// Tests of the set whose chains run along all four directions of the scan, cross the bands of
+/// rows at an angle, move, or cover only part of the frame.
+const ON_SEVERAL_THREADS: [&str; 6] = [
+    "angle-22.5",
+    "angle-135",
+    "concentric",
+    "dots-hex-10-of-20",
+    "area-changing-25.04",
+    "checker-3",
+];
+
+#[test]
+fn every_number_of_threads_gives_the_same_analysis_of_patterns() {
+    let set = PatternSet::synthetic().expect("the set reads");
+    let tests: Vec<&PatternTest> = ON_SEVERAL_THREADS
+        .iter()
+        .map(|id| {
+            set.tests()
+                .iter()
+                .find(|test| test.id == *id)
+                .unwrap_or_else(|| panic!("{id} is in the set"))
+        })
+        .collect();
+    let differ: Vec<String> = on_four_threads(&tests, |test| {
+        let on_one_thread = analyse(test);
+        [2, 3, 16]
+            .into_iter()
+            .filter(|&threads| {
+                let threads = NonZeroUsize::new(threads).expect("above zero");
+                analyse_on_threads(test, threads) != on_one_thread
+            })
+            .map(|threads| format!("{} on {threads} threads", test.id))
+            .collect::<Vec<_>>()
+    })
+    .into_iter()
+    .flatten()
+    .collect();
+    assert!(
+        differ.is_empty(),
+        "another analysis than on one thread: {differ:?}"
     );
 }

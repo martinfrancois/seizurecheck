@@ -36,7 +36,7 @@ use crate::flash::scene::SceneChanges;
 use crate::flash::tier::RunStrengths;
 use crate::frame::{Frame, FrameError, FrameFormat, Timestamp};
 use crate::pattern::{
-    Band, DetectorKey, PatternDetector, PatternResult, PatternRuleState, Timeline,
+    Band, DetectorKey, PatternDetector, PatternResult, PatternRuleState, Staging, Timeline,
 };
 use crate::photometry::{Photometer, PhotometricModel};
 use crate::rule_set::{
@@ -1281,6 +1281,8 @@ pub struct Analyzer {
     limits: Option<Limits>,
     /// The frames whose findings are reported.
     gate: Gate,
+    /// The staging plane the pattern detectors share.
+    pattern_staging: Staging,
 }
 
 /// What [`Analyzer::offer`] did with a frame.
@@ -1352,6 +1354,7 @@ impl Analyzer {
             patterns: Vec::new(),
             limits: None,
             gate: Gate::EVERY_FRAME,
+            pattern_staging: Staging::default(),
         };
         // The band and the tile depend on the frame's size and the viewing
         // condition only, so one serves every detector.
@@ -2144,7 +2147,13 @@ impl Analyzer {
         let number = timeline.frames();
         for detector in &mut self.patterns {
             let luminance = self.photometries[detector.key.photometry].luminance.now();
-            detector.scan(number, luminance, timeline);
+            detector.scan(
+                number,
+                luminance,
+                timeline,
+                &self.bands,
+                &mut self.pattern_staging,
+            );
         }
     }
 

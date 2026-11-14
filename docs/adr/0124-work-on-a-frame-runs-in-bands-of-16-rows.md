@@ -59,9 +59,12 @@ psecheck.
   number of threads a desktop has.
 * Bad, because rayon and the five crates it brings are new dependencies of the core.
 * Neutral, because the admission rules, a scan of the area stage's windows, the scene changes and
-  the pattern check still run on one thread. A step that needs sums over the whole frame, such as
-  the integral images of a window, either builds them once per frame between detection and
-  counting, where the photometry history still holds the frame before, or stays on one thread.
+  the pattern detector's steps after its frame map still run on one thread. The pattern scan and
+  the frame map run on bands, see
+  [ADR 0126](0126-the-pattern-scan-hands-out-16-lines-of-a-direction-at-a-time.md). A step that
+  needs sums over the whole frame, such as the integral images of a window, either builds them
+  once per frame between detection and counting, where the photometry history still holds the
+  frame before, or stays on one thread.
 
 ### Confirmation
 

@@ -87,9 +87,9 @@ impl Bands {
         index * BAND_ROWS
     }
 
-    /// Calls `work` once per item of `jobs`, which holds one item per band
-    /// in the order of the bands, and returns what the calls returned, in
-    /// the same order.
+    /// Calls `work` once per item of `jobs`, such as one item per band in
+    /// the order of the bands, and returns what the calls returned, in the
+    /// order of `jobs`.
     pub(crate) fn run<J, R>(&self, jobs: Vec<J>, work: impl Fn(J) -> R + Sync) -> Vec<R>
     where
         J: Send,

@@ -669,12 +669,15 @@ frame map, time on screen, motion and area, as the median of 5 frames.
   ([ADR 0018](../adr/0018-cpu-only-and-a-benchmark-instead-of-a-speed-target.md)). The
   benchmark in CI gets a pattern case with the stripe frame and the noise frame of this table
   and fails on a clear slowdown.
-- A video needs up to three pattern detectors. With rows as bands on several threads the scan
-  scales with the cores, because lines are independent.
+- A video needs up to three pattern detectors. The scan and the frame map run on the bands of
+  rows of [ADR 0124](../adr/0124-work-on-a-frame-runs-in-bands-of-16-rows.md): rows in place, the
+  other directions in groups of 16 lines through a staging plane
+  ([ADR 0126](../adr/0126-the-pattern-scan-hands-out-16-lines-of-a-direction-at-a-time.md)), so
+  they scale with the cores, because lines are independent.
 - Memory per detector, in the plain layout: six bytes per pixel and direction for the maps of
   the current frame, 12 bytes per pixel for `first`, `last` and the frame before, and eleven
   counters per tile and frame of the window. At 1920 x 1080 and 30 frames per second that is
-  about 80 MB.
+  about 80 MB. The detectors share one staging plane of six bytes per pixel, 12 MB at that size.
 
 ## Shape of the core
 

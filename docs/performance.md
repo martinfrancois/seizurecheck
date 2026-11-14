@@ -273,3 +273,100 @@ build with bands and `--threads 1`, which analyses on one thread and decodes on 
 53.4 s on 24 threads, the fastest of 3 at a load of 10 to 14. The 49.1 s holds both the decoding
 thread and the gain of the build with bands on one thread, so it does not show the decoding thread
 alone. The pattern check on one thread decides that time, so more threads add nothing yet.
+
+### The pattern check on bands
+
+The pattern check on the bands of rows of
+[ADR 0126](adr/0126-the-pattern-scan-hands-out-16-lines-of-a-direction-at-a-time.md), against
+`main` at b139f7f, which runs it on one thread, and the build with bands of the section above,
+which runs the stages before it on bands and the pattern check on one thread. All six rule sets
+at 1920 by 1080, one build after the other per line, at a load of 7.1 to 21.8. Each figure is the fastest of 3 runs of 60 frames,
+and the memory of each build with bands the highest of its runs on 1, 8 and 24 threads:
+
+| Content | Picture | `main` | Stages on bands, 1 thread | 8 threads | Pattern check on bands, 1 thread | 8 threads | 24 threads | Peak memory, stages on bands | Pattern check on bands |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| sRGB | still | 127.3 ms | 145.1 ms | 136.7 ms | 152.8 ms | 46.0 ms | 52.3 ms | 281 MiB, 142 B/px | 306 MiB, 155 B/px |
+| sRGB | flashing | 242.2 ms | 231.6 ms | 179.0 ms | 223.3 ms | 93.1 ms | 96.6 ms | 588 MiB, 297 B/px | 602 MiB, 304 B/px |
+| sRGB | flashing red | 373.5 ms | 360.6 ms | 288.4 ms | 369.8 ms | 232.8 ms | 154.9 ms | 764 MiB, 386 B/px | 777 MiB, 393 B/px |
+| sRGB | noise | 929.8 ms | 861.5 ms | 708.3 ms | 772.1 ms | 335.5 ms | 258.1 ms | 719 MiB, 364 B/px | 735 MiB, 372 B/px |
+| sRGB | pan | 281.0 ms | 282.5 ms | 261.7 ms | 281.8 ms | 126.2 ms | 120.0 ms | 544 MiB, 275 B/px | 558 MiB, 282 B/px |
+| SDR video | still | 178.5 ms | 156.8 ms | 143.7 ms | 154.8 ms | 47.1 ms | 43.0 ms | 390 MiB, 197 B/px | 401 MiB, 203 B/px |
+| SDR video | flashing | 282.9 ms | 244.8 ms | 178.2 ms | 224.2 ms | 85.7 ms | 91.0 ms | 758 MiB, 383 B/px | 772 MiB, 390 B/px |
+| SDR video | flashing red | 361.8 ms | 350.5 ms | 249.2 ms | 409.0 ms | 151.7 ms | 128.2 ms | 994 MiB, 503 B/px | 1,007 MiB, 509 B/px |
+| SDR video | noise | 950.9 ms | 1,051.1 ms | 937.9 ms | 1,052.8 ms | 377.7 ms | 427.5 ms | 948 MiB, 479 B/px | 963 MiB, 487 B/px |
+| SDR video | pan | 448.1 ms | 454.6 ms | 504.4 ms | 457.0 ms | 173.6 ms | 142.0 ms | 712 MiB, 360 B/px | 727 MiB, 368 B/px |
+| PQ 10 bit | still | 128.1 ms | 116.3 ms | 127.7 ms | 158.0 ms | 42.0 ms | 30.3 ms | 299 MiB, 151 B/px | 291 MiB, 147 B/px |
+| PQ 10 bit | flashing | 225.9 ms | 213.0 ms | 162.8 ms | 206.7 ms | 84.0 ms | 78.0 ms | 580 MiB, 293 B/px | 594 MiB, 301 B/px |
+| PQ 10 bit | flashing red | 341.9 ms | 330.2 ms | 213.3 ms | 316.8 ms | 128.2 ms | 123.4 ms | 756 MiB, 382 B/px | 770 MiB, 390 B/px |
+| PQ 10 bit | noise | 874.4 ms | 833.0 ms | 770.4 ms | 804.7 ms | 354.8 ms | 300.4 ms | 711 MiB, 359 B/px | 725 MiB, 367 B/px |
+| PQ 10 bit | pan | 336.2 ms | 292.5 ms | 246.6 ms | 291.8 ms | 117.1 ms | 110.7 ms | 534 MiB, 270 B/px | 549 MiB, 278 B/px |
+
+On 8 threads a frame takes 26 to 62% of its time on `main`, and 33 to 81% of its time with the
+stages on bands alone; red flashes keep the most, where chromaticity decides the time
+([#70](https://github.com/martinfrancois/psecheck/issues/70)). On one thread the pattern check on
+bands takes 90 to 136% of the time of the stages on bands alone. The 136% is the still picture of
+PQ: measured again, three rounds of both builds in turn at a load of 16 to 24,
+the pattern check on bands took 156.8 to 168.0 ms and the stages on bands alone 156.1 to 175.8 ms.
+The memory grows by 11 to 25 MiB on the pictures that hold patterns' samples, most of it the
+staging plane of 12 MB; on the still picture of PQ it is 8 MiB lower, which I did not trace.
+
+The `pattern_speed` example measures the time and the memory of the pattern check of one detector
+of ITU-R BT.1702-3, on one thread, on the frames of the
+[pattern model's cost table](architecture/pattern-model.md#cost). `main` at b139f7f against the
+pattern check on bands, the fastest of 3 runs of 60 frames of each build in turn, at a load of 11
+to 17:
+
+| Frame | `main` | Pattern check on bands | Memory `main` | Pattern check on bands |
+| --- | --- | --- | --- | --- |
+| Uniform grey | 52.4 ms | 50.1 ms | 87 MB | 100 MB |
+| Stripes, period 20 pixels | 113.8 ms | 102.5 ms | 87 MB | 105 MB |
+| Stripes at 30 degrees, period 5 pixels | 131.2 ms | 123.0 ms | 87 MB | 105 MB |
+| Checkerboard, squares of 8 pixels | 105.1 ms | 103.9 ms | 72 MB | 98 MB |
+| Text-like blocks | 99.2 ms | 101.0 ms | 87 MB | 105 MB |
+| Binary noise per pixel | 193.3 ms | 193.4 ms | 72 MB | 97 MB |
+
+On one thread the pattern check on bands takes 90 to 102% of its time on `main`. It holds 13 to
+26 MB more per detector: 12 MB of it is the staging plane, and I did not trace the rest.
+
+At 3840 by 2160, sRGB and PQ, the same builds, the fastest of 2 runs of 30 frames, at a load of 8.4
+to 29.2. The memory of each build with bands is the higher of its runs on 1 and 24 threads:
+
+| Content | Picture | `main` | Stages on bands, 1 thread | 24 threads | Pattern check on bands, 1 thread | 24 threads | Peak memory, stages on bands | Pattern check on bands |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| sRGB | still | 545.3 ms | 598.7 ms | 452.3 ms | 531.8 ms | 127.7 ms | 989 MiB, 125 B/px | 1,039 MiB, 131 B/px |
+| sRGB | flashing | 859.3 ms | 870.2 ms | 728.5 ms | 897.8 ms | 393.8 ms | 2,177 MiB, 275 B/px | 2,220 MiB, 281 B/px |
+| sRGB | flashing red | 1,360.4 ms | 1,334.2 ms | 953.5 ms | 1,333.6 ms | 493.0 ms | 2,881 MiB, 364 B/px | 2,925 MiB, 370 B/px |
+| sRGB | noise | 2,891.6 ms | 2,784.2 ms | 2,848.0 ms | 2,918.9 ms | 1,192.5 ms | 2,700 MiB, 341 B/px | 2,749 MiB, 348 B/px |
+| sRGB | pan | 1,440.3 ms | 1,455.2 ms | 1,534.6 ms | 1,524.0 ms | 694.0 ms | 2,112 MiB, 267 B/px | 2,163 MiB, 273 B/px |
+| PQ 10 bit | still | 770.2 ms | 696.2 ms | 721.9 ms | 720.8 ms | 280.3 ms | 966 MiB, 122 B/px | 1,023 MiB, 129 B/px |
+| PQ 10 bit | flashing | 1,223.9 ms | 1,306.6 ms | 1,166.8 ms | 1,198.8 ms | 577.2 ms | 2,207 MiB, 279 B/px | 2,270 MiB, 287 B/px |
+| PQ 10 bit | flashing red | 1,637.7 ms | 1,463.4 ms | 1,139.4 ms | 1,510.3 ms | 658.9 ms | 2,895 MiB, 366 B/px | 2,964 MiB, 375 B/px |
+| PQ 10 bit | noise | 4,020.6 ms | 4,026.1 ms | 2,548.5 ms | 3,560.0 ms | 1,122.5 ms | 2,706 MiB, 342 B/px | 2,758 MiB, 349 B/px |
+| PQ 10 bit | pan | 1,193.1 ms | 1,063.1 ms | 994.4 ms | 1,023.7 ms | 394.3 ms | 2,094 MiB, 265 B/px | 2,151 MiB, 272 B/px |
+
+On 24 threads a frame takes 23 to 48% of its time on `main` and 28 to 58% of its time with the
+stages on bands alone. On one thread it takes 88 to 105% of the time of the stages on bands alone.
+The memory grows by 43 to 70 MiB, most of it the staging plane of 50 MB, and only the still
+pictures stay within 2 GB, as on `main`.
+
+The `psecheck` command on the fast cuts clip of Big Buck Bunny, 242 frames of 1920 by 1080 at 30
+frames per second, the fastest of 3 runs of each build in turn at a load of 10 to 14: `main` at
+b139f7f takes 57.7 s, 4.2 frames per second, and the pattern check on bands on 24 threads 17.5 s,
+13.8 frames per second. That build had the same scan and frame map on an earlier `main`, before
+the time range of #71. Every verdict is the same. It holds 827 MiB against 793 MiB on `main`.
+
+The Trace sample test, `cargo test -p psecheck-cli --test trace`, takes 78 s with the pattern
+check on bands, against 133 s with the stages on bands alone and 193 s on `main` at b139f7f, one
+run each in the CI container.
+
+
+The targets are SDR video at 1920 by 1080 under all rule sets at 60 frames per second or more on 8
+cores, and 3840 by 2160 within 2 GB. Neither is met. At 3840 by 2160 the analysis of moving
+pictures holds 2,151 to 2,964 MiB, the memory of the stages before the pattern check and 43 to 70
+MiB more. At 1920 by 1080, on 8 threads SDR video reaches 21 frames
+per second on a still picture, 12 on flashes and 2.6 on noise. In a profile of the still picture
+of SDR video on 8 threads, the steps of the pattern detector that run after the map on one thread
+(following the motion of a pattern, finding its area, and the detector's own loop over the
+pixels) hold 9% of the samples of all threads. Spread over 8 threads, that is about half the time
+of a frame. A routine of the C library that copies or fills memory holds another 12%; the profile
+does not say who calls it.
