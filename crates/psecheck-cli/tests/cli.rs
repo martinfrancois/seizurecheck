@@ -6,8 +6,8 @@ mod support;
 use std::path::{Path, PathBuf};
 
 use support::{
-    BLACK, GREY, Picture, WHITE, alternating, assert_no_verdict, fixture, psecheck, scratch,
-    stderr, stdout, write_apng,
+    BLACK, GREY, Picture, WHITE, alternating, assert_no_verdict, fixture, psecheck,
+    psecheck_as_given, scratch, stderr, stdout, write_apng,
 };
 
 /// The identifiers `--standard` takes, written out so that a renamed identifier fails here: a
@@ -59,7 +59,7 @@ fn small_flash_video(directory: &Path) -> PathBuf {
 
 #[test]
 fn version_flag_prints_the_name_and_version() {
-    let output = psecheck(["--version"]);
+    let output = psecheck_as_given(["--version"]);
 
     assert_eq!(output.status.code(), Some(0));
     assert_eq!(
@@ -71,7 +71,7 @@ fn version_flag_prints_the_name_and_version() {
 
 #[test]
 fn version_flag_with_a_file_checks_nothing() {
-    let output = psecheck(["--version", "video.mp4"]);
+    let output = psecheck_as_given(["--version", "video.mp4"]);
 
     assert_eq!(output.status.code(), Some(2));
     assert_eq!(stdout(&output), "");
@@ -84,7 +84,7 @@ fn version_flag_with_a_file_checks_nothing() {
 
 #[test]
 fn help_lists_every_rule_set_with_its_identifier_name_and_edition() {
-    let output = psecheck(["--help"]);
+    let output = psecheck_as_given(["--help"]);
 
     assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
     let help = stdout(&output);
@@ -141,7 +141,7 @@ fn help_lists_every_rule_set_with_its_identifier_name_and_edition() {
 
 #[test]
 fn help_with_a_file_checks_nothing() {
-    let output = psecheck(["--help", "video.mp4"]);
+    let output = psecheck_as_given(["--help", "video.mp4"]);
 
     assert_eq!(output.status.code(), Some(2));
     assert_eq!(stdout(&output), "");
@@ -154,7 +154,7 @@ fn help_with_a_file_checks_nothing() {
 
 #[test]
 fn a_run_without_a_file_checks_nothing() {
-    let output = psecheck::<[&str; 0], &str>([]);
+    let output = psecheck_as_given::<[&str; 0], &str>([]);
 
     assert_eq!(output.status.code(), Some(2));
     assert_eq!(stdout(&output), "");
@@ -473,7 +473,7 @@ fn the_number_of_threads_changes_no_result() {
     let video = video.to_str().expect("a UTF-8 path");
 
     let report_on = |threads: &str| {
-        let output = psecheck(["--threads", threads, "--json", "-", video]);
+        let output = psecheck_as_given(["--threads", threads, "--json", "-", video]);
         assert_eq!(output.status.code(), Some(1), "{}", stderr(&output));
         stdout(&output)
     };
@@ -496,7 +496,7 @@ fn the_number_of_threads_is_a_whole_number_above_zero() {
         ("2.5", "is not a whole number of threads above 0"),
         ("many", "is not a whole number of threads above 0"),
     ] {
-        let output = psecheck(["--threads", threads, video]);
+        let output = psecheck_as_given(["--threads", threads, video]);
         assert_eq!(output.status.code(), Some(2), "{threads}");
         assert_eq!(stdout(&output), "", "{threads}");
         assert!(

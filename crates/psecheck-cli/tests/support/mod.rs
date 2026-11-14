@@ -5,25 +5,65 @@
     reason = "each test file uses some of the helpers, and none uses all"
 )]
 
+use std::env;
 use std::ffi::OsStr;
 use std::fs::{self, File};
 use std::io::BufWriter;
+use std::num::NonZeroUsize;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
+use std::thread;
 
 use serde_json::Value;
 
-/// Runs `psecheck` with `arguments` and waits for it to end.
+/// Runs `psecheck` with `arguments` on this test's share of the processors and waits for it to
+/// end.
 pub fn psecheck<I, S>(arguments: I) -> Output
 where
     I: IntoIterator<Item = S>,
     S: AsRef<OsStr>,
 {
-    Command::new(env!("CARGO_BIN_EXE_psecheck"))
+    command()
+        .args(["--threads", &threads_per_test().to_string()])
         .args(arguments)
-        .env_remove("NO_COLOR")
         .output()
         .expect("the psecheck binary starts")
+}
+
+/// Runs `psecheck` with exactly `arguments` and waits for it to end: for a test that needs its
+/// exact arguments, such as `--help` alone, no argument at all or `--threads`, or for a command
+/// that runs with no other beside it.
+pub fn psecheck_as_given<I, S>(arguments: I) -> Output
+where
+    I: IntoIterator<Item = S>,
+    S: AsRef<OsStr>,
+{
+    command()
+        .args(arguments)
+        .output()
+        .expect("the psecheck binary starts")
+}
+
+/// The `psecheck` binary of this build, without `NO_COLOR` from the environment.
+fn command() -> Command {
+    let mut command = Command::new(env!("CARGO_BIN_EXE_psecheck"));
+    command.env_remove("NO_COLOR");
+    command
+}
+
+/// The threads of one command. The tests of a file run side by side, one per processor unless
+/// `RUST_TEST_THREADS` says otherwise, and a command without `--threads` starts one thread per
+/// processor, so each gets an equal share, at least one, and the commands of a file together
+/// start no more threads than there are processors. `cargo test -- --test-threads N` is not read
+/// here; the commands then take fewer threads than they could. See
+/// `docs/adr/0128-commands-that-run-side-by-side-share-the-processors-equally.md`.
+fn threads_per_test() -> NonZeroUsize {
+    let processors = thread::available_parallelism().unwrap_or(NonZeroUsize::MIN);
+    let tests_at_once = env::var("RUST_TEST_THREADS")
+        .ok()
+        .and_then(|threads| threads.parse::<NonZeroUsize>().ok())
+        .unwrap_or(processors);
+    NonZeroUsize::new(processors.get() / tests_at_once.get()).unwrap_or(NonZeroUsize::MIN)
 }
 
 pub fn text(bytes: &[u8]) -> String {

@@ -24,9 +24,17 @@ the decoder's fixtures for damaged files and for what the decoder decides. Why:
 - A new field in the core's result fails `every_field_of_the_core_s_result_is_mapped_or_left_out`
   in `crates/psecheck-cli/src/mapping.rs`. Map the field, or list it there with the reason it is
   left out.
+- `support::psecheck` passes `--threads` with this test's share of the processors: the
+  processors divided by the tests that run at once, one per processor unless `RUST_TEST_THREADS`
+  says otherwise, and at least 1. Without it every command of a file would start one thread per
+  processor while the other tests run theirs
+  ([ADR 0128](../adr/0128-commands-that-run-side-by-side-share-the-processors-equally.md)).
+  `cargo test -- --test-threads N` is not read, so the commands then take fewer threads than they
+  could. `support::psecheck_as_given` passes the arguments as they are, for a test that needs its
+  exact arguments or a command that runs alone.
 - `tests/trace.rs` runs a sample of Trace's videos at 1920 by 1080 through the binary, one at a
   time, about 600 MB each. Keep it to one test function so that the videos never run in
-  parallel.
+  parallel; its command runs alone and takes every processor.
 
 ## Every rule is tested at its threshold
 

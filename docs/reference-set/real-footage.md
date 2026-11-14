@@ -30,12 +30,18 @@ The task downloads the media repository's `manifest.json` at the pinned commit a
 clip's address and SHA3-256 digest from it. It downloads a missing file, refuses one whose digest
 differs, builds the command in the release profile and runs `psecheck --json -` on up to four
 files side by side; a file with frames larger than 1080p, or of a size the lists don't give, runs
-alone, so that memory stays under about 6 GB. `--jobs N` changes the four. The output and the
-results come in the order of the lists whatever the number. Each line of its output says
-`checked` with the time and the verdicts, `skipped` with the
-reason, `changed` for a verdict or analysis version that differs from the results file, or
-`finding` for a difference from the expectation that no finding explains. It ends with a count
-of checked, skipped and failed clips, and fails when anything changed or is unexplained.
+alone, so that memory stays under about 6 GB. `--jobs N` changes the four, and on fewer than four
+processors the default is one file per processor. The command without `--threads` analyses on one
+thread per processor, so the task gives each command beside others `--threads` with an equal share
+of the processors, the processors divided by the jobs and at least 1: 6 threads each for four
+files on 24 processors. A file that runs alone gets every processor
+([ADR 0128](../adr/0128-commands-that-run-side-by-side-share-the-processors-equally.md)). The
+thread count changes no result. The output and the results come in the order of the lists
+whatever the number. Each line of its output says `checked` with the time and the verdicts,
+`skipped` with the reason, `changed` for a verdict or analysis version that differs from the
+results file, or `finding` for a difference from the expectation that no finding explains. It ends
+with a count of checked, skipped and failed clips, and fails when anything changed or is
+unexplained.
 
 `ci/run` with `PSECHECK_FOOTAGE` set adds `cargo xtask real-footage --offline harmless` to the
 checks. It downloads nothing. With the pattern check it took 31 minutes on a 24-core machine

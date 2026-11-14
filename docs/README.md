@@ -132,6 +132,8 @@ The program:
 - [ADR 0029](adr/0029-name-psecheck.md): the name
 - [ADR 0125](adr/0125-the-command-analyses-on-one-thread-per-processor-and-the-core-on-one.md): the
   command analyses on one thread per processor, the core on one unless asked
+- [ADR 0128](adr/0128-commands-that-run-side-by-side-share-the-processors-equally.md): commands
+  that run side by side share the processors equally
 
 Platform, language and decoding:
 

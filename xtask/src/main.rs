@@ -14,6 +14,7 @@ use std::fs;
 use std::num::NonZeroUsize;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
+use std::thread;
 use std::time::Instant;
 
 /// Exit code for a call that names no known task, as `sysexits.h` defines it.
@@ -55,7 +56,8 @@ cargo xtask real-footage [--offline] [--record] [--whole-file] [--jobs N] [harml
   the results file instead of comparing. Without a selection every clip is checked.
   A clip with time ranges in the list is checked in those ranges; --whole-file checks every
   clip whole instead, as before a release. --jobs N checks up to N files side by side (default
-  4); a file with frames larger than 1080p is checked alone.";
+  4, or one per processor when there are fewer), each on an equal share of the processors; a
+  file with frames larger than 1080p is checked alone, on all of them.";
 
 fn repository() -> &'static Path {
     Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -144,7 +146,8 @@ struct FootageRun {
     offline: bool,
     record: bool,
     whole_file: bool,
-    jobs: NonZeroUsize,
+    /// The files side by side, when the run names a number.
+    jobs: Option<NonZeroUsize>,
     selection: Vec<String>,
 }
 
@@ -153,7 +156,7 @@ fn footage_run(arguments: Vec<String>) -> Result<FootageRun, String> {
         offline: false,
         record: false,
         whole_file: false,
-        jobs: footage::DEFAULT_JOBS,
+        jobs: None,
         selection: Vec::new(),
     };
     let mut arguments = arguments.into_iter();
@@ -164,9 +167,11 @@ fn footage_run(arguments: Vec<String>) -> Result<FootageRun, String> {
             "--whole-file" => run.whole_file = true,
             "--jobs" => {
                 let count = arguments.next().unwrap_or_default();
-                run.jobs = count
-                    .parse()
-                    .map_err(|_| format!("--jobs {count}: give a whole number above 0"))?;
+                run.jobs = Some(
+                    count
+                        .parse()
+                        .map_err(|_| format!("--jobs {count}: give a whole number above 0"))?,
+                );
             }
             option if option.starts_with('-') => {
                 return Err(format!("unknown option {option}"));
@@ -277,7 +282,7 @@ struct Observed {
 }
 
 /// Puts each clip in the cache, then runs psecheck on what the run checks of each, side by side
-/// as `run.jobs` allows.
+/// as `run.jobs` allows, each command on its share of the processors.
 fn observe(
     selected: &[&footage::Clip],
     cache: &Path,
@@ -307,6 +312,11 @@ fn observe(
         return Ok(observed);
     }
     let program = footage::build_psecheck(repository())?;
+    let processors = thread::available_parallelism().unwrap_or(NonZeroUsize::MIN);
+    let jobs = run
+        .jobs
+        .unwrap_or_else(|| footage::default_jobs(processors));
+    let threads_beside_others = footage::threads_per_job(processors, jobs);
     let parts: Vec<(footage::Part<'_>, &Path)> = present
         .iter()
         .flat_map(|(clip, path)| {
@@ -317,11 +327,19 @@ fn observe(
         .collect();
     footage::side_by_side(
         &parts,
-        run.jobs,
+        jobs,
         |(part, _)| part.alone(),
         |(part, path)| {
+            let threads = if part.alone() {
+                processors
+            } else {
+                threads_beside_others
+            };
             let start = Instant::now();
-            (footage::run_psecheck(&program, path, part), start.elapsed())
+            (
+                footage::run_psecheck(&program, path, part, threads),
+                start.elapsed(),
+            )
         },
         |(part, _), (outcome, took)| match outcome {
             Ok(observation) => {

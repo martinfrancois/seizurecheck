@@ -18,7 +18,7 @@ use psecheck_testgen::TraceMedia;
 use psecheck_testgen::frame::Samples;
 use psecheck_testgen::trace::{RuleSet as TraceRuleSet, TraceTest, Verdict as TraceVerdict};
 
-use support::{Apng, Picture, json, psecheck, rule_set, scratch, stderr};
+use support::{Apng, Picture, json, psecheck_as_given, rule_set, scratch, stderr};
 
 /// The sets the sample comes from: one for each group of rule sets Trace's lists apply to.
 const SETS: [&str; 4] = [
@@ -123,7 +123,8 @@ fn a_sample_of_trace_s_videos_gets_the_listed_verdicts_through_the_command() {
             .to_vec();
         let standards: Vec<&str> = rule_sets.iter().copied().map(identifier).collect();
         let started = Instant::now();
-        let output = psecheck([
+        // The only test of this file, so its command runs alone and takes every processor.
+        let output = psecheck_as_given([
             "--json".as_ref(),
             "-".as_ref(),
             "--standard".as_ref(),

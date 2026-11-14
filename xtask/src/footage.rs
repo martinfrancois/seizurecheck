@@ -46,9 +46,25 @@ const MANIFEST_FILE: &str = "manifest.json";
 /// What a download is called until its digest has been checked.
 const PARTIAL_SUFFIX: &str = ".partial";
 
-/// How many files a run checks side by side unless told otherwise. An analysis of 1080p frames
+/// The most files a run checks side by side unless told otherwise. An analysis of 1080p frames
 /// holds about 1 GB, so four stay under about 6 GB with the decoders' memory.
-pub const DEFAULT_JOBS: NonZeroUsize = NonZeroUsize::new(4).expect("4 is not 0");
+const MOST_JOBS: NonZeroUsize = NonZeroUsize::new(4).expect("4 is not 0");
+
+/// How many files a run checks side by side on `processors` unless told otherwise: four, or one
+/// per processor when there are fewer, since each command needs a thread of its own.
+#[must_use]
+pub fn default_jobs(processors: NonZeroUsize) -> NonZeroUsize {
+    processors.min(MOST_JOBS)
+}
+
+/// The threads of each command when `jobs` commands run side by side on `processors`: an equal
+/// share, at least one, so that the commands together start no more threads than there are
+/// processors. Each command otherwise starts one thread per processor. See
+/// `docs/adr/0128-commands-that-run-side-by-side-share-the-processors-equally.md`.
+#[must_use]
+pub fn threads_per_job(processors: NonZeroUsize, jobs: NonZeroUsize) -> NonZeroUsize {
+    NonZeroUsize::new(processors.get() / jobs.get()).unwrap_or(NonZeroUsize::MIN)
+}
 
 /// A file with more pixels in a frame than 1080p is checked alone: an analysis of 2160p frames
 /// holds about 4 GB.
@@ -771,10 +787,16 @@ impl Clip {
     }
 }
 
-/// Runs `psecheck --json - <path>`, with `--from` and `--to` for a time range, and reads what
-/// it says.
-pub fn run_psecheck(psecheck: &Path, path: &Path, part: &Part<'_>) -> Result<Observation, String> {
+/// Runs `psecheck --threads <threads> --json - <path>`, with `--from` and `--to` for a time
+/// range, and reads what it says.
+pub fn run_psecheck(
+    psecheck: &Path,
+    path: &Path,
+    part: &Part<'_>,
+    threads: NonZeroUsize,
+) -> Result<Observation, String> {
     let mut command = Command::new(psecheck);
+    command.args(["--threads", &threads.to_string()]);
     if let Some(range) = part.range {
         command.args(["--from", &range.from, "--to", &range.to]);
     }
@@ -1489,6 +1511,21 @@ time_ranges = [
                 "storm.webm from 9 to 10: pinned in docs/reference-set/real-footage-results.toml but no longer in the list"
             ]
         );
+    }
+
+    #[test]
+    fn the_commands_side_by_side_start_no_more_threads_than_there_are_processors() {
+        let count = |n: usize| NonZeroUsize::new(n).expect("not 0");
+        for (processors, jobs, threads) in [(24, 4, 6), (8, 4, 2), (2, 2, 1), (1, 1, 1)] {
+            assert_eq!(default_jobs(count(processors)), count(jobs), "{processors}");
+            assert_eq!(
+                threads_per_job(count(processors), count(jobs)),
+                count(threads),
+                "{processors} processors"
+            );
+        }
+        assert_eq!(threads_per_job(count(24), count(5)), count(4));
+        assert_eq!(threads_per_job(count(2), count(4)), count(1));
     }
 
     #[test]
