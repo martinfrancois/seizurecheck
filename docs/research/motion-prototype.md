@@ -934,6 +934,10 @@ The time per frame and the peak memory were not measured.
 [issue 67](https://github.com/martinfrancois/psecheck/issues/67) holds the two cases a reading
 has to keep failing.
 
+The first point below was built and measured afterwards:
+[motion, second attempt](motion-second-attempt.md). It was not adopted either
+([ADR 0156](../adr/0156-a-shift-test-with-a-return-test-is-not-adopted-either.md)).
+
 - Lights lit in turn and coarse noise: inside a box that balances, a test whether a shift of
   bounded size explains the change would tell a pan from both. Motion compensation by block
   matching lost as a step before detection; used only inside balanced boxes it was not tried.

@@ -76,6 +76,7 @@ How flashes are measured, summed up in the [analysis model](architecture/analysi
 - [ADR 0052](adr/0052-itu-r-guideline-1-wording-decides-the-hdr-flash-boundary.md): the ITU-R boundary for flashes between bright images
 - [ADR 0055](adr/0055-wcag-fine-balanced-patterns-by-a-block-and-balance-test.md): WCAG's exemption for fine balanced patterns
 - [ADR 0140](adr/0140-motion-stays-in-the-flash-count.md): motion stays in the flash count until a reading keeps what flashes failing
+- [ADR 0156](adr/0156-a-shift-test-with-a-return-test-is-not-adopted-either.md): a shift test with a return test keeps what flashes failing and is not adopted, and what a third attempt would need
 - [ADR 0053](adr/0053-integer-photometry-and-pixel-counts-for-identical-verdicts.md): integer photometry and pixel counts
 - [ADR 0054](adr/0054-one-pass-core-with-rule-sets-as-data.md): a one-pass core with rule sets as data
 - [ADR 0059](adr/0059-frames-own-their-samples-as-16-bit-values-and-are-checked-once.md): a frame owns 16-bit samples and is checked when it is built
@@ -242,6 +243,9 @@ UNVERIFIED marks.
   and the definition of every generated test
 - [Motion prototype](research/motion-prototype.md): what was tried to keep motion out of the
   flash count, what each candidate measured on real footage, and why none was adopted
+- [Motion, second attempt](research/motion-second-attempt.md): a shift test with a return test,
+  its exact definition, what it measured, its cost, and the generated scenes a later reading has
+  to keep failing
 - [Language and decoding stack](research/language-and-decoding-stack.md): the language comparison
   and FFmpeg facts
 - [Existing tools](research/existing-tools.md): Harding FPA, PEAT, IRIS and others, and how psecheck
