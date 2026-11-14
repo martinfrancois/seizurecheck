@@ -87,8 +87,15 @@ pub(crate) fn grouped(value: u64) -> String {
     text
 }
 
-/// How a limit reads: `more than 6` or `6 or more`.
+/// A limit and the values that fail it, such as `the limit is 6; more than 6 fails` or
+/// `the limit is 25%; 25% or more fails`. Both halves show, because "more than 6" alone reads as
+/// if 6 were allowed to be passed.
 pub(crate) fn limit(comparison: Comparison, limit: &str) -> String {
+    format!("the limit is {limit}; {} fails", failing(comparison, limit))
+}
+
+/// The values that break a limit: `more than 6` or `6 or more`.
+pub(crate) fn failing(comparison: Comparison, limit: &str) -> String {
     match comparison {
         Comparison::MoreThan => format!("more than {limit}"),
         Comparison::AtLeast => format!("{limit} or more"),

@@ -3,7 +3,10 @@
 mod support;
 
 use base64::Engine as _;
-use psecheck_report::{CountStretch, FailureKind, Report, ReportError, Still, ViewingCondition};
+use psecheck_report::{
+    CountStretch, Curve, FailureKind, PhotometricModel, Report, ReportError, Still,
+    ViewingCondition,
+};
 use support::{default_viewing_condition, input, iso, itu, nhk, still, time, video, wcag};
 
 fn example() -> Report {
@@ -12,6 +15,7 @@ fn example() -> Report {
         input(),
         video(),
         default_viewing_condition(),
+        vec!["regular patterns".to_owned()],
         vec![itu(), wcag(), nhk()],
     )
     .expect("the example report is consistent")
@@ -121,8 +125,9 @@ fn opens_with_what_failed_and_why() {
 
     assert!(summary < first_detail);
     let itu_line = html.find(
-        "Luminance flashes: 8 transitions in one second (limit: more than 6), over 25.2% of \
-         the frame (limit: more than 25%), from 0:02.23 to 0:03.50.",
+        "Luminance flashes: 8 transitions in one second (the limit is 6; more than 6 fails), \
+         over 25.2% of the frame (the limit is 25%; more than 25% fails), from 0:02.23 to \
+         0:03.50.",
     );
     assert!(itu_line.is_some_and(|line| line < first_detail));
 }
@@ -130,7 +135,8 @@ fn opens_with_what_failed_and_why() {
 #[test]
 fn shows_a_failure_inside_a_wcag_window() {
     assert!(html().contains(
-        "25.7% of a 341 x 256 pixel window at column 800, row 400 (limit: more than 25%)"
+        "25.7% of a 341 x 256 pixel window at column 800, row 400 (the limit is 25%; more than \
+         25% fails)"
     ));
 }
 
@@ -151,7 +157,7 @@ fn shows_each_failure_with_its_clause() {
 fn marks_a_failure_that_rests_on_an_interpretation_alone() {
     assert!(html().contains(
         "This failure rests on an interpretation alone: Saturated red has a red share of at least \
-         0.8. Under the lenient interpretation the video would pass here."
+         0.8. Under the lenient reading the video would pass here."
     ));
 }
 
@@ -175,6 +181,7 @@ fn says_when_a_verdict_is_provisional_or_a_rule_set_is_a_proposal() {
         input(),
         video(),
         default_viewing_condition(),
+        Vec::new(),
         vec![iso(), trace],
     )
     .expect("consistent")
@@ -191,8 +198,8 @@ fn draws_a_timeline_and_a_count_chart_per_rule_set() {
 
     assert_eq!(html.matches("<svg class=\"timeline\"").count(), 3);
     assert_eq!(html.matches("<svg class=\"count-chart\"").count(), 3);
-    assert!(html.contains("Limit for luminance flashes and red flashes: more than 6"));
-    assert!(html.contains("Limit for scene changes: more than 3"));
+    assert!(html.contains("Limit for luminance flashes and red flashes: 6; more than 6 fails"));
+    assert!(html.contains("Limit for scene changes: 3; more than 3 fails"));
     // NHK/JBA has two limits; each line has its own dash pattern, in the chart and the legend.
     assert_eq!(html.matches("class=\"limit limit-second\"").count(), 2);
     assert!(html.contains("Highest count: 8 transitions in one second, from 0:01.23 to 0:03.50."));
@@ -298,6 +305,7 @@ fn steps_between_touching_stretches_without_dropping_to_zero() {
         input(),
         video(),
         default_viewing_condition(),
+        Vec::new(),
         vec![rule_set],
     )
     .expect("consistent")
@@ -342,7 +350,7 @@ fn shows_a_stated_viewing_condition_without_a_warning() {
         screen_height_mm: 680,
         viewing_distance_mm: 2500,
     };
-    let html = Report::new("0.1.0", input(), video(), stated, vec![itu()])
+    let html = Report::new("0.1.0", input(), video(), stated, Vec::new(), vec![itu()])
         .expect("consistent")
         .to_html(&[])
         .expect("no stills");
@@ -368,6 +376,7 @@ fn escapes_values_from_the_file() {
         file,
         colour,
         default_viewing_condition(),
+        Vec::new(),
         vec![itu()],
     )
     .expect("consistent")
@@ -419,6 +428,7 @@ fn never_calls_a_video_safe() {
         input(),
         video(),
         default_viewing_condition(),
+        Vec::new(),
         vec![passing, nhk(), iso()],
     )
     .expect("consistent")
@@ -435,7 +445,7 @@ fn shows_the_versions_and_the_fingerprint() {
     let html = html();
 
     assert!(html.contains("psecheck 0.1.0"));
-    assert!(html.contains("JSON schema version 1.1"));
+    assert!(html.contains("JSON schema version 1.2"));
     assert!(html.contains("analysis version 3"));
     assert!(html.contains("000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f"));
     assert!(html.contains("1,048,576 bytes"));
@@ -447,4 +457,103 @@ fn follows_the_readers_light_or_dark_setting_and_underlines_links() {
 
     assert!(html.contains("@media (prefers-color-scheme: dark)"));
     assert!(html.contains("text-decoration: underline"));
+}
+
+#[test]
+fn says_when_a_count_is_a_lower_bound() {
+    assert!(
+        html().contains("at least 7 transitions in one second (the limit is 6; more than 6 fails)")
+    );
+}
+
+#[test]
+fn prints_the_evidence_notes_of_a_rule_set() {
+    let html = html();
+
+    assert!(html.contains(
+        "The distance of 0.2 on the CIE 1976 u&#39;v&#39; diagram rests on thin evidence."
+    ));
+    assert!(html.contains(
+        "<a href=\"https://github.com/martinfrancois/psecheck/blob/main/docs/adr/\
+         0016-iso-red-flash-definition-for-broadcast-standards.md\">"
+    ));
+}
+
+#[test]
+fn shows_the_window_a_rule_set_measured_in() {
+    assert!(html().contains("Window of the area limit: 341 x 256 pixels of the frame."));
+}
+
+#[test]
+fn says_how_each_verdict_measured_the_light() {
+    let html = html();
+
+    assert!(html.contains("<p>Light measured with a BT.1886 display, white at 200 cd/m2.</p>"));
+    assert!(html.contains(
+        "<p>Light measured with the PQ curve at the luminance it codes, up to 10,000 cd/m2.</p>"
+    ));
+}
+
+#[test]
+fn says_what_psecheck_does_not_check_yet() {
+    assert!(html().contains(
+        "psecheck does not check regular patterns yet, so a pass says nothing about them."
+    ));
+}
+
+#[test]
+fn says_when_the_chart_shows_the_failures_only() {
+    assert!(html().contains(
+        "The chart shows the count during the failures only. Counts at or below the limit are \
+         not recorded, so the line stays at zero there."
+    ));
+}
+
+#[test]
+fn a_summary_can_print_values_in_the_words_of_the_report() {
+    let failure = &itu().failures[1];
+
+    assert_eq!(
+        failure.measurements[0].in_words(),
+        "at least 7 transitions in one second (the limit is 6; more than 6 fails)"
+    );
+    assert_eq!(
+        failure.area.in_words(),
+        "50% of the frame (the limit is 25%; more than 25% fails)"
+    );
+    assert_eq!(failure.start.in_words(), "0:05.00");
+    assert_eq!(failure.kind.in_words(), "Red flashes");
+    let model = |curve, peak_cd_m2| PhotometricModel { curve, peak_cd_m2 }.in_words();
+    assert_eq!(
+        model(Curve::Srgb, 200),
+        "the sRGB curve, white at 200 cd/m2"
+    );
+    assert_eq!(
+        model(Curve::Bt1886, 200),
+        "a BT.1886 display, white at 200 cd/m2"
+    );
+    assert_eq!(
+        model(Curve::OfcomTable, 200),
+        "Ofcom's voltage table, white at 200 cd/m2"
+    );
+    assert_eq!(
+        model(Curve::Pq, 10_000),
+        "the PQ curve at the luminance it codes, up to 10,000 cd/m2"
+    );
+    assert_eq!(
+        model(Curve::Hlg, 1_000),
+        "an HLG reference display with its peak at 1,000 cd/m2"
+    );
+    assert_eq!(
+        ViewingCondition::Stated {
+            screen_width_mm: 509,
+            screen_height_mm: 286,
+            viewing_distance_mm: 711,
+        }
+        .in_words(),
+        "a 509 x 286 mm screen seen from 711 mm"
+    );
+    assert!(
+        html().contains("at least 7 transitions in one second (the limit is 6; more than 6 fails)")
+    );
 }

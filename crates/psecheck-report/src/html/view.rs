@@ -11,9 +11,9 @@ use super::Still;
 use super::format;
 use super::palette::{DARK, LIGHT, OUTLINE_INNER, OUTLINE_OUTER, Theme};
 use crate::model::{
-    Area, CountLimit, CountStretch, Failure, FailureKind, Measurement, Quantity, Region, Report,
-    RuleSetKind, RuleSetResult, SCHEMA_VERSION, Time, Verdict, ViewingCondition, Warning,
-    WarningKind,
+    Area, Comparison, CountLimit, CountScope, CountStretch, Curve, Failure, FailureKind,
+    Measurement, PhotometricModel, Quantity, Region, Report, RuleSetKind, RuleSetResult,
+    SCHEMA_VERSION, Time, Verdict, ViewingCondition, Warning, WarningKind,
 };
 
 /// Where decision records are read, so the report can link each interpretation to its record.
@@ -40,6 +40,7 @@ pub(crate) struct EncodedStill<'report> {
 pub(crate) struct Page {
     title: String,
     counts: String,
+    not_checked: Option<String>,
     summary: Vec<SummaryRow>,
     viewing: Viewing,
     rule_sets: Vec<RuleSetView>,
@@ -80,6 +81,9 @@ struct RuleSetView {
     failures: Vec<FailureView>,
     warnings: Vec<String>,
     interpretations: Vec<InterpretationView>,
+    evidence_notes: Vec<InterpretationView>,
+    window: Option<String>,
+    photometric_model: String,
     timeline: Timeline,
     chart: Chart,
 }
@@ -134,6 +138,7 @@ struct Chart {
     y_max: u32,
     end_label: String,
     summary: String,
+    scope_note: Option<&'static str>,
 }
 
 struct Series {
@@ -164,6 +169,7 @@ impl Page {
         Self {
             title: format!("psecheck report: {}", report.input.name),
             counts: counts(&report.rule_sets),
+            not_checked: not_checked(&report.not_checked),
             summary: report.rule_sets.iter().map(summary_row).collect(),
             viewing: viewing(&report.viewing_condition),
             rule_sets: report
@@ -200,6 +206,31 @@ fn counts(rule_sets: &[RuleSetResult]) -> String {
         "{} {checked}: {fails} {fail_word}, {passes} {pass_word}.",
         rule_sets.len()
     )
+}
+
+/// What psecheck does not check yet, as one sentence, or nothing when it checks everything.
+fn not_checked(items: &[String]) -> Option<String> {
+    let (last, rest) = items.split_last()?;
+    let named = if rest.is_empty() {
+        last.clone()
+    } else {
+        format!("{} and {last}", rest.join(", "))
+    };
+    Some(format!(
+        "psecheck does not check {named} yet, so a pass says nothing about them."
+    ))
+}
+
+/// The photometric model as a reader needs it: which curve and how bright.
+pub(crate) fn photometric_model(model: PhotometricModel) -> String {
+    let peak = format::grouped(u64::from(model.peak_cd_m2));
+    match model.curve {
+        Curve::Srgb => format!("the sRGB curve, white at {peak} cd/m2"),
+        Curve::Bt1886 => format!("a BT.1886 display, white at {peak} cd/m2"),
+        Curve::OfcomTable => format!("Ofcom's voltage table, white at {peak} cd/m2"),
+        Curve::Pq => format!("the PQ curve at the luminance it codes, up to {peak} cd/m2"),
+        Curve::Hlg => format!("an HLG reference display with its peak at {peak} cd/m2"),
+    }
 }
 
 fn anchor(rule_set: &RuleSetResult) -> String {
@@ -270,7 +301,7 @@ fn summary_row(rule_set: &RuleSetResult) -> SummaryRow {
     }
 }
 
-fn kind_label(kind: FailureKind) -> &'static str {
+pub(crate) fn kind_label(kind: FailureKind) -> &'static str {
     match kind {
         FailureKind::LuminanceFlash => "Luminance flashes",
         FailureKind::RedFlash => "Red flashes",
@@ -286,29 +317,34 @@ fn counted(kind: FailureKind) -> &'static str {
     }
 }
 
-fn measurement(measurement: &Measurement) -> String {
+pub(crate) fn measurement(measurement: &Measurement) -> String {
     let (measured, limit) = format::against(
         measurement.measured.value(),
         measurement.limit.value(),
         format::NUMBER_PLACES,
     );
+    let measured = if measurement.lower_bound {
+        format!("at least {measured}")
+    } else {
+        measured
+    };
     match measurement.quantity {
         Quantity::TransitionsInOneSecond => format!(
-            "{measured} transitions in one second (limit: {})",
+            "{measured} transitions in one second ({})",
             format::limit(measurement.comparison, &limit)
         ),
         Quantity::SceneChangesInOneSecond => format!(
-            "{measured} scene changes in one second (limit: {})",
+            "{measured} scene changes in one second ({})",
             format::limit(measurement.comparison, &limit)
         ),
         Quantity::DurationSeconds => format!(
-            "lasted {measured} s (limit: {})",
+            "lasted {measured} s ({})",
             format::limit(measurement.comparison, &format!("{limit} s"))
         ),
     }
 }
 
-fn area(area: &Area) -> String {
+pub(crate) fn area(area: &Area) -> String {
     let (share, limit_digits) = format::against(
         area.share.value() * 100.0,
         area.limit.value() * 100.0,
@@ -317,10 +353,7 @@ fn area(area: &Area) -> String {
     let limit = if area.limit == crate::model::Number::from(0) {
         "fails when any pixel exceeds the count".to_owned()
     } else {
-        format!(
-            "limit: {}",
-            format::limit(area.comparison, &format!("{limit_digits}%"))
-        )
+        format::limit(area.comparison, &format!("{limit_digits}%"))
     };
     match area.region {
         Region::WholeFrame => format!("{share}% of the frame ({limit})"),
@@ -350,7 +383,7 @@ fn viewing(condition: &ViewingCondition) -> Viewing {
 }
 
 /// The viewing condition in words, for the first screen and for the facts at the end.
-fn viewing_description(condition: &ViewingCondition) -> String {
+pub(crate) fn viewing_description(condition: &ViewingCondition) -> String {
     match condition {
         ViewingCondition::Default {
             display_width_css_px,
@@ -401,6 +434,25 @@ fn rule_set_view(
                 id: interpretation.id.clone(),
             })
             .collect(),
+        evidence_notes: rule_set
+            .evidence_notes
+            .iter()
+            .map(|note| InterpretationView {
+                url: format!("{RECORD_BASE}{}", note.record),
+                title: note.summary.clone(),
+                id: note.id.clone(),
+            })
+            .collect(),
+        window: rule_set.window.map(|window| {
+            format!(
+                "Window of the area limit: {} x {} pixels of the frame.",
+                window.width, window.height
+            )
+        }),
+        photometric_model: format!(
+            "Light measured with {}.",
+            photometric_model(rule_set.photometric_model)
+        ),
         timeline: timeline(rule_set, duration),
         chart: chart(rule_set, duration),
     }
@@ -441,8 +493,8 @@ fn failure_view(
             })
             .collect();
         format!(
-            "This failure rests on an interpretation alone: {}. Under the lenient \
-             interpretation the video would pass here.",
+            "This failure rests on an interpretation alone: {}. Under the lenient reading the \
+             video would pass here.",
             titles.join("; ")
         )
     });
@@ -622,6 +674,13 @@ fn chart(rule_set: &RuleSetResult, duration: Time) -> Chart {
         y_max,
         end_label: format::time(duration),
         summary: highest(&rule_set.transition_counts),
+        scope_note: match rule_set.transition_counts_scope {
+            CountScope::WholeVideo => None,
+            CountScope::FailuresOnly => Some(
+                "The chart shows the count during the failures only. Counts at or below the \
+                 limit are not recorded, so the line stays at zero there.",
+            ),
+        },
     }
 }
 
@@ -677,7 +736,11 @@ fn limit_lines(limits: &[CountLimit]) -> Vec<(u32, String)> {
         .map(|(value, kinds)| {
             (
                 value,
-                format!("Limit for {}: more than {value}", kinds.join(" and ")),
+                format!(
+                    "Limit for {}: {value}; {} fails",
+                    kinds.join(" and "),
+                    format::failing(Comparison::MoreThan, &value.to_string())
+                ),
             )
         })
         .collect()

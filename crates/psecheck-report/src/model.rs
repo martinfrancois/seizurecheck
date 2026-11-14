@@ -13,7 +13,7 @@ use crate::ReportError;
 /// The version of the JSON report's schema, `MAJOR.MINOR`. A breaking change raises the major
 /// number and an addition the minor number; the rule is in
 /// `docs/adr/0060-json-report-is-a-versioned-contract-with-a-generated-schema.md`.
-pub const SCHEMA_VERSION: &str = "1.1";
+pub const SCHEMA_VERSION: &str = "1.2";
 
 /// The report of one analysis of one video file: one entry per analysed rule set, and no verdict
 /// across rule sets.
@@ -26,6 +26,9 @@ pub struct Report {
     pub(crate) input: InputFile,
     pub(crate) video: Video,
     pub(crate) viewing_condition: ViewingCondition,
+    /// What psecheck does not check yet, for example regular patterns before it checks them. A
+    /// pass says nothing about these. Added in schema version 1.2.
+    pub(crate) not_checked: Vec<String>,
     /// One entry per analysed rule set, in the order they were analysed.
     pub(crate) rule_sets: Vec<RuleSetResult>,
 }
@@ -47,6 +50,7 @@ impl Report {
         input: InputFile,
         video: Video,
         viewing_condition: ViewingCondition,
+        not_checked: Vec<String>,
         rule_sets: Vec<RuleSetResult>,
     ) -> Result<Self, ReportError> {
         if input.name.contains(['/', '\\']) {
@@ -67,6 +71,7 @@ impl Report {
             input,
             video,
             viewing_condition,
+            not_checked,
             rule_sets,
         })
     }
@@ -236,6 +241,19 @@ pub struct RuleSetResult {
     /// Per kind the rule set counts, the count above which it fails when the flash area is large
     /// enough, at most one per kind. Added in schema version 1.1.
     pub count_limits: Vec<CountLimit>,
+    /// Whether `transition_counts` covers the whole video or only the failures. Added in schema
+    /// version 1.2.
+    pub transition_counts_scope: CountScope,
+    /// The window the area limit was measured in, in pixels of the frame, or null for a rule set
+    /// that measures the whole frame. It depends on the viewing condition. Added in schema version
+    /// 1.2.
+    pub window: Option<WindowSize>,
+    /// How the analysis turned the stored colour values into light for this verdict. Added in
+    /// schema version 1.2.
+    pub photometric_model: PhotometricModel,
+    /// Statements that a limit of this rule set has little published evidence behind it. Added in
+    /// schema version 1.2.
+    pub evidence_notes: Vec<EvidenceNote>,
 }
 
 impl RuleSetResult {
@@ -338,6 +356,70 @@ impl RuleSetResult {
     }
 }
 
+/// The photometric model of a verdict: the curve from code values to light, and the brightest
+/// light it gives.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, JsonSchema)]
+pub struct PhotometricModel {
+    /// The curve the code values were read with.
+    pub curve: Curve,
+    /// The white of an SDR curve, or the peak of an HDR one, in cd/m2.
+    pub peak_cd_m2: u32,
+}
+
+/// A curve from code values to the light of a screen.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum Curve {
+    /// The sRGB transfer function of IEC 61966-2-1.
+    Srgb,
+    /// The reference display of ITU-R BT.1886.
+    Bt1886,
+    /// The voltage table of the Ofcom Guidance Notes, Section 2, Annex 1.
+    OfcomTable,
+    /// The PQ curve of ITU-R BT.2100, at the absolute luminance it codes.
+    Pq,
+    /// HLG on the reference display of ITU-R BT.2100.
+    Hlg,
+}
+
+/// Which stretches of time `transition_counts` covers.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum CountScope {
+    /// Every stretch in which the count was above zero.
+    WholeVideo,
+    /// Only the failures, with the count during each. Outside them the count may have been
+    /// above zero and at or below the limit.
+    FailuresOnly,
+}
+
+/// The size of a window in pixels of the frame. It can be larger than the frame.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, JsonSchema)]
+pub struct WindowSize {
+    /// Width in pixels.
+    pub width: NonZeroU32,
+    /// Height in pixels.
+    pub height: NonZeroU32,
+}
+
+impl WindowSize {
+    fn pixels(self) -> u64 {
+        u64::from(self.width.get()) * u64::from(self.height.get())
+    }
+}
+
+/// A statement that a limit's number has little published evidence behind it. It is not an
+/// interpretation: the number can be a standard's own.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, JsonSchema)]
+pub struct EvidenceNote {
+    /// Stable identifier.
+    pub id: String,
+    /// What a reader is told, in one sentence.
+    pub summary: String,
+    /// Path of the decision record with the sources, in the psecheck repository.
+    pub record: String,
+}
+
 /// Whether a rule set belongs to a published standard or to a proposal.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
@@ -401,6 +483,9 @@ pub struct Measurement {
     pub quantity: Quantity,
     /// The measured value.
     pub measured: Number,
+    /// True when the analysis stopped counting at the measured value, so the true value can be
+    /// higher. Added in schema version 1.2.
+    pub lower_bound: bool,
     /// The rule set's limit.
     pub limit: Number,
     /// How the measured value breaks the limit.
@@ -473,6 +558,26 @@ impl Area {
             pixels,
             Region::Window(window),
             region_pixels,
+            limit,
+            comparison,
+        )
+    }
+
+    /// An area measured inside a window that reaches past the edge of the frame. `placed` is
+    /// the part inside the frame, and the share is taken of the pixels of the `whole` window,
+    /// because the area limit is a share of the whole window.
+    #[must_use]
+    pub fn part_of_window(
+        pixels: u32,
+        placed: Window,
+        whole: WindowSize,
+        limit: Number,
+        comparison: Comparison,
+    ) -> Self {
+        Self::new(
+            pixels,
+            Region::Window(placed),
+            whole.pixels(),
             limit,
             comparison,
         )

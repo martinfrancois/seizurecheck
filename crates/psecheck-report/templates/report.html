@@ -105,6 +105,7 @@ dl.about dd { margin: 0; }
 <header>
 <h1>{{ title }}</h1>
 <p class="counts">{{ counts }}</p>
+{% if let Some(not_checked) = not_checked %}<p>{{ not_checked }}</p>{% endif %}
 </header>
 <main>
 {% if viewing.warning %}
@@ -136,6 +137,8 @@ dl.about dd { margin: 0; }
 <h2 id="{{ rule_set.anchor }}-heading">{{ rule_set.name }}</h2>
 <p><span class="verdict {{ rule_set.verdict.class }}">{{ rule_set.verdict.word }}</span> <span class="note">analysis version {{ rule_set.analysis_version }}</span></p>
 {% for note in rule_set.notes %}<p class="note">{{ note }}</p>{% endfor %}
+{% if let Some(window) = rule_set.window %}<p>{{ window }}</p>{% endif %}
+<p>{{ rule_set.photometric_model }}</p>
 </header>
 {% if !rule_set.failures.is_empty() %}
 <h3>Failures</h3>
@@ -194,6 +197,7 @@ dl.about dd { margin: 0; }
 {% for series in rule_set.chart.series %}<polyline class="{{ series.class }}" points="{{ series.points }}"/>{% endfor %}
 </svg>
 <div class="axis"><span>{{ start_label }}</span><span>{{ rule_set.chart.end_label }}</span></div>
+{% if let Some(scope_note) = rule_set.chart.scope_note %}<p>{{ scope_note }}</p>{% endif %}
 <p class="note">Vertical scale: 0 to {{ rule_set.chart.y_max }} in one second.{% if !rule_set.chart.limits.is_empty() %} The rule set fails above its limit line when the flash area is large enough.{% endif %}</p>
 <ul class="legend">
 {% for series in rule_set.chart.series %}<li><svg viewBox="0 0 32 12" aria-hidden="true"><line class="{{ series.class }}" x1="0" y1="6" x2="32" y2="6"/></svg>{{ series.label }}</li>{% endfor %}
@@ -204,6 +208,12 @@ dl.about dd { margin: 0; }
 {% if rule_set.interpretations.is_empty() %}<p>None.</p>{% else %}
 <ul class="entries">
 {% for interpretation in rule_set.interpretations %}<li><a href="{{ interpretation.url }}">{{ interpretation.title }}</a> <span class="note">({{ interpretation.id }})</span></li>{% endfor %}
+</ul>
+{% endif %}
+{% if !rule_set.evidence_notes.is_empty() %}
+<h3>Evidence behind the limits</h3>
+<ul class="entries">
+{% for note in rule_set.evidence_notes %}<li>{{ note.title }} <a href="{{ note.url }}">Sources</a> <span class="note">({{ note.id }})</span></li>{% endfor %}
 </ul>
 {% endif %}
 </section>

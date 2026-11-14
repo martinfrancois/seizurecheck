@@ -1,5 +1,5 @@
 {
-  "schema_version": "1.1",
+  "schema_version": "1.2",
   "tool_version": "0.1.0",
   "input": {
     "name": "clip.mp4",
@@ -27,6 +27,9 @@
     "display_height_css_px": 1080,
     "pattern_viewing_distance_picture_heights": 3.2
   },
+  "not_checked": [
+    "regular patterns"
+  ],
   "rule_sets": [
     {
       "id": "itu-r-bt1702-3",
@@ -53,6 +56,7 @@
             {
               "quantity": "transitions_in_one_second",
               "measured": 8,
+              "lower_bound": false,
               "limit": 6,
               "comparison": "more_than"
             }
@@ -89,6 +93,7 @@
             {
               "quantity": "transitions_in_one_second",
               "measured": 7,
+              "lower_bound": true,
               "limit": 6,
               "comparison": "more_than"
             }
@@ -161,6 +166,19 @@
           "kind": "red_flash",
           "limit": 6
         }
+      ],
+      "transition_counts_scope": "whole_video",
+      "window": null,
+      "photometric_model": {
+        "curve": "bt1886",
+        "peak_cd_m2": 200
+      },
+      "evidence_notes": [
+        {
+          "id": "red-distance-has-thin-evidence",
+          "summary": "The distance of 0.2 on the CIE 1976 u'v' diagram rests on thin evidence.",
+          "record": "docs/adr/0016-iso-red-flash-definition-for-broadcast-standards.md"
+        }
       ]
     },
     {
@@ -188,6 +206,7 @@
             {
               "quantity": "transitions_in_one_second",
               "measured": 8,
+              "lower_bound": false,
               "limit": 6,
               "comparison": "more_than"
             }
@@ -236,6 +255,22 @@
         {
           "kind": "red_flash",
           "limit": 6
+        }
+      ],
+      "transition_counts_scope": "failures_only",
+      "window": {
+        "width": 341,
+        "height": 256
+      },
+      "photometric_model": {
+        "curve": "srgb",
+        "peak_cd_m2": 200
+      },
+      "evidence_notes": [
+        {
+          "id": "red-distance-has-thin-evidence",
+          "summary": "The distance of 0.2 on the CIE 1976 u'v' diagram rests on thin evidence.",
+          "record": "docs/adr/0016-iso-red-flash-definition-for-broadcast-standards.md"
         }
       ]
     },
@@ -294,7 +329,14 @@
           "kind": "scene_change",
           "limit": 3
         }
-      ]
+      ],
+      "transition_counts_scope": "whole_video",
+      "window": null,
+      "photometric_model": {
+        "curve": "pq",
+        "peak_cd_m2": 10000
+      },
+      "evidence_notes": []
     }
   ]
 }

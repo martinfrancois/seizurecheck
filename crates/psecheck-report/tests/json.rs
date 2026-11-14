@@ -18,6 +18,7 @@ fn example() -> Report {
         input(),
         video(),
         default_viewing_condition(),
+        vec!["regular patterns".to_owned()],
         vec![itu(), wcag(), nhk()],
     )
     .expect("the example report is consistent")
@@ -52,6 +53,7 @@ fn has_no_overall_verdict() {
         keys,
         [
             "input",
+            "not_checked",
             "rule_sets",
             "schema_version",
             "tool_version",
@@ -68,6 +70,7 @@ fn marks_the_iso_verdict_as_provisional() {
         input(),
         video(),
         default_viewing_condition(),
+        Vec::new(),
         vec![iso()],
     )
     .expect("consistent");
@@ -93,6 +96,7 @@ fn names_a_proposal_as_a_proposal() {
         input(),
         video(),
         default_viewing_condition(),
+        Vec::new(),
         vec![trace],
     )
     .expect("consistent");
@@ -107,7 +111,8 @@ fn records_a_stated_viewing_condition() {
         screen_height_mm: 680,
         viewing_distance_mm: 2500,
     };
-    let report = Report::new("0.1.0", input(), video(), stated, vec![itu()]).expect("consistent");
+    let report = Report::new("0.1.0", input(), video(), stated, Vec::new(), vec![itu()])
+        .expect("consistent");
 
     assert_eq!(
         json_value(&report)["viewing_condition"],
@@ -130,6 +135,7 @@ fn gives_the_count_limits_of_a_passing_rule_set() {
         input(),
         video(),
         default_viewing_condition(),
+        Vec::new(),
         vec![rule_set],
     )
     .expect("consistent");
@@ -153,6 +159,7 @@ fn refuses_a_fail_without_a_failure() {
         input(),
         video(),
         default_viewing_condition(),
+        Vec::new(),
         vec![rule_set],
     )
     .expect_err("a fail needs a failure");
@@ -175,6 +182,7 @@ fn refuses_a_pass_with_a_failure() {
         input(),
         video(),
         default_viewing_condition(),
+        Vec::new(),
         vec![rule_set],
     )
     .expect_err("a pass has no failure");
@@ -198,6 +206,7 @@ fn refuses_a_failure_that_ends_before_it_starts() {
         input(),
         video(),
         default_viewing_condition(),
+        Vec::new(),
         vec![rule_set],
     )
     .expect_err("end before start");
@@ -223,6 +232,7 @@ fn refuses_a_warning_or_a_stretch_that_ends_before_it_starts() {
             input(),
             video(),
             default_viewing_condition(),
+            Vec::new(),
             vec![rule_set],
         )
         .expect_err("end before start");
@@ -248,6 +258,7 @@ fn accepts_a_failure_of_a_single_instant() {
         input(),
         video(),
         default_viewing_condition(),
+        Vec::new(),
         vec![rule_set],
     );
 
@@ -264,6 +275,7 @@ fn refuses_a_failure_with_an_unlisted_interpretation() {
         input(),
         video(),
         default_viewing_condition(),
+        Vec::new(),
         vec![rule_set],
     )
     .expect_err("the interpretation must be listed");
@@ -287,6 +299,7 @@ fn refuses_a_warning_with_an_unlisted_interpretation() {
         input(),
         video(),
         default_viewing_condition(),
+        Vec::new(),
         vec![rule_set],
     )
     .expect_err("the interpretation must be listed");
@@ -310,6 +323,7 @@ fn refuses_a_failure_that_rests_on_no_interpretation() {
         input(),
         video(),
         default_viewing_condition(),
+        Vec::new(),
         vec![rule_set],
     )
     .expect_err("an interpretation must be named");
@@ -332,6 +346,7 @@ fn gives_each_rule_set_its_own_verdict_when_they_disagree() {
         input(),
         video(),
         default_viewing_condition(),
+        Vec::new(),
         vec![wcag(), itu_passes],
     )
     .expect("consistent");
@@ -367,6 +382,7 @@ fn reports_extended_flashing_as_a_warning_beside_a_pass() {
         input(),
         video(),
         default_viewing_condition(),
+        Vec::new(),
         vec![rule_set],
     )
     .expect("consistent");
@@ -402,6 +418,7 @@ fn refuses_a_rule_set_given_twice() {
         input(),
         video(),
         default_viewing_condition(),
+        Vec::new(),
         vec![itu(), wcag(), itu()],
     )
     .expect_err("one entry per rule set");
@@ -443,6 +460,7 @@ fn refuses_overlapping_stretches_of_one_kind() {
         input(),
         video(),
         default_viewing_condition(),
+        Vec::new(),
         vec![overlapping],
     )
     .expect_err("one count per kind at a time");
@@ -468,6 +486,7 @@ fn refuses_two_count_limits_for_one_kind() {
         input(),
         video(),
         default_viewing_condition(),
+        Vec::new(),
         vec![contradictory],
     )
     .expect_err("one limit per kind");
@@ -491,6 +510,7 @@ fn refuses_a_file_name_that_holds_a_directory() {
             file,
             video(),
             default_viewing_condition(),
+            Vec::new(),
             vec![itu()],
         )
         .expect_err("a name without directories");
@@ -541,6 +561,7 @@ fn never_calls_a_video_safe() {
         input(),
         video(),
         default_viewing_condition(),
+        Vec::new(),
         vec![passing, nhk(), iso()],
     )
     .expect("consistent");
@@ -549,4 +570,109 @@ fn never_calls_a_video_safe() {
         let lower = text.to_lowercase();
         assert!(!lower.contains("safe"), "found the word safe in {text}");
     }
+}
+
+#[test]
+fn lists_what_psecheck_does_not_check_yet() {
+    assert_eq!(
+        json_value(&example())["not_checked"],
+        serde_json::json!(["regular patterns"])
+    );
+}
+
+#[test]
+fn lists_the_evidence_notes_of_each_rule_set() {
+    assert_eq!(
+        json_value(&example())["rule_sets"][0]["evidence_notes"],
+        serde_json::json!([{
+            "id": "red-distance-has-thin-evidence",
+            "summary": "The distance of 0.2 on the CIE 1976 u'v' diagram rests on thin evidence.",
+            "record": "docs/adr/0016-iso-red-flash-definition-for-broadcast-standards.md"
+        }])
+    );
+}
+
+#[test]
+fn gives_the_window_of_a_rule_set_and_none_for_the_whole_frame() {
+    let value = json_value(&example());
+
+    assert_eq!(value["rule_sets"][0]["window"], serde_json::Value::Null);
+    assert_eq!(
+        value["rule_sets"][1]["window"],
+        serde_json::json!({ "width": 341, "height": 256 })
+    );
+}
+
+#[test]
+fn names_the_photometric_model_of_each_verdict() {
+    let value = json_value(&example());
+
+    assert_eq!(
+        value["rule_sets"][0]["photometric_model"],
+        serde_json::json!({ "curve": "bt1886", "peak_cd_m2": 200 })
+    );
+    assert_eq!(
+        value["rule_sets"][2]["photometric_model"],
+        serde_json::json!({ "curve": "pq", "peak_cd_m2": 10000 })
+    );
+}
+
+#[test]
+fn says_when_a_measured_count_is_a_lower_bound() {
+    let value = json_value(&example());
+    let failures = &value["rule_sets"][0]["failures"];
+
+    assert_eq!(failures[0]["measurements"][0]["lower_bound"], false);
+    assert_eq!(failures[1]["measurements"][0]["lower_bound"], true);
+}
+
+#[test]
+fn says_whether_the_count_stretches_cover_the_video_or_the_failures() {
+    let value = json_value(&example());
+
+    assert_eq!(
+        value["rule_sets"][0]["transition_counts_scope"],
+        "whole_video"
+    );
+    assert_eq!(
+        value["rule_sets"][1]["transition_counts_scope"],
+        "failures_only"
+    );
+}
+
+#[test]
+fn a_window_past_the_edge_of_the_frame_keeps_the_whole_window_as_its_region() {
+    let placed = psecheck_report::Window {
+        x: 0,
+        y: 0,
+        width: std::num::NonZeroU32::new(1920).expect("non-zero"),
+        height: std::num::NonZeroU32::new(1080).expect("non-zero"),
+    };
+    let whole = psecheck_report::WindowSize {
+        width: std::num::NonZeroU32::new(2000).expect("non-zero"),
+        height: std::num::NonZeroU32::new(2000).expect("non-zero"),
+    };
+    let area = psecheck_report::Area::part_of_window(
+        1_000_001,
+        placed,
+        whole,
+        number(0.25),
+        psecheck_report::Comparison::MoreThan,
+    );
+    let mut rule_set = wcag();
+    rule_set.failures[0].area = area;
+    let report = Report::new(
+        "0.1.0",
+        input(),
+        video(),
+        default_viewing_condition(),
+        Vec::new(),
+        vec![rule_set],
+    )
+    .expect("consistent");
+    let area = &json_value(&report)["rule_sets"][0]["failures"][0]["area"];
+
+    assert_eq!(area["region_pixels"], 4_000_000);
+    assert_eq!(area["share"], 0.250_000_25);
+    assert_eq!(area["region"]["width"], 1920);
 }

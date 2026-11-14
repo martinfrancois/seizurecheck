@@ -105,6 +105,7 @@ dl.about dd { margin: 0; }
 <header>
 <h1>psecheck report: clip.mp4</h1>
 <p class="counts">3 rule sets checked: 2 fail, 1 passes.</p>
+<p>psecheck does not check regular patterns yet, so a pass says nothing about them.</p>
 </header>
 <main>
 
@@ -118,13 +119,13 @@ dl.about dd { margin: 0; }
 
 <li>
 <p><span class="verdict fail">Fails</span> <a class="name" href="#rule-set-itu-r-bt1702-3">ITU-R BT.1702-3</a></p>
-<p>Luminance flashes: 8 transitions in one second (limit: more than 6), over 25.2% of the frame (limit: more than 25%), from 0:02.23 to 0:03.50. 1 more failure below.</p>
+<p>Luminance flashes: 8 transitions in one second (the limit is 6; more than 6 fails), over 25.2% of the frame (the limit is 25%; more than 25% fails), from 0:02.23 to 0:03.50. 1 more failure below.</p>
 
 </li>
 
 <li>
 <p><span class="verdict fail">Fails</span> <a class="name" href="#rule-set-wcag-2-3-1">WCAG 2.2 Success Criterion 2.3.1</a></p>
-<p>Luminance flashes: 8 transitions in one second (limit: more than 6), over 25.7% of a 341 x 256 pixel window at column 800, row 400 (limit: more than 25%), from 0:02.23 to 0:03.50.</p>
+<p>Luminance flashes: 8 transitions in one second (the limit is 6; more than 6 fails), over 25.7% of a 341 x 256 pixel window at column 800, row 400 (the limit is 25%; more than 25% fails), from 0:02.23 to 0:03.50.</p>
 
 </li>
 
@@ -148,6 +149,8 @@ dl.about dd { margin: 0; }
 <h2 id="rule-set-itu-r-bt1702-3-heading">ITU-R BT.1702-3</h2>
 <p><span class="verdict fail">Fails</span> <span class="note">analysis version 3</span></p>
 
+
+<p>Light measured with a BT.1886 display, white at 200 cd/m2.</p>
 </header>
 
 <h3>Failures</h3>
@@ -157,8 +160,8 @@ dl.about dd { margin: 0; }
 <h3>Luminance flashes, 0:02.23 to 0:03.50</h3>
 <p>Clause: Annex 1, Guideline 1</p>
 <ul class="measurements">
-<li>8 transitions in one second (limit: more than 6)</li>
-<li>Flash area: 25.2% of the frame (limit: more than 25%)</li>
+<li>8 transitions in one second (the limit is 6; more than 6 fails)</li>
+<li>Flash area: 25.2% of the frame (the limit is 25%; more than 25% fails)</li>
 </ul>
 
 
@@ -181,10 +184,10 @@ dl.about dd { margin: 0; }
 <h3>Red flashes, 0:05.00 to 0:06.00</h3>
 <p>Clause: Annex 1, Guideline 1</p>
 <ul class="measurements">
-<li>7 transitions in one second (limit: more than 6)</li>
-<li>Flash area: 50% of the frame (limit: more than 25%)</li>
+<li>at least 7 transitions in one second (the limit is 6; more than 6 fails)</li>
+<li>Flash area: 50% of the frame (the limit is 25%; more than 25% fails)</li>
 </ul>
-<p class="rests-on">This failure rests on an interpretation alone: Saturated red has a red share of at least 0.8. Under the lenient interpretation the video would pass here.</p>
+<p class="rests-on">This failure rests on an interpretation alone: Saturated red has a red share of at least 0.8. Under the lenient reading the video would pass here.</p>
 
 </article>
 
@@ -212,16 +215,23 @@ dl.about dd { margin: 0; }
 <polyline class="series-luminance" points="0.0,200.0 123.3,200.0 123.3,31.1 350.0,31.1 350.0,200.0 1000.0,200.0"/><polyline class="series-red" points="0.0,200.0 500.0,200.0 500.0,52.2 600.0,52.2 600.0,200.0 1000.0,200.0"/>
 </svg>
 <div class="axis"><span>0:00.00</span><span>0:10.00</span></div>
+
 <p class="note">Vertical scale: 0 to 9 in one second. The rule set fails above its limit line when the flash area is large enough.</p>
 <ul class="legend">
 <li><svg viewBox="0 0 32 12" aria-hidden="true"><line class="series-luminance" x1="0" y1="6" x2="32" y2="6"/></svg>Luminance flashes</li><li><svg viewBox="0 0 32 12" aria-hidden="true"><line class="series-red" x1="0" y1="6" x2="32" y2="6"/></svg>Red flashes</li>
-<li><svg viewBox="0 0 32 12" aria-hidden="true"><line class="limit limit-first" x1="0" y1="6" x2="32" y2="6"/></svg>Limit for luminance flashes and red flashes: more than 6</li>
+<li><svg viewBox="0 0 32 12" aria-hidden="true"><line class="limit limit-first" x1="0" y1="6" x2="32" y2="6"/></svg>Limit for luminance flashes and red flashes: 6; more than 6 fails</li>
 </ul>
 </div>
 <h3>Interpretations this verdict relies on</h3>
 
 <ul class="entries">
 <li><a href="https://github.com/martinfrancois/psecheck/blob/main/docs/adr/0045-flash-area-is-the-pixels-that-each-exceed-the-limit.md">Flash area is the pixels that each exceed the limit</a> <span class="note">(flash-area-per-pixel)</span></li><li><a href="https://github.com/martinfrancois/psecheck/blob/main/docs/adr/0016-iso-red-flash-definition-for-broadcast-standards.md">Saturated red has a red share of at least 0.8</a> <span class="note">(saturated-red)</span></li>
+</ul>
+
+
+<h3>Evidence behind the limits</h3>
+<ul class="entries">
+<li>The distance of 0.2 on the CIE 1976 u&#39;v&#39; diagram rests on thin evidence. <a href="https://github.com/martinfrancois/psecheck/blob/main/docs/adr/0016-iso-red-flash-definition-for-broadcast-standards.md">Sources</a> <span class="note">(red-distance-has-thin-evidence)</span></li>
 </ul>
 
 </section>
@@ -231,6 +241,8 @@ dl.about dd { margin: 0; }
 <h2 id="rule-set-wcag-2-3-1-heading">WCAG 2.2 Success Criterion 2.3.1</h2>
 <p><span class="verdict fail">Fails</span> <span class="note">analysis version 1</span></p>
 
+<p>Window of the area limit: 341 x 256 pixels of the frame.</p>
+<p>Light measured with the sRGB curve, white at 200 cd/m2.</p>
 </header>
 
 <h3>Failures</h3>
@@ -240,8 +252,8 @@ dl.about dd { margin: 0; }
 <h3>Luminance flashes, 0:02.23 to 0:03.50</h3>
 <p>Clause: Success Criterion 2.3.1, general flash threshold</p>
 <ul class="measurements">
-<li>8 transitions in one second (limit: more than 6)</li>
-<li>Flash area: 25.7% of a 341 x 256 pixel window at column 800, row 400 (limit: more than 25%)</li>
+<li>8 transitions in one second (the limit is 6; more than 6 fails)</li>
+<li>Flash area: 25.7% of a 341 x 256 pixel window at column 800, row 400 (the limit is 25%; more than 25% fails)</li>
 </ul>
 
 
@@ -284,14 +296,21 @@ dl.about dd { margin: 0; }
 <polyline class="series-luminance" points="0.0,200.0 123.3,200.0 123.3,31.1 350.0,31.1 350.0,200.0 1000.0,200.0"/><polyline class="series-red" points="0.0,200.0 1000.0,200.0"/>
 </svg>
 <div class="axis"><span>0:00.00</span><span>0:10.00</span></div>
+<p>The chart shows the count during the failures only. Counts at or below the limit are not recorded, so the line stays at zero there.</p>
 <p class="note">Vertical scale: 0 to 9 in one second. The rule set fails above its limit line when the flash area is large enough.</p>
 <ul class="legend">
 <li><svg viewBox="0 0 32 12" aria-hidden="true"><line class="series-luminance" x1="0" y1="6" x2="32" y2="6"/></svg>Luminance flashes</li><li><svg viewBox="0 0 32 12" aria-hidden="true"><line class="series-red" x1="0" y1="6" x2="32" y2="6"/></svg>Red flashes</li>
-<li><svg viewBox="0 0 32 12" aria-hidden="true"><line class="limit limit-first" x1="0" y1="6" x2="32" y2="6"/></svg>Limit for luminance flashes and red flashes: more than 6</li>
+<li><svg viewBox="0 0 32 12" aria-hidden="true"><line class="limit limit-first" x1="0" y1="6" x2="32" y2="6"/></svg>Limit for luminance flashes and red flashes: 6; more than 6 fails</li>
 </ul>
 </div>
 <h3>Interpretations this verdict relies on</h3>
 <p>None.</p>
+
+<h3>Evidence behind the limits</h3>
+<ul class="entries">
+<li>The distance of 0.2 on the CIE 1976 u&#39;v&#39; diagram rests on thin evidence. <a href="https://github.com/martinfrancois/psecheck/blob/main/docs/adr/0016-iso-red-flash-definition-for-broadcast-standards.md">Sources</a> <span class="note">(red-distance-has-thin-evidence)</span></li>
+</ul>
+
 </section>
 
 <section class="rule-set" id="rule-set-nhk-jba-2020" aria-labelledby="rule-set-nhk-jba-2020-heading">
@@ -299,6 +318,8 @@ dl.about dd { margin: 0; }
 <h2 id="rule-set-nhk-jba-2020-heading">NHK/JBA guideline, revision of 1 April 2020</h2>
 <p><span class="verdict pass">Passes</span> <span class="note">analysis version 1</span></p>
 
+
+<p>Light measured with the PQ curve at the luminance it codes, up to 10,000 cd/m2.</p>
 </header>
 
 
@@ -328,14 +349,16 @@ dl.about dd { margin: 0; }
 <polyline class="series-luminance" points="0.0,200.0 123.3,200.0 123.3,31.1 350.0,31.1 350.0,200.0 1000.0,200.0"/><polyline class="series-red" points="0.0,200.0 1000.0,200.0"/><polyline class="series-scene" points="0.0,200.0 1000.0,200.0"/>
 </svg>
 <div class="axis"><span>0:00.00</span><span>0:10.00</span></div>
+
 <p class="note">Vertical scale: 0 to 9 in one second. The rule set fails above its limit line when the flash area is large enough.</p>
 <ul class="legend">
 <li><svg viewBox="0 0 32 12" aria-hidden="true"><line class="series-luminance" x1="0" y1="6" x2="32" y2="6"/></svg>Luminance flashes</li><li><svg viewBox="0 0 32 12" aria-hidden="true"><line class="series-red" x1="0" y1="6" x2="32" y2="6"/></svg>Red flashes</li><li><svg viewBox="0 0 32 12" aria-hidden="true"><line class="series-scene" x1="0" y1="6" x2="32" y2="6"/></svg>Scene changes</li>
-<li><svg viewBox="0 0 32 12" aria-hidden="true"><line class="limit limit-first" x1="0" y1="6" x2="32" y2="6"/></svg>Limit for scene changes: more than 3</li><li><svg viewBox="0 0 32 12" aria-hidden="true"><line class="limit limit-second" x1="0" y1="6" x2="32" y2="6"/></svg>Limit for luminance flashes and red flashes: more than 6</li>
+<li><svg viewBox="0 0 32 12" aria-hidden="true"><line class="limit limit-first" x1="0" y1="6" x2="32" y2="6"/></svg>Limit for scene changes: 3; more than 3 fails</li><li><svg viewBox="0 0 32 12" aria-hidden="true"><line class="limit limit-second" x1="0" y1="6" x2="32" y2="6"/></svg>Limit for luminance flashes and red flashes: 6; more than 6 fails</li>
 </ul>
 </div>
 <h3>Interpretations this verdict relies on</h3>
 <p>None.</p>
+
 </section>
 
 <section class="rule-set" aria-labelledby="about-heading">
@@ -348,7 +371,7 @@ dl.about dd { margin: 0; }
 <dt>Colour</dt><dd>primaries bt709, transfer bt709, matrix bt709, limited range</dd>
 <dt>Viewing condition</dt><dd>default: a 1920 x 1080 CSS-pixel display that the video fills, with patterns seen from 3.2 picture heights</dd>
 <dt>Written by</dt><dd>psecheck 0.1.0</dd>
-<dt>Report format</dt><dd>JSON schema version 1.1</dd>
+<dt>Report format</dt><dd>JSON schema version 1.2</dd>
 
 </dl>
 </section>

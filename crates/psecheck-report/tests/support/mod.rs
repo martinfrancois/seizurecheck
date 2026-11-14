@@ -5,9 +5,10 @@
 use std::num::{NonZeroU32, NonZeroU64};
 
 use psecheck_report::{
-    Area, ColourDescription, Comparison, CountLimit, CountStretch, Failure, FailureKind, InputFile,
-    Interpretation, Measurement, Number, Quantity, RuleSetKind, RuleSetResult, Sha3Digest, Still,
-    StillImage, Time, Verdict, Video, ViewingCondition, Warning, WarningKind, Window,
+    Area, ColourDescription, Comparison, CountLimit, CountScope, CountStretch, Curve, EvidenceNote,
+    Failure, FailureKind, InputFile, Interpretation, Measurement, Number, PhotometricModel,
+    Quantity, RuleSetKind, RuleSetResult, Sha3Digest, Still, StillImage, Time, Verdict, Video,
+    ViewingCondition, Warning, WarningKind, Window, WindowSize,
 };
 
 pub fn time(numerator: u64, denominator: u64) -> Time {
@@ -70,8 +71,26 @@ fn transitions(measured: u32) -> Measurement {
     Measurement {
         quantity: Quantity::TransitionsInOneSecond,
         measured: Number::from(measured),
+        lower_bound: false,
         limit: Number::from(6),
         comparison: Comparison::MoreThan,
+    }
+}
+
+/// A count where the analysis stopped counting, one above the limit of 6.
+fn transitions_at_least(measured: u32) -> Measurement {
+    Measurement {
+        lower_bound: true,
+        ..transitions(measured)
+    }
+}
+
+pub fn red_distance_note() -> EvidenceNote {
+    EvidenceNote {
+        id: "red-distance-has-thin-evidence".to_owned(),
+        summary: "The distance of 0.2 on the CIE 1976 u'v' diagram rests on thin evidence."
+            .to_owned(),
+        record: "docs/adr/0016-iso-red-flash-definition-for-broadcast-standards.md".to_owned(),
     }
 }
 
@@ -116,7 +135,7 @@ pub fn itu() -> RuleSetResult {
                 clause: "Annex 1, Guideline 1".to_owned(),
                 start: time(150, 30),
                 end: time(180, 30),
-                measurements: vec![transitions(7)],
+                measurements: vec![transitions_at_least(7)],
                 area: Area::whole_frame(
                     1_036_800,
                     frame_pixels(),
@@ -155,6 +174,13 @@ pub fn itu() -> RuleSetResult {
             },
         ],
         count_limits: broadcast_limits(),
+        transition_counts_scope: CountScope::WholeVideo,
+        window: None,
+        photometric_model: PhotometricModel {
+            curve: Curve::Bt1886,
+            peak_cd_m2: 200,
+        },
+        evidence_notes: vec![red_distance_note()],
     }
 }
 
@@ -195,6 +221,16 @@ pub fn wcag() -> RuleSetResult {
             count: 8,
         }],
         count_limits: broadcast_limits(),
+        transition_counts_scope: CountScope::FailuresOnly,
+        window: Some(WindowSize {
+            width: NonZeroU32::new(341).expect("non-zero"),
+            height: NonZeroU32::new(256).expect("non-zero"),
+        }),
+        photometric_model: PhotometricModel {
+            curve: Curve::Srgb,
+            peak_cd_m2: 200,
+        },
+        evidence_notes: vec![red_distance_note()],
     }
 }
 
@@ -226,6 +262,13 @@ pub fn nhk() -> RuleSetResult {
             (FailureKind::RedFlash, 6),
             (FailureKind::SceneChange, 3),
         ]),
+        transition_counts_scope: CountScope::WholeVideo,
+        window: None,
+        photometric_model: PhotometricModel {
+            curve: Curve::Pq,
+            peak_cd_m2: 10_000,
+        },
+        evidence_notes: vec![],
     }
 }
 
@@ -254,6 +297,13 @@ pub fn iso() -> RuleSetResult {
             count: 4,
         }],
         count_limits: broadcast_limits(),
+        transition_counts_scope: CountScope::WholeVideo,
+        window: None,
+        photometric_model: PhotometricModel {
+            curve: Curve::OfcomTable,
+            peak_cd_m2: 200,
+        },
+        evidence_notes: vec![red_distance_note()],
     }
 }
 

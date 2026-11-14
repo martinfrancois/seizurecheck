@@ -15,7 +15,9 @@ use askama::Template as _;
 use base64::Engine as _;
 
 use crate::ReportError;
-use crate::model::{Report, Time, Window};
+use crate::model::{
+    Area, FailureKind, Measurement, PhotometricModel, Report, Time, ViewingCondition, Window,
+};
 
 /// A still frame from a failure, decoded by the caller. The report never decodes video.
 #[derive(Debug, Clone, PartialEq)]
@@ -77,6 +79,60 @@ impl Report {
         }
         let page = view::Page::new(self, &encoded);
         Ok(page.render().expect("the report template renders"))
+    }
+}
+
+impl Measurement {
+    /// The measurement in the words of the HTML report, for example "at least 7 transitions in
+    /// one second (the limit is 6; more than 6 fails)". A summary that prints these words says
+    /// the same as the report.
+    #[must_use]
+    pub fn in_words(&self) -> String {
+        view::measurement(self)
+    }
+}
+
+impl Area {
+    /// The area in the words of the HTML report, for example "100% of the frame (the limit is
+    /// 25%; more than 25% fails)".
+    #[must_use]
+    pub fn in_words(&self) -> String {
+        view::area(self)
+    }
+}
+
+impl Time {
+    /// The time as the HTML report writes it, `m:ss.hh`, rounded down to the hundredth of a
+    /// second.
+    #[must_use]
+    pub fn in_words(self) -> String {
+        format::time(self)
+    }
+}
+
+impl ViewingCondition {
+    /// The viewing condition in the words of the HTML report, for example "a 509 x 286 mm screen
+    /// seen from 711 mm".
+    #[must_use]
+    pub fn in_words(&self) -> String {
+        view::viewing_description(self)
+    }
+}
+
+impl PhotometricModel {
+    /// The model in the words of the HTML report, for example "a BT.1886 display, white at 200
+    /// cd/m2".
+    #[must_use]
+    pub fn in_words(self) -> String {
+        view::photometric_model(self)
+    }
+}
+
+impl FailureKind {
+    /// The kind as the HTML report heads its failures, for example "Luminance flashes".
+    #[must_use]
+    pub fn in_words(self) -> &'static str {
+        view::kind_label(self)
     }
 }
 
