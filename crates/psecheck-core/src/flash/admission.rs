@@ -161,9 +161,92 @@ impl MotionGate {
         })
     }
 
-    /// Copies the transitions to `admitted` without those of balanced
-    /// motion, and returns whether any is left.
+    /// PROTOTYPE: `PSECHECK_JOIN=box,num,den,least`.
+    pub(crate) fn join_from_env() -> Option<(u32, (u64, u64), u64)> {
+        static PARAMS: std::sync::OnceLock<Option<(u32, (u64, u64), u64)>> = std::sync::OnceLock::new();
+        *PARAMS.get_or_init(|| {
+            let text = std::env::var("PSECHECK_JOIN").ok()?;
+            let v: Vec<u64> = text.split(',').filter_map(|part| part.trim().parse().ok()).collect();
+            (v.len() == 4).then(|| (u32::try_from(v[0]).unwrap_or(u32::MAX), (v[1], v[2]), v[3]))
+        })
+    }
+
+    /// PROTOTYPE: `PSECHECK_COARSE=box`.
+    pub(crate) fn coarse_from_env() -> Option<u64> {
+        static PARAMS: std::sync::OnceLock<Option<u64>> = std::sync::OnceLock::new();
+        *PARAMS.get_or_init(|| std::env::var("PSECHECK_COARSE").ok()?.trim().parse().ok())
+    }
+
+    /// Drops the transitions of balanced motion, then joins the pixels that
+    /// moved with a flashing patch. Returns whether any transition is left.
     pub(crate) fn admit(
+        self,
+        transitions: &[Option<Direction>],
+        moved: &[Option<Direction>],
+        coarse: &[Option<Direction>],
+        join: Option<(u32, (u64, u64), u64)>,
+        frame: FrameSize,
+        scratch: &mut Scratch,
+        admitted: &mut Vec<Option<Direction>>,
+    ) -> bool {
+        let mut any = self.gate(transitions, frame, scratch, admitted);
+        if coarse.len() == admitted.len() && moved.len() == admitted.len() {
+            for (pixel, slot) in admitted.iter_mut().enumerate() {
+                if slot.is_none() && coarse[pixel].is_some() && coarse[pixel] == moved[pixel] {
+                    *slot = coarse[pixel];
+                    any = true;
+                }
+            }
+        }
+        let Some((side, (num, den), _)) = join else {
+            return any;
+        };
+        if !any || moved.len() != admitted.len() {
+            return any;
+        }
+        let side_w = usize::try_from(side).unwrap_or(usize::MAX).min(frame.width);
+        let side_h = usize::try_from(side).unwrap_or(usize::MAX).min(frame.height);
+        let box_pixels = (side_w as u64) * (side_h as u64);
+        {
+            let is = |wanted: Direction| {
+                admitted
+                    .iter()
+                    .map(move |&transition| transition == Some(wanted))
+            };
+            scratch.set.fill(frame.width, frame.height, is(Direction::Rising));
+            scratch.other_set.fill(frame.width, frame.height, is(Direction::Falling));
+        }
+        // The integrals hold the transitions before any pixel joined, so a
+        // joined pixel never makes a patch for the other direction.
+        let mut joined: Vec<(usize, Direction)> = Vec::new();
+        for direction in DIRECTIONS {
+            let (own, other) = match direction {
+                Direction::Rising => (&scratch.set, &scratch.other_set),
+                Direction::Falling => (&scratch.other_set, &scratch.set),
+            };
+            let marked = scratch.cover.mark_pair(own, other, side, side, |a, b| {
+                let (a, b) = (u64::from(a), u64::from(b));
+                a > b && den * (a - b) >= num * box_pixels
+            });
+            if !marked {
+                continue;
+            }
+            for (pixel, slot) in admitted.iter().enumerate() {
+                if slot.is_none()
+                    && moved[pixel] == Some(direction)
+                    && scratch.cover.covers(pixel % frame.width, pixel / frame.width)
+                {
+                    joined.push((pixel, direction));
+                }
+            }
+        }
+        for (pixel, direction) in joined {
+            admitted[pixel] = Some(direction);
+        }
+        true
+    }
+
+    fn gate(
         self,
         transitions: &[Option<Direction>],
         frame: FrameSize,

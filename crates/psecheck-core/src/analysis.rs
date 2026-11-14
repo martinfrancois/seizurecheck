@@ -378,6 +378,10 @@ struct DetectionStage {
     critical_difference: CriticalDifference,
     lookback: Interval,
     transitions: Vec<Option<Direction>>,
+    /// PROTOTYPE: which way each pixel's luminance moved since the frame before.
+    moved: Vec<Option<Direction>>,
+    /// PROTOTYPE: the transitions of the mean luminance of the box around each pixel.
+    coarse: Vec<Option<Direction>>,
     /// Whether a rule set asks how strong the transitions are.
     measures_origins: bool,
     /// The luminance each transition of the newest frame is measured from,
@@ -416,6 +420,9 @@ enum Detection {
 #[derive(Clone, Copy, Debug)]
 struct FrameTransitions<'a> {
     of_pixels: &'a [Option<Direction>],
+    /// PROTOTYPE: empty for red.
+    moved: &'a [Option<Direction>],
+    coarse: &'a [Option<Direction>],
     /// Whether any pixel has a transition.
     any: bool,
 }
@@ -424,6 +431,8 @@ impl DetectionStage {
     fn frame_transitions(&self) -> FrameTransitions<'_> {
         FrameTransitions {
             of_pixels: &self.transitions,
+            moved: &self.moved,
+            coarse: &self.coarse,
             any: self.any_transition,
         }
     }
@@ -433,6 +442,8 @@ impl RedDetectionStage {
     fn frame_transitions(&self) -> FrameTransitions<'_> {
         FrameTransitions {
             of_pixels: &self.transitions,
+            moved: &[],
+            coarse: &[],
             any: self.any_transition,
         }
     }
@@ -606,8 +617,13 @@ impl CountingStage {
             };
             let side = u32::try_from((u64::from(side) * num / den).max(1)).unwrap_or(u32::MAX);
             let gate = crate::flash::admission::MotionGate { side, balance, dense };
-            let any = gate.admit(found.of_pixels, frame, scratch, &mut self.motion);
-            found = FrameTransitions { of_pixels: &self.motion, any };
+            let join = crate::flash::admission::MotionGate::join_from_env().map(|(side, share, least)| {
+                (u32::try_from((u64::from(side) * num / den).max(1)).unwrap_or(u32::MAX), share, least)
+            });
+            // The Trace proposal's gate measures area per transition and gets no join.
+            let join = if matches!(self.admitter, Admitter::SynchronyGate(_)) && std::env::var_os("PSECHECK_JOIN_ALL").is_none() { None } else { join };
+            let any = gate.admit(found.of_pixels, found.moved, found.coarse, join, frame, scratch, &mut self.motion);
+            found = FrameTransitions { of_pixels: &self.motion, moved: found.moved, coarse: found.coarse, any };
         }
         let waiting = Waiting {
             number,
@@ -1241,6 +1257,8 @@ impl Analyzer {
             critical_difference,
             lookback,
             transitions: Vec::new(),
+            moved: Vec::new(),
+            coarse: Vec::new(),
             measures_origins: false,
             origins: Vec::new(),
             any_transition: false,
@@ -1420,6 +1438,36 @@ impl Analyzer {
             stage.gap_above_lookback |= reach.from < reach.within;
             let luminance = &self.photometries[stage.photometry].luminance;
             let earlier: Vec<&[u32]> = luminance.since(reach.from).collect();
+            stage.moved.clear();
+            stage.coarse.clear();
+            if let Some(side) = crate::flash::admission::MotionGate::coarse_from_env() {
+                let frame = self.frame;
+                let (num, den) = if frame.width as u64 * 1080 >= frame.height as u64 * 1920 {
+                    (frame.width as u64, 1920_u64)
+                } else {
+                    (frame.height as u64, 1080_u64)
+                };
+                let side = usize::try_from((side * num / den).max(1)).unwrap_or(usize::MAX);
+                let now = box_means(luminance.now(), frame.width, frame.height, side);
+                let means: Vec<Vec<u32>> = earlier.iter().map(|plane| box_means(plane, frame.width, frame.height, side)).collect();
+                let refs: Vec<&[u32]> = means.iter().map(Vec::as_slice).collect();
+                detect(&now, &refs, stage.critical_difference, &mut stage.coarse);
+            }
+            if let Some((_, _, least)) = crate::flash::admission::MotionGate::join_from_env() {
+                if let Some(before) = earlier.first() {
+                    stage.moved.extend(luminance.now().iter().zip(before.iter()).map(|(&now, &before)| {
+                        // `least` is the smallest change that joins, as a share of the lower level in 1/1000.
+                        let step = |low: u32, high: u32| high > low && u64::from(high - low) * 1000 >= least * u64::from(high).max(1);
+                        if step(before, now) {
+                            Some(Direction::Rising)
+                        } else if step(now, before) {
+                            Some(Direction::Falling)
+                        } else {
+                            None
+                        }
+                    }));
+                }
+            }
             stage.any_transition = if stage.measures_origins {
                 detect_with_origins(
                     luminance.now(),
@@ -1829,4 +1877,34 @@ impl ReliedOn {
             Self::RelaxedDurationFromTheStartOfTheSecond => seen.relaxed_duration_from_a_full_ring,
         }
     }
+}
+
+/// PROTOTYPE: the mean of the box of `side` pixels centred on each pixel, clipped to the frame.
+fn box_means(plane: &[u32], width: usize, height: usize, side: usize) -> Vec<u32> {
+    let stride = width + 1;
+    let mut sums = vec![0_u64; stride * (height + 1)];
+    for row in 0..height {
+        let mut line = 0_u64;
+        for column in 0..width {
+            line += u64::from(plane[row * width + column]);
+            sums[(row + 1) * stride + column + 1] = sums[row * stride + column + 1] + line;
+        }
+    }
+    let before = side / 2;
+    let after = side - before;
+    let mut means = Vec::with_capacity(plane.len());
+    for row in 0..height {
+        let top = row.saturating_sub(before);
+        let bottom = (row + after).min(height);
+        for column in 0..width {
+            let left = column.saturating_sub(before);
+            let right = (column + after).min(width);
+            let sum = sums[bottom * stride + right] + sums[top * stride + left]
+                - sums[top * stride + right]
+                - sums[bottom * stride + left];
+            let count = ((bottom - top) * (right - left)) as u64;
+            means.push(u32::try_from(sum / count).unwrap_or(u32::MAX));
+        }
+    }
+    means
 }

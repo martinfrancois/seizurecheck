@@ -80,7 +80,13 @@ fn check(check: &Check) -> Result<u8, NoVerdict> {
         &input.name,
         info.frame_count.filter(|_| !info.animated_image),
     );
-    let mut analyzer = Analyzer::new(&check.rule_sets, check.viewing_condition, info.format)
+    // Scratch: the NHK/JBA guideline joins the analysis and is printed, not reported.
+    let with_nhk = std::env::var("PSECHECK_NHK").is_ok();
+    let mut rule_sets = check.rule_sets.clone();
+    if with_nhk {
+        rule_sets.push(psecheck_core::rule_set::NHK_JBA_2020);
+    }
+    let mut analyzer = Analyzer::new(&rule_sets, check.viewing_condition, info.format)
         .map_err(|error| NoVerdict::file(path, error))?;
     let mut first = None;
     let mut last = None;
@@ -104,9 +110,21 @@ fn check(check: &Check) -> Result<u8, NoVerdict> {
     let notes = video.notes();
     let end = video.end().unwrap_or(last);
     drop(video);
-    let analysis = analyzer
+    let mut analysis = analyzer
         .finish()
         .map_err(|error| NoVerdict::file(path, error))?;
+    if with_nhk {
+        let nhk = analysis.results.pop().expect("the NHK/JBA result");
+        eprintln!(
+            "NHKVERDICT {:?} failures {} warnings {}",
+            nhk.verdict,
+            nhk.failures.len(),
+            nhk.warnings.len()
+        );
+        for failure in &nhk.failures {
+            eprintln!("NHKFAILURE {failure:?}");
+        }
+    }
     let clock = Clock { first };
     let decided = decoder::interpretations(&info, &notes, &options);
     let entries = mapping::entries(&analysis, clock, &decided).map_err(NoVerdict::run)?;
