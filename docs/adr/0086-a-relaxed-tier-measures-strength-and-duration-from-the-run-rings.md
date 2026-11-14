@@ -162,8 +162,11 @@ in the project's container on an x86-64 Linux machine, one thread, 150 frames of
 [ADR 0067](0067-red-detection-keeps-code-values-and-measures-chromaticity-on-demand.md). The
 machine ran other work, so the commit before this rule set existed and this change were measured
 in turn, two or three times each, and each cell holds the lowest time. Where a cell has two
-values, the first is the commit before. The peak memory includes the 12 MB frame being analysed.
-The example prints it in kibibytes, and the table shows megabytes of a million bytes.
+values, the first is the commit before. Both ran with glibc's mmap threshold at 128 KiB, as
+`.cargo/config.toml` sets it
+([ADR 0089](0089-the-flash-tests-analyse-within-a-memory-limit.md)). The peak memory includes the
+12 MB frame being analysed. The example prints it in kibibytes, and the table shows megabytes of
+a million bytes.
 
 | Content | Rule sets | Still | Flashing | Flashing red | Noise | Peak memory |
 | --- | --- | --- | --- | --- | --- | --- |

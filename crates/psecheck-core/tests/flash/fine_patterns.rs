@@ -10,7 +10,7 @@
 //! of the noise tests come from a model of the test in another language,
 //! run outside this code base.
 
-use psecheck_core::analysis::{Analysis, Analyzer, Verdict};
+use psecheck_core::analysis::{Analysis, Verdict};
 use psecheck_core::colour::{ColourDescription, Matrix, Primaries, Range, Transfer};
 use psecheck_core::frame::{BitDepth, FieldOrder, Frame, FrameFormat, Pixels, TimeBase, Timestamp};
 use psecheck_core::rule_set::{ITU_R_BT1702_3, RuleSet, RuleSetId, WCAG_2_3_1};
@@ -177,9 +177,7 @@ fn verdicts_on_frames(frames: u64, white: impl Fn(u64, u64) -> bool) -> [Verdict
         field_order: FieldOrder::Progressive,
     };
     let time_base = TimeBase::new(1, 30).expect("a time base");
-    let mut analyzer =
-        Analyzer::new(&ITU_R_AND_WCAG, ViewingCondition::Default, format).expect("sRGB content");
-    for frame in 0..frames {
+    let frames = (0..frames).map(|frame| {
         let samples = (0..u64::from(WIDTH * HEIGHT))
             .flat_map(|index| [if white(frame, index) { 255 } else { 0 }; 3])
             .collect();
@@ -187,11 +185,11 @@ fn verdicts_on_frames(frames: u64, white: impl Fn(u64, u64) -> bool) -> [Verdict
             pts: i64::try_from(frame).expect("a small frame number"),
             time_base,
         };
-        let frame =
-            Frame::new(format, timestamp, Pixels::PackedRgb(samples)).expect("a valid frame");
-        analyzer.push(&frame).expect("frames in order");
-    }
-    let analysis = analyzer.finish().expect("at least one frame");
+        Frame::new(format, timestamp, Pixels::PackedRgb(samples)).expect("a valid frame")
+    });
+    // Through the helper, so that this large analysis waits for its share
+    // of the memory the tests hold at once.
+    let analysis = support::analyse_frames(ViewingCondition::Default, frames, &ITU_R_AND_WCAG);
     [analysis.results[0].verdict, analysis.results[1].verdict]
 }
 

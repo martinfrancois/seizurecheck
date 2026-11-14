@@ -1,5 +1,7 @@
 //! Test definitions, and the glue that feeds rendered frames to the analysis.
 
+use std::sync::{Condvar, Mutex, PoisonError};
+
 use psecheck_core::analysis::{Analysis, Analyzer, Verdict};
 use psecheck_core::colour::{ColourDescription, Matrix, Primaries, Range, Transfer};
 use psecheck_core::frame::{BitDepth, FieldOrder, Frame, FrameFormat, Pixels, TimeBase, Timestamp};
@@ -351,6 +353,61 @@ pub fn analyse_as(
     analyse_frames(viewing_condition, frames, rule_sets)
 }
 
+/// How many bytes the analyses of this test binary hold at once, by the
+/// estimate of `AnalysisMemory::of`. The test harness runs one test per core
+/// at once, and an analysis of a 1920 by 1080 frame holds hundreds of
+/// megabytes, so without a limit the memory of the binary grows with the
+/// number of cores. Two analyses of a 1920 by 1080 frame against four rule
+/// sets fit. An analysis that is larger than the limit runs alone. A test
+/// that analyses a large frame must go through `analyse_frames`. See
+/// `docs/adr/0089-the-flash-tests-analyse-within-a-memory-limit.md`.
+const ANALYSIS_BYTES_AT_ONCE: u64 = 1_300_000_000;
+
+/// The estimated bytes that the running analyses of this binary hold.
+static ANALYSIS_BYTES_HELD: Mutex<u64> = Mutex::new(0);
+static ANALYSIS_BYTES_RELEASED: Condvar = Condvar::new();
+
+/// A share of `ANALYSIS_BYTES_AT_ONCE`, held while one analysis runs.
+struct AnalysisMemory {
+    bytes: u64,
+}
+
+impl AnalysisMemory {
+    /// Waits until an analysis of `format` against `rule_sets` rule sets
+    /// fits next to the ones that are running.
+    ///
+    /// The estimate is 70 bytes per pixel for the code values and two
+    /// photometric models, and 60 more per rule set. That is above every
+    /// figure measured in
+    /// `docs/adr/0067-red-detection-keeps-code-values-and-measures-chromaticity-on-demand.md`
+    /// and
+    /// `docs/adr/0086-a-relaxed-tier-measures-strength-and-duration-from-the-run-rings.md`.
+    fn of(format: &FrameFormat, rule_sets: usize) -> Self {
+        let pixels = u64::from(format.width) * u64::from(format.height);
+        let rule_sets = u64::try_from(rule_sets).expect("a count fits in u64");
+        let bytes = pixels * (70 + 60 * rule_sets);
+        let mut held = ANALYSIS_BYTES_HELD
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        while *held > 0 && *held + bytes > ANALYSIS_BYTES_AT_ONCE {
+            held = ANALYSIS_BYTES_RELEASED
+                .wait(held)
+                .unwrap_or_else(PoisonError::into_inner);
+        }
+        *held += bytes;
+        Self { bytes }
+    }
+}
+
+impl Drop for AnalysisMemory {
+    fn drop(&mut self) {
+        *ANALYSIS_BYTES_HELD
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner) -= self.bytes;
+        ANALYSIS_BYTES_RELEASED.notify_all();
+    }
+}
+
 /// Analyses `frames` against `rule_sets` under `viewing_condition`.
 pub fn analyse_frames(
     viewing_condition: ViewingCondition,
@@ -359,6 +416,7 @@ pub fn analyse_frames(
 ) -> Analysis {
     let mut frames = frames.peekable();
     let format = *frames.peek().expect("at least one frame").format();
+    let _memory = AnalysisMemory::of(&format, rule_sets.len());
     let mut analyzer = Analyzer::new(rule_sets, viewing_condition, format)
         .expect("content the rule sets can measure");
     for frame in frames {
