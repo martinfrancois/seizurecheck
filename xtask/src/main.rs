@@ -1,6 +1,7 @@
 //! Repository maintenance tasks for psecheck, run with `cargo xtask <task>`.
 
 mod adr;
+mod benchmark;
 mod dist;
 mod ffmpeg;
 mod footage;
@@ -22,6 +23,7 @@ const EXIT_USAGE: u8 = 64;
 
 fn main() -> ExitCode {
     match env::args().nth(1).as_deref() {
+        Some("benchmark") => benchmark(&env::args().skip(2).collect::<Vec<_>>()),
         Some("check-adr") => check_adr(),
         Some("fetch-ffmpeg") => fetch_ffmpeg(),
         Some(task @ ("dist" | "checksums" | "smoke-test" | "reference-results")) => {
@@ -31,6 +33,11 @@ fn main() -> ExitCode {
         _ => {
             eprintln!("usage: cargo xtask <task>");
             eprintln!();
+            eprintln!(
+                "  benchmark     compare the speed of two builds of the speed examples and fail \
+                 on a clear slowdown"
+            );
+            eprintln!("{BENCHMARK_USAGE}");
             eprintln!("  check-adr     check the shape of every decision record in docs/adr/");
             eprintln!(
                 "  fetch-ffmpeg  download, check and unpack the FFmpeg libraries pinned in {}",
@@ -58,6 +65,37 @@ cargo xtask real-footage [--offline] [--record] [--whole-file] [--jobs N] [harml
   clip whole instead, as before a release. --jobs N checks up to N files side by side (default
   4, or one per processor when there are fewer), each on an equal share of the processors; a
   file with frames larger than 1080p is checked alone, on all of them.";
+
+const BENCHMARK_USAGE: &str = "
+cargo xtask benchmark <base directory> <head directory>
+
+  Each directory holds an `analysis_speed` and a `pattern_speed` built with
+  `cargo build --release --locked -p psecheck-core \\
+    --example analysis_speed --example pattern_speed`,
+  as in docs/performance.md.";
+
+fn benchmark(arguments: &[String]) -> ExitCode {
+    let [base, head] = arguments else {
+        eprintln!("{BENCHMARK_USAGE}");
+        return ExitCode::from(EXIT_USAGE);
+    };
+    match benchmark::compare(Path::new(base), Path::new(head)) {
+        Ok(comparison) => {
+            println!("{}", comparison.table);
+            match comparison.too_slow {
+                None => ExitCode::SUCCESS,
+                Some(reason) => {
+                    eprintln!("{reason}");
+                    ExitCode::FAILURE
+                }
+            }
+        }
+        Err(problem) => {
+            eprintln!("{problem}");
+            ExitCode::FAILURE
+        }
+    }
+}
 
 fn repository() -> &'static Path {
     Path::new(env!("CARGO_MANIFEST_DIR"))

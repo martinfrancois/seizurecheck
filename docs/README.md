@@ -142,6 +142,8 @@ The program:
 Platform, language and decoding:
 
 - [ADR 0018](adr/0018-cpu-only-and-a-benchmark-instead-of-a-speed-target.md): processor only, with a CI benchmark
+- [ADR 0127](adr/0127-the-benchmark-fails-when-the-head-takes-a-quarter-longer-than-the-base.md): the
+  benchmark fails when the head takes a quarter longer than the base
 - [ADR 0023](adr/0023-rust-for-the-core.md): Rust
 - [ADR 0024](adr/0024-ffmpeg-built-in-behind-a-small-interface.md): a pinned FFmpeg built in, behind a small interface
 - [ADR 0025](adr/0025-lgpl-obligations-for-the-built-in-ffmpeg.md): meeting FFmpeg's LGPL
@@ -269,8 +271,9 @@ UNVERIFIED marks.
 
 ## Performance
 
-- [Performance](performance.md): how to measure the speed and memory of the analysis, the tests that
-  guard its results, and the figures of the latest measurement
+- [Performance](performance.md): how to measure the speed and memory of the analysis, the benchmark
+  that compares two builds, the tests that guard its results, and the figures of the latest
+  measurement
 
 ## Releases
 

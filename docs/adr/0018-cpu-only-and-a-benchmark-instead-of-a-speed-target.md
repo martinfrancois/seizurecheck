@@ -73,9 +73,10 @@ pull request.
 
 ### Confirmation
 
-The benchmark job in CI reports frames per second on fixed inputs and fails on a slowdown beyond its
-recorded threshold. The benchmark does not exist yet; it is part of the build order
-([ADR 0037](0037-build-order.md)). Pull requests that claim a speed-up include the measurement.
+The benchmark job in CI reports the speed on fixed inputs and fails on a slowdown beyond its
+recorded threshold. [ADR 0127](0127-the-benchmark-fails-when-the-head-takes-a-quarter-longer-than-the-base.md)
+records the threshold, and the benchmark reports the speed in milliseconds per frame. Pull
+requests that claim a speed-up include the measurement.
 
 ## Pros and Cons of the Options
 

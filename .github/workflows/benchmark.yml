@@ -1,0 +1,53 @@
+name: Benchmark
+
+# Started by hand on the branch to measure, `gh workflow run benchmark.yml --ref <branch>`, it
+# builds the speed examples of psecheck-core on that branch and on the base, `main` unless the
+# input names another ref, and fails when the branch takes more than a quarter longer on any
+# measurement. docs/performance.md says what it measures, and
+# docs/adr/0127-the-benchmark-fails-when-the-head-takes-a-quarter-longer-than-the-base.md why.
+on:
+  workflow_dispatch:
+    inputs:
+      base:
+        description: The branch, tag or commit to compare against
+        default: main
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  benchmark:
+    name: Compare with ${{ inputs.base }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - name: Check out the branch
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: head
+          persist-credentials: false
+
+      - name: Check out the base
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: base
+          ref: ${{ inputs.base }}
+          persist-credentials: false
+
+      # The runner's rustup installs the version rust-toolchain.toml names, in each checkout.
+      # Neither example links FFmpeg.
+      - name: Build the speed examples of both
+        run: |
+          for checkout in base head; do
+            (cd "$checkout" && rustup toolchain install && cargo build --release --locked \
+              -p psecheck-core --example analysis_speed --example pattern_speed)
+          done
+
+      # bash with pipefail, so that the benchmark's failure and not tee's success is the step's.
+      - name: Compare the speed
+        working-directory: head
+        shell: bash
+        run: |
+          cargo xtask benchmark ../base/target/release/examples target/release/examples \
+            | tee -a "$GITHUB_STEP_SUMMARY"

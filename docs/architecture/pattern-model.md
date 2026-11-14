@@ -667,8 +667,10 @@ frame map, time on screen, motion and area, as the median of 5 frames.
   reads the frame four times. The third is an estimate and was not measured.
 - These numbers are the design's target and not a requirement in a spec
   ([ADR 0018](../adr/0018-cpu-only-and-a-benchmark-instead-of-a-speed-target.md)). The
-  benchmark in CI gets a pattern case with the stripe frame and the noise frame of this table
-  and fails on a clear slowdown.
+  benchmark has the flat frame, the stripes with a period of 20 pixels and the noise frame of
+  this table as cases and fails on a clear slowdown
+  ([ADR 0127](../adr/0127-the-benchmark-fails-when-the-head-takes-a-quarter-longer-than-the-base.md)).
+  [docs/performance.md](../performance.md#benchmark) has what Rust takes on these frames.
 - A video needs up to three pattern detectors. The scan and the frame map run on the bands of
   rows of [ADR 0124](../adr/0124-work-on-a-frame-runs-in-bands-of-16-rows.md): rows in place, the
   other directions in groups of 16 lines through a staging plane

@@ -51,6 +51,74 @@ To compare two builds, measure them one after the other on the same machine, wit
 options, and note the load average before and after. Other work on the machine slows a run down
 and never speeds it up, so the fastest of several runs is the closest to the true figure.
 
+The `pattern_speed` example measures the pattern check of ITU-R BT.1702-3 on the frames of the
+cost table in the [pattern model](architecture/pattern-model.md#cost), each as a still picture at
+1920 by 1080. It analyses each frame with the pattern rule and without it, and prints the time per
+frame with the rule, the pattern check's part of it, and the memory the pattern check adds:
+
+```sh
+ci/run cargo build --release -p psecheck-core --example pattern_speed
+ci/run /var/cache/psecheck/target/release/examples/pattern_speed --picture "binary noise per pixel" --repeat 3
+```
+
+It takes `--frames`, `--repeat` and `--threads` as `analysis_speed` does, 60 frames by default, and
+`--picture <name>` with the name of a frame of the table: `uniform grey`,
+`stripes, period 20 pixels`, `stripes at 30 degrees, period 5 pixels`,
+`checkerboard, squares of 8 pixels`, `text-like blocks` or `binary noise per pixel`.
+
+## Benchmark
+
+`cargo xtask benchmark <base> <head>` compares two builds of both examples and fails when the head
+takes more than 5/4 of the base's time on any measurement.
+[ADR 0127](adr/0127-the-benchmark-fails-when-the-head-takes-a-quarter-longer-than-the-base.md)
+says why. Each of 3 rounds runs every measurement with the base and then with the head, 30 frames
+each, and the fastest time of each build counts: the whole time per frame of `analysis_speed`, and
+the pattern check's part of it for `pattern_speed`. A machine with fewer than four processors runs
+the four-thread measurements on one thread per processor. It prints a Markdown table of the
+results.
+
+| Example | What it analyses | Threads |
+| --- | --- | --- |
+| `analysis_speed` | all six rule sets, sRGB, still | 1 and 4 |
+| `analysis_speed` | all six rule sets, sRGB, flashing | 1 |
+| `analysis_speed` | all six rule sets, SDR video, pan | 1 and 4 |
+| `analysis_speed` | all six rule sets, PQ 10 bit, flashing red | 1 |
+| `pattern_speed` | uniform grey | 1 |
+| `pattern_speed` | stripes, period 20 pixels | 1 |
+| `pattern_speed` | binary noise per pixel | 1 and 4 |
+
+The workflow `.github/workflows/benchmark.yml` runs it when started by hand,
+`gh workflow run benchmark.yml --ref <branch>`, against `main` or the ref its `base` input names.
+On a maintainer's machine, with the base checked out in a second worktree:
+
+```sh
+git worktree add ../psecheck-base main
+for checkout in ../psecheck-base .; do
+  (cd "$checkout" && cargo build --release --locked -p psecheck-core \
+    --example analysis_speed --example pattern_speed)
+done
+cargo xtask benchmark ../psecheck-base/target/release/examples target/release/examples
+```
+
+Both builds need the options the benchmark passes, so the base must contain the benchmark's own
+change.
+
+What Rust takes on the frames of the pattern model's cost table, `pattern_speed` with the pattern
+check on bands, each frame as a still picture at 1920 by 1080, the fastest of 3 runs of 60 frames,
+in the CI container at a one-minute load average of 0.5 to 1.8. Each figure is the pattern check's
+part of the time per frame, for one detector of ITU-R BT.1702-3:
+
+| Frame | 1 thread | 8 threads | Design's target, 1 thread |
+| --- | --- | --- | --- |
+| Uniform grey | 28.0 ms | 9.9 ms | 30 ms |
+| Stripes, period 20 pixels | 68.6 ms | 28.7 ms | 100 ms |
+| Stripes at 30 degrees, period 5 pixels | 81.3 ms | 30.9 ms | |
+| Checkerboard, squares of 8 pixels | 60.1 ms | 16.0 ms | |
+| Text-like blocks | 59.1 ms | 16.9 ms | |
+| Binary noise per pixel | 131.3 ms | 27.6 ms | 165 ms |
+
+On one thread the three frames with a target are under it.
+
 ## Guards
 
 A change that makes the analysis faster must leave every result as it is. Two tests pin the
