@@ -116,93 +116,49 @@ ranges = [
   { start = 491.6, end = 493.3, what = "rifle fire in the church: muzzle flashes light the whole frame" },
 ]
 
-# Motion counts as flashing (issue #37). None of these clips flashes; the failing pixels see edges,
-# text or objects move across them. docs/reference-set/real-footage.md, finding 1, has the numbers.
-
-[[finding]]
-clip = "tears-of-steel-credits-crawl.mov"
-rule_set = "itu-r-bt1702-3"
-note = "Scrolling credits: 34.9% of the frame from 0.92 s, at least 7 transitions in a second. No flash on screen. Issue #37."
-
-[[finding]]
-clip = "tears-of-steel-credits-crawl.mov"
-rule_set = "ofcom-annex-1"
-note = "Scrolling credits: 37.8% of the frame from 0.83 s. No flash on screen. Issue #37."
-
-[[finding]]
-clip = "tears-of-steel-credits-crawl.mov"
-rule_set = "iso-9241-391"
-note = "Scrolling credits: 37.8% of the frame from 0.83 s. No flash on screen. Issue #37."
-
-[[finding]]
-clip = "tears-of-steel-credits-crawl.mov"
-rule_set = "wcag-2-3-1"
-note = "Scrolling credits: 47.8% of the window from 0.79 s. No flash on screen. Issue #37."
-
-[[finding]]
-clip = "tears-of-steel-street-pan.mov"
-rule_set = "itu-r-bt1702-3"
-note = "Tracking shot past railings and facades: 26.6% of the frame from 7.96 s. No flash on screen. Issue #37."
-
-[[finding]]
-clip = "tears-of-steel-street-pan.mov"
-rule_set = "ofcom-annex-1"
-note = "Tracking shot past railings and facades: 31.9% of the frame from 7.71 s. No flash on screen. Issue #37."
-
-[[finding]]
-clip = "tears-of-steel-street-pan.mov"
-rule_set = "iso-9241-391"
-note = "Tracking shot past railings and facades: 31.9% of the frame from 7.71 s. No flash on screen. Issue #37."
+# Fast motion of things larger than the motion box still counts as flashing (issue #64). None of
+# these clips flashes; the failing pixels see edges or objects move across them.
+# docs/reference-set/real-footage.md, finding 1, has the numbers.
 
 [[finding]]
 clip = "tears-of-steel-street-pan.mov"
 rule_set = "wcag-2-3-1"
-note = "Tracking shot past railings and facades: 81.0% of the window from 6.96 s. No flash on screen. Issue #37."
+note = "Tracking shot past railings and facades: 57.8% of the window from 7.33 s. No flash on screen. Issue #64."
 
 [[finding]]
 clip = "tears-of-steel-street-pan.mov"
 rule_set = "trace-2024"
-note = "Tracking shot past railings and facades: 4.6% of the frame from 7.5 s. No flash on screen. Issue #37."
+note = "Tracking shot past railings and facades: 352 pixels from 7.92 s. No flash on screen. Issue #64."
 
 [[finding]]
 clip = "tears-of-steel-dark-interior.mov"
 rule_set = "wcag-2-3-1"
-note = "Pan across lamp rigs in the dark: 43.7% of the window at 2.33 s, 31.7% at 4.25 s. No flash on screen. Issue #37."
+note = "Pan across lamp rigs in the dark: 35.0% of the window at 2.38 s. No flash on screen. Issue #64."
 
 [[finding]]
 clip = "big-buck-bunny-meadow-1080p60.mp4"
 rule_set = "wcag-2-3-1"
-note = "A butterfly beats its wings in front of the rabbit: 43.4% of the window at 1.05 s, 34.3% at 7.90 s. No flash on screen. Issue #37."
+note = "A butterfly beats its wings in front of the rabbit: 25.6% of the window at 1.63 s. No flash on screen. Issue #64."
 
 [[finding]]
 clip = "big-buck-bunny-meadow-1080p60.mp4"
 rule_set = "trace-2024"
-note = "The same butterfly: up to 1.1% of the frame. Issue #37."
+note = "The same butterfly: up to 0.4% of the frame. Issue #64."
 
 [[finding]]
 clip = "big-buck-bunny-forest-2160p60.mp4"
 rule_set = "trace-2024"
-note = "A swinging branch and a bird in the forest: 1.1% of the frame at 2.32 s. No flash on screen. Issue #37."
+note = "A swinging branch and a bird in the forest: 0.4% of the frame at 2.32 s. No flash on screen. Issue #64."
 
 [[finding]]
 clip = "big-buck-bunny-fade-to-black-1080p30.mp4"
 rule_set = "wcag-2-3-1"
-note = "A bow and arrow move through a close-up before the fade: 29.3% of the window at 1.97 s, 27.4% at 3.87 s. The fade itself passes. Issue #37."
+note = "A bow and arrow move through a close-up before the fade: 28.2% of the window at 3.83 s. The fade itself passes. Issue #64."
 
 [[finding]]
 clip = "big-buck-bunny-fade-to-black-1080p30.mp4"
 rule_set = "trace-2024"
-note = "The same bow and arrow: 143 and 276 pixels. Issue #37."
-
-[[finding]]
-clip = "car-park-portrait-25fps.mpg"
-rule_set = "wcag-2-3-1"
-note = "A handheld pan past a white car: up to 65.4% of the window from 0.76 s. No flash on screen. Issue #37."
-
-[[finding]]
-clip = "sea-waves-pier.webm"
-rule_set = "wcag-2-3-1"
-note = "A pan past a ferris wheel with waves below: 32.7% of the window at 5.27 s. No flash on screen. Issue #37."
+note = "The same bow and arrow: 143 and 276 pixels. Issue #64."
 
 # The decoder refuses a file that FFmpeg decodes without error-detection flags (issue #38).
 

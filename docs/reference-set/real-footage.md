@@ -92,14 +92,21 @@ machine with 24 cores, one clip at a time. Every rule set reported analysis vers
 2.3.1 and the Trace 2024 proposal at 2. On `main` at 56331e0, which adds NHK/JBA to the core, all
 29 files got the same results again.
 
+The verdicts and the places below were recorded again with the motion test and the join
+([ADR 0140](../adr/0140-balanced-motion-is-not-counted.md),
+[ADR 0141](../adr/0141-a-flashing-patch-takes-the-pixels-that-moved-with-it.md)), at analysis
+version 4 for ITU-R, Ofcom and ISO and 3 for WCAG 2.3.1 and the Trace 2024 proposal. The
+[motion prototype](../research/motion-prototype.md) has the areas before and after for every
+clip. The times and the peak memory further down are those of the first runs.
+
 ### Harmless clips
 
 | Clip | ITU-R | Ofcom | ISO | WCAG | Trace 2024 |
 | --- | --- | --- | --- | --- | --- |
 | `tears-of-steel-bridge-daylight.mov` | pass | pass | pass | pass | pass |
-| `tears-of-steel-street-pan.mov` | fail | fail | fail | fail | fail |
+| `tears-of-steel-street-pan.mov` | pass | pass | pass | fail | fail |
 | `tears-of-steel-dark-interior.mov` | pass | pass | pass | fail | pass |
-| `tears-of-steel-credits-crawl.mov` | fail | fail | fail | fail | pass |
+| `tears-of-steel-credits-crawl.mov` | pass | pass | pass | pass | pass |
 | `sintel-cave-dark.mkv` | pass | pass | pass | pass | pass |
 | `sintel-credits-slow-fade.mkv` | pass | pass | pass | pass | pass |
 | `big-buck-bunny-meadow-1080p60.mp4` | pass | pass | pass | fail | fail |
@@ -110,9 +117,9 @@ machine with 24 cores, one clip at a time. Every rule set reported analysis vers
 | `lucy-spacecraft-portrait.mp4` | pass | pass | pass | pass | pass |
 | `lucy-dinkinesh-approach-10fps.mp4` | pass | pass | pass | pass | pass |
 | `dog-cart-1947-4x3.mpg` | no verdict | no verdict | no verdict | no verdict | no verdict |
-| `car-park-portrait-25fps.mpg` | pass | pass | pass | fail | pass |
+| `car-park-portrait-25fps.mpg` | pass | pass | pass | pass | pass |
 | `fence-line-prairie.webm` | pass | pass | pass | pass | pass |
-| `sea-waves-pier.webm` | pass | pass | pass | fail | pass |
+| `sea-waves-pier.webm` | pass | pass | pass | pass | pass |
 | `bird-720p.webm` | pass | pass | pass | pass | pass |
 | `arctic-ice-graphics-50fps.webm` | pass | pass | pass | pass | pass |
 | `iss-lab-interlaced-sd.mpg` | pass | pass | pass | pass | pass |
@@ -121,19 +128,20 @@ machine with 24 cores, one clip at a time. Every rule set reported analysis vers
 | `simple-animated-clock.webp` | pass | pass | pass | pass | pass |
 | `lucy-dinkinesh-approach.avif` | pass | pass | pass | pass | pass |
 
-Of the 24 clips, 23 got a verdict. Under the broadcast rule sets 21 pass and 2 fail. Under WCAG 16
-pass and 7 fail; under the Trace proposal 19 pass and 4 fail. 15 pass every rule set. Every fail
-comes from motion, not from a flash (finding 1).
+Of the 24 clips, 23 got a verdict. Under the broadcast rule sets all 23 pass, where 2 failed
+before the motion test. Under WCAG 19 pass and 4 fail, where 7 failed. Under the Trace proposal
+19 pass and 4 fail, as before. 18 pass every rule set. Every fail comes from motion, not from a
+flash (finding 1).
 
 ### Footage that flashes
 
 | File | ITU-R | Ofcom | ISO | WCAG | Trace 2024 | Where psecheck reports it |
 | --- | --- | --- | --- | --- | --- | --- |
-| `Lightningblackout1.webm` | fail | fail | fail | fail | fail | 1.12 to 1.68 s, 74% to 78% of the frame |
-| `Arm-Stroboscope_RaumZeitPiraten.mp4` | fail | fail | fail | fail | fail | 6.43 to 10.83 s, 77% to 80% of the frame; WCAG and Trace also later |
-| `DOD_100849516-720x406-800k.mp4` | pass | pass | pass | fail | fail | 151.68 to 152.25 s, WCAG and Trace only |
-| `Lightningstorm01.webm` | fail | fail | fail | fail | fail | 65.47 to 65.82 s and 194.32 to 194.81 s, 52% to 90% of the frame |
-| `tears_of_steel_720p.mov` | fail | fail | fail | fail | fail | 11 spans under ITU-R, Ofcom and ISO, among them 308.5 to 309.0 s and 492.0 to 494.0 s |
+| `Lightningblackout1.webm` | fail | fail | fail | fail | fail | 1.12 to 1.68 s, 82% to 85% of the frame |
+| `Arm-Stroboscope_RaumZeitPiraten.mp4` | fail | fail | fail | fail | fail | 6.43 to 12.90 s, 90% to 92% of the frame, and 23.07 to 26.90 s, 28% to 29%; WCAG and Trace also earlier and later |
+| `DOD_100849516-720x406-800k.mp4` | pass | pass | pass | fail | fail | 151.68 to 152.25 s, WCAG and Trace only; WCAG also at 187.05 and 211.98 s |
+| `Lightningstorm01.webm` | fail | fail | fail | fail | fail | 65.47 to 66.04 s and 194.32 to 194.81 s, 66% to 97% of the frame |
+| `tears_of_steel_720p.mov` | fail | fail | fail | fail | fail | 6 spans under ITU-R and 9 under Ofcom and ISO, among them 308.4 to 309.0 s and 491.9 to 494.0 s |
 
 What is on screen, from the stills and contact sheets:
 
@@ -142,33 +150,39 @@ What is on screen, from the stills and contact sheets:
   research's frame-average measurement (flashes at 0.64, 0.78, 0.99 and 1.13 s). The second burst at
   9.8 to 10.4 s has three flashes, six transitions, which no rule set counts as a fail.
 - `Arm-Stroboscope_RaumZeitPiraten.mp4`: a strobe lights spinning discs from 6.2 to 10.2 s, the
-  whole frame alternating every one to three frames. The broadcast rule sets fail at 6.43 to 10.83 s
-  over 77% to 80% of the frame. WCAG fails already at 0.9 s, where the strobe's LEDs blink on the
+  whole frame alternating every one to three frames. The broadcast rule sets fail at 6.43 to 12.90 s
+  over 90% to 92% of the frame. WCAG fails already at 0.7 s, where the strobe's LEDs blink on the
   circuit board: a small light, but more than a quarter of the WCAG window, which is the rule
-  working as written. From 18.9 s, a green-lit disc under the strobe fills the WCAG window and fails
-  WCAG and the Trace proposal, but covers too little of the frame for the broadcast rule sets.
+  working as written. From 18.6 s, a green-lit disc under the strobe fills the WCAG window and fails
+  WCAG and the Trace proposal. From 23.1 to 26.9 s the strobe is lit in every other frame over 28%
+  to 29% of the frame, which the broadcast rule sets fail too. At 41.9 to 42.8 s it lights a hand
+  and a keyboard in some frames: 25.7% of the frame under Ofcom and ISO, which fail it, and 24.1%
+  under ITU-R, which passes it.
 - `DOD_100849516-720x406-800k.mp4`: a night-vision shot of a soldier firing. Between 151.3 and 151.7
   s three muzzle flashes light the whole frame green. That is three flashes, six transitions, which
   the broadcast rule sets allow; the next transition falls in a small part of the frame only, enough
-  for the WCAG window and the Trace proposal at 151.7 s. This matches the frames.
+  for the WCAG window and the Trace proposal at 151.7 s. This matches the frames. WCAG also fails
+  at 187.05 s, where shots brighten the sky in its window, and at 211.98 s, where two flares
+  flicker. The largest area under the broadcast rule sets is 19.4% of the frame.
 - `Lightningstorm01.webm`: lightning lights the whole sky several times in under a second at 65.5 s
   and at 194.3 s, with the bands of a rolling shutter. The fails match.
-- `tears_of_steel_720p.mov`, the whole 734 s film: the broadcast rule sets fail in 11 spans. Two are
-  the ranges the research found. At 308.5 to 309.0 s a robot's blue hologram flickers every two
-  frames over 33% to 36% of the frame; at 492.0 to 494.0 s rifle fire lights the church, over 72% to
-  77% of the frame. Both match the frames. At 48.3 s, over 26% to 30% of the frame, the camera moves
-  past glowing holographic panels; the contact sheet does not settle whether the panels flicker or
-  only move. Three spans are motion (finding 1): the two between 272.3 and 284.0 s are the street
-  pan that the harmless clip `tears-of-steel-street-pan.mov` was cut from, and 656.1 to 694.8 s is
-  the end credits crawl. The five remaining spans, between 465.5 and 473.6 s and between 496.0 and
-  500.4 s, are fast fight scenes with robots, debris and gunfire; the contact sheets show fast
-  motion over most of the frame and don't tell how much of the fail is flashing and how much is
-  motion. A motion interpretation (issue #37) is what would separate the two. WCAG fails in 49 spans
-  and the Trace proposal in 25, many of them in the same scenes.
+- `tears_of_steel_720p.mov`, the whole 734 s film: ITU-R fails in 6 spans, Ofcom and ISO in 9. Two
+  are the ranges the research found. At 308.4 to 309.0 s a robot's blue hologram flickers every two
+  frames over 51% to 52% of the frame; at 491.9 to 494.0 s rifle fire lights the church, over 78% to
+  84% of the frame. Both match the frames. Two spans between 273.2 and 279.9 s are the fastest part
+  of the tracking shot that the harmless clip `tears-of-steel-street-pan.mov` was cut from: motion
+  with no flash, over 37% to 39% of the frame (finding 1). Two spans between 465.5 and 473.6 s are
+  fight scenes in which robots as large as the frame cover and uncover a bright background under a
+  shaking camera, over 47% to 92% of the frame; no light source flashes there, and the frames don't
+  settle whether that is a hazard. Under Ofcom and ISO three short spans between 495.0 and 497.9 s
+  fail over 26% to 30% of the frame: a fight with thin beams and sparks, and a man who climbs a
+  rope past organ pipes, which is motion. ITU-R passes both with 24.6% and 24.9%. The camera move
+  past glowing panels at 48.3 s, the end of the tracking shot at 283.5 s, the span at 500.3 s and
+  the end credits crawl, which failed before the motion test, pass. WCAG fails in 38 spans and
+  the Trace proposal in 25, many of them in the same scenes.
 
 In every file, psecheck reports flashing where the frames show it, at the time they show it. Where
-it reports more, the cause is motion (finding 1), or, for six spans of Tears of Steel, something
-the stills can't settle.
+it reports more, the cause is fast motion of large things (finding 1).
 
 ### Time and peak memory
 
@@ -217,57 +231,54 @@ The 24 harmless clips took 471 s together, 247 s of it for the two clips at 4K.
 The numbered findings below are what the runs showed. The footage findings in
 `real-footage.toml`, one per clip and rule set, point to findings 1 and 2.
 
-### 1. Motion counts as flashing
+### 1. Fast motion of large things counts as flashing
 
-Eight of the 24 harmless clips fail at least one rule set, and none of them flashes. Two fail the
-broadcast rule sets:
+Before the motion test, eight of the 24 harmless clips failed at least one rule set, and none of
+them flashes. Two failed the broadcast rule sets: scrolling credits and a tracking shot
+([issue 37](https://github.com/martinfrancois/psecheck/issues/37)). The cause was the per-pixel
+reading of [ADR 0045](../adr/0045-flash-area-is-the-pixels-that-each-exceed-the-limit.md): an edge
+that moves across a pixel gives it opposing changes over the critical difference, the same as a
+flash would.
 
-- `tears-of-steel-credits-crawl.mov`: dense columns of small white text scroll up over a dark
-  background. ITU-R fails from 0.92 s over 34.9% of the frame; Ofcom and ISO from 0.83 s over
-  37.8%; WCAG over 47.8% of its window. Each pixel in a column of text sees strokes pass several
-  times a second.
-- `tears-of-steel-street-pan.mov`: the camera follows a man walking past railings, windows and
-  brick facades. Ofcom and ISO fail from 7.71 s over 31.9% of the frame, ITU-R from 7.96 s over
-  26.6%, the Trace proposal from 7.5 s, WCAG from 6.96 s over 81% of its window.
+The motion test of [ADR 0140](../adr/0140-balanced-motion-is-not-counted.md) drops transitions that
+balance inside a box of 128 pixels at 1920 by 1080. With it no harmless clip fails a broadcast
+rule set, and the largest area under Ofcom is 11.9% of the frame where it was 37.8%. Three clips
+that failed WCAG pass: the credits crawl, the pan past a white car and the pan past a ferris
+wheel.
 
-Six fail WCAG or the Trace proposal only: a butterfly beating its wings in front of the rabbit
-(`big-buck-bunny-meadow-1080p60.mp4`, WCAG 43.4% of the window), a bow and arrow moving through a
-close-up (`big-buck-bunny-fade-to-black-1080p30.mp4`, WCAG 29.3%; the fade to black itself
-passes), a swinging branch in the forest (`big-buck-bunny-forest-2160p60.mp4`, Trace 1.1% of the
-frame), a handheld pan past a white car (`car-park-portrait-25fps.mpg`, WCAG up to 65.4%), a pan
-past a ferris wheel over waves (`sea-waves-pier.webm`, WCAG 32.7%) and a pan across lamp rigs in
-the dark (`tears-of-steel-dark-interior.mov`, WCAG 43.7%).
+Five clips still fail WCAG or the Trace proposal, and none of them flashes:
 
-Every one of these failures reports at least 7 transitions in one second, where more than 6
-fails. The cause is the per-pixel reading of
-[ADR 0045](../adr/0045-flash-area-is-the-pixels-that-each-exceed-the-limit.md): an edge that moves
-back and forth across a pixel, or a line of text that passes it, gives that pixel opposing
-changes over the critical difference, the same as a flash would. ITU-R BT.1702-3 Annex 3 names
-motion estimation and compensation as a step of the measurement; psecheck has none. The research
-listed motion as a gap with no published method, to be settled by step 2 of the four-step
-procedure ([ADR 0015](../adr/0015-four-step-procedure-for-interpretations.md)) with harmless
-footage. These clips are the first of that footage.
+- `tears-of-steel-street-pan.mov`: railings, a white bicycle and door frames pass through WCAG's
+  window while the camera follows a man. WCAG fails from 7.33 s over 57.8% of its window (81.0%
+  before), the Trace proposal from 7.92 s over 352 pixels.
+- `tears-of-steel-dark-interior.mov`: dark outlines of lamp rigs pass a pale wall. WCAG fails at
+  2.38 s over 35.0% of its window (43.7% before).
+- `big-buck-bunny-fade-to-black-1080p30.mp4`: a bow and arrow move through a close-up. WCAG fails
+  at 3.83 s over 28.2% of its window, the Trace proposal over 143 and 276 pixels. The fade to
+  black itself passes.
+- `big-buck-bunny-meadow-1080p60.mp4`: a butterfly beats its wings in front of the rabbit. WCAG
+  fails at 1.63 s over 25.6% of its window, 0.6 points over the limit (43.4% before), the Trace
+  proposal over up to 0.4% of the frame.
+- `big-buck-bunny-forest-2160p60.mp4`: a swinging branch and a bird. The Trace proposal fails at
+  2.32 s over 0.4% of the frame (1.1% before).
 
-What each fail is, judged from the frames and the numbers above:
+In each of these the thing that moves is larger than the motion box, so its edge leaves one
+direction in the box and the transitions stay. The same holds for the tracking shot in the whole
+film, which still fails the broadcast rule sets.
 
 | Clip | Rule sets | Judgement |
 | --- | --- | --- |
-| `tears-of-steel-credits-crawl.mov` | ITU-R, Ofcom, ISO (provisional) | Defect: a false alarm. Text that scrolls is not a flash, and ITU-R BT.1702-3 puts motion compensation in the measurement to stop exactly this. |
-| `tears-of-steel-street-pan.mov` | ITU-R, Ofcom, ISO (provisional) | Defect: a false alarm, for the same reason, from a tracking shot. |
-| `tears-of-steel-credits-crawl.mov`, `tears-of-steel-street-pan.mov` | WCAG, and Trace for the pan | The rule working as written, as psecheck reads it. |
-| The six clips that fail only WCAG or Trace | WCAG, Trace | The rule working as written, as psecheck reads it. |
+| `tears_of_steel_720p.mov`, 273.2 to 279.9 s | ITU-R, Ofcom, ISO (provisional) | Defect: a false alarm from a tracking shot. Two settings that pass it were measured and not adopted, because they leave a real flash 1.1 to 2.8 points over its limit. |
+| The five clips above | WCAG, Trace | The rule working as written, as psecheck reads it. |
 
 "As written" means this. WCAG 2.3.1 defines a flash by opposing changes in relative luminance over
 an area and says nothing about motion. The paper that publishes the Trace proposal states that "no
 specific, actionable guidance" exists on motion compensation; it quotes Binnie on motion such as
-"running feet, trains passing, … fast pans", but sets no rule for it, so the proposal as written
-counts a fast pan like any other change. In each of these clips the pixels psecheck counts do go
-lighter and darker by more than the limits, more than three times in a second, over more than the
-area the rule set allows. Nothing in the counting is wrong. Whether a beating wing or a passing car
-should count is a question for the interpretation, not a bug in the code. None of these clips looks
-like a flash to a viewer, so the expectation stays a pass, and each fail stays a footage finding
-until issue 37 settles it. A fix changes verdicts, so nothing here changes the analysis; the
-question is [issue 37](https://github.com/martinfrancois/psecheck/issues/37).
+"running feet, trains passing, … fast pans", but sets no rule for it. In each of these clips the
+pixels psecheck counts do go lighter and darker by more than the limits, more than three times in a
+second, over more than the area the rule set allows. None of these clips looks like a flash to a
+viewer, so the expectation stays a pass, and each fail stays a footage finding.
+[Issue 64](https://github.com/martinfrancois/psecheck/issues/64) follows them up.
 
 ### 2. The decoder refuses an MPEG-1 clip that FFmpeg plays
 
