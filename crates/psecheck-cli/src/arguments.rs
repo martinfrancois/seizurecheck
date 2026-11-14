@@ -7,6 +7,7 @@
 
 use std::ffi::OsString;
 use std::fmt::Write as _;
+use std::num::NonZeroUsize;
 use std::path::PathBuf;
 
 use clap::{CommandFactory as _, Parser};
@@ -46,6 +47,8 @@ pub struct Check {
     pub html: Option<PathBuf>,
     /// The part of the file to check, or `None` for the whole file.
     pub time_range: Option<TimeRange>,
+    /// How many threads analyse each frame.
+    pub threads: NonZeroUsize,
 }
 
 /// Where a report is written.
@@ -118,6 +121,11 @@ struct Arguments {
     #[arg(long, value_name = "TIME", value_parser = time_range::time)]
     to: Option<Seconds>,
 
+    /// Analyse each frame on N threads, a whole number above 0. Without it, the analysis takes
+    /// one thread per processor the system offers. The verdicts are the same for every N.
+    #[arg(long, value_name = "N", value_parser = threads)]
+    threads: Option<NonZeroUsize>,
+
     /// Print this help. Takes no other argument.
     #[arg(long)]
     help: bool,
@@ -185,6 +193,12 @@ pub fn parse(arguments: Vec<OsString>) -> Request {
         json,
         html: parsed.html,
         time_range,
+        // The work of a frame splits over the threads with the same result on any number, so
+        // the default can follow the machine. See
+        // docs/adr/0125-the-command-analyses-on-one-thread-per-processor-and-the-core-on-one.md
+        threads: parsed
+            .threads
+            .unwrap_or_else(|| std::thread::available_parallelism().unwrap_or(NonZeroUsize::MIN)),
     })
 }
 
@@ -229,6 +243,12 @@ fn millimetres(text: &str) -> Result<u32, String> {
         )),
         Ok(value) => Ok(value),
     }
+}
+
+/// A number of threads above 0.
+fn threads(text: &str) -> Result<NonZeroUsize, String> {
+    text.parse::<NonZeroUsize>()
+        .map_err(|_| format!("{text} is not a whole number of threads above 0"))
 }
 
 /// A screen size as `WIDTHxHEIGHT`, each a whole number of millimetres above 0.

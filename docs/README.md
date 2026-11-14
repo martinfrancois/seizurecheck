@@ -127,6 +127,8 @@ The program:
   `--to` check a time range, and every output says that its verdicts cover the range only
 - [ADR 0033](adr/0033-no-telemetry.md): no telemetry
 - [ADR 0029](adr/0029-name-psecheck.md): the name
+- [ADR 0125](adr/0125-the-command-analyses-on-one-thread-per-processor-and-the-core-on-one.md): the
+  command analyses on one thread per processor, the core on one unless asked
 
 Platform, language and decoding:
 

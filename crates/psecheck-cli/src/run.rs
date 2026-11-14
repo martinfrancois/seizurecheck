@@ -9,11 +9,13 @@ use std::ffi::OsString;
 use std::fs::File;
 use std::io::{self, IsTerminal as _, Read as _, Write as _};
 use std::path::{Path, PathBuf};
+use std::sync::mpsc;
+use std::thread;
 
 use psecheck_core::analysis::{Analysis, Analyzer, NOT_CHECKED_YET, Offered};
-use psecheck_core::frame::Frame;
+use psecheck_core::frame::{Frame, Timestamp};
 use psecheck_core::time_range::{Margins, Seconds, TimeRange};
-use psecheck_decode::{Options, VideoFile};
+use psecheck_decode::{DecodeError, Notes, Options, VideoFile};
 use psecheck_report::{self as report, InputFile, Report, Sha3Digest, Verdict};
 use sha3::{Digest as _, Sha3_256};
 
@@ -64,6 +66,13 @@ fn print(text: &str) -> u8 {
     }
 }
 
+/// How many decoded frames wait for the analysis at most. The analysis holds the frame it analyses
+/// and the next one, whose timestamp it needs, and the decoder holds one more while it waits: at
+/// most five frames, 125 MB at 3840 by 2160 in 4:2:0, at 16 bits per sample.
+/// `docs/adr/0125-the-command-analyses-on-one-thread-per-processor-and-the-core-on-one.md` records
+/// the decoding thread.
+const FRAMES_AHEAD: usize = 2;
+
 /// How the decoder reads the file, the same in both passes.
 fn decoder_options() -> Options {
     Options::default()
@@ -75,7 +84,7 @@ fn check(check: &Check) -> Result<u8, NoVerdict> {
     refuse_clashing_report_paths(check)?;
     let input = input_file(path)?;
     let options = decoder_options();
-    let mut video =
+    let video =
         VideoFile::open_with(path, &options).map_err(|error| NoVerdict::file(path, error))?;
     let info = video.info().clone();
     // An animated image is read as a loop, so its frame count is not the count analysed.
@@ -84,6 +93,7 @@ fn check(check: &Check) -> Result<u8, NoVerdict> {
         info.frame_count.filter(|_| !info.animated_image),
     );
     let mut analyzer = Analyzer::new(&check.rule_sets, check.viewing_condition, info.format)
+        .and_then(|analyzer| analyzer.with_threads(check.threads))
         .map_err(|error| NoVerdict::file(path, error))?;
     let limited = check
         .time_range
@@ -93,10 +103,8 @@ fn check(check: &Check) -> Result<u8, NoVerdict> {
         })
         .transpose()
         .map_err(NoVerdict::run)?;
-    let file_read = decode(&mut video, &mut analyzer, &mut progress, path)?;
+    let (file_read, notes) = decode(video, &mut analyzer, &mut progress, path)?;
     let end = file_read.end;
-    let notes = video.notes();
-    drop(video);
     if let (Some((range, _)), Some(end)) = (limited, end)
         && let Some(beyond) = time_range::beyond_the_file(range, end)
     {
@@ -196,20 +204,97 @@ impl Decoded {
     }
 }
 
-/// Decodes the frames and offers each to `analyzer`, with the timestamp of the frame after it,
-/// until the file ends or the analysis has read the margin after its time range.
+/// Decodes `video` on a thread of its own and offers its frames to `analyzer` on this one as they
+/// come, until the file ends or the analysis has read the margin after its time range. Gives back
+/// what the decoder had to decide for the frames it read. When the analysis stops early, the
+/// decoder stops at its next frame.
 fn decode(
-    video: &mut VideoFile,
+    mut video: VideoFile,
     analyzer: &mut Analyzer,
     progress: &mut Progress,
     path: &Path,
-) -> Result<Decoded, NoVerdict> {
+) -> Result<(Decoded, Notes), NoVerdict> {
+    let mut notes_so_far = Notes::default();
+    let (offered, decoding) = thread::scope(|scope| {
+        let (sender, decoded) = mpsc::sync_channel(FRAMES_AHEAD);
+        let decoding = scope.spawn(move || {
+            while let Some(frame) = video.next() {
+                if sender.send((frame, video.notes())).is_err() {
+                    break;
+                }
+            }
+            video
+        });
+        let frames = decoded.iter().map(|(frame, notes)| {
+            notes_so_far = notes;
+            frame
+        });
+        let offered = offer(frames, analyzer, progress, path);
+        drop(decoded);
+        (offered, decoding.join())
+    });
+    // A panic of the decoding thread goes on here, where the command catches it.
+    let video = decoding.unwrap_or_else(|panic| std::panic::resume_unwind(panic));
+    let offers = offered?;
+    // A run that stopped after its time range reports the notes up to the frame after the last
+    // one offered, as far as the analysis read. The decoding thread may have read a few frames
+    // further, a number that depends on timing.
+    let notes = if offers.stopped {
+        notes_so_far
+    } else {
+        video.notes()
+    };
+    Ok((offers.decoded(video.end())?, notes))
+}
+
+/// What offering the frames of the file to the analysis found.
+struct Offers {
+    first: Timestamp,
+    /// The first frame the analysis read, unless a time range skipped every frame.
+    first_read: Option<Timestamp>,
+    last: Timestamp,
+    /// Whether the analysis stopped after the margin of its time range.
+    stopped: bool,
+}
+
+impl Offers {
+    /// What decoding gave, for a file whose decoder says it ends at `end`, if it says.
+    fn decoded(&self, end: Option<Timestamp>) -> Result<Decoded, NoVerdict> {
+        let clock = Clock { first: self.first };
+        let read_from = clock
+            .seconds(self.first_read.unwrap_or(self.first))
+            .map_err(NoVerdict::run)?;
+        let end = if self.stopped {
+            None
+        } else {
+            Some(
+                clock
+                    .seconds(end.unwrap_or(self.last))
+                    .map_err(NoVerdict::run)?,
+            )
+        };
+        Ok(Decoded {
+            clock,
+            end,
+            read_from,
+        })
+    }
+}
+
+/// Offers each of `frames` to `analyzer`, with the timestamp of the frame after it, until the
+/// frames end or the analysis has read the margin after its time range.
+fn offer(
+    frames: impl Iterator<Item = Result<Frame, DecodeError>>,
+    analyzer: &mut Analyzer,
+    progress: &mut Progress,
+    path: &Path,
+) -> Result<Offers, NoVerdict> {
     let mut first = None;
     let mut first_read = None;
     let mut last = None;
-    let mut frames: u64 = 0;
+    let mut frames_offered: u64 = 0;
     let mut stopped = false;
-    let mut frames_left = video.by_ref().peekable();
+    let mut frames_left = frames.peekable();
     while let Some(frame) = frames_left.next() {
         let frame = frame.map_err(|error| NoVerdict::file(path, error))?;
         // A frame that can't be decoded ends the run on the next turn of the loop.
@@ -229,32 +314,20 @@ fn decode(
             first_read.get_or_insert(frame.timestamp());
         }
         last = Some(frame.timestamp());
-        frames += 1;
-        progress.analysed(frames);
+        frames_offered += 1;
+        progress.analysed(frames_offered);
     }
     let (Some(first), Some(last)) = (first, last) else {
         return Err(NoVerdict::file(path, "the file has no frames"));
     };
-    if frames < 2 && !stopped {
+    if frames_offered < 2 && !stopped {
         return Err(NoVerdict::still(path));
     }
-    let clock = Clock { first };
-    let read_from = clock
-        .seconds(first_read.unwrap_or(first))
-        .map_err(NoVerdict::run)?;
-    let end = if stopped {
-        None
-    } else {
-        Some(
-            clock
-                .seconds(video.end().unwrap_or(last))
-                .map_err(NoVerdict::run)?,
-        )
-    };
-    Ok(Decoded {
-        clock,
-        end,
-        read_from,
+    Ok(Offers {
+        first,
+        first_read,
+        last,
+        stopped,
     })
 }
 

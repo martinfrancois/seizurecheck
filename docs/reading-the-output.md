@@ -108,6 +108,12 @@ few frames the decoder reads ahead, so psecheck does not see damage later in the
 JSON report gives no duration for the file. A range that ends where it starts or before, or that
 starts or ends after the end of the file, gets no verdict and exit code 2.
 
+## How many threads the analysis takes
+
+psecheck analyses each frame on one thread per processor and decodes the next frames at the same
+time. `--threads N` holds the analysis to N threads, for example to leave the machine free for
+other work. The verdicts and the reports are the same for every N.
+
 ## A file without errors is no proof that it is complete
 
 psecheck refuses a file in which the decoder finds damage. Some damage leaves a file that is still

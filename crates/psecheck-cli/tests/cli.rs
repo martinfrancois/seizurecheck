@@ -489,6 +489,47 @@ fn a_pattern_finding_gets_no_verdict_until_the_command_reports_it() {
 }
 
 #[test]
+fn the_number_of_threads_changes_no_result() {
+    let directory = scratch("the_number_of_threads_changes_no_result");
+    let video = small_flash_video(&directory);
+    let video = video.to_str().expect("a UTF-8 path");
+
+    let report_on = |threads: &str| {
+        let output = psecheck(["--threads", threads, "--json", "-", video]);
+        assert_eq!(output.status.code(), Some(1), "{}", stderr(&output));
+        stdout(&output)
+    };
+
+    let on_one_thread = report_on("1");
+    assert!(on_one_thread.contains("\"fail\""), "{on_one_thread}");
+    assert_eq!(report_on("3"), on_one_thread);
+}
+
+#[test]
+fn the_number_of_threads_is_a_whole_number_above_zero() {
+    let directory = scratch("the_number_of_threads_is_a_whole_number_above_zero");
+    let video = still_video(&directory);
+    let video = video.to_str().expect("a UTF-8 path");
+
+    // "-1" reads as an option, so it is refused as an unexpected argument.
+    for (threads, reason) in [
+        ("0", "is not a whole number of threads above 0"),
+        ("-1", "unexpected argument '-1'"),
+        ("2.5", "is not a whole number of threads above 0"),
+        ("many", "is not a whole number of threads above 0"),
+    ] {
+        let output = psecheck(["--threads", threads, video]);
+        assert_eq!(output.status.code(), Some(2), "{threads}");
+        assert_eq!(stdout(&output), "", "{threads}");
+        assert!(
+            stderr(&output).starts_with("error: ") && stderr(&output).contains(reason),
+            "{threads}: {}",
+            stderr(&output)
+        );
+    }
+}
+
+#[test]
 fn a_missing_file_gets_no_verdict() {
     let directory = scratch("a_missing_file_gets_no_verdict");
     let missing = directory.join("missing.mp4");

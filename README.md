@@ -74,6 +74,7 @@ psecheck --screen-mm 509x286 --viewing-distance-mm 711 video.mp4
 psecheck --json report.json --html report.html video.mp4
 psecheck --json - video.mp4 > report.json            # JSON in place of the summary
 psecheck --from 5:00 --to 5:20 film.mov               # only that time range
+psecheck --threads 4 video.mp4                       # analyse on 4 threads, same verdicts
 ```
 
 `psecheck --help` lists the options and the identifier of each rule set. The exit code is 0 when
