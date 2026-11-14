@@ -142,7 +142,7 @@ fn warning_line(warning: &Warning) -> String {
 }
 
 /// Everything a result holds, as text that reads the same on every platform.
-fn result_text(set: &str, test: &str, frames: u64, result: &RuleSetResult) -> String {
+pub fn result_text(set: &str, test: &str, frames: u64, result: &RuleSetResult) -> String {
     let verdict = match result.verdict {
         Verdict::Pass => "pass",
         Verdict::Fail => "fail",
@@ -197,13 +197,15 @@ fn digest(id: RuleSetId) -> String {
             ));
         }
     }
-    hasher
-        .finalize()
-        .iter()
-        .fold(String::new(), |mut hex, byte| {
-            write!(hex, "{byte:02x}").expect("writing to a string");
-            hex
-        })
+    hex(&hasher.finalize())
+}
+
+/// A digest as lowercase hexadecimal.
+pub fn hex(digest: &[u8]) -> String {
+    digest.iter().fold(String::new(), |mut hex, byte| {
+        write!(hex, "{byte:02x}").expect("writing to a string");
+        hex
+    })
 }
 
 #[test]

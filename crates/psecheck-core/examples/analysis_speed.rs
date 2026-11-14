@@ -1,127 +1,141 @@
 //! Measures how long the analysis takes per frame and how much memory it
-//! holds, on generated 1920 by 1080 frames.
+//! holds, on generated frames. `docs/performance.md` in the repository says
+//! how to read the figures and holds the latest ones.
 //!
 //! ```text
-//! cargo run --release -p psecheck-core --example analysis_speed
+//! cargo run --release -p psecheck-core --example analysis_speed -- "all six" --frames 60
 //! ```
 //!
-//! Each line is one run of 150 frames at 30 frames per second: the content,
-//! the picture, the rule sets, the time per frame without the time to build
-//! the frame, and the most memory the process held during the run, where the
-//! system reports it. The figure includes the frame being analysed. Where the
-//! system can't reset that figure between runs, it is the most memory the
-//! process has held up to that line.
+//! Each line is the fastest of the runs of one content, picture and
+//! selection of rule sets, at 30 frames per second: the content, the
+//! picture, the rule sets, the time per frame without the time to build the
+//! frame, the frames per second that time allows, and the most memory
+//! the process held during the run, where the system reports it. The memory
+//! includes the frame being analysed. Where the system can't reset that
+//! figure between runs, it is the most memory the process has held up to
+//! that line.
 //!
-//! With arguments, only the runs whose rule sets are named by one of them
-//! are measured, for example `-- "NHK/JBA" "all six"`.
+//! Options, each of which narrows or changes the runs:
+//!
+//! - a name of a selection of rule sets, such as `"NHK/JBA"` or `"all six"`:
+//!   only the runs with one of the named selections;
+//! - `--content <name>`: only the runs of that content, such as `sRGB` or
+//!   `"PQ 10 bit"`;
+//! - `--picture <name>`: only that picture, such as `noise`;
+//! - `--size 2160p`: frames of 3840 by 2160 pixels instead of 1920 by 1080;
+//! - `--frames <n>`: `n` frames per run instead of 150, at least 1;
+//! - `--repeat <n>`: each run `n` times, printing the fastest, so that other
+//!   work on the machine weighs less.
 
 use std::time::{Duration, Instant};
 
 use psecheck_core::analysis::{Analyzer, Verdict};
 use psecheck_core::colour::{ColourDescription, Matrix, Primaries, Range, Transfer};
-use psecheck_core::frame::{BitDepth, FieldOrder, Frame, FrameFormat, Pixels, TimeBase, Timestamp};
+use psecheck_core::frame::{
+    BitDepth, ChromaSubsampling, FieldOrder, Frame, FrameFormat, Pixels, TimeBase, Timestamp,
+};
 use psecheck_core::rule_set::{
     ISO_9241_391, ITU_R_BT1702_3, NHK_JBA_2020, OFCOM_ANNEX_1, RULE_SETS, RuleSet, TRACE_2024,
     WCAG_2_3_1,
 };
 use psecheck_core::viewing_condition::ViewingCondition;
+use psecheck_testgen::workload::{Encoding, Palette, Picture, Workload, planes_420};
 
-const WIDTH: u32 = 1920;
-const HEIGHT: u32 = 1080;
-const FRAMES: u32 = 150;
 const FRAMES_PER_SECOND: u32 = 30;
 
-/// What the frames show.
+/// The pictures measured, in this order.
+const PICTURES: [Picture; 5] = [
+    Picture::Still,
+    Picture::Flashing,
+    Picture::FlashingRed,
+    Picture::Noise,
+    Picture::Pan,
+];
+
+/// How the frames of one kind of content are stored: packed R'G'B' as an
+/// image file decodes to, or 4:2:0 Y'CbCr as a video file decodes to.
 #[derive(Clone, Copy)]
-enum Picture {
-    /// The same grey in every frame: no transition anywhere.
-    Still,
-    /// Black and white frames in turn: every pixel has a luminance
-    /// transition in every frame, the most work the counting of luminance
-    /// transitions can get. Every frame is a scene change, and every pixel
-    /// starts a strong run.
-    Flashing,
-    /// Black and red frames in turn: every pixel has a luminance transition
-    /// and a red transition in every frame, the most work both kinds of
-    /// counting can get.
-    FlashingRed,
-    /// Samples from a random number generator, new in every frame.
-    Noise,
+struct Content {
+    name: &'static str,
+    format: FrameFormat,
+    encoding: Encoding,
 }
 
-impl Picture {
-    fn name(self) -> &'static str {
-        match self {
-            Self::Still => "still",
-            Self::Flashing => "flashing",
-            Self::FlashingRed => "flashing red",
-            Self::Noise => "noise",
-        }
-    }
-}
-
-/// A xorshift generator, so every run measures the same frames.
-struct Random(u64);
-
-impl Random {
-    fn next(&mut self) -> u64 {
-        self.0 ^= self.0 << 13;
-        self.0 ^= self.0 >> 7;
-        self.0 ^= self.0 << 17;
-        self.0
-    }
-}
-
-fn format(bits: u8, primaries: Primaries, transfer: Transfer, range: Range) -> FrameFormat {
-    FrameFormat {
-        width: WIDTH,
-        height: HEIGHT,
-        bit_depth: BitDepth::new(bits).expect("a supported bit depth"),
-        colour: ColourDescription {
-            primaries,
-            transfer,
-            matrix: Matrix::Identity,
-            range,
+fn content(
+    name: &'static str,
+    (width, height): (u32, u32),
+    bits: u8,
+    colour: ColourDescription,
+) -> Content {
+    Content {
+        name,
+        format: FrameFormat {
+            width,
+            height,
+            bit_depth: BitDepth::new(bits).expect("a supported bit depth"),
+            colour,
+            field_order: FieldOrder::Progressive,
         },
-        field_order: FieldOrder::Progressive,
+        encoding: match colour.matrix {
+            Matrix::Identity => Encoding::Rgb,
+            Matrix::Bt2020NonConstant => Encoding::YCbCrBt2020,
+            _ => Encoding::YCbCrBt709,
+        },
     }
 }
 
-fn samples(picture: Picture, frame: i64, format: FrameFormat, random: &mut Random) -> Vec<u16> {
-    let count = usize::try_from(WIDTH * HEIGHT * 3).expect("a sample count fits in usize");
-    let scale = 1 << (format.bit_depth.bits() - 8);
-    let (black, white) = match format.colour.range {
-        Range::Narrow => (16 * scale, 235 * scale),
-        Range::Full => (0, format.bit_depth.max_code()),
-    };
-    match picture {
-        Picture::Still => vec![u16::midpoint(black, white); count],
-        Picture::Flashing => vec![if frame % 2 == 0 { black } else { white }; count],
-        Picture::FlashingRed => {
-            let red_component = if frame % 2 == 0 { black } else { white };
-            [red_component, black, black].repeat(count / 3)
-        }
-        Picture::Noise => (0..count)
-            .map(|_| {
-                let step = u16::try_from(random.next() % u64::from(white - black + 1))
-                    .expect("a code value");
-                black + step
-            })
-            .collect(),
+fn video_colour(primaries: Primaries, transfer: Transfer) -> ColourDescription {
+    ColourDescription {
+        primaries,
+        transfer,
+        matrix: match primaries {
+            Primaries::Bt2020 => Matrix::Bt2020NonConstant,
+            _ => Matrix::Bt709,
+        },
+        range: Range::Narrow,
     }
+}
+
+/// The frame with these code values, in the layout of the content.
+fn frame(format: FrameFormat, timestamp: Timestamp, colours: &[[u16; 3]]) -> Frame {
+    let pixels = if format.colour.matrix == Matrix::Identity {
+        Pixels::PackedRgb(colours.iter().flatten().copied().collect())
+    } else {
+        let width = usize::try_from(format.width).expect("a width fits in usize");
+        let height = usize::try_from(format.height).expect("a height fits in usize");
+        let [y, cb, cr] = planes_420(colours, width, height);
+        Pixels::PlanarYCbCr {
+            subsampling: ChromaSubsampling::Cs420,
+            y,
+            cb,
+            cr,
+        }
+    };
+    Frame::new(format, timestamp, pixels).expect("a valid frame")
+}
+
+/// What one run measured.
+struct Measured {
+    spent: Duration,
+    failed: usize,
 }
 
 /// Analyses one generated video and returns the time spent in `push` and
 /// `finish`, and how many rule sets it fails.
-fn run(picture: Picture, format: FrameFormat, rule_sets: &[RuleSet]) -> (Duration, usize) {
+fn run(picture: Picture, content: Content, rule_sets: &[RuleSet], frames: usize) -> Measured {
+    let format = content.format;
     let time_base = TimeBase::new(1, FRAMES_PER_SECOND).expect("a frame rate above zero");
-    let mut random = Random(0x9E37_79B9_7F4A_7C15);
+    let mut workload = Workload::new(
+        picture,
+        usize::try_from(format.width).expect("a width fits in usize"),
+        usize::try_from(format.height).expect("a height fits in usize"),
+        Palette::new(format.bit_depth.bits(), content.encoding),
+    );
     let mut analyzer =
         Analyzer::new(rule_sets, ViewingCondition::Default, format).expect("a supported format");
     let mut spent = Duration::ZERO;
-    for pts in (0..FRAMES).map(i64::from) {
-        let pixels = Pixels::PackedRgb(samples(picture, pts, format, &mut random));
-        let frame = Frame::new(format, Timestamp { pts, time_base }, pixels).expect("valid frame");
+    for pts in 0..i64::try_from(frames).expect("a frame count fits in i64") {
+        let frame = frame(format, Timestamp { pts, time_base }, &workload.next_frame());
         let start = Instant::now();
         analyzer.push(&frame).expect("frames in order");
         spent += start.elapsed();
@@ -134,7 +148,7 @@ fn run(picture: Picture, format: FrameFormat, rule_sets: &[RuleSet]) -> (Duratio
         .iter()
         .filter(|result| result.verdict == Verdict::Fail)
         .count();
-    (spent, failed)
+    Measured { spent, failed }
 }
 
 /// Starts the count of the most memory the process holds anew, on systems
@@ -159,12 +173,119 @@ fn peak_memory() -> String {
         .unwrap_or_else(|| "not reported".to_owned())
 }
 
+/// The options of one invocation.
+struct Options {
+    selections: Vec<String>,
+    contents: Vec<String>,
+    pictures: Vec<String>,
+    size: (u32, u32),
+    frames: usize,
+    repeat: usize,
+}
+
+fn options() -> Options {
+    let mut options = Options {
+        selections: Vec::new(),
+        contents: Vec::new(),
+        pictures: Vec::new(),
+        size: (1920, 1080),
+        frames: 150,
+        repeat: 1,
+    };
+    let mut arguments = std::env::args().skip(1);
+    while let Some(argument) = arguments.next() {
+        let mut value = |name: &str| {
+            arguments
+                .next()
+                .unwrap_or_else(|| panic!("{name} needs a value"))
+        };
+        let number = |name: &str, text: String| -> usize {
+            text.parse()
+                .unwrap_or_else(|_| panic!("{name} takes a whole number, not {text}"))
+        };
+        match argument.as_str() {
+            "--content" => options.contents.push(value("--content")),
+            "--picture" => options.pictures.push(value("--picture")),
+            "--size" => {
+                options.size = match value("--size").as_str() {
+                    "1080p" => (1920, 1080),
+                    "2160p" => (3840, 2160),
+                    other => panic!("--size takes 1080p or 2160p, not {other}"),
+                }
+            }
+            "--frames" => options.frames = number("--frames", value("--frames")).max(1),
+            "--repeat" => options.repeat = number("--repeat", value("--repeat")).max(1),
+            other if other.starts_with("--") => panic!("there is no option {other}"),
+            _ => options.selections.push(argument),
+        }
+    }
+    options
+}
+
+/// Stops with a message when one of `chosen` names none of `known`, so that
+/// a misspelt name doesn't quietly measure nothing.
+fn check_names(what: &str, chosen: &[String], known: &[&str]) {
+    for name in chosen {
+        assert!(
+            known.contains(&name.as_str()),
+            "there is no {what} {name:?}"
+        );
+    }
+}
+
+/// Stops with a message when a name in `options` matches none of `runs`.
+fn check_choices(options: &Options, runs: &[(Content, &str, &[RuleSet])]) {
+    let selections: Vec<&str> = runs.iter().map(|(_, names, _)| *names).collect();
+    let contents: Vec<&str> = runs.iter().map(|(content, _, _)| content.name).collect();
+    let pictures = PICTURES.map(Picture::name);
+    check_names("selection of rule sets", &options.selections, &selections);
+    check_names("content", &options.contents, &contents);
+    check_names("picture", &options.pictures, &pictures);
+}
+
+/// Whether `name` is one of `chosen`, or nothing was chosen.
+fn is_chosen(chosen: &[String], name: &str) -> bool {
+    chosen.is_empty() || chosen.iter().any(|chosen| chosen == name)
+}
+
 fn main() {
-    let srgb = format(8, Primaries::Bt709, Transfer::Srgb, Range::Full);
-    let video = format(8, Primaries::Bt709, Transfer::SdrVideo, Range::Narrow);
-    let video_10_bit = format(10, Primaries::Bt2020, Transfer::SdrVideo, Range::Narrow);
-    let pq = format(10, Primaries::Bt2020, Transfer::Pq, Range::Narrow);
-    let hlg = format(10, Primaries::Bt2020, Transfer::Hlg, Range::Narrow);
+    let options = options();
+    let size = options.size;
+    let srgb = content(
+        "sRGB",
+        size,
+        8,
+        ColourDescription {
+            primaries: Primaries::Bt709,
+            transfer: Transfer::Srgb,
+            matrix: Matrix::Identity,
+            range: Range::Full,
+        },
+    );
+    let video = content(
+        "SDR video",
+        size,
+        8,
+        video_colour(Primaries::Bt709, Transfer::SdrVideo),
+    );
+    let video_10_bit = content(
+        "SDR video 10 bit",
+        size,
+        10,
+        video_colour(Primaries::Bt2020, Transfer::SdrVideo),
+    );
+    let pq = content(
+        "PQ 10 bit",
+        size,
+        10,
+        video_colour(Primaries::Bt2020, Transfer::Pq),
+    );
+    let hlg = content(
+        "HLG 10 bit",
+        size,
+        10,
+        video_colour(Primaries::Bt2020, Transfer::Hlg),
+    );
     let broadcast = [ITU_R_BT1702_3, OFCOM_ANNEX_1, ISO_9241_391];
     let without_nhk_jba = [
         ITU_R_BT1702_3,
@@ -173,49 +294,50 @@ fn main() {
         ISO_9241_391,
         TRACE_2024,
     ];
-    let runs: [(&str, FrameFormat, &str, &[RuleSet]); 17] = [
-        ("sRGB", srgb, "ITU-R", &[ITU_R_BT1702_3]),
-        (
-            "sRGB",
-            srgb,
-            "ITU-R and Ofcom",
-            &[ITU_R_BT1702_3, OFCOM_ANNEX_1],
-        ),
-        ("sRGB", srgb, "ISO", &[ISO_9241_391]),
-        ("sRGB", srgb, "NHK/JBA", &[NHK_JBA_2020]),
-        ("sRGB", srgb, "ITU-R, Ofcom and ISO", &broadcast),
-        ("sRGB", srgb, "WCAG", &[WCAG_2_3_1]),
-        ("sRGB", srgb, "Trace 2024", &[TRACE_2024]),
-        ("sRGB", srgb, "all but NHK/JBA", &without_nhk_jba),
-        ("sRGB", srgb, "all six", &RULE_SETS),
-        ("SDR video", video, "ITU-R, Ofcom and ISO", &broadcast),
-        ("SDR video", video, "all but NHK/JBA", &without_nhk_jba),
-        ("SDR video", video, "all six", &RULE_SETS),
-        ("SDR video 10 bit", video_10_bit, "all six", &RULE_SETS),
-        ("PQ 10 bit", pq, "ITU-R, Ofcom and ISO", &broadcast),
-        ("PQ 10 bit", pq, "all but NHK/JBA", &without_nhk_jba),
-        ("PQ 10 bit", pq, "all six", &RULE_SETS),
-        ("HLG 10 bit", hlg, "all six", &RULE_SETS),
+    let runs: [(Content, &str, &[RuleSet]); 17] = [
+        (srgb, "ITU-R", &[ITU_R_BT1702_3]),
+        (srgb, "ITU-R and Ofcom", &[ITU_R_BT1702_3, OFCOM_ANNEX_1]),
+        (srgb, "ISO", &[ISO_9241_391]),
+        (srgb, "NHK/JBA", &[NHK_JBA_2020]),
+        (srgb, "ITU-R, Ofcom and ISO", &broadcast),
+        (srgb, "WCAG", &[WCAG_2_3_1]),
+        (srgb, "Trace 2024", &[TRACE_2024]),
+        (srgb, "all but NHK/JBA", &without_nhk_jba),
+        (srgb, "all six", &RULE_SETS),
+        (video, "ITU-R, Ofcom and ISO", &broadcast),
+        (video, "all but NHK/JBA", &without_nhk_jba),
+        (video, "all six", &RULE_SETS),
+        (video_10_bit, "all six", &RULE_SETS),
+        (pq, "ITU-R, Ofcom and ISO", &broadcast),
+        (pq, "all but NHK/JBA", &without_nhk_jba),
+        (pq, "all six", &RULE_SETS),
+        (hlg, "all six", &RULE_SETS),
     ];
-    let chosen: Vec<String> = std::env::args().skip(1).collect();
+    check_choices(&options, &runs);
     // Smallest first, so that where the peak can't be reset, the peak memory
     // printed on a line belongs to it or to a run that held no more.
-    for (content, format, names, rule_sets) in runs {
-        if !chosen.is_empty() && !chosen.iter().any(|name| name == names) {
+    for (content, names, rule_sets) in runs {
+        if !is_chosen(&options.selections, names) || !is_chosen(&options.contents, content.name) {
             continue;
         }
-        for picture in [
-            Picture::Still,
-            Picture::Flashing,
-            Picture::FlashingRed,
-            Picture::Noise,
-        ] {
+        for picture in PICTURES {
+            if !is_chosen(&options.pictures, picture.name()) {
+                continue;
+            }
             reset_peak_memory();
-            let (spent, failed) = run(picture, format, rule_sets);
-            let per_frame = (spent / FRAMES).as_secs_f64() * 1_000.0;
+            let fastest = (0..options.repeat)
+                .map(|_| run(picture, content, rule_sets, options.frames))
+                .min_by_key(|measured| measured.spent)
+                .expect("at least one run");
+            let frames = u32::try_from(options.frames).expect("a frame count fits in u32");
+            let per_frame = (fastest.spent / frames).as_secs_f64() * 1_000.0;
             println!(
-                "{content}, {}, {names}: {per_frame:.1} ms per frame, {failed} failed, peak memory {}",
+                "{}, {}, {names}: {per_frame:.1} ms per frame, {:.1} frames per second, \
+                 {} failed, peak memory {}",
+                content.name,
                 picture.name(),
+                1_000.0 / per_frame,
+                fastest.failed,
                 peak_memory()
             );
         }

@@ -27,6 +27,7 @@ pub mod frame;
 pub mod pattern;
 pub mod render;
 pub mod trace;
+pub mod workload;
 
 pub use definition::{ColourEncoding, DefinitionError, Layer, Mask, Rational, VideoDefinition};
 pub use frame::{Frame, Samples};
