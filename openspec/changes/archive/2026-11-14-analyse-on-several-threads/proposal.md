@@ -16,7 +16,8 @@ at once.
   thread alone.
 - The command takes `--threads N`, a whole number above 0. Without it, it uses one thread per
   processor the system offers.
-- The command decodes on a thread of its own, at most two frames ahead of the analysis.
+- The command decodes on a thread of its own, with at most two decoded frames waiting for the
+  analysis and a third in the decoder.
 - `AnalysisError` gains `ThreadsNotStarted`, for a system that does not start the threads.
 
 ## Capabilities

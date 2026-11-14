@@ -170,6 +170,12 @@ viewing condition. A rule set that limits flashes to a share of that field measu
 every position of the window.
 _Avoid_: Region of interest, tile, field
 
+**Band of rows**:
+16 whole rows of a frame, the last band holding the rows left over, that one thread works on at a
+time. The bands depend on the frame size alone, so every result is the same on any number of
+threads. Not the band of periods a pattern counts in.
+_Avoid_: Chunk, strip, tile
+
 **Photometric model**:
 The mapping from a file's stored colour values to luminance in cd/m2 and to chromaticity, on the
 screen a rule set assumes for that kind of content.

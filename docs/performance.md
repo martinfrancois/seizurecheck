@@ -28,6 +28,7 @@ with a message:
 | `--size 2160p` | frames of 3840 by 2160 pixels |
 | `--frames <n>` | `n` frames per run instead of 150, at least 1 |
 | `--repeat <n>` | each run `n` times, printing the fastest |
+| `--threads <n>` | the analysis on `n` threads instead of the calling thread alone |
 
 The time per frame leaves out the time to draw the generated frame, so it is the analysis alone.
 The peak memory is the process's peak resident set as Linux reports it, in KiB (printed as `kB`),
@@ -63,15 +64,17 @@ results of all six rule sets as SHA3-256 digests:
   the middle.
 
 The same file checks that each rule set finds alone what it finds together with the other five, so
-that work the rule sets share can't change a result.
+that work the rule sets share can't change a result, and that every video it pins gives the same
+analysis on 1, 2, 3 and 16 threads.
 
 ## Machine
 
 The figures below were measured on an Intel Core Ultra 9 285 with 24 cores and 30 GB of memory,
-shared with other work, in the CI container image with Rust 1.99.1. The analysis ran on one
-thread. Each figure at 1920 by 1080 is the fastest of 3 runs of 60 frames at 30 frames per second,
-under all six rule sets, and each at 3840 by 2160 the fastest of 2. A load average near or above 24
-means other work took processors away from the runs, so those figures are slower than the code.
+shared with other work, in the CI container image with Rust 1.99.1. The analysis ran on one thread
+where a table does not name more. Each figure at 1920 by 1080 is the fastest of 3 runs of 60 frames
+at 30 frames per second, under all six rule sets, and each at 3840 by 2160 the fastest of 2. A load
+average near or above 24 means other work took processors away from the runs, so those figures are
+slower than the code.
 
 ## Figures
 
@@ -97,10 +100,10 @@ The same commit at 3840 by 2160, load average 9.7 to 27:
 
 The bytes per pixel differ by less than 1% between the two sizes, so the memory grows with the
 pixels. For 4 times the pixels, the times at 3840 by 2160 are 4 to 7 times those at 1920 by 1080,
-and 10 times for the pan on PQ content, which ran at a load average above 20. In the tables after the
-memory work below, the same build of `main` took 2.9 to 3.5 times as long at 3840 by 2160, at a load of 5.6 to
-6.8, as at 1920 by 1080, at a load of 9 to 12. The load moves these ratios more than the size
-does, so only times measured in turn in one table compare.
+and 10 times for the pan on PQ content, which ran at a load average above 20. In the tables after
+the memory work below, the same build of `main` took 2.9 to 3.5 times as long at 3840 by 2160, at a
+load of 5.6 to 6.8, as at 1920 by 1080, at a load of 9 to 12. The load moves these ratios more than
+the size does, so only times measured in turn in one table compare.
 
 ### After the memory work
 
@@ -172,3 +175,101 @@ and, once a counting stage has seen a transition, 29 for its rings of seven plac
 eleven, plus 1 for the transitions it admitted, and 8 for the strength of the newest runs where
 NHK/JBA measures its relaxed tier. The frames the synchrony gate of the Trace proposal holds back
 and the integral images of the windows come on top.
+
+### On several threads
+
+The build with bands of rows against `main` at 613346f, with the memory work and before the
+pattern check, one build after the other per line, at a load of 7.8 to 18. `main` runs on one
+thread; the build with bands on the number of threads its column names. Its memory is the highest
+of its runs on 1, 8 and 24 threads:
+
+| Content | Picture | `main` | 1 thread | 8 threads | 24 threads | Peak memory `main` | with bands |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| sRGB | still | 24.7 ms | 19.0 ms | 8.7 ms | 8.1 ms | 117 MiB, 59 B/px | 121 MiB, 61 B/px |
+| sRGB | flashing | 110.3 ms | 101.4 ms | 57.0 ms | 56.0 ms | 394 MiB, 199 B/px | 399 MiB, 202 B/px |
+| sRGB | flashing red | 229.4 ms | 217.1 ms | 109.5 ms | 134.3 ms | 571 MiB, 289 B/px | 576 MiB, 291 B/px |
+| sRGB | noise | 376.5 ms | 363.3 ms | 285.0 ms | 283.0 ms | 528 MiB, 267 B/px | 534 MiB, 270 B/px |
+| sRGB | pan | 112.6 ms | 97.9 ms | 72.3 ms | 72.4 ms | 350 MiB, 177 B/px | 360 MiB, 182 B/px |
+| SDR video | still | 52.1 ms | 43.5 ms | 21.3 ms | 17.0 ms | 137 MiB, 69 B/px | 136 MiB, 69 B/px |
+| SDR video | flashing | 164.2 ms | 139.2 ms | 69.4 ms | 74.7 ms | 474 MiB, 240 B/px | 480 MiB, 243 B/px |
+| SDR video | flashing red | 318.0 ms | 333.7 ms | 135.1 ms | 137.2 ms | 710 MiB, 359 B/px | 716 MiB, 362 B/px |
+| SDR video | noise | 571.1 ms | 540.0 ms | 304.4 ms | 299.7 ms | 664 MiB, 336 B/px | 671 MiB, 339 B/px |
+| SDR video | pan | 101.5 ms | 92.0 ms | 65.3 ms | 65.2 ms | 429 MiB, 217 B/px | 429 MiB, 217 B/px |
+| PQ 10 bit | still | 31.3 ms | 25.1 ms | 10.2 ms | 9.4 ms | 113 MiB, 57 B/px | 115 MiB, 58 B/px |
+| PQ 10 bit | flashing | 117.4 ms | 105.2 ms | 63.1 ms | 60.8 ms | 392 MiB, 198 B/px | 398 MiB, 201 B/px |
+| PQ 10 bit | flashing red | 245.7 ms | 258.2 ms | 111.1 ms | 92.9 ms | 568 MiB, 287 B/px | 569 MiB, 288 B/px |
+| PQ 10 bit | noise | 436.6 ms | 417.7 ms | 306.8 ms | 297.0 ms | 522 MiB, 264 B/px | 528 MiB, 267 B/px |
+| PQ 10 bit | pan | 88.3 ms | 79.9 ms | 60.7 ms | 52.8 ms | 346 MiB, 175 B/px | 352 MiB, 178 B/px |
+
+At 3840 by 2160, the fastest of 2 runs of 30 frames, at a load of 5.7 to 12.9, with the memory
+of the build with bands the higher of its runs on 1 and 24 threads:
+
+| Content | Picture | `main` | 1 thread | 24 threads | Peak memory `main` | with bands |
+| --- | --- | --- | --- | --- | --- | --- |
+| sRGB | still | 98.5 ms | 76.8 ms | 33.9 ms | 390 MiB, 49 B/px | 390 MiB, 49 B/px |
+| sRGB | flashing | 422.4 ms | 414.8 ms | 215.6 ms | 1,568 MiB, 198 B/px | 1,569 MiB, 198 B/px |
+| sRGB | flashing red | 888.2 ms | 738.2 ms | 279.6 ms | 2,273 MiB, 287 B/px | 2,272 MiB, 287 B/px |
+| sRGB | noise | 1,159.6 ms | 1,195.2 ms | 729.4 ms | 2,091 MiB, 264 B/px | 2,091 MiB, 264 B/px |
+| sRGB | pan | 301.1 ms | 272.7 ms | 181.6 ms | 1,387 MiB, 175 B/px | 1,387 MiB, 175 B/px |
+| PQ 10 bit | still | 103.1 ms | 75.2 ms | 31.1 ms | 439 MiB, 55 B/px | 413 MiB, 52 B/px |
+| PQ 10 bit | flashing | 361.8 ms | 320.7 ms | 159.3 ms | 1,556 MiB, 197 B/px | 1,567 MiB, 198 B/px |
+| PQ 10 bit | flashing red | 743.3 ms | 667.4 ms | 297.9 ms | 2,263 MiB, 286 B/px | 2,271 MiB, 287 B/px |
+| PQ 10 bit | noise | 1,598.2 ms | 1,521.5 ms | 835.6 ms | 2,082 MiB, 263 B/px | 2,082 MiB, 263 B/px |
+| PQ 10 bit | pan | 262.9 ms | 228.9 ms | 160.7 ms | 1,372 MiB, 173 B/px | 1,378 MiB, 174 B/px |
+
+On one thread the build with bands takes 73 to 84% of the time of `main` on still pictures and
+83 to 105% on the others. I did not trace where the gain on still pictures comes from. On 8
+threads a frame takes 40 to 60% of its time on one thread where most of the work is on each pixel
+alone: still pictures and flashes. Noise and the pan keep 56 to 78%. On 24 threads a frame takes
+80 to 123% of its time on 8, so more than 8 threads gain little or nothing, and on this machine,
+busy with other work, they can lose time. What still runs on
+the whole frame decides the time there: the admission rules and the windows of WCAG and the Trace
+proposal, the scene changes and the run strengths of NHK/JBA's relaxed tier. In a profile of sRGB
+noise on one thread they hold 45% of the samples. The memory stays the same.
+
+The targets are SDR video at 1920 by 1080 under all rule sets at 60 frames per second or more on 8
+cores, and 3840 by 2160 within 2 GB. Neither is met. On 8 threads SDR video reaches 47 frames per
+second on a still picture, 14 on flashes and 3.3 on noise. On a still picture of SDR video,
+conversion, photometry and detection hold 64% of the samples in a profile on one thread; they run
+on bands, but on 8 threads the frame still takes 49% of its time on one thread, and these
+measurements don't break that remainder down. Where pixels change, the time goes to the steps on
+the whole frame above, and on red flashes to chromaticity
+([#70](https://github.com/martinfrancois/psecheck/issues/70)). The memory is that of the memory
+work above, so red flashes and noise at 3840 by 2160 still need 2,082 to 2,272 MiB on sRGB and
+PQ, and more on SDR video.
+
+With the pattern check, which this build still runs on one thread, `main` at b139f7f takes 108.8 ms
+for the still picture of sRGB at 1920 by 1080 and 182.8 ms for its flashes, and the build with bands
+89.8 and 148.7 ms on 8 threads, at a load of 4.3 to 5.6. The pattern check takes most of that time,
+so the next step puts it on bands too. Where the pattern check decides the time, more threads do not
+help this build. In the same measurement, at a load of 4.3 to 16.6, 24 threads took 92 to 127% of
+the time of 8 on the 14 pictures it measured on both, and at a load of 8.3 to 11.8 the pan of SDR
+video took 305.6 ms on one thread, 356.8 ms on 8 and 408.5 ms on 24, against 347.0 ms on `main`.
+Measured again with 30 frames instead of 60, the fastest of 3, two rounds of each thread count in
+turn at a load of 10 to 14, the pan took 329.5 to 390.2 ms on one thread, 336.4 to 386.1 ms on 2,
+399.2 to 410.1 ms on 4 and 326.2 to 386.4 ms on 8, against 377.2 to 432.6 ms on `main`. The two
+rounds differ by up to 18% on one thread count. 4 threads came out slowest of the thread counts in
+both rounds, by 2 to 22% against the next; 1, 2 and 8 threads changed places. So more threads give
+the pan neither a gain nor a steady loss here.
+
+The `psecheck` command on three clips of the real footage, before the pattern check, the fastest
+of 3 runs of each build in turn, at a load of 15 to 27. `main` decodes and analyses one after the
+other; the build with bands decodes on a thread of its own and analyses on 24. The memory is the
+highest of the 3 runs:
+
+| Clip | Frames | `main` | with bands | Peak memory `main` | with bands |
+| --- | --- | --- | --- | --- | --- |
+| Big Buck Bunny, fast cuts, 1920 by 1080, H.264, 30 fps | 242 | 28.4 s, 8.5 fps | 17.4 s, 13.9 fps | 604 MiB | 624 MiB |
+| Big Buck Bunny, forest, 3840 by 2160, H.264, 60 fps | 386 | 192.7 s, 2.0 fps | 97.0 s, 4.0 fps | 2,857 MiB | 2,935 MiB |
+| Cosmos Laundromat, 4096 by 2160, AV1, 10 bit, 24 fps | 204 | 103.8 s, 2.0 fps | 49.2 s, 4.1 fps | 2,670 MiB | 2,767 MiB |
+
+The times include starting the program, opening the file and writing the report. Every verdict is
+the same. The command with bands holds 20 to 97 MiB more. Up to three decoded frames account for
+most of it, two waiting for the analysis and one in the decoder: 71 MiB at 3840 by 2160 and 76 MiB
+at 4096 by 2160, at 16 bits per sample. I did not trace the other 7 to 21 MiB at those sizes.
+
+With the pattern check, the fast cuts clip takes 60.9 s with `main` at b139f7f, 49.1 s with the
+build with bands and `--threads 1`, which analyses on one thread and decodes on another, and
+53.4 s on 24 threads, the fastest of 3 at a load of 10 to 14. The 49.1 s holds both the decoding
+thread and the gain of the build with bands on one thread, so it does not show the decoding thread
+alone. The pattern check on one thread decides that time, so more threads add nothing yet.
