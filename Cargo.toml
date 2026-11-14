@@ -13,7 +13,10 @@ members = [
 ]
 
 [workspace.package]
-version = "0.0.0"
+# Every crate of the workspace has this version, the tool version. The release pull request of
+# release-please raises it, together with each marked requirement between the crates. See
+# docs/adr/0137-release-please-opens-the-release-pull-request-and-starts-the-release-build.md
+version = "0.0.0" # x-release-please-version
 edition = "2024"
 license = "Apache-2.0"
 repository = "https://github.com/martinfrancois/psecheck"

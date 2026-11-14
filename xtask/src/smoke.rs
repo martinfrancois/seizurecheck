@@ -1,0 +1,245 @@
+//! Runs a `psecheck` program on a video this task generates and compares its JSON report with a
+//! pinned digest.
+//!
+//! The release workflow runs it on the program of every archive, on the platform the archive is
+//! for, and `ci/check.sh` runs it on the program of each check. The same digest everywhere is
+//! the evidence that every platform gives the same verdicts, failures and measurements on this
+//! video. The reasons are in
+//! `docs/adr/0138-every-release-archive-checks-a-generated-video-against-a-pinned-digest.md`.
+
+use std::env;
+use std::fs::{self, File};
+use std::io::BufWriter;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+use flate2::read::GzDecoder;
+use serde_json::Value;
+use sha3::{Digest, Sha3_256};
+
+use crate::dist;
+use crate::ffmpeg::{self, cannot, hex};
+
+/// The SHA3-256 digest of the JSON report on the generated video, without `tool_version`.
+///
+/// It changes when a result changes, which also raises an analysis version, or when the report
+/// gains a field. When `cargo xtask smoke-test` reports another digest, find out which of the
+/// two happened and why (the run prints the report), then put the new digest here in the same
+/// change.
+const REPORT_DIGEST: &str = "20bb08fe898535d2a68a310ba1cc803e30bac11f8704510317cc386da9a07aaf";
+
+/// The exit code `psecheck` gives when a rule set fails, which the video makes every rule set
+/// do.
+const EXIT_FAIL: i32 = 1;
+
+const FRAMES_PER_SECOND: u16 = 25;
+const WIDTH: u32 = 128;
+const HEIGHT: u32 = 72;
+const GREY: [u8; 3] = [128, 128, 128];
+const BLACK: [u8; 3] = [0, 0, 0];
+const WHITE: [u8; 3] = [255, 255, 255];
+const RED: [u8; 3] = [255, 0, 0];
+
+/// What the video shows, one second after another: a grey frame for 1 s; then for 2 s the left
+/// half turns black and white every second frame, a luminance flash over half the screen; then
+/// for 2 s a square of 24 by 24 pixels turns saturated red and black every second frame, a red
+/// flash over 6.25% of the screen. The broadcast rule sets limit the area to a quarter of the
+/// screen and the others to a quarter of a much smaller window, so the rule sets fail on
+/// different parts.
+fn picture(frame: u32) -> Vec<u8> {
+    // Frames 0 and 1 of each group of four show one state, frames 2 and 3 the other.
+    let even_pair = (frame / 2).is_multiple_of(2);
+    let mut rgb = GREY.repeat(usize::try_from(WIDTH * HEIGHT).expect("a small picture"));
+    let mut paint = |columns: std::ops::Range<u32>, rows: std::ops::Range<u32>, colour: [u8; 3]| {
+        for row in rows {
+            for column in columns.clone() {
+                let at = usize::try_from((row * WIDTH + column) * 3).expect("in the picture");
+                rgb[at..at + 3].copy_from_slice(&colour);
+            }
+        }
+    };
+    let fps = u32::from(FRAMES_PER_SECOND);
+    match frame / fps {
+        0 => {}
+        1 | 2 => paint(
+            0..WIDTH / 2,
+            0..HEIGHT,
+            if even_pair { BLACK } else { WHITE },
+        ),
+        _ => paint(88..112, 24..48, if even_pair { RED } else { BLACK }),
+    }
+    rgb
+}
+
+/// The number of frames of the video: five seconds.
+const FRAMES: u32 = 5 * FRAMES_PER_SECOND as u32;
+
+/// Writes the video as an animated PNG. PNG is lossless, and at 25 frames per second every
+/// frame lasts exactly 4 hundredths of a second, which FFmpeg reads without rounding.
+pub fn write_video(path: &Path) -> Result<(), String> {
+    let file = File::create(path).map_err(|error| cannot("create", path, &error))?;
+    let encode = || -> Result<(), png::EncodingError> {
+        let mut encoder = png::Encoder::new(BufWriter::new(file), WIDTH, HEIGHT);
+        encoder.set_color(png::ColorType::Rgb);
+        encoder.set_depth(png::BitDepth::Eight);
+        encoder.set_compression(png::Compression::Fast);
+        encoder.set_animated(FRAMES, 0)?;
+        encoder.set_frame_delay(1, FRAMES_PER_SECOND)?;
+        let mut writer = encoder.write_header()?;
+        for frame in 0..FRAMES {
+            writer.write_image_data(&picture(frame))?;
+        }
+        writer.finish()
+    };
+    encode().map_err(|error| format!("cannot write {}: {error}", path.display()))
+}
+
+/// The digest of a JSON report without the field that names the version of psecheck, which
+/// changes with every release and says nothing about the analysis.
+pub fn report_digest(report: &str) -> Result<String, String> {
+    let mut value: Value =
+        serde_json::from_str(report).map_err(|error| format!("the report is not JSON: {error}"))?;
+    value
+        .as_object_mut()
+        .and_then(|object| object.remove("tool_version"))
+        .ok_or("the report has no tool_version")?;
+    // serde_json writes the keys of an object in sorted order and numbers in their shortest
+    // form, so the text depends on the values only.
+    let text = value.to_string();
+    Ok(hex(&Sha3_256::digest(text.as_bytes())))
+}
+
+/// Which program the check runs.
+pub enum Program {
+    /// The program of the checks: `cargo build` in the debug profile.
+    Build,
+    /// A program already built.
+    Path(PathBuf),
+    /// The program inside a release archive.
+    Archive(PathBuf),
+}
+
+/// A directory of the check's own, removed when the value is dropped.
+struct Scratch(PathBuf);
+
+impl Drop for Scratch {
+    fn drop(&mut self) {
+        // A directory that stays behind in the temporary directory does no harm.
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
+fn unpack(archive: &Path, into: &Path) -> Result<PathBuf, String> {
+    let file = File::open(archive).map_err(|error| cannot("open", archive, &error))?;
+    tar::Archive::new(GzDecoder::new(file))
+        .unpack(into)
+        .map_err(|error| format!("cannot unpack {}: {error}", archive.display()))?;
+    let name = archive
+        .file_name()
+        .and_then(|name| name.to_str())
+        .and_then(|name| name.strip_suffix(".tar.gz"))
+        .ok_or_else(|| format!("{} is not a .tar.gz archive", archive.display()))?;
+    let top = into.join(name);
+    let program = top.join(dist::program_file(name));
+    if program.is_file() {
+        Ok(program)
+    } else {
+        Err(format!(
+            "{} has no program at {}",
+            archive.display(),
+            program.display()
+        ))
+    }
+}
+
+fn built_program(repository: &Path) -> Result<PathBuf, String> {
+    ffmpeg::run(
+        ffmpeg::cargo()
+            .args(["build", "--locked", "--package", dist::PACKAGE])
+            .current_dir(repository),
+    )?;
+    Ok(dist::target_directory(repository)
+        .join("debug")
+        .join(format!("{}{}", dist::PROGRAM, env::consts::EXE_SUFFIX)))
+}
+
+/// Runs the check and returns what to print on success.
+pub fn check(repository: &Path, program: Program) -> Result<String, String> {
+    let scratch = Scratch(env::temp_dir().join(format!("psecheck-smoke-{}", std::process::id())));
+    let _ = fs::remove_dir_all(&scratch.0);
+    fs::create_dir_all(&scratch.0).map_err(|error| cannot("create", &scratch.0, &error))?;
+    let program = match program {
+        Program::Build => built_program(repository)?,
+        Program::Path(path) => path,
+        Program::Archive(archive) => unpack(&archive, &scratch.0.join("archive"))?,
+    };
+    let video = scratch.0.join("smoke-test.png");
+    write_video(&video)?;
+    let report = scratch.0.join("report.json");
+    let output = Command::new(&program)
+        .arg("--json")
+        .arg(&report)
+        .arg(&video)
+        .output()
+        .map_err(|error| format!("cannot start {}: {error}", program.display()))?;
+    let summary = String::from_utf8_lossy(&output.stdout).into_owned();
+    if output.status.code() != Some(EXIT_FAIL) {
+        return Err(format!(
+            "{} exited with {} where the video must fail ({EXIT_FAIL}).\n{summary}{}",
+            program.display(),
+            output.status,
+            String::from_utf8_lossy(&output.stderr)
+        ));
+    }
+    let text = fs::read_to_string(&report).map_err(|error| cannot("read", &report, &error))?;
+    let digest = report_digest(&text)?;
+    if digest == REPORT_DIGEST {
+        Ok(format!(
+            "{summary}\n{} gives the pinned report on the generated video: SHA3-256 {digest}",
+            program.display()
+        ))
+    } else {
+        Err(format!(
+            "{summary}\n{text}\n\n{} gives a report with the SHA3-256 digest {digest}, and xtask/src/smoke.rs pins {REPORT_DIGEST}. If a result or the report changed on purpose, put the new digest into REPORT_DIGEST; otherwise this platform analyses differently.",
+            program.display()
+        ))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_digest_ignores_the_tool_version_and_the_order_of_keys() {
+        let first = report_digest(r#"{"tool_version":"0.1.0","b":1,"a":[0.5,"x"]}"#);
+        let second = report_digest(r#"{"a":[0.5,"x"],"b":1,"tool_version":"2.0.0"}"#);
+        assert_eq!(first, second);
+        assert_ne!(
+            first,
+            report_digest(r#"{"tool_version":"0.1.0","b":2,"a":[0.5,"x"]}"#)
+        );
+    }
+
+    #[test]
+    fn refuses_a_report_without_a_tool_version() {
+        assert!(report_digest(r#"{"b":1}"#).is_err());
+    }
+
+    #[test]
+    fn the_video_flashes_where_the_description_says() {
+        let at = |frame: u32, column: u32, row: u32| {
+            let rgb = picture(frame);
+            let index = usize::try_from((row * WIDTH + column) * 3).expect("in the picture");
+            [rgb[index], rgb[index + 1], rgb[index + 2]]
+        };
+        assert_eq!(at(0, 10, 10), GREY);
+        assert_eq!(at(25, 10, 10), BLACK);
+        assert_eq!(at(26, 10, 10), WHITE);
+        assert_eq!(at(28, 10, 10), BLACK);
+        assert_eq!(at(25, 100, 10), GREY);
+        assert_eq!(at(75, 100, 30), BLACK);
+        assert_eq!(at(77, 100, 30), RED);
+        assert_eq!(at(77, 10, 10), GREY);
+    }
+}

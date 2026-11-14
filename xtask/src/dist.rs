@@ -1,0 +1,671 @@
+//! Builds the release archive of the `psecheck` program for one target.
+//!
+//! `cargo xtask dist --target <target>` is the one command that makes a release archive, on a
+//! maintainer's machine and in the release workflow alike. It fetches the FFmpeg build the
+//! target links, refuses a build whose configure flags enable GPL or non-free parts, builds the
+//! program in the release profile and packs it with the files the licences and the project's
+//! records require. The archive's bytes depend only on the files it holds and the commit time;
+//! `docs/releasing.md` says on which platforms a rebuild was found to give the same program. The
+//! reasons are in `docs/adr/0135-release-archives-are-built-by-an-xtask-not-by-dist.md` and
+//! `docs/adr/0136-five-release-archives-with-musl-linux-and-a-static-windows-runtime.md`.
+
+use std::env;
+use std::fs::{self, File};
+use std::io::{self, Write as _};
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+use flate2::Compression;
+use flate2::write::GzEncoder;
+use tar::{EntryType, Header};
+
+use crate::ffmpeg::{self, Pin, cannot};
+
+/// One platform a release has an archive for.
+#[derive(Debug, PartialEq, Eq)]
+pub struct ReleaseTarget {
+    /// The Rust target the program is built for, which also names the archive.
+    pub rust: &'static str,
+    /// The archive of the FFmpeg build in [`ffmpeg::PIN_FILE`] that the program links.
+    pub ffmpeg: &'static str,
+    /// Flags for rustc on top of the ones every target gets.
+    pub rustflags: &'static [&'static str],
+}
+
+/// Every platform a release has an archive for. `.github/workflows/release.yml` builds each on a
+/// machine of its own, and a test below keeps its list equal to this one.
+pub const TARGETS: [ReleaseTarget; 5] = [
+    // musl, so that one file runs on any Linux distribution.
+    ReleaseTarget {
+        rust: "x86_64-unknown-linux-musl",
+        ffmpeg: "x86_64-unknown-linux-musl",
+        rustflags: &[],
+    },
+    ReleaseTarget {
+        rust: "aarch64-unknown-linux-musl",
+        ffmpeg: "aarch64-unknown-linux-musl",
+        rustflags: &[],
+    },
+    ReleaseTarget {
+        rust: "aarch64-apple-darwin",
+        ffmpeg: "aarch64-apple-darwin",
+        rustflags: &[],
+    },
+    ReleaseTarget {
+        rust: "x86_64-apple-darwin",
+        ffmpeg: "x86_64-apple-darwin",
+        rustflags: &[],
+    },
+    // The static C runtime, so that the program needs no Visual C++ runtime installed. The
+    // FFmpeg build has to be compiled for the same runtime.
+    ReleaseTarget {
+        rust: "x86_64-pc-windows-msvc",
+        ffmpeg: "x86_64-pc-windows-msvc-crt-static",
+        rustflags: &["-C", "target-feature=+crt-static"],
+    },
+];
+
+/// The package and the program a release ships.
+pub const PACKAGE: &str = "psecheck-cli";
+pub const PROGRAM: &str = "psecheck";
+
+/// The files of the repository that every archive carries, with their name in the archive.
+const REPOSITORY_FILES: [(&str, &str); 4] = [
+    ("LICENSE", "LICENSE"),
+    ("NOTICE", "NOTICE"),
+    ("release/THIRD-PARTY.txt", "THIRD-PARTY.txt"),
+    ("release/README.txt", "README.txt"),
+];
+
+/// Where an archive is written unless `--out` names another directory, from the repository
+/// root.
+pub const OUT_DIRECTORY: &str = "dist";
+
+/// The file of an FFmpeg build that states its version, sources, licence and build commands.
+const BUILD_INFO: &str = "BUILD-INFO";
+/// The directory of an FFmpeg build with the licence texts of FFmpeg, dav1d and zlib.
+const LICENCES: &str = "licenses";
+/// Where the archive puts both.
+const FFMPEG_IN_ARCHIVE: &str = "ffmpeg";
+
+/// The licence an FFmpeg build must state in its build information. A decode-only build without
+/// GPL or non-free parts is under this licence, see
+/// `docs/adr/0025-lgpl-obligations-for-the-built-in-ffmpeg.md`.
+const FFMPEG_LICENCE: &str = "LGPL version 2.1 or later";
+
+/// Configure switches that must not appear in the FFmpeg build. `--enable-gpl` puts FFmpeg, and
+/// the program linking it, under the GPL. `--enable-nonfree` makes the build impossible to
+/// redistribute. `--enable-version3` moves the licence to version 3, which the licence texts in
+/// the archive do not cover.
+const FORBIDDEN_SWITCHES: [&str; 3] = ["--enable-gpl", "--enable-nonfree", "--enable-version3"];
+
+/// What an archive holds, each file with its name in the archive and whether it is a program.
+#[derive(Debug, PartialEq, Eq)]
+pub struct Contents {
+    /// The name of the archive's top directory, which is also the archive's name without
+    /// `.tar.gz`.
+    pub top: String,
+    pub files: Vec<ArchiveFile>,
+}
+
+/// One file of an archive.
+#[derive(Debug, PartialEq, Eq)]
+pub struct ArchiveFile {
+    /// The path below the top directory, with `/` between the parts.
+    pub name: String,
+    pub source: PathBuf,
+    pub executable: bool,
+}
+
+/// The release target called `rust`.
+pub fn target(rust: &str) -> Result<&'static ReleaseTarget, String> {
+    TARGETS
+        .iter()
+        .find(|target| target.rust == rust)
+        .ok_or_else(|| {
+            let known: Vec<&str> = TARGETS.iter().map(|target| target.rust).collect();
+            format!(
+                "{rust} is not a release target. Release targets: {}",
+                known.join(", ")
+            )
+        })
+}
+
+/// The file name of the program for a name that contains its Rust target, such as the target
+/// itself or the name of its archive.
+pub fn program_file(rust: &str) -> String {
+    if rust.contains("-windows-") {
+        format!("{PROGRAM}.exe")
+    } else {
+        PROGRAM.to_owned()
+    }
+}
+
+/// Refuses an FFmpeg build whose build information does not state the LGPL, or whose configure
+/// command enables GPL or non-free parts.
+pub fn check_ffmpeg_licence(build_info: &str) -> Result<(), String> {
+    let licence = build_info
+        .lines()
+        .find_map(|line| line.strip_prefix("FFmpeg licence:"))
+        .map(str::trim)
+        .ok_or_else(|| format!("{BUILD_INFO} has no line \"FFmpeg licence:\""))?;
+    if licence != FFMPEG_LICENCE {
+        return Err(format!(
+            "{BUILD_INFO} states the FFmpeg licence {licence:?}, and a release needs {FFMPEG_LICENCE:?}"
+        ));
+    }
+    let configure = configure_command(build_info)?;
+    let forbidden: Vec<&str> = configure
+        .split_whitespace()
+        .filter(|switch| FORBIDDEN_SWITCHES.contains(switch))
+        .collect();
+    if forbidden.is_empty() {
+        Ok(())
+    } else {
+        Err(format!(
+            "the FFmpeg build was configured with {}, which a release must not ship: see docs/adr/0025-lgpl-obligations-for-the-built-in-ffmpeg.md",
+            forbidden.join(" ")
+        ))
+    }
+}
+
+/// The FFmpeg configure command of the build information: the first line after `[ffmpeg]` that
+/// calls `./configure`.
+fn configure_command(build_info: &str) -> Result<&str, String> {
+    build_info
+        .lines()
+        .skip_while(|line| line.trim() != "[ffmpeg]")
+        .skip(1)
+        .take_while(|line| !line.trim_start().starts_with('['))
+        .find(|line| line.contains("./configure"))
+        .ok_or_else(|| format!("{BUILD_INFO} has no FFmpeg configure command under [ffmpeg]"))
+}
+
+/// The files of the archive of `version` for `target`, from the repository, the built program
+/// and the unpacked FFmpeg build.
+pub fn contents(
+    repository: &Path,
+    target: &ReleaseTarget,
+    version: &str,
+    program: &Path,
+    ffmpeg_directory: &Path,
+) -> Result<Contents, String> {
+    let mut files = vec![ArchiveFile {
+        name: program_file(target.rust),
+        source: program.to_owned(),
+        executable: true,
+    }];
+    for (path, name) in REPOSITORY_FILES {
+        files.push(ArchiveFile {
+            name: name.to_owned(),
+            source: repository.join(path),
+            executable: false,
+        });
+    }
+    files.push(ArchiveFile {
+        name: format!("{FFMPEG_IN_ARCHIVE}/{BUILD_INFO}"),
+        source: ffmpeg_directory.join(BUILD_INFO),
+        executable: false,
+    });
+    let licences = ffmpeg_directory.join(LICENCES);
+    let mut names: Vec<String> = fs::read_dir(&licences)
+        .map_err(|error| cannot("read", &licences, &error))?
+        .map(|entry| {
+            entry
+                .map_err(|error| cannot("read", &licences, &error))
+                .and_then(|entry| {
+                    entry.file_name().into_string().map_err(|name| {
+                        format!(
+                            "{} has a file name that is not UTF-8: {}",
+                            licences.display(),
+                            name.display()
+                        )
+                    })
+                })
+        })
+        .collect::<Result<_, _>>()?;
+    if names.is_empty() {
+        return Err(format!("{} holds no licence text", licences.display()));
+    }
+    names.sort();
+    for name in names {
+        files.push(ArchiveFile {
+            name: format!("{FFMPEG_IN_ARCHIVE}/{LICENCES}/{name}"),
+            source: licences.join(&name),
+            executable: false,
+        });
+    }
+    files.sort_by(|a, b| a.name.cmp(&b.name));
+    Ok(Contents {
+        top: format!("{PROGRAM}-{version}-{}", target.rust),
+        files,
+    })
+}
+
+/// The directories below the top directory that the files need, each once and in order.
+fn directories(contents: &Contents) -> Vec<String> {
+    let mut directories: Vec<String> = contents
+        .files
+        .iter()
+        .flat_map(|file| {
+            let parts: Vec<&str> = file.name.split('/').collect();
+            (1..parts.len())
+                .map(|end| parts[..end].join("/"))
+                .collect::<Vec<_>>()
+        })
+        .collect();
+    directories.sort();
+    directories.dedup();
+    directories
+}
+
+/// Writes `contents` as a gzip-compressed tar archive in which every entry has the same owner,
+/// the same time `mtime` and a mode that depends only on whether it is a program, so that the
+/// bytes depend on the contents alone.
+pub fn write_archive(contents: &Contents, mtime: u64, to: &Path) -> Result<(), String> {
+    let file = File::create(to).map_err(|error| cannot("create", to, &error))?;
+    let mut builder = tar::Builder::new(GzEncoder::new(file, Compression::best()));
+    let written = (|| -> io::Result<()> {
+        let mut entry = |name: &str, kind: EntryType, mode: u32, data: &[u8]| {
+            let mut header = Header::new_gnu();
+            header.set_entry_type(kind);
+            header.set_mode(mode);
+            header.set_mtime(mtime);
+            header.set_uid(0);
+            header.set_gid(0);
+            header.set_size(u64::try_from(data.len()).expect("a file fits in 64 bits"));
+            header.set_cksum();
+            builder.append_data(&mut header, name, data)
+        };
+        entry(
+            &format!("{}/", contents.top),
+            EntryType::Directory,
+            0o755,
+            &[],
+        )?;
+        for directory in directories(contents) {
+            entry(
+                &format!("{}/{directory}/", contents.top),
+                EntryType::Directory,
+                0o755,
+                &[],
+            )?;
+        }
+        for file in &contents.files {
+            let data = fs::read(&file.source)?;
+            let mode = if file.executable { 0o755 } else { 0o644 };
+            entry(
+                &format!("{}/{}", contents.top, file.name),
+                EntryType::Regular,
+                mode,
+                &data,
+            )?;
+        }
+        builder.into_inner()?.finish()?.flush()
+    })();
+    written.map_err(|error| cannot("write", to, &error))
+}
+
+/// The time every entry of the archive gets: `SOURCE_DATE_EPOCH` when it is set, otherwise the
+/// commit time of the checkout.
+fn archive_time(repository: &Path) -> Result<u64, String> {
+    if let Some(value) = env::var_os("SOURCE_DATE_EPOCH") {
+        let text = value
+            .into_string()
+            .map_err(|value| format!("SOURCE_DATE_EPOCH is not text: {}", value.display()))?;
+        return text
+            .trim()
+            .parse()
+            .map_err(|_| format!("SOURCE_DATE_EPOCH is not a number of seconds: {text:?}"));
+    }
+    // safe.directory: a container that runs as another user than the owner of the checkout
+    // would otherwise refuse to read it.
+    let output = Command::new("git")
+        .arg("-c")
+        .arg(format!("safe.directory={}", repository.display()))
+        .args(["log", "-1", "--format=%ct"])
+        .current_dir(repository)
+        .output()
+        .map_err(|error| format!("cannot start git: {error}"))?;
+    let text = String::from_utf8_lossy(&output.stdout);
+    if !output.status.success() {
+        return Err(format!(
+            "git cannot read the commit time of the checkout ({}). Set SOURCE_DATE_EPOCH to it.",
+            String::from_utf8_lossy(&output.stderr).trim()
+        ));
+    }
+    text.trim()
+        .parse()
+        .map_err(|_| format!("git gave {text:?} as the commit time"))
+}
+
+/// The directory Cargo builds into.
+pub fn target_directory(repository: &Path) -> PathBuf {
+    env::var_os("CARGO_TARGET_DIR").map_or_else(|| repository.join("target"), PathBuf::from)
+}
+
+/// The directory of Cargo's downloads, whose path a build writes into the program unless it is
+/// remapped.
+fn cargo_home() -> Option<PathBuf> {
+    env::var_os("CARGO_HOME").map(PathBuf::from).or_else(|| {
+        env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" })
+            .map(|home| PathBuf::from(home).join(".cargo"))
+    })
+}
+
+/// The flags rustc gets for `target`. The two path remappings keep the paths of the checkout
+/// and of Cargo's downloads out of the program, so that its bytes do not depend on where it was
+/// built.
+fn rustflags(repository: &Path, target: &ReleaseTarget) -> Vec<String> {
+    let mut flags = vec![format!(
+        "--remap-path-prefix={}=/psecheck",
+        repository.display()
+    )];
+    if let Some(home) = cargo_home() {
+        flags.push(format!("--remap-path-prefix={}=/cargo", home.display()));
+    }
+    flags.extend(target.rustflags.iter().map(|&flag| flag.to_owned()));
+    flags
+}
+
+/// Builds the release archive for `target` into `out` and returns its path.
+pub fn build(repository: &Path, target: &ReleaseTarget, out: &Path) -> Result<PathBuf, String> {
+    let pin_file = repository.join(ffmpeg::PIN_FILE);
+    let text = fs::read_to_string(&pin_file).map_err(|error| cannot("read", &pin_file, &error))?;
+    let pin = Pin::parse(&text).map_err(|problem| format!("{}: {problem}", ffmpeg::PIN_FILE))?;
+    let archive = pin
+        .archive(target.ffmpeg)
+        .map_err(|problem| format!("{}: {problem}", ffmpeg::PIN_FILE))?;
+
+    // Beside the libraries of the machine, which the checks use, so the two never mix.
+    let machine_libraries = env::var_os(ffmpeg::DIRECTORY_VARIABLE).map_or_else(
+        || target_directory(repository).join("ffmpeg"),
+        PathBuf::from,
+    );
+    let libraries = ffmpeg::beside(&machine_libraries, &format!("-{}", target.ffmpeg));
+    if ffmpeg::fetch(&archive, &libraries)? == ffmpeg::Fetched::Unpacked {
+        ffmpeg::forget_release_bindings(repository, target.rust)?;
+    }
+    let build_info_path = libraries.join(BUILD_INFO);
+    let build_info = fs::read_to_string(&build_info_path)
+        .map_err(|error| cannot("read", &build_info_path, &error))?;
+    check_ffmpeg_licence(&build_info)?;
+
+    ffmpeg::run(
+        ffmpeg::cargo()
+            .args(["build", "--locked", "--release", "--package", PACKAGE])
+            .args(["--target", target.rust])
+            .env(ffmpeg::DIRECTORY_VARIABLE, &libraries)
+            // The encoded form, separated by 0x1F, keeps a path with a space in one flag.
+            .env(
+                "CARGO_ENCODED_RUSTFLAGS",
+                rustflags(repository, target).join("\x1f"),
+            )
+            .current_dir(repository),
+    )?;
+    let program = target_directory(repository)
+        .join(target.rust)
+        .join("release")
+        .join(program_file(target.rust));
+
+    let contents = contents(
+        repository,
+        target,
+        env!("CARGO_PKG_VERSION"),
+        &program,
+        &libraries,
+    )?;
+    fs::create_dir_all(out).map_err(|error| cannot("create", out, &error))?;
+    let path = out.join(format!("{}.tar.gz", contents.top));
+    write_archive(&contents, archive_time(repository)?, &path)?;
+    Ok(path)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    use std::collections::BTreeSet;
+    use std::io::Read as _;
+
+    use flate2::read::GzDecoder;
+    use yaml_rust2::{Yaml, YamlLoader};
+
+    const BUILD_INFO_SAMPLE: &str = "Decode-only static FFmpeg libraries
+
+target:           x86_64-unknown-linux-musl
+FFmpeg licence:   LGPL version 2.1 or later
+
+[dav1d]
+meson setup build --enable-gpl-looking-but-not-ffmpeg
+
+[ffmpeg]
+PKG_CONFIG_LIBDIR=$WORK/deps/lib/pkgconfig ./configure --disable-programs --enable-static --enable-libdav1d
+";
+
+    use crate::repository;
+
+    /// A directory of its own for one test, removed when the value is dropped.
+    struct Scratch(PathBuf);
+
+    impl Scratch {
+        fn new(test: &str) -> Self {
+            let path = env::temp_dir().join(format!("psecheck-dist-{}-{test}", std::process::id()));
+            let _ = fs::remove_dir_all(&path);
+            fs::create_dir_all(&path).expect("the temporary directory can be written");
+            Self(path)
+        }
+    }
+
+    impl Drop for Scratch {
+        fn drop(&mut self) {
+            // A directory that stays behind does not make a test wrong.
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+
+    #[test]
+    fn accepts_the_build_information_of_an_lgpl_build() {
+        assert_eq!(check_ffmpeg_licence(BUILD_INFO_SAMPLE), Ok(()));
+    }
+
+    #[test]
+    fn refuses_a_build_configured_with_a_gpl_or_non_free_switch() {
+        for switch in ["--enable-gpl", "--enable-nonfree", "--enable-version3"] {
+            let text =
+                BUILD_INFO_SAMPLE.replace("--enable-static", &format!("--enable-static {switch}"));
+            let problem = check_ffmpeg_licence(&text).expect_err("a forbidden switch");
+            assert!(problem.contains(switch), "{problem}");
+        }
+    }
+
+    #[test]
+    fn reads_the_switches_of_the_ffmpeg_command_only() {
+        // `--enable-gpl-looking-but-not-ffmpeg` in the dav1d section is not an FFmpeg switch,
+        // and a switch is compared whole.
+        let text = BUILD_INFO_SAMPLE.replace("--enable-static", "--enable-gpl-ish");
+        assert_eq!(check_ffmpeg_licence(&text), Ok(()));
+    }
+
+    #[test]
+    fn refuses_build_information_without_licence_or_configure_command() {
+        let without_licence = BUILD_INFO_SAMPLE.replace("FFmpeg licence:", "Licence:");
+        assert!(check_ffmpeg_licence(&without_licence).is_err());
+        let gpl = BUILD_INFO_SAMPLE.replace(FFMPEG_LICENCE, "GPL version 2 or later");
+        assert!(
+            check_ffmpeg_licence(&gpl)
+                .expect_err("a GPL build")
+                .contains("GPL version 2 or later")
+        );
+        let without_command = BUILD_INFO_SAMPLE.replace("./configure", "./build");
+        assert!(
+            check_ffmpeg_licence(&without_command)
+                .expect_err("no configure command")
+                .contains("no FFmpeg configure command")
+        );
+    }
+
+    #[test]
+    fn the_pin_file_has_the_ffmpeg_archive_of_every_release_target() {
+        let text =
+            fs::read_to_string(repository().join(ffmpeg::PIN_FILE)).expect("the pin file exists");
+        let pin = Pin::parse(&text).expect("the pin file is valid");
+        for target in &TARGETS {
+            assert!(pin.archive(target.ffmpeg).is_ok(), "{}", target.ffmpeg);
+        }
+    }
+
+    #[test]
+    fn the_release_workflow_builds_every_release_target_and_no_other() {
+        let path = repository().join(".github/workflows/release.yml");
+        let text = fs::read_to_string(&path).expect("the release workflow exists");
+        let workflow = &YamlLoader::load_from_str(&text).expect("the workflow is YAML")[0];
+        let include = workflow["jobs"]["build"]["strategy"]["matrix"]["include"]
+            .as_vec()
+            .expect("the build job has a matrix with `include`");
+        let built: BTreeSet<&str> = include
+            .iter()
+            .map(|entry| entry["target"].as_str().expect("each entry names a target"))
+            .collect();
+        let released: BTreeSet<&str> = TARGETS.iter().map(|target| target.rust).collect();
+        assert_eq!(built, released);
+        assert!(
+            include
+                .iter()
+                .all(|entry| entry["runner"] != Yaml::BadValue)
+        );
+    }
+
+    #[test]
+    fn the_third_party_list_covers_every_release_target_and_no_other() {
+        let path = repository().join("release/about.toml");
+        let text = fs::read_to_string(&path).expect("the cargo-about settings exist");
+        let settings: toml::Table = text.parse().expect("the settings are TOML");
+        let listed: BTreeSet<&str> = settings["targets"]
+            .as_array()
+            .expect("the settings list `targets`")
+            .iter()
+            .map(|target| target.as_str().expect("each target is a string"))
+            .collect();
+        let released: BTreeSet<&str> = TARGETS.iter().map(|target| target.rust).collect();
+        assert_eq!(listed, released);
+    }
+
+    #[test]
+    fn names_a_release_target_or_lists_them() {
+        assert_eq!(
+            target("x86_64-pc-windows-msvc").map(|t| t.ffmpeg),
+            Ok("x86_64-pc-windows-msvc-crt-static")
+        );
+        assert!(
+            target("x86_64-unknown-linux-gnu")
+                .expect_err("not a release target")
+                .contains("x86_64-unknown-linux-musl")
+        );
+    }
+
+    fn sample_contents(scratch: &Scratch) -> Contents {
+        let ffmpeg_directory = scratch.0.join("ffmpeg");
+        fs::create_dir_all(ffmpeg_directory.join(LICENCES)).expect("a directory");
+        fs::write(ffmpeg_directory.join(BUILD_INFO), BUILD_INFO_SAMPLE).expect("a file");
+        fs::write(ffmpeg_directory.join(LICENCES).join("zlib-LICENSE"), "zlib").expect("a file");
+        fs::write(
+            ffmpeg_directory.join(LICENCES).join("FFmpeg-LICENSE.md"),
+            "ffmpeg",
+        )
+        .expect("a file");
+        let program = scratch.0.join("psecheck.exe");
+        fs::write(&program, "program").expect("a file");
+        let windows = target("x86_64-pc-windows-msvc").expect("a release target");
+        contents(repository(), windows, "1.2.3", &program, &ffmpeg_directory)
+            .expect("the contents can be listed")
+    }
+
+    #[test]
+    fn an_archive_holds_the_program_the_licences_and_the_build_information() {
+        let scratch = Scratch::new("contents");
+        let contents = sample_contents(&scratch);
+        assert_eq!(contents.top, "psecheck-1.2.3-x86_64-pc-windows-msvc");
+        let names: Vec<(&str, bool)> = contents
+            .files
+            .iter()
+            .map(|file| (file.name.as_str(), file.executable))
+            .collect();
+        assert_eq!(
+            names,
+            [
+                ("LICENSE", false),
+                ("NOTICE", false),
+                ("README.txt", false),
+                ("THIRD-PARTY.txt", false),
+                ("ffmpeg/BUILD-INFO", false),
+                ("ffmpeg/licenses/FFmpeg-LICENSE.md", false),
+                ("ffmpeg/licenses/zlib-LICENSE", false),
+                ("psecheck.exe", true),
+            ]
+        );
+    }
+
+    fn entries(archive: &Path) -> Vec<(String, u32, u64, Vec<u8>)> {
+        let mut reader =
+            tar::Archive::new(GzDecoder::new(File::open(archive).expect("the archive")));
+        reader
+            .entries()
+            .expect("entries")
+            .map(|entry| {
+                let mut entry = entry.expect("an entry");
+                let header = entry.header();
+                let name = entry.path().expect("a path").to_string_lossy().into_owned();
+                let (mode, mtime) = (
+                    header.mode().expect("a mode"),
+                    header.mtime().expect("a time"),
+                );
+                let mut data = Vec::new();
+                entry.read_to_end(&mut data).expect("the data");
+                (name, mode, mtime, data)
+            })
+            .collect()
+    }
+
+    #[test]
+    fn writes_the_same_bytes_from_the_same_contents() {
+        let scratch = Scratch::new("bytes");
+        let contents = sample_contents(&scratch);
+        let first = scratch.0.join("first.tar.gz");
+        let second = scratch.0.join("second.tar.gz");
+        write_archive(&contents, 1_700_000_000, &first).expect("an archive");
+        // Another modification time on disk must not reach the archive.
+        fs::write(scratch.0.join("psecheck.exe"), "program").expect("a file");
+        write_archive(&contents, 1_700_000_000, &second).expect("an archive");
+        assert_eq!(fs::read(&first).ok(), fs::read(&second).ok());
+
+        let found = entries(&first);
+        let names: Vec<&str> = found.iter().map(|(name, ..)| name.as_str()).collect();
+        assert_eq!(
+            names[..4],
+            [
+                "psecheck-1.2.3-x86_64-pc-windows-msvc/",
+                "psecheck-1.2.3-x86_64-pc-windows-msvc/ffmpeg/",
+                "psecheck-1.2.3-x86_64-pc-windows-msvc/ffmpeg/licenses/",
+                "psecheck-1.2.3-x86_64-pc-windows-msvc/LICENSE",
+            ]
+        );
+        assert!(found.iter().all(|&(_, _, mtime, _)| mtime == 1_700_000_000));
+        let program = found
+            .iter()
+            .find(|(name, ..)| name.ends_with("/psecheck.exe"))
+            .expect("the program");
+        assert_eq!(
+            (program.1, program.3.as_slice()),
+            (0o755, b"program".as_slice())
+        );
+        let licence = found
+            .iter()
+            .find(|(name, ..)| name.ends_with("/zlib-LICENSE"))
+            .expect("a licence");
+        assert_eq!(
+            (licence.1, licence.3.as_slice()),
+            (0o644, b"zlib".as_slice())
+        );
+    }
+}

@@ -1,0 +1,194 @@
+name: Release
+
+# Builds the release archives, checks each on the platform it is for, and publishes them with
+# the checksum file, the reference-set results and a build provenance attestation.
+#
+# - release-please.yml calls this workflow with the tag of the draft release it has just created.
+#   The run fills that release and publishes it.
+# - Started by hand, `gh workflow run release.yml --ref <branch>`, it is a dry run: it does
+#   everything but publish, and the files are the run's artifacts.
+#
+# Every step that builds or checks calls `cargo xtask` or `ci/run`, which a maintainer runs the
+# same way on their own machine; docs/releasing.md has the commands. The reasons are in
+# docs/adr/0135-release-archives-are-built-by-an-xtask-not-by-dist.md and
+# docs/adr/0137-release-please-opens-the-release-pull-request-and-starts-the-release-build.md
+
+on:
+  workflow_call:
+    inputs:
+      tag:
+        description: The tag of the draft release to fill and publish.
+        required: true
+        type: string
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: release-${{ inputs.tag || github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    name: Build for ${{ matrix.target }}
+    strategy:
+      fail-fast: false
+      # One machine per target, of the target's own system and architecture, so that each
+      # archive is built without cross-compiling and its program runs where it was built. The
+      # list must equal TARGETS in xtask/src/dist.rs, which a test there checks.
+      matrix:
+        include:
+          - target: x86_64-unknown-linux-musl
+            runner: ubuntu-24.04
+          - target: aarch64-unknown-linux-musl
+            runner: ubuntu-24.04-arm
+          - target: aarch64-apple-darwin
+            runner: macos-15
+          - target: x86_64-apple-darwin
+            runner: macos-15-intel
+          - target: x86_64-pc-windows-msvc
+            runner: windows-2025
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 60
+    permissions:
+      contents: read
+    steps:
+      - name: Check out the release commit
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.tag || github.sha }}
+          persist-credentials: false
+
+      # Every file of an archive gets the commit time, so a rebuild of the same commit gives
+      # the same archive.
+      - name: Take the commit time for the archive
+        shell: bash
+        run: echo "SOURCE_DATE_EPOCH=$(git log -1 --format=%ct)" >> "$GITHUB_ENV"
+
+      # Linux builds in the CI container, the same image as the checks.
+      - name: Build and check the archive in the CI container
+        if: runner.os == 'Linux'
+        shell: bash
+        env:
+          PSECHECK_CONTAINER_ENGINE: docker
+          TARGET: ${{ matrix.target }}
+        run: |
+          ci/run cargo xtask dist --target "$TARGET"
+          ci/run cargo xtask smoke-test --archive dist/psecheck-*-"$TARGET".tar.gz
+
+      - name: Install the pinned Rust toolchain
+        if: runner.os != 'Linux'
+        run: rustup toolchain install
+
+      - name: Build and check the archive
+        if: runner.os != 'Linux'
+        shell: bash
+        env:
+          TARGET: ${{ matrix.target }}
+        run: |
+          cargo xtask dist --target "$TARGET"
+          cargo xtask smoke-test --archive dist/psecheck-*-"$TARGET".tar.gz
+
+      - name: Keep the archive for the next job
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: archive-${{ matrix.target }}
+          path: dist/*.tar.gz
+          if-no-files-found: error
+          retention-days: 7
+
+  assemble:
+    name: Add the reference-set results and the checksums
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      # Reads the reference-set results of the release before.
+      contents: read
+    steps:
+      - name: Check out the release commit
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.tag || github.sha }}
+          persist-credentials: false
+
+      - name: Collect the archives
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: archive-*
+          path: dist
+          merge-multiple: true
+
+      # The newest published release is the one before this one: the release being made is
+      # still a draft. Before the first release there is none.
+      - name: Fetch the reference-set results of the release before
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPOSITORY: ${{ github.repository }}
+        run: |
+          previous="$(gh release list --repo "$REPOSITORY" --exclude-drafts --exclude-pre-releases --limit 1 --json tagName --jq '.[0].tagName // ""')"
+          if [ -n "$previous" ]; then
+            gh release download "$previous" --repo "$REPOSITORY" --pattern reference-results.json --dir previous
+          fi
+
+      - name: Write the reference-set results and the checksum file
+        shell: bash
+        env:
+          PSECHECK_CONTAINER_ENGINE: docker
+        run: |
+          previous=()
+          if [ -f previous/reference-results.json ]; then
+            previous=(--previous previous/reference-results.json)
+          fi
+          ci/run cargo xtask reference-results ${previous[@]+"${previous[@]}"} dist/reference-results.json
+          ci/run cargo xtask checksums dist
+
+      - name: Keep the release files
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release
+          path: dist/*
+          if-no-files-found: error
+          retention-days: 7
+
+  publish:
+    name: Publish ${{ inputs.tag }}
+    needs: assemble
+    if: inputs.tag != ''
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      # Uploads to the draft release and publishes it.
+      contents: write
+      # Signs and stores the build provenance attestation.
+      id-token: write
+      attestations: write
+    steps:
+      - name: Collect the release files
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release
+          path: dist
+
+      - name: Attest the build provenance
+        id: attest
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: |
+            dist/*.tar.gz
+            dist/checksums.txt
+            dist/reference-results.json
+
+      # The tag exists already: release-please creates it with the draft.
+      - name: Upload the files and publish the release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPOSITORY: ${{ github.repository }}
+          TAG: ${{ inputs.tag }}
+          BUNDLE: ${{ steps.attest.outputs.bundle-path }}
+        run: |
+          cp "$BUNDLE" dist/provenance.sigstore.json
+          gh release upload "$TAG" --repo "$REPOSITORY" --clobber dist/*
+          gh release edit "$TAG" --repo "$REPOSITORY" --draft=false --latest

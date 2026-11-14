@@ -131,6 +131,16 @@
       ]
     },
     {
+      "description": "A cargo-about update can change the text of release/THIRD-PARTY.txt, and ci/run fails until the file is written again, so a person does that.",
+      "matchDepNames": [
+        "/cargo-about$/"
+      ],
+      "automerge": false,
+      "prBodyNotes": [
+        "Write release/THIRD-PARTY.txt again with the command in the section \"Third-party licences\" of docs/releasing.md, read what changed, commit it, and run `ci/run`."
+      ]
+    },
+    {
       "description": "A major update is a maintainer's decision whatever the checks say: migration and rollback are choices. This rule sets automerge only, so the pull request is still opened.",
       "matchUpdateTypes": [
         "major"

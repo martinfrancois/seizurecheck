@@ -1,7 +1,11 @@
 //! Repository maintenance tasks for psecheck, run with `cargo xtask <task>`.
 
 mod adr;
+mod dist;
 mod ffmpeg;
+mod release;
+mod results;
+mod smoke;
 
 use std::env;
 use std::fs;
@@ -15,6 +19,9 @@ fn main() -> ExitCode {
     match env::args().nth(1).as_deref() {
         Some("check-adr") => check_adr(),
         Some("fetch-ffmpeg") => fetch_ffmpeg(),
+        Some(task @ ("dist" | "checksums" | "smoke-test" | "reference-results")) => {
+            release::run(task, repository(), env::args().skip(2).collect())
+        }
         _ => {
             eprintln!("usage: cargo xtask <task>");
             eprintln!();
@@ -23,6 +30,7 @@ fn main() -> ExitCode {
                 "  fetch-ffmpeg  download, check and unpack the FFmpeg libraries pinned in {}",
                 ffmpeg::PIN_FILE
             );
+            eprintln!("{}", release::USAGE);
             ExitCode::from(EXIT_USAGE)
         }
     }

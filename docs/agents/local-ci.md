@@ -42,11 +42,13 @@ The checks, in the order `ci/check.sh` runs them:
 | Decision record shape | `cargo xtask check-adr` |
 | Specs and changes | `openspec validate --all --strict --no-interactive` |
 | Licences, advisories, bans, sources | `cargo deny --locked check` |
+| Third-party licence list is current | `cargo about generate` writes `release/THIRD-PARTY.txt` again and compares it with the committed file |
 | Workflow lint | `actionlint` |
 | Shell script lint | `shellcheck` on `ci/check.sh`, `ci/run`, the script that generates the decoder fixtures and the Trace vendoring script |
 | FFmpeg libraries in place | `cargo xtask fetch-ffmpeg`, which downloads once and then does nothing |
 | Lints | `cargo clippy --locked --workspace --all-targets`, warnings are errors |
 | Tests | `cargo test --locked --workspace` |
+| The program's report | `cargo xtask smoke-test`: the program's JSON report on a generated video has the digest pinned in `xtask/src/smoke.rs` |
 
 When a check fails, fix its cause. Never weaken a check, skip it or mark its finding as accepted
 to get a pass, unless the owner decides so and a decision record says why.
@@ -106,6 +108,14 @@ requires the three jobs, at the time the repository becomes public. The reasons 
 Until then, treat anything that can differ by platform with extra care: file paths, line endings,
 floating-point functions, iteration order. [Rust style and determinism](rust-style.md) has the
 rules.
+
+## The release workflow
+
+`.github/workflows/release.yml` builds the release archives on all five platforms. It runs when a
+release is cut and as a dry run by hand, never on a pull request, so it costs no minutes
+otherwise. Its Linux jobs call `ci/run` like the CI job. [Releasing](../releasing.md) has the
+steps, and [issue 43](https://github.com/martinfrancois/psecheck/issues/43) lists what its first
+hosted run must confirm.
 
 ## The decoder on macOS and Windows
 

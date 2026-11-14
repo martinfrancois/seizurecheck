@@ -52,6 +52,12 @@ RUN set -eu; \
 COPY rust-toolchain.toml /opt/psecheck/rust-toolchain.toml
 RUN cd /opt/psecheck && rustup toolchain install
 
+# The release archive for Linux is built for musl, so that one file runs on any distribution
+# (docs/adr/0136-five-release-archives-with-musl-linux-and-a-static-windows-runtime.md). Only the
+# target of the image's own architecture is added: each release archive is built on a machine of
+# its architecture.
+RUN cd /opt/psecheck && rustup target add "$(uname -m)-unknown-linux-musl"
+
 # mise signs the checksum list of every release with minisign. The key below is
 # minisign.pub in the jdx/mise repository. Keep PUBLIC in the argument's name:
 # without it docker build warns that a secret is passed as a build argument.
@@ -75,7 +81,7 @@ RUN set -eu; \
     install -m 755 mise /usr/local/bin/mise; \
     rm mise SHASUMS256.txt SHASUMS256.txt.minisig
 
-# Node, OpenSpec, cargo-deny, actionlint and shellcheck come from mise.toml, the
+# Node, OpenSpec, cargo-deny, cargo-about, actionlint and shellcheck come from mise.toml, the
 # one place their versions are set. /work is where ci/run mounts the repository.
 ENV MISE_DATA_DIR=/usr/local/share/mise \
     MISE_TRUSTED_CONFIG_PATHS=/opt/psecheck:/work \

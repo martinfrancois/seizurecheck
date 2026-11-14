@@ -50,6 +50,8 @@ if [ -n "${PSECHECK_BROADCASTS:-}" ]; then
   broadcasts=(--volume "$PSECHECK_BROADCASTS:/broadcasts:ro,z" --env PSECHECK_BROADCASTS=/broadcasts)
 fi
 
+# SOURCE_DATE_EPOCH, when set, is the time `cargo xtask dist` gives every file of a release
+# archive (docs/releasing.md).
 # :z relabels the checkout so a host with SELinux lets the container read it.
 # The expansions of `terminal` and `broadcasts` are written for bash 3.2, which
 # macOS ships and which treats an empty array as unset.
@@ -58,4 +60,5 @@ exec "$engine" run --rm ${terminal[@]+"${terminal[@]}"} ${broadcasts[@]+"${broad
   --volume psecheck-ci-cargo:/var/cache/psecheck/cargo \
   --volume "$target_volume:/var/cache/psecheck/target" \
   --env CARGO_BUILD_JOBS \
+  --env SOURCE_DATE_EPOCH \
   "$image" "$@"

@@ -166,6 +166,19 @@ Evidence and publication:
 - [ADR 0041](adr/0041-render-trace-definitions-in-rust-and-check-them-against-traces-generator.md):
   Trace's definitions are rendered in Rust and checked against Trace's generator
 
+Releases, with the steps in [Releasing](releasing.md):
+
+- [ADR 0135](adr/0135-release-archives-are-built-by-an-xtask-not-by-dist.md): release archives are
+  built by `cargo xtask dist`, not by dist
+- [ADR 0136](adr/0136-five-release-archives-with-musl-linux-and-a-static-windows-runtime.md): five
+  archives, musl for Linux and the static C runtime for Windows, and what each holds
+- [ADR 0137](adr/0137-release-please-opens-the-release-pull-request-and-starts-the-release-build.md):
+  release-please opens the release pull request and starts the release build
+- [ADR 0138](adr/0138-every-release-archive-checks-a-generated-video-against-a-pinned-digest.md):
+  every release archive checks a generated video against a pinned digest
+- [ADR 0139](adr/0139-each-release-publishes-the-reference-set-results-from-the-pinned-digests.md):
+  each release publishes the reference-set results from the pinned digests
+
 How the work is run:
 
 - [ADR 0038](adr/0038-agent-choices-under-the-owners-autonomy-rule.md): what agents may decide alone
@@ -221,6 +234,11 @@ UNVERIFIED marks.
   contain, where they contradict themselves, and how far a prototype of the analysis model agrees
   with them
 - [Sources](research/sources.md): the bibliography
+
+## Releases
+
+- [Releasing](releasing.md): what a release holds, how to cut one, how to rebuild an archive and
+  compare it with a published one, and what the first release run must still confirm
 
 ## Agent and contributor guidance
 

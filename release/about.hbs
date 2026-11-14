@@ -1,0 +1,26 @@
+Third-party software in psecheck
+================================
+
+The psecheck program contains the Rust crates listed below. Each section names
+one licence, the crates psecheck uses under it, and the licence text.
+
+The program also contains a decode-only build of FFmpeg, with dav1d and zlib
+inside it. Their licence texts are in ffmpeg/licenses/ of this archive, and
+ffmpeg/BUILD-INFO names their sources.
+
+Licences:
+{{#each overview}}
+  {{{name}}}: {{count}} crate(s)
+{{/each}}
+{{#each licenses}}
+
+--------------------------------------------------------------------------------
+{{{name}}} ({{{id}}})
+
+Used by:
+{{#each used_by}}
+  {{{crate.name}}} {{{crate.version}}}{{#if crate.repository}}, {{{crate.repository}}}{{/if}}
+{{/each}}
+
+{{{text}}}
+{{/each}}

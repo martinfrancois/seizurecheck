@@ -7,6 +7,8 @@
 node = "24.22.2"
 "npm:@fission-ai/openspec" = "2.0.0"
 "aqua:EmbarkStudios/cargo-deny" = "0.20.2"
+# Writes release/THIRD-PARTY.txt, the licences of every crate the program contains.
+"github:EmbarkStudios/cargo-about" = "0.9.3"
 "aqua:rhysd/actionlint" = "1.7.12"
 "aqua:koalaman/shellcheck" = "0.11.0"
 

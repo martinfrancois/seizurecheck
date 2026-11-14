@@ -219,12 +219,12 @@ fn remove_own(directory: &Path, stamp: &str) -> Result<(), String> {
     }
 }
 
-fn cannot(action: &str, path: &Path, error: &io::Error) -> String {
+pub(crate) fn cannot(action: &str, path: &Path, error: &io::Error) -> String {
     format!("cannot {action} {}: {error}", path.display())
 }
 
 /// The SHA3-256 digest of a file, in lower-case hexadecimal.
-fn sha3_256_of(path: &Path) -> io::Result<String> {
+pub(crate) fn sha3_256_of(path: &Path) -> io::Result<String> {
     let mut file = File::open(path)?;
     let mut hasher = Sha3_256::new();
     let mut buffer = vec![0; READ_BYTES];
@@ -238,7 +238,7 @@ fn sha3_256_of(path: &Path) -> io::Result<String> {
     Ok(hex(&hasher.finalize()))
 }
 
-fn hex(bytes: &[u8]) -> String {
+pub(crate) fn hex(bytes: &[u8]) -> String {
     bytes.iter().fold(String::new(), |mut text, byte| {
         write!(text, "{byte:02x}").expect("writing to a String cannot fail");
         text
@@ -246,7 +246,7 @@ fn hex(bytes: &[u8]) -> String {
 }
 
 /// Runs a command and reports a failure to start or a failing exit status.
-fn run(command: &mut Command) -> Result<(), String> {
+pub(crate) fn run(command: &mut Command) -> Result<(), String> {
     let name = command.get_program().to_string_lossy().into_owned();
     let status = command
         .status()
@@ -285,7 +285,7 @@ fn unpack(archive: &Path, into: &Path) -> Result<(), String> {
 }
 
 /// A path beside `directory` with `suffix` added to its name.
-fn beside(directory: &Path, suffix: &str) -> PathBuf {
+pub(crate) fn beside(directory: &Path, suffix: &str) -> PathBuf {
     // Collecting the parts drops a separator at the end, which would put the new path inside
     // the directory.
     let mut name = directory.components().collect::<PathBuf>().into_os_string();
@@ -356,10 +356,29 @@ fn fetch_with(
 /// Removes the build output of the FFmpeg bindings, which Cargo would otherwise reuse although
 /// the libraries changed.
 pub fn forget_bindings(repository: &Path) -> Result<(), String> {
-    let cargo = env::var_os("CARGO").unwrap_or_else(|| OsString::from("cargo"));
-    run(Command::new(cargo)
+    run(cargo()
         .args(["clean", "--package", BINDINGS_CRATE])
         .current_dir(repository))
+}
+
+/// [`forget_bindings`] for the release build of `target`, which Cargo keeps apart from the build
+/// for the machine.
+pub fn forget_release_bindings(repository: &Path, target: &str) -> Result<(), String> {
+    run(cargo()
+        .args([
+            "clean",
+            "--release",
+            "--package",
+            BINDINGS_CRATE,
+            "--target",
+            target,
+        ])
+        .current_dir(repository))
+}
+
+/// The Cargo that runs this task, so that a nested call uses the same toolchain.
+pub(crate) fn cargo() -> Command {
+    Command::new(env::var_os("CARGO").unwrap_or_else(|| OsString::from("cargo")))
 }
 
 #[cfg(test)]

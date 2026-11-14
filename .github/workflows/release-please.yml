@@ -1,0 +1,62 @@
+name: Release please
+
+# Keeps the release pull request up to date with every push to main: the next version from the
+# Conventional Commits since the last release, the changelog, and the version in Cargo.toml and
+# Cargo.lock. Merging that pull request makes release-please create a draft release with its
+# tag, and the second job calls release.yml to build, check and publish it.
+#
+# The release build is called from here rather than started by the release event, because
+# GitHub starts no workflow for an event that a workflow's own token caused. The same rule means
+# that CI does not run on the release pull request by itself: docs/releasing.md says how to start
+# it. The reasons are in
+# docs/adr/0137-release-please-opens-the-release-pull-request-and-starts-the-release-build.md
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: release-please
+  cancel-in-progress: false
+
+jobs:
+  release-please:
+    name: Update the release pull request
+    # While the repository is private there are no public releases (docs/adr/0019-go-public-bar.md)
+    # and every hosted minute counts, so pushes start nothing until the repository is public.
+    # A manual run works at any time.
+    if: github.event.repository.visibility == 'public' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      # Pushes the release branch and creates the draft release and its tag.
+      contents: write
+      # Opens and updates the release pull request.
+      pull-requests: write
+      # Adds the labels release-please tracks its pull requests by.
+      issues: write
+    outputs:
+      release_created: ${{ steps.release.outputs.release_created }}
+      tag_name: ${{ steps.release.outputs.tag_name }}
+    steps:
+      - name: Run release-please
+        id: release
+        uses: googleapis/release-please-action@45996ed1f6d02564a971a2fa1b5860e934307cf7 # v5.0.0
+        with:
+          config-file: release-please-config.json
+          manifest-file: .release-please-manifest.json
+
+  release:
+    name: Build and publish
+    needs: release-please
+    if: needs.release-please.outputs.release_created == 'true'
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    uses: ./.github/workflows/release.yml
+    with:
+      tag: ${{ needs.release-please.outputs.tag_name }}

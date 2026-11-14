@@ -1,0 +1,185 @@
+# Releasing
+
+How a release of psecheck is made, how to rebuild its archives on another machine, and what is
+not verified yet. The decisions behind it are
+[ADR 0135](adr/0135-release-archives-are-built-by-an-xtask-not-by-dist.md) to
+[ADR 0139](adr/0139-each-release-publishes-the-reference-set-results-from-the-pinned-digests.md).
+
+No release exists yet, and none is published before the go-public bar is met
+([ADR 0019](adr/0019-go-public-bar.md)). The release workflow has not run on GitHub: everything
+below was run locally on Linux x86-64, and
+[issue 43](https://github.com/martinfrancois/psecheck/issues/43) lists what its first run must
+confirm.
+
+## What a release is
+
+A tag `v<version>` on `main` and a GitHub release with these files:
+
+| File | What it is |
+| --- | --- |
+| `psecheck-<version>-x86_64-unknown-linux-musl.tar.gz` | Linux x86-64, any distribution |
+| `psecheck-<version>-aarch64-unknown-linux-musl.tar.gz` | Linux ARM64, any distribution |
+| `psecheck-<version>-aarch64-apple-darwin.tar.gz` | macOS 11.0 or newer, Apple silicon |
+| `psecheck-<version>-x86_64-apple-darwin.tar.gz` | macOS 11.0 or newer, Intel |
+| `psecheck-<version>-x86_64-pc-windows-msvc.tar.gz` | Windows x86-64, static C runtime |
+| `checksums.txt` | a SHA-256 and a SHA3-256 line for each of the files above and the next |
+| `reference-results.json` | the reference-set results: per rule set, its analysis version, its results digest and what changed since the release before |
+| `provenance.sigstore.json` | the build provenance attestation of the archives and both files |
+
+Each archive holds the program, `README.txt` (from `release/README.txt`), `LICENSE`, `NOTICE`,
+`THIRD-PARTY.txt` (from `release/THIRD-PARTY.txt`), and `ffmpeg/BUILD-INFO` and
+`ffmpeg/licenses/` from the FFmpeg build it links: the FFmpeg version, configure flags, source
+URLs and checksums, and the licence texts of FFmpeg, dav1d and zlib.
+
+The tool version is the version in `[workspace.package]` of `Cargo.toml`, shared by every crate.
+The JSON report's `schema_version` and the analysis version of each rule set are separate
+numbers, which a release never changes.
+
+## Cut a release
+
+1. Make sure the release pull request is open. release-please keeps it up to date on every push
+   to `main` once the repository is public. While it is private, start it by hand:
+   `gh workflow run release-please.yml --ref main`. The pull request raises the version from the
+   Conventional Commits since the last release and writes `CHANGELOG.md`. The first release is
+   0.1.0.
+2. Run CI on it. GitHub starts no workflow for a pull request that a workflow opened, so start it
+   yourself on the pull request's branch:
+
+   ```sh
+   gh workflow run ci.yml --ref release-please--branches--main--components--psecheck
+   ```
+
+   A manual run also starts the macOS and Windows jobs. Or check out the branch and run `ci/run`.
+3. Check the real broadcasts the owner holds, as [the reference set](reference-set/README.md)
+   says: `PSECHECK_BROADCASTS=/path/to/directory ci/run`.
+4. Optionally do a dry run of the release build on the branch, see below.
+5. Merge the release pull request with a rebase merge, but only once the repository is public:
+   on a private one the attestation step fails and the version is lost, see below. The push to
+   `main` runs release-please, which creates a draft release with its tag and calls
+   `.github/workflows/release.yml`. That workflow builds and checks the five archives, writes the
+   reference-set results and the checksums, attests the provenance, uploads everything and
+   publishes the draft as the latest release.
+
+Nothing needs a secret. The workflow's own token does every step. Build provenance attestations
+need a public repository (or GitHub Enterprise Cloud), so the publishing job fails while the
+repository is private.
+
+### When the release build fails
+
+The draft release stays a draft and nobody sees it. Find the cause in the run's log:
+
+- A cause outside the repository, such as a runner that did not start: rerun the failed jobs
+  of the run.
+- A cause in the repository: fix it with a pull request, and delete the draft release and its
+  tag (`gh release delete v<version> --cleanup-tag`). That version is never published:
+  `.release-please-manifest.json` already names it, so release-please's next pull request
+  proposes the version after it, with the fix. Without the tag, release-please cannot find
+  where the last release was, so that pull request's changelog lists every commit since the
+  first one, and `CHANGELOG.md` keeps the section of the skipped version. So in the fix's pull
+  request, also remove that section and, if a release was published before, set
+  `"last-release-sha"` at the top of `release-please-config.json` to its commit. Remove the
+  option again once the next release is out.
+
+## Dry run
+
+```sh
+gh workflow run release.yml --ref <branch>
+```
+
+It builds and checks every archive, writes `reference-results.json` and `checksums.txt`, and
+keeps them as the artifact `release` of the run, for 7 days. It publishes nothing and attests
+nothing.
+
+## Build an archive yourself
+
+The command is the one the workflow runs. On Linux, it runs in the CI container, so it needs
+only `podman` or `docker`:
+
+```sh
+SOURCE_DATE_EPOCH=$(git log -1 --format=%ct) ci/run cargo xtask dist --target x86_64-unknown-linux-musl
+ci/run cargo xtask smoke-test --archive dist/psecheck-<version>-x86_64-unknown-linux-musl.tar.gz
+```
+
+On ARM64 Linux, use `aarch64-unknown-linux-musl`. On macOS and Windows, install Rust with
+rustup and run `cargo xtask dist --target <target>` directly, with the target of the machine:
+`aarch64-apple-darwin`, `x86_64-apple-darwin` or `x86_64-pc-windows-msvc`. Each archive is built
+on a machine of its own platform: `cargo xtask dist` does not cross-compile.
+
+`cargo xtask dist`:
+
+1. downloads the FFmpeg archive that `crates/psecheck-decode/ffmpeg-pin.toml` pins for the target
+   and checks its SHA3-256 digest;
+2. stops unless the build's `BUILD-INFO` states "LGPL version 2.1 or later" and its FFmpeg
+   configure command has none of `--enable-gpl`, `--enable-nonfree` and `--enable-version3`;
+3. builds `psecheck-cli` with `--locked --release`;
+4. writes `dist/psecheck-<version>-<target>.tar.gz` and prints its SHA3-256 digest.
+
+`cargo xtask smoke-test --archive <archive>` unpacks the archive, runs its program on a video it
+generates and compares the JSON report with the digest pinned in `xtask/src/smoke.rs`.
+`ci/check.sh` runs the same check on the program of every `ci/run`. When it fails after a change
+that alters a result or the report on purpose, replace `REPORT_DIGEST` with the digest it
+prints, in the same change.
+
+The other two release files:
+
+```sh
+ci/run cargo xtask reference-results [--previous old/reference-results.json] dist/reference-results.json
+ci/run cargo xtask checksums dist
+```
+
+## Compare an archive with a published one
+
+For the Linux x86-64 archive, a rebuild of the same commit gives the same bytes: two builds of
+one commit in two checkouts, each with its own build volume, gave the same SHA3-256. The
+archive's entries are sorted, carry the commit time as their time, owner 0 and a fixed mode,
+and the program's paths of the checkout and of Cargo's downloads are replaced by `/psecheck`
+and `/cargo`.
+
+To compare with a release, check out its tag and build as above, then compare:
+
+```sh
+git checkout v<version>
+SOURCE_DATE_EPOCH=$(git log -1 --format=%ct) ci/run cargo xtask dist --target x86_64-unknown-linux-musl
+cksum -a sha3 -l 256 dist/psecheck-<version>-x86_64-unknown-linux-musl.tar.gz   # GNU coreutils 9.8 or newer
+grep x86_64-unknown-linux-musl checksums.txt
+```
+
+The CI image installs Debian packages from the pinned base image's sources at build time
+([ADR 0003](adr/0003-run-ci-checks-in-a-pinned-container-image.md)), so an image built months
+later can link with a newer patch release of clang, which may change the program's bytes. If the
+digests differ, compare the files inside the two archives first: the texts must be equal, and
+only `psecheck` may differ. macOS and Windows archives have not been compared yet.
+
+## Third-party licences
+
+`release/THIRD-PARTY.txt` lists the licence of every crate in the program. `cargo-about`, pinned
+in `mise.toml`, writes it from `release/about.toml` and the template `release/about.hbs`.
+`ci/check.sh` writes it again and fails when the result differs. After a dependency change,
+write it again and commit it:
+
+```sh
+ci/run bash -c 'cargo fetch --locked && cargo about generate --frozen \
+  --manifest-path crates/psecheck-cli/Cargo.toml -c release/about.toml release/about.hbs \
+  -o release/THIRD-PARTY.txt'
+```
+
+A licence that `deny.toml` admits must also be in `accepted` of `release/about.toml`.
+
+## Adding a crate to the workspace
+
+release-please raises the workspace version and every requirement between the workspace's
+crates. A new crate that requires another one, such as
+`psecheck-core = { version = "=0.1.0", path = "../psecheck-core" }`, needs
+`# x-release-please-version` at the end of that line and its manifest in `extra-files` of
+`release-please-config.json`. The test `release_please_raises_every_version_of_the_workspace`
+fails until both are there.
+
+## Not done yet
+
+- [Issue 43](https://github.com/martinfrancois/psecheck/issues/43): what the first hosted run
+  must confirm, on every platform and for publishing.
+- [Issue 44](https://github.com/martinfrancois/psecheck/issues/44): signing and notarising the
+  macOS programs needs the owner's Apple account. Until then `release/README.txt` says how to
+  remove the quarantine mark.
+- [Issue 45](https://github.com/martinfrancois/psecheck/issues/45): the reference-set results
+  name the rule sets that changed, not yet the videos, and do not include the real footage.

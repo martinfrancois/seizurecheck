@@ -202,6 +202,22 @@ A counter per standard that goes up whenever a change could alter any verdict ag
 standard. A verdict is identified by input file, standard and analysis version.
 _Avoid_: Algorithm version, engine version, rules version
 
+**Tool version**:
+The version of psecheck itself, shared by every crate of the workspace and raised by each
+release. It is separate from every analysis version and from the report's schema version.
+_Avoid_: App version, product version
+
+**Release archive**:
+One downloadable file of a release for one platform: the program, its licences and the facts of
+the FFmpeg build it contains.
+_Avoid_: Binary, bundle, package
+
+**Reference-set results**:
+What a release publishes about its results on the reference set: per rule set, the analysis
+version and the digest of every result on the test videos, and what changed since the release
+before.
+_Avoid_: Benchmark, scores
+
 **Failure**:
 One place where a video breaks a limit of a rule set: what failed, the clause, the start and end
 time, the measured values next to their limits, and the flash area. A rule set's verdict is a fail

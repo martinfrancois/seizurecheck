@@ -40,5 +40,8 @@ Before any task, read [Default workflow](docs/agents/default-workflow.md) and fo
   prose, including comments, commit messages and pull request text.
 - [Local CI and platforms](docs/agents/local-ci.md): read when a check fails, when you change
   `ci/` or `.github/workflows/`, or when a change needs macOS or Windows evidence.
+- [Releasing](docs/releasing.md): read before cutting a release, or when you change
+  `xtask/src/dist.rs`, `release/`, the release workflows or a version requirement between the
+  workspace's crates.
 - [What must never be committed](docs/agents/never-commit.md): read before adding a file you did
   not write yourself.

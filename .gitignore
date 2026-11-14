@@ -14,3 +14,6 @@
 # Standards documents must never be committed, see docs/agents/never-commit.md.
 # This pattern catches the common accident; the rule itself is wider.
 *.pdf
+
+# Release archives that `cargo xtask dist` writes.
+/dist/

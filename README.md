@@ -34,6 +34,30 @@ damaged file, and a file it cannot read correctly, with the reason and the place
 on Linux. On macOS and Windows they passed on an earlier state of the crate, and
 [docs/agents/local-ci.md](docs/agents/local-ci.md) says what is unverified there.
 
+## Install
+
+There is no release yet. Until there is one, build psecheck from source, see
+[Build and check](#build-and-check).
+
+Each release will have one archive per platform: Linux x86-64 and ARM64 (any distribution),
+macOS on Apple silicon and Intel, and Windows x86-64. Nothing else needs to be installed. To
+install one:
+
+1. Download the archive for your platform and `checksums.txt` from the release page.
+2. Check the download in the directory that holds both files:
+   - Linux: `cksum --check --ignore-missing checksums.txt`. GNU coreutils 9.8 and newer check
+     the SHA-256 and the SHA3-256 line. Older versions check the SHA-256 line and warn about the
+     other.
+   - macOS: `shasum -a 256 --check --ignore-missing checksums.txt`.
+   - Windows: compare `(Get-FileHash <archive>).Hash` with the archive's SHA256 line.
+3. Optionally check where it was built, with the [GitHub CLI](https://cli.github.com):
+   `gh attestation verify <archive> --repo martinfrancois/psecheck`.
+4. Unpack it with `tar -xzf <archive>` (Windows 10 and newer ship `tar`) and run `psecheck`
+   from the directory it creates. Its `README.txt` says what macOS and Windows ask before the
+   first run.
+
+[docs/releasing.md](docs/releasing.md) says how a release is made and how to rebuild an archive.
+
 ## Usage
 
 ```sh

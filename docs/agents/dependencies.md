@@ -10,10 +10,12 @@ actions, and the container image. The reasons are in
 | --- | --- |
 | Rust | `rust-toolchain.toml` |
 | Crates | the member `Cargo.toml` files, as exact `=` requirements, and `Cargo.lock` |
-| Node, OpenSpec, cargo-deny, actionlint, shellcheck | `mise.toml` |
+| Node, OpenSpec, cargo-deny, cargo-about, actionlint, shellcheck | `mise.toml` |
 | Base image, rustup, mise | `ci/Containerfile` |
 | GitHub actions | `.github/workflows/`, by full commit SHA with the version in a comment |
 | FFmpeg libraries | `crates/psecheck-decode/ffmpeg-pin.toml`, as a release tag and a SHA3-256 digest per platform |
+| release-please | `.github/workflows/release-please.yml`, as the commit SHA of release-please-action, which bundles release-please |
+| psecheck's own version | `Cargo.toml`, `[workspace.package]`, raised by release-please; see [Releasing](../releasing.md) |
 
 `ci/Containerfile` installs Rust from `rust-toolchain.toml` and the tools from `mise.toml`, so
 neither file's versions are repeated anywhere. Keep it that way: a version that appears twice
@@ -32,8 +34,11 @@ will drift.
    vulnerability, a yanked or unmaintained crate, a second version of a crate, and a source other
    than crates.io.
 5. A new licence is a decision about what psecheck ships. Add it to `deny.toml` only if it fits the
-   rule written there, and say so in the pull request.
-6. Choosing between two or more maintained libraries is a decision. Record it, see
+   rule written there, and say so in the pull request. Add it to `accepted` in
+   `release/about.toml` too.
+6. A crate the program uses changes `release/THIRD-PARTY.txt`. Write it again with the command in
+   [Releasing](../releasing.md#third-party-licences) and commit it; `ci/run` fails until then.
+7. Choosing between two or more maintained libraries is a decision. Record it, see
    [Specification and decision records](specification-and-decision-records.md).
 
 `psecheck-core` never depends on FFmpeg or on a crate that links it. Only `psecheck-decode` does.
@@ -54,8 +59,8 @@ While the repository is private, Renovate opens its pull requests on Fridays in 
 - **Routine dependency updates** holds minor, patch and digest updates. Renovate merges it on its
   own once the hosted Linux job ran and passed.
 - **Reviewed dependency updates** holds major updates and the ones a check can't judge: the Rust
-  toolchain, OpenSpec, rustup and the FFmpeg libraries. Each comes with a note in the pull request
-  that says what to do by hand. Do that, then run `ci/run`.
+  toolchain, OpenSpec, rustup, cargo-about and the FFmpeg libraries. Each comes with a note in the
+  pull request that says what to do by hand. Do that, then run `ci/run`.
 
 Security fixes arrive in their own pull requests on any day.
 
@@ -68,7 +73,9 @@ passes. See [Local CI and platforms](local-ci.md).
 `psecheck-decode` links a decode-only static build of FFmpeg. The build is a release of
 [ffmpeg-decode-static](https://github.com/martinfrancois/ffmpeg-decode-static), with one archive
 per platform. `crates/psecheck-decode/ffmpeg-pin.toml` names the release and the SHA3-256 digest of
-each archive, and nothing else in the repository names them.
+each archive, and nothing else in the repository names them. It lists the archives CI uses, one per
+platform, and the ones the release archives link: musl for Linux and the static C runtime for
+Windows.
 
 ```sh
 cargo xtask fetch-ffmpeg
