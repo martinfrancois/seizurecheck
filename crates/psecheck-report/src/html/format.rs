@@ -18,6 +18,19 @@ pub(crate) fn time(time: Time) -> String {
     }
 }
 
+/// A span of time in seconds with up to three decimals, rounded up so that it never reads
+/// shorter than it is, such as `4.066 s` or `0 s`.
+pub(crate) fn duration(time: Time) -> String {
+    let thousandths = time.thousandths_rounded_up();
+    let (seconds, fraction) = (thousandths / 1_000, thousandths % 1_000);
+    if fraction == 0 {
+        format!("{seconds} s")
+    } else {
+        let fraction = format!("{fraction:03}");
+        format!("{seconds}.{} s", fraction.trim_end_matches('0'))
+    }
+}
+
 /// Decimals of a number to read, such as a measured count or duration.
 pub(crate) const NUMBER_PLACES: usize = 2;
 

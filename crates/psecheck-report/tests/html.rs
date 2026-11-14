@@ -8,7 +8,8 @@ use psecheck_report::{
     ViewingCondition,
 };
 use support::{
-    default_viewing_condition, input, iso, itu, itu_pattern, nhk, still, time, video, wcag,
+    default_viewing_condition, input, iso, itu, itu_pattern, nhk, one_to_seven_seconds, still,
+    time, video, wcag,
 };
 
 fn example() -> Report {
@@ -447,7 +448,7 @@ fn shows_the_versions_and_the_fingerprint() {
     let html = html();
 
     assert!(html.contains("psecheck 0.1.0"));
-    assert!(html.contains("JSON schema version 1.3"));
+    assert!(html.contains("JSON schema version 2.0"));
     assert!(html.contains("analysis version 3"));
     assert!(html.contains("000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f"));
     assert!(html.contains("1,048,576 bytes"));
@@ -592,4 +593,45 @@ fn a_summary_can_print_values_in_the_words_of_the_report() {
     assert!(
         html().contains("at least 7 transitions in one second (the limit is 6; more than 6 fails)")
     );
+}
+
+#[test]
+fn says_first_that_only_a_time_range_was_checked() {
+    let mut video = video();
+    video.duration = None;
+    let html = Report::new(
+        "0.1.0",
+        input(),
+        video,
+        default_viewing_condition(),
+        vec![],
+        vec![itu(), wcag(), nhk()],
+    )
+    .expect("the example report is consistent")
+    .of_time_range(one_to_seven_seconds())
+    .expect("every span is inside the range")
+    .to_html(&stills())
+    .expect("the stills match failures");
+
+    let note = "Only part of the file was checked: from 0:01.00 to 0:07.00. Each verdict covers \
+                this time range only and says nothing about the rest of the file.";
+    let header = &html[..html.find("</header>").expect("a header")];
+    assert!(header.contains(note), "{header}");
+    assert!(html.contains("<dt>Time range checked</dt>"));
+    assert!(html.contains("0:01.00 to 0:07.00, read from 1.066 s before it to 0 s after it"));
+    assert!(
+        html.contains("its length was not measured, because decoding stopped after the time range")
+    );
+    // The timeline is drawn over the range: the ITU-R failure from 2.23 s starts a fifth of
+    // the way along, at 1.23 s from the range's start of 1 s over its 6 s.
+    assert!(
+        html.contains("x=\"205.6\""),
+        "the failure bar starts at 205.6"
+    );
+}
+
+#[test]
+fn a_report_of_the_whole_file_says_nothing_about_a_time_range() {
+    assert!(!html().contains("Only part of the file was checked"));
+    assert!(!html().contains("Time range checked"));
 }

@@ -13,7 +13,7 @@ use crate::ReportError;
 /// The version of the JSON report's schema, `MAJOR.MINOR`. A breaking change raises the major
 /// number and an addition the minor number; the rule is in
 /// `docs/adr/0060-json-report-is-a-versioned-contract-with-a-generated-schema.md`.
-pub const SCHEMA_VERSION: &str = "1.3";
+pub const SCHEMA_VERSION: &str = "2.0";
 
 /// The report of one analysis of one video file: one entry per analysed rule set, and no verdict
 /// across rule sets.
@@ -25,6 +25,9 @@ pub struct Report {
     pub(crate) tool_version: String,
     pub(crate) input: InputFile,
     pub(crate) video: Video,
+    /// The part of the file the verdicts cover, or null when they cover the whole file. Added in
+    /// schema version 2.0.
+    pub(crate) time_range: Option<TimeRange>,
     pub(crate) viewing_condition: ViewingCondition,
     /// What psecheck does not check yet, for example regular patterns before it checks them. A
     /// pass says nothing about these. Added in schema version 1.2.
@@ -73,7 +76,33 @@ impl Report {
             viewing_condition,
             not_checked,
             rule_sets,
+            time_range: None,
         })
+    }
+
+    /// The same report, with verdicts that cover `range` of the file only.
+    ///
+    /// # Errors
+    ///
+    /// [`ReportError::EmptyTimeRange`] when the range does not end after it starts, and
+    /// [`ReportError::OutsideTheTimeRange`] when a failure, a warning or a stretch of the
+    /// transition count reaches outside it.
+    pub fn of_time_range(mut self, range: TimeRange) -> Result<Self, ReportError> {
+        if !range.to.is_after(range.from) {
+            return Err(ReportError::EmptyTimeRange);
+        }
+        for rule_set in &self.rule_sets {
+            let outside = rule_set
+                .spans()
+                .any(|(start, end)| range.from.is_after(start) || end.is_after(range.to));
+            if outside {
+                return Err(ReportError::OutsideTheTimeRange {
+                    rule_set: rule_set.id.clone(),
+                });
+            }
+        }
+        self.time_range = Some(range);
+        Ok(self)
     }
 
     /// The report as a JSON document: keys in a fixed order, indented by two spaces, ending in a
@@ -157,6 +186,23 @@ impl JsonSchema for Sha3Digest {
     }
 }
 
+/// A part of the file, in time from its first frame. The verdicts of a report with a time range
+/// cover the frames shown from `from` to `to`, both included, and say nothing about the rest of
+/// the file. Added in schema version 2.0.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, JsonSchema)]
+pub struct TimeRange {
+    /// Where the range starts.
+    pub from: Time,
+    /// Where the range ends.
+    pub to: Time,
+    /// How long before `from` the analysis started to read, so that every window of a rule set
+    /// that ends inside the range saw what it looks back over. Nothing found there is reported.
+    pub margin_before: Time,
+    /// How long after `to` the analysis went on reading, for the rule sets that decide a frame
+    /// only once the frames after it are known. Nothing found there is reported.
+    pub margin_after: Time,
+}
+
 /// What was decoded from the file.
 #[derive(Debug, Clone, PartialEq, Serialize, JsonSchema)]
 pub struct Video {
@@ -164,8 +210,9 @@ pub struct Video {
     pub width: u32,
     /// Frame height in pixels.
     pub height: u32,
-    /// From the start of the first frame to the end of the last.
-    pub duration: Time,
+    /// From the start of the first frame to the end of the last, or null when decoding stopped
+    /// after a time range that ended before the file did. Null allowed since schema version 2.0.
+    pub duration: Option<Time>,
     /// The colour description the analysis used.
     pub colour: ColourDescription,
 }
@@ -261,6 +308,23 @@ pub struct RuleSetResult {
 }
 
 impl RuleSetResult {
+    /// The start and end of every failure, warning and stretch of the transition count.
+    fn spans(&self) -> impl Iterator<Item = (Time, Time)> + '_ {
+        self.failures
+            .iter()
+            .map(|failure| (failure.start, failure.end))
+            .chain(
+                self.warnings
+                    .iter()
+                    .map(|warning| (warning.start, warning.end)),
+            )
+            .chain(
+                self.transition_counts
+                    .iter()
+                    .map(|stretch| (stretch.start, stretch.end)),
+            )
+    }
+
     /// Checks the rules [`Report::new`] documents for one entry.
     fn check(&self) -> Result<(), ReportError> {
         if (self.verdict == Verdict::Fail) == self.failures.is_empty() {
@@ -282,21 +346,7 @@ impl RuleSetResult {
                 rule_set: self.id.clone(),
             });
         }
-        let spans = self
-            .failures
-            .iter()
-            .map(|failure| (failure.start, failure.end))
-            .chain(
-                self.warnings
-                    .iter()
-                    .map(|warning| (warning.start, warning.end)),
-            )
-            .chain(
-                self.transition_counts
-                    .iter()
-                    .map(|stretch| (stretch.start, stretch.end)),
-            );
-        for (start, end) in spans {
+        for (start, end) in self.spans() {
             if start.is_after(end) {
                 return Err(ReportError::EndBeforeStart {
                     rule_set: self.id.clone(),
@@ -737,6 +787,13 @@ impl Time {
     pub(crate) fn hundredths(self) -> u64 {
         let hundredths = u128::from(self.numerator) * 100 / u128::from(self.denominator.get());
         u64::try_from(hundredths).unwrap_or(u64::MAX)
+    }
+
+    /// The time in whole thousandths of a second, rounded up.
+    pub(crate) fn thousandths_rounded_up(self) -> u64 {
+        let thousandths =
+            (u128::from(self.numerator) * 1_000).div_ceil(u128::from(self.denominator.get()));
+        u64::try_from(thousandths).unwrap_or(u64::MAX)
     }
 
     /// The time in seconds, for drawing.

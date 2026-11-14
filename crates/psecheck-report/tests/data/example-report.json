@@ -1,5 +1,5 @@
 {
-  "schema_version": "1.3",
+  "schema_version": "2.0",
   "tool_version": "0.1.0",
   "input": {
     "name": "clip.mp4",
@@ -21,6 +21,7 @@
       "range": "limited"
     }
   },
+  "time_range": null,
   "viewing_condition": {
     "source": "default",
     "display_width_css_px": 1920,

@@ -11,7 +11,8 @@ use psecheck_report::{
     ViewingCondition, Warning, WarningKind,
 };
 use support::{
-    default_viewing_condition, input, iso, itu, itu_pattern, nhk, number, time, video, wcag,
+    default_viewing_condition, input, iso, itu, itu_pattern, nhk, number, one_to_seven_seconds,
+    time, video, wcag,
 };
 
 fn example() -> Report {
@@ -58,6 +59,7 @@ fn has_no_overall_verdict() {
             "not_checked",
             "rule_sets",
             "schema_version",
+            "time_range",
             "tool_version",
             "video",
             "viewing_condition"
@@ -722,4 +724,87 @@ fn a_window_past_the_edge_of_the_frame_keeps_the_whole_window_as_its_region() {
     assert_eq!(area["region_pixels"], 4_000_000);
     assert_eq!(area["share"], 0.250_000_25);
     assert_eq!(area["region"]["width"], 1920);
+}
+
+#[test]
+fn a_report_of_the_whole_file_has_no_time_range() {
+    let value = json_value(&example());
+
+    assert_eq!(value["schema_version"], "2.0");
+    assert!(value["time_range"].is_null());
+    assert_eq!(value["video"]["duration"]["seconds"], 10);
+}
+
+/// The example, for the time range from 1 s to 7 s of a file whose length was not measured.
+fn example_of_a_time_range() -> Result<Report, ReportError> {
+    let mut video = video();
+    video.duration = None;
+    Report::new(
+        "0.1.0",
+        input(),
+        video,
+        default_viewing_condition(),
+        vec![],
+        vec![itu(), wcag(), nhk()],
+    )
+    .expect("the example report is consistent")
+    .of_time_range(one_to_seven_seconds())
+}
+
+#[test]
+fn a_report_of_a_time_range_says_which_range_and_what_was_read_around_it() {
+    let value = json_value(&example_of_a_time_range().expect("every span is inside"));
+
+    assert_eq!(
+        value["time_range"],
+        serde_json::json!({
+            "from": { "seconds": 1, "numerator": 1, "denominator": 1 },
+            "to": { "seconds": 7, "numerator": 7, "denominator": 1 },
+            "margin_before": { "seconds": 1.066, "numerator": 1066, "denominator": 1000 },
+            "margin_after": { "seconds": 0, "numerator": 0, "denominator": 1 },
+        })
+    );
+    assert!(value["video"]["duration"].is_null());
+}
+
+#[test]
+fn refuses_a_time_range_that_a_failure_reaches_outside() {
+    let mut range = one_to_seven_seconds();
+    range.from = time(2, 1);
+    let report = Report::new(
+        "0.1.0",
+        input(),
+        video(),
+        default_viewing_condition(),
+        vec![],
+        vec![itu()],
+    )
+    .expect("the example report is consistent");
+
+    assert_eq!(
+        report.of_time_range(range),
+        Err(ReportError::OutsideTheTimeRange {
+            rule_set: "itu-r-bt1702-3".to_owned()
+        })
+    );
+}
+
+#[test]
+fn refuses_a_time_range_that_does_not_end_after_it_starts() {
+    let mut range = one_to_seven_seconds();
+    range.to = range.from;
+    let report = Report::new(
+        "0.1.0",
+        input(),
+        video(),
+        default_viewing_condition(),
+        vec![],
+        vec![],
+    )
+    .expect("an empty report is consistent");
+
+    assert_eq!(
+        report.of_time_range(range),
+        Err(ReportError::EmptyTimeRange)
+    );
 }

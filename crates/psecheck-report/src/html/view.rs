@@ -40,6 +40,7 @@ pub(crate) struct EncodedStill<'report> {
 pub(crate) struct Page {
     title: String,
     counts: String,
+    time_range: Option<String>,
     not_checked: Option<String>,
     summary: Vec<SummaryRow>,
     viewing: Viewing,
@@ -165,17 +166,25 @@ struct Fact {
 
 impl Page {
     pub(crate) fn new(report: &Report, stills: &[EncodedStill<'_>]) -> Self {
-        let duration = report.video.duration;
+        let drawn = Drawn::of(report);
         Self {
             title: format!("psecheck report: {}", report.input.name),
             counts: counts(&report.rule_sets),
+            time_range: report.time_range.map(|range| {
+                format!(
+                    "Only part of the file was checked: from {} to {}. Each verdict covers this \
+                     time range only and says nothing about the rest of the file.",
+                    format::time(range.from),
+                    format::time(range.to)
+                )
+            }),
             not_checked: not_checked(&report.not_checked),
             summary: report.rule_sets.iter().map(summary_row).collect(),
             viewing: viewing(&report.viewing_condition),
             rule_sets: report
                 .rule_sets
                 .iter()
-                .map(|rule_set| rule_set_view(rule_set, duration, stills))
+                .map(|rule_set| rule_set_view(rule_set, drawn, stills))
                 .collect(),
             about: about(report),
             light: LIGHT,
@@ -184,7 +193,31 @@ impl Page {
             outline_inner: OUTLINE_INNER,
             drawing_width: coordinate(DRAWING_WIDTH),
             chart_height: coordinate(CHART_HEIGHT),
-            start_label: format::time(Time::new(0, NonZeroU64::MIN)),
+            start_label: format::time(drawn.start),
+        }
+    }
+}
+
+/// The stretch of time the timeline and the chart draw: the whole video, or the time range the
+/// verdicts cover.
+#[derive(Clone, Copy)]
+struct Drawn {
+    start: Time,
+    end: Time,
+}
+
+impl Drawn {
+    fn of(report: &Report) -> Self {
+        let zero = Time::new(0, NonZeroU64::MIN);
+        match report.time_range {
+            Some(range) => Self {
+                start: range.from,
+                end: range.to,
+            },
+            None => Self {
+                start: zero,
+                end: report.video.duration.unwrap_or(zero),
+            },
         }
     }
 }
@@ -431,7 +464,7 @@ pub(crate) fn viewing_description(condition: &ViewingCondition) -> String {
 
 fn rule_set_view(
     rule_set: &RuleSetResult,
-    duration: Time,
+    drawn: Drawn,
     stills: &[EncodedStill<'_>],
 ) -> RuleSetView {
     RuleSetView {
@@ -475,8 +508,8 @@ fn rule_set_view(
             "Light measured with {}.",
             photometric_model(rule_set.photometric_model)
         ),
-        timeline: timeline(rule_set, duration),
-        chart: chart(rule_set, duration),
+        timeline: timeline(rule_set, drawn),
+        chart: chart(rule_set, drawn),
     }
 }
 
@@ -582,11 +615,11 @@ fn still_view(encoded: &EncodedStill<'_>) -> StillView {
     }
 }
 
-/// The horizontal position of `time` on a drawing of the whole video.
-fn x_of(time: Time, duration: Time) -> f64 {
-    let total = duration.seconds();
+/// The horizontal position of `time` on a drawing of the whole video or the time range.
+fn x_of(time: Time, drawn: Drawn) -> f64 {
+    let total = drawn.end.seconds() - drawn.start.seconds();
     if total > 0.0 {
-        (time.seconds() / total).clamp(0.0, 1.0) * DRAWING_WIDTH
+        ((time.seconds() - drawn.start.seconds()) / total).clamp(0.0, 1.0) * DRAWING_WIDTH
     } else {
         0.0
     }
@@ -596,16 +629,16 @@ fn coordinate(value: f64) -> String {
     format!("{value:.1}")
 }
 
-fn bar(start: Time, end: Time, duration: Time) -> Bar {
-    let x = x_of(start, duration);
-    let width = (x_of(end, duration) - x).max(MIN_BAR_WIDTH);
+fn bar(start: Time, end: Time, drawn: Drawn) -> Bar {
+    let x = x_of(start, drawn);
+    let width = (x_of(end, drawn) - x).max(MIN_BAR_WIDTH);
     Bar {
         x: coordinate(x.min(DRAWING_WIDTH - MIN_BAR_WIDTH)),
         width: coordinate(width),
     }
 }
 
-fn timeline(rule_set: &RuleSetResult, duration: Time) -> Timeline {
+fn timeline(rule_set: &RuleSetResult, drawn: Drawn) -> Timeline {
     let mut entries: Vec<String> = rule_set
         .failures
         .iter()
@@ -637,14 +670,14 @@ fn timeline(rule_set: &RuleSetResult, duration: Time) -> Timeline {
         failures: rule_set
             .failures
             .iter()
-            .map(|failure| bar(failure.start, failure.end, duration))
+            .map(|failure| bar(failure.start, failure.end, drawn))
             .collect(),
         warnings: rule_set
             .warnings
             .iter()
-            .map(|warning| bar(warning.start, warning.end, duration))
+            .map(|warning| bar(warning.start, warning.end, drawn))
             .collect(),
-        end_label: format::time(duration),
+        end_label: format::time(drawn.end),
         entries,
     }
 }
@@ -660,7 +693,7 @@ fn series_class(kind: FailureKind) -> &'static str {
     }
 }
 
-fn chart(rule_set: &RuleSetResult, duration: Time) -> Chart {
+fn chart(rule_set: &RuleSetResult, drawn: Drawn) -> Chart {
     let highest_count = rule_set
         .transition_counts
         .iter()
@@ -692,7 +725,7 @@ fn chart(rule_set: &RuleSetResult, duration: Time) -> Chart {
         .map(|&kind| Series {
             class: series_class(kind),
             label: kind_label(kind).to_owned(),
-            points: step_points(&rule_set.transition_counts, kind, duration, &y_of),
+            points: step_points(&rule_set.transition_counts, kind, drawn, &y_of),
         })
         .collect();
     let counts_scene_changes = kinds.contains(&FailureKind::SceneChange);
@@ -720,7 +753,7 @@ fn chart(rule_set: &RuleSetResult, duration: Time) -> Chart {
             })
             .collect(),
         y_max,
-        end_label: format::time(duration),
+        end_label: format::time(drawn.end),
         summary: highest(&rule_set.transition_counts),
         scope_note: match rule_set.transition_counts_scope {
             CountScope::WholeVideo => None,
@@ -737,7 +770,7 @@ fn chart(rule_set: &RuleSetResult, duration: Time) -> Chart {
 fn step_points(
     stretches: &[CountStretch],
     kind: FailureKind,
-    duration: Time,
+    drawn: Drawn,
     y_of: &impl Fn(u32) -> f64,
 ) -> String {
     let mut own: Vec<&CountStretch> = stretches
@@ -749,22 +782,22 @@ fn step_points(
     let mut points = vec![format!("0.0,{base}")];
     let mut previous_end: Option<Time> = None;
     for stretch in own {
-        let start = coordinate(x_of(stretch.start, duration));
+        let start = coordinate(x_of(stretch.start, drawn));
         let height = coordinate(y_of(stretch.count));
         match previous_end {
             Some(end) if end.cmp_exact(stretch.start) == Ordering::Equal => {}
             Some(end) => {
-                let end = coordinate(x_of(end, duration));
+                let end = coordinate(x_of(end, drawn));
                 points.extend([format!("{end},{base}"), format!("{start},{base}")]);
             }
             None => points.push(format!("{start},{base}")),
         }
-        let end = coordinate(x_of(stretch.end, duration));
+        let end = coordinate(x_of(stretch.end, drawn));
         points.extend([format!("{start},{height}"), format!("{end},{height}")]);
         previous_end = Some(stretch.end);
     }
     if let Some(end) = previous_end {
-        points.push(format!("{},{base}", coordinate(x_of(end, duration))));
+        points.push(format!("{},{base}", coordinate(x_of(end, drawn))));
     }
     points.push(format!("{},{base}", coordinate(DRAWING_WIDTH)));
     points.join(" ")
@@ -823,7 +856,7 @@ fn about(report: &Report) -> Vec<Fact> {
         "{source}: {}",
         viewing_description(&report.viewing_condition)
     );
-    vec![
+    let mut facts = vec![
         Fact {
             label: "File",
             value: report.input.name.clone(),
@@ -838,12 +871,19 @@ fn about(report: &Report) -> Vec<Fact> {
         },
         Fact {
             label: "Video",
-            value: format!(
-                "{} x {} pixels, {} long",
-                report.video.width,
-                report.video.height,
-                format::time(report.video.duration)
-            ),
+            value: match report.video.duration {
+                Some(duration) => format!(
+                    "{} x {} pixels, {} long",
+                    report.video.width,
+                    report.video.height,
+                    format::time(duration)
+                ),
+                None => format!(
+                    "{} x {} pixels; its length was not measured, because decoding stopped after \
+                     the time range",
+                    report.video.width, report.video.height
+                ),
+            },
         },
         Fact {
             label: "Colour",
@@ -864,5 +904,21 @@ fn about(report: &Report) -> Vec<Fact> {
             label: "Report format",
             value: format!("JSON schema version {SCHEMA_VERSION}"),
         },
-    ]
+    ];
+    if let Some(range) = report.time_range {
+        facts.insert(
+            4,
+            Fact {
+                label: "Time range checked",
+                value: format!(
+                    "{} to {}, read from {} before it to {} after it",
+                    format::time(range.from),
+                    format::time(range.to),
+                    format::duration(range.margin_before),
+                    format::duration(range.margin_after)
+                ),
+            },
+        );
+    }
+    facts
 }

@@ -68,6 +68,14 @@ pub enum ReportError {
         /// The rule set's identifier.
         rule_set: String,
     },
+    /// A time range does not end after it starts.
+    EmptyTimeRange,
+    /// A failure, a warning or a stretch of the transition count reaches outside the time range
+    /// the report covers.
+    OutsideTheTimeRange {
+        /// The rule set's identifier.
+        rule_set: String,
+    },
 }
 
 impl fmt::Display for ReportError {
@@ -123,6 +131,13 @@ impl fmt::Display for ReportError {
             Self::DuplicateCountLimit { rule_set } => write!(
                 formatter,
                 "rule set {rule_set} gives more than one count limit for one kind"
+            ),
+            Self::EmptyTimeRange => {
+                formatter.write_str("the time range does not end after it starts")
+            }
+            Self::OutsideTheTimeRange { rule_set } => write!(
+                formatter,
+                "rule set {rule_set} reports a span that reaches outside the time range"
             ),
         }
     }

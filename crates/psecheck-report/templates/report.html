@@ -105,6 +105,7 @@ dl.about dd { margin: 0; }
 <header>
 <h1>{{ title }}</h1>
 <p class="counts">{{ counts }}</p>
+{% if let Some(time_range) = time_range %}<p class="time-range"><strong>{{ time_range }}</strong></p>{% endif %}
 {% if let Some(not_checked) = not_checked %}<p>{{ not_checked }}</p>{% endif %}
 </header>
 <main>

@@ -26,7 +26,7 @@ pub use model::{
     Area, ColourDescription, Comparison, CountLimit, CountScope, CountStretch, Curve, EvidenceNote,
     Failure, FailureKind, InputFile, Interpretation, Measurement, Number, PhotometricModel,
     Quantity, Region, Report, RuleSetKind, RuleSetResult, SCHEMA_VERSION, Sha3Digest, Time,
-    Verdict, Video, ViewingCondition, Warning, WarningKind, Window, WindowSize,
+    TimeRange, Verdict, Video, ViewingCondition, Warning, WarningKind, Window, WindowSize,
 };
 
 /// The JSON Schema of the JSON report, as the repository publishes it in

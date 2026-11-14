@@ -7,8 +7,8 @@ use std::num::{NonZeroU32, NonZeroU64};
 use psecheck_report::{
     Area, ColourDescription, Comparison, CountLimit, CountScope, CountStretch, Curve, EvidenceNote,
     Failure, FailureKind, InputFile, Interpretation, Measurement, Number, PhotometricModel,
-    Quantity, RuleSetKind, RuleSetResult, Sha3Digest, Still, StillImage, Time, Verdict, Video,
-    ViewingCondition, Warning, WarningKind, Window, WindowSize,
+    Quantity, RuleSetKind, RuleSetResult, Sha3Digest, Still, StillImage, Time, TimeRange, Verdict,
+    Video, ViewingCondition, Warning, WarningKind, Window, WindowSize,
 };
 
 pub fn time(numerator: u64, denominator: u64) -> Time {
@@ -38,13 +38,24 @@ pub fn video() -> Video {
     Video {
         width: 1920,
         height: 1080,
-        duration: time(300, 30),
+        duration: Some(time(300, 30)),
         colour: ColourDescription {
             primaries: "bt709".to_owned(),
             transfer: "bt709".to_owned(),
             matrix: "bt709".to_owned(),
             range: "limited".to_owned(),
         },
+    }
+}
+
+/// The time range from 1 s to 7 s, which holds every failure, warning and stretch of the
+/// fixtures, read with ITU-R's margins.
+pub fn one_to_seven_seconds() -> TimeRange {
+    TimeRange {
+        from: time(1, 1),
+        to: time(7, 1),
+        margin_before: time(1_066, 1_000),
+        margin_after: time(0, 1),
     }
 }
 
