@@ -6,17 +6,18 @@ What `psecheck <file>` tells you, and what it does not.
 
 | Code | Meaning |
 | --- | --- |
-| 0 | The file was analysed in full, and every rule set you checked passes. |
-| 1 | The file was analysed in full, and at least one rule set you checked fails. |
+| 0 | The file was analysed in full, and every rule set you checked passes. With `--from` or `--to`, every rule set passes in that time range only, not in the file. |
+| 1 | The file was analysed in full, and at least one rule set you checked fails. With `--from` or `--to`, at least one fails in that time range. |
 | 2 | No verdict. The file could not be analysed in full, or the command could not finish what you asked for. |
 
 Code 2 covers every case without a verdict: a file that does not exist or can't be read, a file
 that is not a video, a file damaged at any frame, a codec, pixel format or colour description
 psecheck has no reading for, a still image or a file with fewer than two frames, a report that
-can't be written, a file that changed while psecheck read it, a mistake in the arguments, and an
-internal error of the program. Standard error says what was wrong. Standard output is empty, and
-no report of that run is left on disk. A report an earlier run wrote to the same path stays, so
-read the exit code rather than checking whether the report file exists.
+can't be written, a file that changed while psecheck read it, a mistake in the arguments, a time
+range the file does not have, and an internal error of the program. Standard error says what was
+wrong. Standard output is empty, and no report of that run is left on disk. A report an earlier
+run wrote to the same path stays, so read the exit code rather than checking whether the report
+file exists.
 
 A rule set you did not select with `--standard` never changes the exit code.
 
@@ -58,6 +59,55 @@ get verdicts for your screen, state its picture size and your distance from it i
 psecheck --screen-mm 509x286 --viewing-distance-mm 711 video.mp4
 ```
 
+## Checking a time range
+
+`--from TIME` and `--to TIME` check only the part of the file between the two times, counted
+from its first frame and both included. A time is seconds, such as `90` or `90.5`, minutes and
+seconds, such as `1:30.5`, or hours, minutes and seconds, such as `1:01:30`. Either option can be
+left out: `--from 5:00` checks from 5 minutes to the end, `--to 30` the first 30 seconds. A frame
+counts as inside the range by the time it starts, the time the reports give it.
+
+```sh
+psecheck --from 5:00 --to 5:20 film.mov
+```
+
+A verdict then covers that time range only. It is not the file's verdict and says nothing about
+the rest of the file: a file whose range passes can fail elsewhere. The summary says so on its
+first line, the HTML report near its top, and the JSON report in its `time_range`, which is null
+for a check of the whole file.
+
+psecheck reads a little more than the range: a margin before it, so that the flashes and patterns
+just before the range count, and for the Trace Center proposal 20 ms after it. The margins come
+from the rule sets you check, about 1.1 s before the range for the rule sets the command offers
+today, and the reports give them. Nothing found in a margin is reported. A failure or a warning
+that goes on across an edge of the range is reported for the part inside it. psecheck decides
+whether a pattern draws a warning over every frame it read. A pattern that began in the margin
+can therefore draw a warning for its part inside the range.
+
+The verdict for a range is the verdict a video would get that holds only the frames psecheck read,
+from the start of the margin before to the end of the margin after. A check of the whole file can
+give another result for the same time range. psecheck remembers, for each pixel, whether its last
+change made it brighter or darker, and it keeps that for the whole file however long ago the
+change was. A check of the range starts without it, so a change that continues a run in the whole
+file can start a new run in the range. The margin before is the widest any rule set you check
+needs, so a rule set's verdict on a range can also change when you check other rule sets with it.
+A pattern that appears less than 0.5 s before the end of the frames psecheck read can get a
+short-pattern warning in the range, where the whole file shows it for longer and fails it after
+the range. An uncounted pattern that appears there gets no warning in the range, where the whole
+file warns once it has lasted 0.5 s.
+
+In every comparison so far the range found the same failures as the whole file or more, never
+fewer. The reason known is that a range starts a run where the whole file continues one, which
+adds a run and never takes one away. On real footage 16 of 23 ranges found more, see
+`docs/reference-set/real-footage.md`. That is what the analysis does today, not a promise. To know
+the file's verdict, check the whole file.
+
+The frames before the range are decoded and skipped, so a check of a range near the end of a long
+file still takes the time to decode the file up to there. Decoding stops after the margin and the
+few frames the decoder reads ahead, so psecheck does not see damage later in the file, and the
+JSON report gives no duration for the file. A range that ends where it starts or before, or that
+starts or ends after the end of the file, gets no verdict and exit code 2.
+
 ## A file without errors is no proof that it is complete
 
 psecheck refuses a file in which the decoder finds damage. Some damage leaves a file that is still
@@ -69,7 +119,8 @@ Check the duration and frame count in the report against what you expect.
 
 `--json PATH` writes the JSON report, and `--json -` writes it to standard output in place of the
 summary. Its schema is `crates/psecheck-report/schema/report.schema.json` in the psecheck
-repository, and `schema_version` says which version a report follows.
+repository, and `schema_version` says which version a report follows. Version 2.0 added the time
+range and allows a null duration.
 
 `--html PATH` writes the HTML report: one file that loads nothing, never plays the video and
 never animates. Each failure shows a still frame, the first frame of the failure, with the flash

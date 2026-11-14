@@ -90,6 +90,7 @@ How flashes are measured, summed up in the [analysis model](architecture/analysi
 - [ADR 0088](adr/0088-the-command-offers-a-rule-set-once-the-report-can-show-its-results.md): the command offers a rule set once the report can show its results
 - [ADR 0089](adr/0089-the-flash-tests-analyse-within-a-memory-limit.md): the flash tests analyse within a memory limit
 - [ADR 0123](adr/0123-rule-sets-share-a-counting-stage-while-their-runs-are-the-same.md): rule sets share a counting stage while their runs are the same
+- [ADR 0153](adr/0153-a-time-range-is-analysed-with-margins-the-rule-sets-set.md): what a time range's result means, and the margins the rule sets set around it
 
 How regular patterns are measured, summed up in the [pattern model](architecture/pattern-model.md):
 
@@ -119,6 +120,8 @@ The program:
   still frame, a white and a black stroke
 - [ADR 0032](adr/0032-tool-version-and-analysis-version-per-standard.md): a tool version plus an analysis version per
   standard
+- [ADR 0154](adr/0154-the-command-checks-a-time-range-given-with-from-and-to.md): `--from` and
+  `--to` check a time range, and every output says that its verdicts cover the range only
 - [ADR 0033](adr/0033-no-telemetry.md): no telemetry
 - [ADR 0029](adr/0029-name-psecheck.md): the name
 
@@ -167,6 +170,8 @@ Evidence and publication:
   rebuilds of documented broadcasts take the weakest stimulus the finding allows
 - [ADR 0104](adr/0104-the-list-of-real-broadcasts-is-a-toml-file-and-their-files-are-found-by-id.md):
   the list of real broadcasts is a TOML file, and their files are found by id
+- [ADR 0155](adr/0155-the-real-footage-check-reads-time-ranges-side-by-side.md): the real-footage
+  check reads time ranges of the long files, several files side by side
 - [ADR 0011](adr/0011-standards-texts-stay-out-of-the-repository.md): standards texts stay out of the repository
 - [ADR 0034](adr/0034-longevity-measures.md): measures against decay
 - [ADR 0040](adr/0040-vendor-the-trace-center-test-definitions.md): the Trace Center's test

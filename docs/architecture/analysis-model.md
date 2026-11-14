@@ -328,6 +328,12 @@ What decided each part:
 - Exact timestamps, no frame counting. At 30,000/1,001 frames per second, 30 frames last
   1.001 s. Seven runs spanning 30 frames pass and seven spanning 29 frames (0.9676 s) fail.
 
+`last_direction` has no time limit: a transition can continue a run that began minutes earlier.
+A check of a time range starts without it at the start of its margin, so it can count a run there
+that the whole video continues
+([ADR 0153](../adr/0153-a-time-range-is-analysed-with-margins-the-rule-sets-set.md),
+[issue 66](https://github.com/martinfrancois/psecheck/issues/66)).
+
 ### Pacing allowances are consequences
 
 ITU-R Guideline 1 accepts flashes whose leading edges are 360 ms or more apart at 50 Hz, or 334 ms

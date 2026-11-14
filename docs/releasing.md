@@ -52,8 +52,11 @@ numbers, which a release never changes.
    A manual run also starts the macOS and Windows jobs. Or check out the branch and run `ci/run`.
 3. Check the real broadcasts the owner holds, as [the reference set](reference-set/README.md)
    says: `PSECHECK_BROADCASTS=/path/to/directory ci/run`.
-4. Optionally do a dry run of the release build on the branch, see below.
-5. Merge the release pull request with a rebase merge, but only once the repository is public:
+4. Check the real footage whole, not only in its time ranges, as
+   [real footage](reference-set/real-footage.md#time-ranges) says:
+   `PSECHECK_FOOTAGE=/path/to/footage ci/run cargo xtask real-footage --whole-file`.
+5. Optionally do a dry run of the release build on the branch, see below.
+6. Merge the release pull request with a rebase merge, but only once the repository is public:
    on a private one the attestation step fails and the version is lost, see below. The push to
    `main` runs release-please, which creates a draft release with its tag and calls
    `.github/workflows/release.yml`. That workflow builds and checks the five archives, writes the

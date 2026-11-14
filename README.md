@@ -73,6 +73,7 @@ psecheck --standard itu-r-bt1702-3,wcag-2-3-1 video.mp4
 psecheck --screen-mm 509x286 --viewing-distance-mm 711 video.mp4
 psecheck --json report.json --html report.html video.mp4
 psecheck --json - video.mp4 > report.json            # JSON in place of the summary
+psecheck --from 5:00 --to 5:20 film.mov               # only that time range
 ```
 
 `psecheck --help` lists the options and the identifier of each rule set. The exit code is 0 when

@@ -279,6 +279,19 @@ The result of one analysis of one video, written as JSON for programs or as one 
 people. Both forms hold the same facts.
 _Avoid_: Certificate, result file
 
+**Time range**:
+The part of a file a check covers when the user gives `--from` or `--to`: the frames whose time
+from the first frame lies between the two, both included. Each verdict then covers the time range
+only, and is the verdict a video holding only the frames from the start of the margin before to
+the end of the margin after would get. A check of the whole file can give another verdict there.
+_Avoid_: Segment, clip (for a part of a file), excerpt
+
+**Margin**:
+The video an analysis of a time range reads before and after it so that every window ending in
+the range sees what it looks back over. Its length comes from the rule sets; nothing found in a
+margin is reported.
+_Avoid_: Lead-in (that is the copies of the first frame in a test definition), padding
+
 **Still frame**:
 One decoded frame from a failure, shown in the HTML report as a single image with the flash area
 outlined. The report never shows motion.

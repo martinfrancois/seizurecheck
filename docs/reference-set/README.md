@@ -65,6 +65,13 @@ The test does not check the time range: the list gives it in the broadcast's own
 may start anywhere in the broadcast. [ADR 0104](../adr/0104-the-list-of-real-broadcasts-is-a-toml-file-and-their-files-are-found-by-id.md)
 records these choices.
 
+A long recording could be checked in its failing part only, as the real footage is, with the
+analysis's time range ([ADR 0153](../adr/0153-a-time-range-is-analysed-with-margins-the-rule-sets-set.md)).
+That needs the time range in the file's own time, so each entry would first need the offset of its
+file into the broadcast. A range's verdict can also differ from the whole file's in the same span,
+so a broadcast whose documented outcome is a pass needs care. The test reads every file whole
+until then.
+
 ## Rebuilds
 
 For the ten A entries and two documented passes, `psecheck_testgen::documented` renders a small
