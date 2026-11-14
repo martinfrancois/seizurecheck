@@ -22,19 +22,49 @@ ci/run cargo xtask real-footage harmless            # the harmless clips, downlo
 ci/run cargo xtask real-footage flashing            # the footage that flashes
 ci/run cargo xtask real-footage sea-waves-pier.webm # one clip by name
 ci/run cargo xtask real-footage --offline           # only what the directory holds
+ci/run cargo xtask real-footage --whole-file        # every file whole, before a release
+ci/run cargo xtask real-footage --jobs 2            # two files side by side instead of four
 ```
 
 The task downloads the media repository's `manifest.json` at the pinned commit and takes each
 clip's address and SHA3-256 digest from it. It downloads a missing file, refuses one whose digest
-differs, builds the command in the release profile and runs `psecheck --json -` on one clip at a
-time. Each line of its output says `checked` with the time and the verdicts, `skipped` with the
+differs, builds the command in the release profile and runs `psecheck --json -` on up to four
+files side by side; a file with frames larger than 1080p, or of a size the lists don't give, runs
+alone, so that memory stays under about 6 GB. `--jobs N` changes the four. The output and the
+results come in the order of the lists whatever the number. Each line of its output says
+`checked` with the time and the verdicts, `skipped` with the
 reason, `changed` for a verdict or analysis version that differs from the results file, or
 `finding` for a difference from the expectation that no finding explains. It ends with a count
 of checked, skipped and failed clips, and fails when anything changed or is unexplained.
 
 `ci/run` with `PSECHECK_FOOTAGE` set adds `cargo xtask real-footage --offline harmless` to the
 checks. It downloads nothing. With the pattern check it took 31 minutes on a 24-core machine
-shared with other work, at a load average of 15 to 20.
+shared with other work, at a load average of 15 to 20, one clip at a time. A run of every clip
+with the pattern check, four files side by side and the long files in their time ranges, took
+24 min 22 s on the same machine at a load average of 6 to 9.
+
+### Time ranges
+
+A long file that flashes names in `real-footage.toml` the time ranges to check, as `time_ranges`
+with times as `psecheck --from` and `--to` take them. The task then runs psecheck once per range
+instead of once on the whole file, and pins each result under the file's name followed by the
+range, such as `tears_of_steel_720p.mov from 5:03 to 5:14`. A result under the file's name alone
+comes from the whole file. The ranges hold every span where a rule set fails on the whole file and
+every span this page discusses, each with at least 3 s on both sides, and some that pass.
+
+A range's result is the result of a video holding only the frames psecheck read for it, from its
+margin before to its margin after
+([ADR 0153](../adr/0153-a-time-range-is-analysed-with-margins-the-rule-sets-set.md)). The whole
+file can give another result in the same range, because the analysis remembers each pixel's last
+direction of change for the whole file, and two ranges do differ today, see
+[Results in time ranges](#results-in-time-ranges). The pins are there to show which clips change
+when the analysis changes, and a range shows that as well as the whole file does. Don't widen a
+range to make it agree with the whole file.
+
+`--whole-file` checks every file whole and compares with the results of the whole files, which
+stay pinned. Run it before a release, and when a change could move a failure into a part of a long
+file that no range covers. When a whole-file run shows a new failing span, give it a range.
+[ADR 0155](../adr/0155-the-real-footage-check-reads-time-ranges-side-by-side.md) records why.
 
 ### When the results change
 
@@ -45,6 +75,7 @@ the pull request which clips changed and why:
 
 ```sh
 ci/run cargo xtask real-footage --record
+ci/run cargo xtask real-footage --record --whole-file   # the whole-file results, before a release
 ```
 
 A change that alters a verdict also raises that rule set's analysis version
@@ -170,6 +201,37 @@ What is on screen, from the stills and contact sheets:
 In every file, psecheck reports flashing where the frames show it, at the time they show it. Where
 it reports more, the cause is motion (finding 1), or, for six spans of Tears of Steel, something
 the stills can't settle.
+
+### Results in time ranges
+
+The results above come from whole files. A run without `--whole-file` checks the three long files
+that flash in their time ranges instead, 23 ranges in all, and `Lightningblackout1.webm` and
+`Arm-Stroboscope_RaumZeitPiraten.mp4` whole: the first is 15 s long, and the second fails almost
+throughout its 47 s, so its ranges would cover the whole file. The ranges were compared with the
+whole files on the branch that added them, failure by failure:
+
+| File | Ranges | Same failures as the whole file | Where the range finds more |
+| --- | --- | --- | --- |
+| `DOD_100849516-720x406-800k.mp4` | 3 | 1:00 to 1:10, 2:21 to 2:36 | 3:04 to 3:11: WCAG fails at 187.05 to 187.42 s on 4,975 pixels, where the whole file passes WCAG; the Trace failure there covers 5,410 pixels instead of 3,079 |
+| `Lightningstorm01.webm` | 3 | 0:59 to 1:13, 2:00 to 2:10 | 3:11 to 3:18: the failures at 194.32 to 194.81 s cover up to 1.3% more pixels under ITU-R, Ofcom, ISO and Trace |
+| `tears_of_steel_720p.mov` | 17 | 0:08 to 0:17, 3:27 to 3:35, 11:50 to 11:57 | the other 14: a larger area for at least one failure, up to 151,056 pixels instead of 105,885 for the Trace failure on the hologram at 308.4 s; in five ranges a failure starts one frame earlier, and in one a WCAG failure ends one frame later |
+
+Every verdict is the same as the whole file's, except WCAG in DOD 3:04 to 3:11. Both are pinned:
+the whole file fails WCAG for the flashes at 151.7 s, and the range fails it for 187.05 s. In
+none of the ranges is a failure of the whole file missing, shorter or smaller.
+
+The cause is the direction each pixel's last change took. The analysis keeps it for the whole
+file, so in the whole file a change can continue a run that began long before, and does not count
+again. A range starts without it, from its margin before, and counts that change as a new run.
+Starting earlier removes the difference: DOD from 3:00 instead of 3:04, and Lightningstorm from
+2:30 instead of 3:11, give the whole file's failures, while Lightningstorm from 3:05 still finds
+more. That a range finds more and never less is what these comparisons show for today's analysis,
+not a promise. [Issue 66](https://github.com/martinfrancois/psecheck/issues/66) asks whether the
+direction should expire.
+
+After the pattern check merged, the ranges' reports were made again: their failures and warnings
+did not change, and none holds a pattern failure or warning. DOD and Lightningstorm, analysed whole
+again, hold none either and give the same differences.
 
 ### Time and peak memory
 
@@ -307,12 +369,18 @@ At 1920 by 1080, in either orientation, psecheck handles 9 to 14 frames per seco
 534, 814 to 942 MiB at 1920 by 1080, and 3.6 to 3.7 GiB at 4K. A 10-minute 4K film at 24 frames
 per second would take about two hours today. These numbers are the baseline for work on speed.
 
-### 6. A time range would save most of the time on long files
+### 6. Time ranges shorten the run
 
-The command analyses the whole file. `tears_of_steel_720p.mov` took 595 s for 734 s of film, of
+The command analysed the whole file. `tears_of_steel_720p.mov` took 595 s for 734 s of film, of
 which 2.5 s are the ranges the research found. The DVIDS clip took 112.6 s for 359 s of video
-where 1.2 s matter. [Issue 40](https://github.com/martinfrancois/psecheck/issues/40) proposes an
-option for it.
+where 1.2 s matter. [Issue 40](https://github.com/martinfrancois/psecheck/issues/40) asked for an
+option, and `--from` and `--to` now give it. With the three long files in their ranges, four files
+side by side, the whole run took 11 min 40 s on the branch that added them, against 34 min 0 s for
+whole files one at a time on `main` at 613346f, though the machine was less loaded in the second
+run ([ADR 0155](../adr/0155-the-real-footage-check-reads-time-ranges-side-by-side.md)). The 17
+ranges of Tears of Steel took 94 s at most each. Both runs came before the pattern check, which
+reads every pixel of every frame; with it, the run in ranges took 24 min 22 s. A range can find
+more than the whole file in the same span, see [Results in time ranges](#results-in-time-ranges).
 
 ## Licences
 
