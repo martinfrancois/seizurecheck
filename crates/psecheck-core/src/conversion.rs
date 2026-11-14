@@ -173,14 +173,27 @@ pub fn ycbcr_to_rgb(
 ///
 /// When `row` is not below the frame's height.
 pub fn rgb_row(frame: &Frame, row: usize, out: &mut Vec<[u16; 3]>) {
+    out.clear();
+    out.resize(frame.width(), [0; 3]);
+    rgb_row_into(frame, row, out);
+}
+
+/// Sets `out`, which holds one pixel per column, to the R'G'B' code values of
+/// one row of `frame`, left to right, by the rule of [`rgb_row`].
+///
+/// # Panics
+///
+/// When `row` is not below the frame's height, or `out` does not hold one
+/// pixel per column.
+pub(crate) fn rgb_row_into(frame: &Frame, row: usize, out: &mut [[u16; 3]]) {
     let width = frame.width();
     assert!(row < frame.height(), "row {row} is outside the frame");
-    out.clear();
+    assert_eq!(out.len(), width, "one pixel per column");
     match frame.pixels() {
         Pixels::PackedRgb(samples) => {
             let row_samples = &samples[row * width * RGB_COMPONENTS..][..width * RGB_COMPONENTS];
             let (pixels, _) = row_samples.as_chunks::<RGB_COMPONENTS>();
-            out.extend_from_slice(pixels);
+            out.copy_from_slice(pixels);
         }
         Pixels::PlanarYCbCr {
             subsampling,
@@ -197,9 +210,9 @@ pub fn rgb_row(frame: &Frame, row: usize, out: &mut Vec<[u16; 3]>) {
             let luma = &y[row * width..][..width];
             let cb = &cb[chroma_start..][..chroma_width];
             let cr = &cr[chroma_start..][..chroma_width];
-            out.extend(luma.iter().enumerate().map(|(column, &luma)| {
-                converter.convert([luma, cb[column >> shift], cr[column >> shift]])
-            }));
+            for (column, (&luma, out)) in luma.iter().zip(out).enumerate() {
+                *out = converter.convert([luma, cb[column >> shift], cr[column >> shift]]);
+            }
         }
     }
 }

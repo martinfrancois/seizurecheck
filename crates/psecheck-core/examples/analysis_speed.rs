@@ -25,8 +25,11 @@
 //! - `--size 2160p`: frames of 3840 by 2160 pixels instead of 1920 by 1080;
 //! - `--frames <n>`: `n` frames per run instead of 150, at least 1;
 //! - `--repeat <n>`: each run `n` times, printing the fastest, so that other
-//!   work on the machine weighs less.
+//!   work on the machine weighs less;
+//! - `--threads <n>`: the analysis on `n` threads instead of the calling
+//!   thread alone.
 
+use std::num::NonZeroUsize;
 use std::time::{Duration, Instant};
 
 use psecheck_core::analysis::{Analyzer, Verdict};
@@ -122,7 +125,13 @@ struct Measured {
 
 /// Analyses one generated video and returns the time spent in `push` and
 /// `finish`, and how many rule sets it fails.
-fn run(picture: Picture, content: Content, rule_sets: &[RuleSet], frames: usize) -> Measured {
+fn run(
+    picture: Picture,
+    content: Content,
+    rule_sets: &[RuleSet],
+    frames: usize,
+    threads: NonZeroUsize,
+) -> Measured {
     let format = content.format;
     let time_base = TimeBase::new(1, FRAMES_PER_SECOND).expect("a frame rate above zero");
     let mut workload = Workload::new(
@@ -131,8 +140,9 @@ fn run(picture: Picture, content: Content, rule_sets: &[RuleSet], frames: usize)
         usize::try_from(format.height).expect("a height fits in usize"),
         Palette::new(format.bit_depth.bits(), content.encoding),
     );
-    let mut analyzer =
-        Analyzer::new(rule_sets, ViewingCondition::Default, format).expect("a supported format");
+    let mut analyzer = Analyzer::new(rule_sets, ViewingCondition::Default, format)
+        .and_then(|analyzer| analyzer.with_threads(threads))
+        .expect("a supported format and the threads");
     let mut spent = Duration::ZERO;
     for pts in 0..i64::try_from(frames).expect("a frame count fits in i64") {
         let frame = frame(format, Timestamp { pts, time_base }, &workload.next_frame());
@@ -181,6 +191,7 @@ struct Options {
     size: (u32, u32),
     frames: usize,
     repeat: usize,
+    threads: NonZeroUsize,
 }
 
 fn options() -> Options {
@@ -191,6 +202,7 @@ fn options() -> Options {
         size: (1920, 1080),
         frames: 150,
         repeat: 1,
+        threads: NonZeroUsize::MIN,
     };
     let mut arguments = std::env::args().skip(1);
     while let Some(argument) = arguments.next() {
@@ -215,6 +227,10 @@ fn options() -> Options {
             }
             "--frames" => options.frames = number("--frames", value("--frames")).max(1),
             "--repeat" => options.repeat = number("--repeat", value("--repeat")).max(1),
+            "--threads" => {
+                options.threads = NonZeroUsize::new(number("--threads", value("--threads")))
+                    .expect("--threads takes a whole number above 0");
+            }
             other if other.starts_with("--") => panic!("there is no option {other}"),
             _ => options.selections.push(argument),
         }
@@ -326,7 +342,7 @@ fn main() {
             }
             reset_peak_memory();
             let fastest = (0..options.repeat)
-                .map(|_| run(picture, content, rule_sets, options.frames))
+                .map(|_| run(picture, content, rule_sets, options.frames, options.threads))
                 .min_by_key(|measured| measured.spent)
                 .expect("at least one run");
             let frames = u32::try_from(options.frames).expect("a frame count fits in u32");

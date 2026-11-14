@@ -1,5 +1,6 @@
 //! Test definitions, and the glue that feeds rendered frames to the analysis.
 
+use std::num::NonZeroUsize;
 use std::sync::{Condvar, Mutex, PoisonError};
 
 use psecheck_core::analysis::{Analysis, Analyzer, RuleSetResult, Verdict};
@@ -376,7 +377,8 @@ fn rendered(
 /// three broadcast rule sets and NHK/JBA with their pattern rules fit, as
 /// the Trace tests run them, at 850 MB each. An analysis that is larger than
 /// the limit runs alone. A test that analyses a large frame must go through
-/// `analyse_frames` or `analyse_frames_with_patterns`. See
+/// `analyse_frames`, `analyse_frames_with_patterns` or
+/// `analyse_frames_on_threads`. See
 /// `docs/adr/0118-the-flash-tests-analyse-without-the-pattern-check-within-a-1-8-gb-limit.md`.
 const ANALYSIS_BYTES_AT_ONCE: u64 = 1_800_000_000;
 
@@ -484,10 +486,22 @@ pub fn analyse_frames_with_patterns(
     frames: impl Iterator<Item = Frame>,
     rule_sets: &[RuleSet],
 ) -> Analysis {
+    analyse_frames_on_threads(viewing_condition, frames, rule_sets, NonZeroUsize::MIN)
+}
+
+/// Analyses `frames` like [`analyse_frames_with_patterns`], with the work on
+/// each frame split over `threads` threads.
+pub fn analyse_frames_on_threads(
+    viewing_condition: ViewingCondition,
+    frames: impl Iterator<Item = Frame>,
+    rule_sets: &[RuleSet],
+    threads: NonZeroUsize,
+) -> Analysis {
     let mut frames = frames.peekable();
     let format = *frames.peek().expect("at least one frame").format();
     let _memory = AnalysisMemory::of(&format, rule_sets);
     let mut analyzer = Analyzer::new(rule_sets, viewing_condition, format)
+        .and_then(|analyzer| analyzer.with_threads(threads))
         .expect("content the rule sets can measure");
     for frame in frames {
         analyzer.push(&frame).expect("frames in order");

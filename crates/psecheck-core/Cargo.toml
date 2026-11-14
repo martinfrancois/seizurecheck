@@ -11,6 +11,10 @@ publish.workspace = true
 # The power function behind the lookup tables. std's `f64::powf` calls the
 # platform's maths library, which can differ in the last bit between platforms.
 libm = { version = "=0.2.16", default-features = false }
+# Threads for the work on the bands of a frame. Its parallel iterators keep the
+# order of the bands, so the results combine the same way on any number of
+# threads. See docs/adr/0124-work-on-a-frame-runs-in-bands-of-16-rows.md
+rayon = { version = "=1.12.0", default-features = false }
 
 [dev-dependencies]
 # Test definitions and the Trace Center's test media, rendered to frames.

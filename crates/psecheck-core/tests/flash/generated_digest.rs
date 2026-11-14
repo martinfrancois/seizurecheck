@@ -13,6 +13,8 @@
 //! them as they are. A change that alters a result on purpose raises the analysis versions of
 //! the rule sets it reaches, as `result_digest.rs` asks, and pins the new digests here.
 
+use std::num::NonZeroUsize;
+
 use psecheck_core::analysis::Analysis;
 use psecheck_core::colour::{ColourDescription, Matrix, Primaries, Range, Transfer};
 use psecheck_core::frame::{
@@ -24,11 +26,12 @@ use psecheck_testgen::workload::{Encoding, Palette, Picture, Workload, planes_42
 use sha3::{Digest, Sha3_256};
 
 use crate::result_digest::{flash_text, hex, result_text};
-use crate::support::analyse_frames_with_patterns;
+use crate::support::{analyse_frames_on_threads, analyse_frames_with_patterns};
 
 /// The frame size: odd in both directions, so that the last column and row of 4:2:0 content
 /// have a chroma sample of their own. Under the default viewing condition the windows of WCAG
-/// and the Trace proposal scale to 85 by 64 and 104 by 104 pixels.
+/// and the Trace proposal scale to 85 by 64 and 104 by 104 pixels. The 271 rows are 16 bands
+/// of 16 rows, where the work on a frame splits over threads, and a last band of 15.
 const WIDTH: u32 = 483;
 const HEIGHT: u32 = 271;
 
@@ -102,6 +105,16 @@ impl Case {
 
     fn analysis(self) -> Analysis {
         analyse_frames_with_patterns(ViewingCondition::Default, self.frames(), &RULE_SETS)
+    }
+
+    fn analysis_on_threads(self, threads: usize) -> Analysis {
+        let threads = NonZeroUsize::new(threads).expect("at least one thread");
+        analyse_frames_on_threads(
+            ViewingCondition::Default,
+            self.frames(),
+            &RULE_SETS,
+            threads,
+        )
     }
 }
 
@@ -337,6 +350,20 @@ fn every_rule_set_finds_alone_what_it_finds_with_the_others() {
                 std::slice::from_ref(with_the_others),
                 "{} alone on {}",
                 rule_set.standard,
+                case.name
+            );
+        }
+    }
+}
+
+#[test]
+fn every_number_of_threads_gives_the_same_analysis() {
+    for (case, _) in &PINNED {
+        let on_one_thread = case.analysis_on_threads(1);
+        for threads in [2, 3, 16] {
+            assert!(
+                case.analysis_on_threads(threads) == on_one_thread,
+                "{} gives another analysis on {threads} threads than on one",
                 case.name
             );
         }

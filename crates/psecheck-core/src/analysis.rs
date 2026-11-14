@@ -20,9 +20,11 @@
 #![deny(clippy::float_arithmetic)]
 
 use core::fmt;
+use core::num::NonZeroUsize;
 
+use crate::bands::Bands;
 use crate::colour::Transfer;
-use crate::conversion::rgb_row;
+use crate::conversion::rgb_row_into;
 use crate::flash::admission::{FinePatternFilter, FrameSize, Scratch, SynchronyGate};
 use crate::flash::clock::{Clock, ClockError, Edge, FrameNumber};
 use crate::flash::counting::{Counter, FlashArea};
@@ -306,6 +308,8 @@ pub enum AnalysisError {
     /// No frame of the video starts inside the time range the analysis was
     /// limited to.
     NoFrameInTheTimeRange,
+    /// The system did not start the threads the analysis was asked to use.
+    ThreadsNotStarted,
 }
 
 impl fmt::Display for AnalysisError {
@@ -347,6 +351,9 @@ impl fmt::Display for AnalysisError {
             Self::NoFrameInTheTimeRange => formatter.write_str(
                 "no frame of the video starts inside the time range, so there is nothing to give a verdict on",
             ),
+            Self::ThreadsNotStarted => {
+                formatter.write_str("the system did not start the threads for the analysis")
+            }
         }
     }
 }
@@ -371,14 +378,22 @@ impl PhotometryStage {
         self.saturated_red.start_frame(number, keep_from);
     }
 
-    /// Sets the luminance and the saturated-red flag of the newest frame's
-    /// pixels from `first` on, from one row of R'G'B' code values.
-    fn measure_row(&mut self, row: &[[u16; 3]], first: usize) {
-        let luminance = &mut self.luminance.now_mut()[first..][..row.len()];
-        let saturated_red = &mut self.saturated_red.now_mut()[first..][..row.len()];
-        for ((&rgb, luminance), saturated_red) in row.iter().zip(luminance).zip(saturated_red) {
-            (*luminance, *saturated_red) = self.photometer.luminance_and_saturated_red(rgb);
-        }
+    /// Measures the luminance and the saturated-red flag of the newest
+    /// frame from its R'G'B' `code_values`, one band at a time.
+    fn measure(&mut self, code_values: &[[u16; 3]], bands: &Bands) {
+        let photometer = &self.photometer;
+        bands.map_two(
+            self.luminance.now_mut(),
+            self.saturated_red.now_mut(),
+            |first, luminance, saturated_red| {
+                let code_values = &code_values[first..][..luminance.len()];
+                for ((&rgb, luminance), saturated_red) in
+                    code_values.iter().zip(luminance).zip(saturated_red)
+                {
+                    (*luminance, *saturated_red) = photometer.luminance_and_saturated_red(rgb);
+                }
+            },
+        );
     }
 }
 
@@ -1171,7 +1186,9 @@ pub struct Analyzer {
     red_detections: Vec<RedDetectionStage>,
     countings: Vec<CountingStage>,
     rules: Vec<RuleState>,
-    row: Vec<[u16; 3]>,
+    /// The bands the stages before counting split the frame into, and the
+    /// threads that work on them.
+    bands: Bands,
     scratch: Scratch,
     /// The timestamps of every frame, when a rule set checks patterns.
     timeline: Option<Timeline>,
@@ -1245,7 +1262,7 @@ impl Analyzer {
             red_detections: Vec::new(),
             countings: Vec::new(),
             rules: Vec::new(),
-            row: Vec::new(),
+            bands: Bands::new(frame.width),
             scratch: Scratch::default(),
             timeline: None,
             patterns: Vec::new(),
@@ -1324,6 +1341,25 @@ impl Analyzer {
         }
         analyzer.stand_in_for_merging_stages();
         Ok(analyzer)
+    }
+
+    /// Splits the work on each frame over `threads` threads, which the
+    /// analysis starts and keeps until it is finished. An analysis started
+    /// with [`Analyzer::new`] works on the calling thread alone, as one
+    /// thread does here.
+    ///
+    /// The work of one frame waits for all of it to end, so `push` returns
+    /// once the frame is analysed, as on one thread. Every result is the same
+    /// for every number of threads.
+    ///
+    /// # Errors
+    ///
+    /// [`AnalysisError::ThreadsNotStarted`] when the system does not start
+    /// the threads.
+    pub fn with_threads(mut self, threads: NonZeroUsize) -> Result<Self, AnalysisError> {
+        self.bands = Bands::with_threads(self.frame.width, threads)
+            .map_err(|_| AnalysisError::ThreadsNotStarted)?;
+        Ok(self)
     }
 
     /// The index of the photometry stage for `model`, added when no rule set
@@ -1707,13 +1743,15 @@ impl Analyzer {
             stage.start_frame(number, keep_from);
         }
         let width = frame.width();
-        for index in 0..frame.height() {
-            rgb_row(frame, index, &mut self.row);
-            let first = index * width;
-            self.code_values.now_mut()[first..][..width].copy_from_slice(&self.row);
-            for stage in &mut self.photometries {
-                stage.measure_row(&self.row, first);
+        // A band is whole rows.
+        self.bands.map(self.code_values.now_mut(), |first, band| {
+            for (row, code_values) in (first / width..).zip(band.chunks_exact_mut(width)) {
+                rgb_row_into(frame, row, code_values);
             }
+        });
+        let code_values = self.code_values.now();
+        for stage in &mut self.photometries {
+            stage.measure(code_values, &self.bands);
         }
     }
 
@@ -1723,23 +1761,45 @@ impl Analyzer {
             let reach = Reach::of(&self.clock, stage.lookback);
             stage.gap_above_lookback |= reach.from < reach.within;
             let luminance = &self.photometries[stage.photometry].luminance;
+            let now = luminance.now();
             let earlier: Vec<&[u32]> = luminance.since(reach.from).collect();
-            stage.any_transition = if stage.measures_origins {
-                detect_with_origins(
-                    luminance.now(),
-                    &earlier,
-                    stage.critical_difference,
+            let earlier_band = |first: usize, pixels: usize| -> Vec<&[u32]> {
+                earlier
+                    .iter()
+                    .map(|plane| &plane[first..][..pixels])
+                    .collect()
+            };
+            let critical = stage.critical_difference;
+            stage.transitions.resize(now.len(), None);
+            let any_of_band = if stage.measures_origins {
+                stage.origins.resize(now.len(), 0);
+                self.bands.map_two(
                     &mut stage.transitions,
                     &mut stage.origins,
+                    |first, transitions, origins| {
+                        let pixels = transitions.len();
+                        detect_with_origins(
+                            &now[first..][..pixels],
+                            &earlier_band(first, pixels),
+                            critical,
+                            transitions,
+                            origins,
+                        )
+                    },
                 )
             } else {
-                detect(
-                    luminance.now(),
-                    &earlier,
-                    stage.critical_difference,
-                    &mut stage.transitions,
-                )
+                self.bands
+                    .map(&mut stage.transitions, |first, transitions| {
+                        let pixels = transitions.len();
+                        detect(
+                            &now[first..][..pixels],
+                            &earlier_band(first, pixels),
+                            critical,
+                            transitions,
+                        )
+                    })
             };
+            stage.any_transition = any_of_band.contains(&true);
         }
         for stage in &mut self.red_detections {
             let reach = Reach::of(&self.clock, stage.lookback);
@@ -1753,18 +1813,30 @@ impl Analyzer {
                     code_values,
                 })
                 .collect();
-            let detected = red::detect(
-                RedPlanes {
-                    saturated_red: photometry.saturated_red.now(),
-                    code_values: self.code_values.now(),
-                },
-                &earlier,
-                &photometry.photometer,
-                stage.distance,
-                &mut stage.transitions,
-            );
-            stage.any_transition = detected.any;
-            stage.against_black |= detected.against_black;
+            let now = RedPlanes {
+                saturated_red: photometry.saturated_red.now(),
+                code_values: self.code_values.now(),
+            };
+            let (photometer, distance) = (&photometry.photometer, stage.distance);
+            stage.transitions.resize(now.saturated_red.len(), None);
+            let detected = self
+                .bands
+                .map(&mut stage.transitions, |first, transitions| {
+                    let pixels = transitions.len();
+                    let earlier: Vec<RedPlanes<'_>> = earlier
+                        .iter()
+                        .map(|planes| planes.band(first, pixels))
+                        .collect();
+                    red::detect(
+                        now.band(first, pixels),
+                        &earlier,
+                        photometer,
+                        distance,
+                        transitions,
+                    )
+                });
+            stage.any_transition = detected.iter().any(|of_band| of_band.any);
+            stage.against_black |= detected.iter().any(|of_band| of_band.against_black);
         }
     }
 

@@ -18,6 +18,16 @@ pub(crate) struct RedPlanes<'a> {
     pub(crate) code_values: &'a [[u16; 3]],
 }
 
+impl RedPlanes<'_> {
+    /// The `pixels` pixels of the planes from `first` on.
+    pub(crate) fn band(self, first: usize, pixels: usize) -> Self {
+        Self {
+            saturated_red: &self.saturated_red[first..][..pixels],
+            code_values: &self.code_values[first..][..pixels],
+        }
+    }
+}
+
 /// A red transition of one pixel.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct RedTransition {
@@ -85,34 +95,36 @@ pub(crate) struct Detected {
     pub(crate) against_black: bool,
 }
 
-/// The red transition of every pixel at the newest frame.
+/// The red transition of every pixel of a band of the newest frame.
 ///
-/// `now` holds the newest frame and `earlier` the frames inside the lookback,
-/// newest first.
+/// `now` holds the band at the newest frame and `earlier` the same band at
+/// the frames inside the lookback, newest first. `transitions` gets one
+/// transition or `None` per pixel of the band.
 pub(crate) fn detect(
     now: RedPlanes<'_>,
     earlier: &[RedPlanes<'_>],
     photometer: &Photometer,
     distance: ChromaticityDistance,
-    transitions: &mut Vec<Option<Direction>>,
+    transitions: &mut [Option<Direction>],
 ) -> Detected {
     let mut detected = Detected::default();
-    transitions.clear();
     // Most frames have no pixel that changed sides of the saturated-red
-    // test, and comparing whole planes finds that out faster than a pass
-    // over the pixels.
+    // test, and comparing whole bands finds that out faster than a pass over
+    // the pixels.
     if earlier
         .iter()
         .all(|frame| frame.saturated_red == now.saturated_red)
     {
-        transitions.resize(now.saturated_red.len(), None);
+        transitions.fill(None);
         return detected;
     }
-    transitions.extend((0..now.saturated_red.len()).map(|pixel| {
-        let found = transition(pixel, now, earlier, photometer, distance)?;
-        detected.any = true;
-        detected.against_black |= found.against_black;
-        Some(found.direction)
-    }));
+    for (pixel, transition_of_pixel) in transitions.iter_mut().enumerate() {
+        let found = transition(pixel, now, earlier, photometer, distance);
+        if let Some(found) = found {
+            detected.any = true;
+            detected.against_black |= found.against_black;
+        }
+        *transition_of_pixel = found.map(|found| found.direction);
+    }
     detected
 }

@@ -131,6 +131,14 @@ fn a_frame_of_another_format_is_refused() {
 }
 
 #[test]
+fn an_analysis_whose_threads_did_not_start_says_so() {
+    assert_eq!(
+        AnalysisError::ThreadsNotStarted.to_string(),
+        "the system did not start the threads for the analysis"
+    );
+}
+
+#[test]
 fn a_timestamp_that_does_not_rise_is_refused() {
     let mut analyzer = analyzer();
     analyzer

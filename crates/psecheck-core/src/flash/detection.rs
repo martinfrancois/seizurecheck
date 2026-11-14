@@ -95,33 +95,33 @@ fn measured(
     }
 }
 
-/// The transition of every pixel at the newest frame.
+/// The transition of every pixel of a band of the newest frame.
 ///
-/// `now` holds the luminance of the newest frame and `earlier` the luminance
-/// planes of the frames inside the lookback, newest first. Returns whether
-/// any pixel has a transition.
+/// `now` holds the luminance of the band at the newest frame and `earlier`
+/// the luminance of the same band at the frames inside the lookback, newest
+/// first. `transitions` gets one transition or `None` per pixel of the band.
+/// Returns whether any pixel has a transition.
 pub(crate) fn detect(
     now: &[u32],
     earlier: &[&[u32]],
     critical: CriticalDifference,
-    transitions: &mut Vec<Option<Direction>>,
+    transitions: &mut [Option<Direction>],
 ) -> bool {
     let mut any = false;
-    transitions.clear();
-    transitions.extend(now.iter().enumerate().map(|(pixel, &luminance)| {
+    for (pixel, (&luminance, transition_of_pixel)) in now.iter().zip(transitions).enumerate() {
         let found = transition(
             luminance,
             earlier.iter().map(|plane| plane[pixel]),
             critical,
         );
         any |= found.is_some();
-        found
-    }));
+        *transition_of_pixel = found;
+    }
     any
 }
 
-/// The transition of every pixel at the newest frame, like [`detect`], with
-/// the luminance each transition is measured from.
+/// The transition of every pixel of a band of the newest frame, like
+/// [`detect`], with the luminance each transition is measured from.
 ///
 /// `origins` gets, for a pixel with a transition, the lowest low before its
 /// rise or the highest high before its fall, and for every other pixel its
@@ -132,21 +132,21 @@ pub(crate) fn detect_with_origins(
     now: &[u32],
     earlier: &[&[u32]],
     critical: CriticalDifference,
-    transitions: &mut Vec<Option<Direction>>,
-    origins: &mut Vec<u32>,
+    transitions: &mut [Option<Direction>],
+    origins: &mut [u32],
 ) -> bool {
     let mut any = false;
-    transitions.clear();
-    origins.clear();
-    for (pixel, &luminance) in now.iter().enumerate() {
+    for (pixel, ((&luminance, transition_of_pixel), origin)) in
+        now.iter().zip(transitions).zip(origins).enumerate()
+    {
         let found = measured(
             luminance,
             earlier.iter().map(|plane| plane[pixel]),
             critical,
         );
         any |= found.is_some();
-        transitions.push(found.map(|found| found.direction));
-        origins.push(found.map_or(luminance, |found| found.origin));
+        *transition_of_pixel = found.map(|found| found.direction);
+        *origin = found.map_or(luminance, |found| found.origin);
     }
     any
 }

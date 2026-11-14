@@ -798,8 +798,11 @@ A verdict must be identical on x86-64 and ARM64 and on Linux, macOS and Windows.
 - Parallel work can't change a result. Photometry, detection and counting are independent per
   pixel and can run on horizontal bands. Bands return integer sums, maxima and flags that are
   combined in band order. No floating-point sum crosses a band, and no verdict path iterates a
-  hash map. The code runs on one thread today. Bands are not built, and nobody has measured what
-  they gain.
+  hash map. The conversion to R'G'B', photometry and transition detection run on bands of 16
+  rows on as many threads as the caller asks for
+  ([ADR 0124](../adr/0124-work-on-a-frame-runs-in-bands-of-16-rows.md)). Admission, counting and
+  the area stage run on one thread until the motion design settles their structure.
+  [Performance](../performance.md) holds the measured speed.
 
 ## Shape of the core
 

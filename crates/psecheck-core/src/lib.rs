@@ -45,6 +45,7 @@
 #![forbid(unsafe_code)]
 
 pub mod analysis;
+mod bands;
 pub mod colour;
 pub mod conversion;
 mod flash;
