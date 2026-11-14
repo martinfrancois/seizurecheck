@@ -17,7 +17,9 @@ use psecheck_core::rule_set::{ITU_R_BT1702_3, RuleSet, RuleSetId, WCAG_2_3_1};
 use psecheck_core::viewing_condition::ViewingCondition;
 use psecheck_testgen::VideoDefinition;
 
-use crate::support::{self, BLACK, Fail, Pass, WHITE, analyse, swapping, verdicts, verdicts_of};
+use crate::support::{
+    self, BLACK, Fail, Pass, WHITE, analyse, noise, swapping, verdicts, verdicts_of,
+};
 
 const WIDTH: u32 = 1920;
 const HEIGHT: u32 = 1080;
@@ -147,19 +149,6 @@ fn a_verdict_that_dropped_a_fine_pattern_says_so() {
     assert!(!interpretation_ids(&coarse, RuleSetId::Wcag2_3_1).contains(&DROPPED));
 }
 
-/// Whether the pixel `index` of frame `frame` of the noise is white: one bit
-/// of the `SplitMix64` mix of the two numbers, so every run and the model
-/// outside this code base see the same noise.
-fn noise(frame: u64, index: u64) -> bool {
-    let mut mixed = ((frame << 32) + index).wrapping_mul(0x9E37_79B9_7F4A_7C15);
-    mixed ^= mixed >> 30;
-    mixed = mixed.wrapping_mul(0xBF58_476D_1CE4_E5B9);
-    mixed ^= mixed >> 27;
-    mixed = mixed.wrapping_mul(0x94D0_49BB_1331_11EB);
-    mixed ^= mixed >> 31;
-    mixed & 1 == 1
-}
-
 /// The verdicts of ITU-R BT.1702-3 and WCAG on 1920 by 1080 frames of black
 /// and white pixels at 30 frames per second. `white` says for a frame and a
 /// pixel, counted in row order, whether the pixel is white.
@@ -206,10 +195,12 @@ fn noise_that_inverts_at_every_frame_passes_under_wcag() {
 }
 
 #[test]
-fn new_noise_in_every_frame_passes_under_wcag() {
-    // 40 frames of noise. In the model a pixel sees up to 17 admitted runs
-    // in a second, and the fullest window holds 3,350 pixels with seven or
-    // more, where 21,825 would fail. Without the exception 2,072,224 of the
-    // 2,073,600 pixels see seven or more.
-    assert_eq!(verdicts_on_frames(40, noise), [Fail, Pass]);
+fn new_noise_in_every_frame_passes() {
+    // 40 frames of noise. About half of the pixels change at each frame, as
+    // many up as down in every box of the motion test, so the transitions
+    // are balanced motion under both rule sets, see
+    // `docs/adr/0140-balanced-motion-is-not-counted.md`. ITU-R BT.1702-3
+    // Annex 3 names a step to "reduce spurious detection due to noise and
+    // fine patterns", and WCAG names white noise in its exception.
+    assert_eq!(verdicts_on_frames(40, noise), [Pass, Pass]);
 }

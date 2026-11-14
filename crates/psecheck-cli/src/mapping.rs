@@ -584,6 +584,16 @@ mod tests {
         ),
         (
             "FlashRule",
+            "motion",
+            "left out: an interpretation names it when it dropped a transition",
+        ),
+        (
+            "FlashRule",
+            "patch_join",
+            "left out: an interpretation names it when a pixel joined a patch",
+        ),
+        (
+            "FlashRule",
             "admission",
             "whether the area limit applies to each transition",
         ),

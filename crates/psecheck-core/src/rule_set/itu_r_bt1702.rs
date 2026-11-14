@@ -2,6 +2,9 @@
 //! content.
 
 use super::interpretation::{
+    A_FLASHING_PATCH_TAKES_THE_PIXELS_THAT_MOVED_WITH_IT, BALANCED_MOTION_IS_NOT_COUNTED,
+};
+use super::interpretation::{
     CONSECUTIVE_FRAMES_ARE_ALWAYS_COMPARED, FLASH_AREA_IS_COUNTED_PER_PIXEL,
     HLG_ON_A_1000_CD_M2_DISPLAY, PACING_FOLLOWS_FROM_THE_COUNT, PQ_AT_ITS_ABSOLUTE_LUMINANCE,
     RED_AGAINST_BLACK_COUNTS, RED_DISTANCE_HAS_THIN_EVIDENCE, RED_FLASH_BY_THE_ISO_DEFINITION,
@@ -12,6 +15,7 @@ use super::{
     Admission, AreaLimit, ChromaticityDistance, Comparison, CriticalDifference, FlashRule,
     MichelsonContrast, RedFlashRule, Region, RuleSet, RuleSetId, TRANSITION_LOOKBACK, iso_9241_391,
 };
+use super::{BALANCED_MOTION_TEST, FLASHING_PATCH_JOIN};
 use crate::photometry::SdrVideoDisplay;
 
 /// Annex 1, Guideline 1: a flash is a pair of opposing changes in luminance
@@ -70,7 +74,7 @@ pub const ITU_R_BT1702_3: RuleSet = RuleSet {
     standard: "ITU-R BT.1702-3",
     edition: "11/2023",
     provisional: false,
-    analysis_version: 3,
+    analysis_version: 4,
     // Annex 2 Table 1 gives SDR screen luminance through BT.1886.
     sdr_video_display: SdrVideoDisplay::Bt1886,
     luminance_flash: FlashRule {
@@ -87,6 +91,8 @@ pub const ITU_R_BT1702_3: RuleSet = RuleSet {
         flash_limit: FLASH_LIMIT,
         // The text has no upper limit on the flash rate.
         merge_interval: None,
+        motion: BALANCED_MOTION_TEST,
+        patch_join: Some(FLASHING_PATCH_JOIN),
         admission: Admission::All,
         area: AREA_LIMIT,
     },
@@ -109,6 +115,8 @@ pub const ITU_R_BT1702_3: RuleSet = RuleSet {
         RUNS_IN_A_HALF_OPEN_SECOND,
         PACING_FOLLOWS_FROM_THE_COUNT,
         FLASH_AREA_IS_COUNTED_PER_PIXEL,
+        BALANCED_MOTION_IS_NOT_COUNTED,
+        A_FLASHING_PATCH_TAKES_THE_PIXELS_THAT_MOVED_WITH_IT,
         THE_WHOLE_FRAME_IS_ANALYSED,
         RED_FLASH_BY_THE_ISO_DEFINITION,
         RED_ON_LINEAR_LIGHT_COUNTED_APART,

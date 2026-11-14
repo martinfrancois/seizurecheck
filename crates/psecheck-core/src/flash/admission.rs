@@ -7,12 +7,10 @@
 use std::collections::VecDeque;
 
 use super::clock::FrameNumber;
-use super::detection::Direction;
+use super::detection::{DIRECTIONS, Direction};
 use super::window::{Cover, Integral};
 use crate::rule_set::{AreaLimit, BalanceLimit};
 use crate::viewing_condition::Window;
-
-const DIRECTIONS: [Direction; 2] = [Direction::Rising, Direction::Falling];
 
 /// Buffers in which the stages count pixels in windows. They are as large
 /// as a frame, so one set serves every stage in turn.

@@ -27,6 +27,7 @@ use crate::flash::clock::{Clock, ClockError, Edge, FrameNumber};
 use crate::flash::counting::{Counter, FlashArea};
 use crate::flash::detection::{Direction, detect, detect_with_origins};
 use crate::flash::history::History;
+use crate::flash::motion::{MotionFilter, PatchFilter};
 use crate::flash::red::{self, RedPlanes};
 use crate::flash::scene::SceneChanges;
 use crate::flash::tier::RunStrengths;
@@ -372,6 +373,16 @@ struct DetectionStage {
     critical_difference: CriticalDifference,
     lookback: Interval,
     transitions: Vec<Option<Direction>>,
+    motion: MotionFilter,
+    /// The transitions of the newest frame that the motion test kept.
+    kept: Vec<Option<Direction>>,
+    /// Whether the motion test kept any transition of the newest frame.
+    any_kept: bool,
+    /// Whether the motion test dropped a transition so far.
+    dropped_motion: bool,
+    /// The kept transitions with the pixels that joined a flashing patch,
+    /// once per join that a rule set of this stage has.
+    joins: Vec<Joined>,
     /// Whether a rule set asks how strong the transitions are.
     measures_origins: bool,
     /// The luminance each transition of the newest frame is measured from,
@@ -391,22 +402,42 @@ struct RedDetectionStage {
     distance: ChromaticityDistance,
     lookback: Interval,
     transitions: Vec<Option<Direction>>,
-    /// Whether any pixel has a transition at the newest frame.
-    any_transition: bool,
+    motion: MotionFilter,
+    /// The transitions of the newest frame that the motion test kept.
+    kept: Vec<Option<Direction>>,
+    /// Whether the motion test kept any transition of the newest frame.
+    any_kept: bool,
+    /// Whether the motion test dropped a transition so far.
+    dropped_motion: bool,
     /// Whether any pixel changed between a saturated red and black.
     against_black: bool,
 }
 
 /// The detection stage a counting stage reads its transitions from.
+/// The transitions of a detection stage after a join.
+#[derive(Clone, Debug)]
+struct Joined {
+    join: PatchFilter,
+    /// The transitions of the newest frame that the motion test kept, and
+    /// those of the pixels that joined a flashing patch.
+    transitions: Vec<Option<Direction>>,
+    /// Whether a pixel joined a flashing patch so far.
+    any_joined: bool,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Detection {
-    /// The index of a stage for luminance transitions.
-    Luminance(usize),
+    /// The index of a stage for luminance transitions, and the index of
+    /// the join in that stage whose transitions are meant, when there is
+    /// one.
+    Luminance(usize, Option<usize>),
     /// The index of a stage for red transitions.
     Red(usize),
 }
 
-/// The transitions a detection stage found at the newest frame.
+/// The transitions of the newest frame that a detection stage hands to a
+/// counting stage: what it found, without balanced motion and, after a
+/// join, with the pixels that joined a flashing patch.
 #[derive(Clone, Copy, Debug)]
 struct FrameTransitions<'a> {
     of_pixels: &'a [Option<Direction>],
@@ -415,19 +446,37 @@ struct FrameTransitions<'a> {
 }
 
 impl DetectionStage {
-    fn frame_transitions(&self) -> FrameTransitions<'_> {
+    /// The transitions after the join with the index `join`, or without a
+    /// join. A pixel joins only where a kept transition makes a patch, so
+    /// a frame has a transition after a join exactly when it has a kept
+    /// one.
+    fn frame_transitions(&self, join: Option<usize>) -> FrameTransitions<'_> {
         FrameTransitions {
-            of_pixels: &self.transitions,
-            any: self.any_transition,
+            of_pixels: join.map_or(&self.kept, |index| &self.joins[index].transitions),
+            any: self.any_kept,
         }
+    }
+
+    /// The index of `join` among the joins of this stage, added when no
+    /// rule set before asked for it.
+    fn join(&mut self, join: PatchFilter) -> usize {
+        if let Some(index) = self.joins.iter().position(|joined| joined.join == join) {
+            return index;
+        }
+        self.joins.push(Joined {
+            join,
+            transitions: Vec::new(),
+            any_joined: false,
+        });
+        self.joins.len() - 1
     }
 }
 
 impl RedDetectionStage {
     fn frame_transitions(&self) -> FrameTransitions<'_> {
         FrameTransitions {
-            of_pixels: &self.transitions,
-            any: self.any_transition,
+            of_pixels: &self.kept,
+            any: self.any_kept,
         }
     }
 }
@@ -961,6 +1010,8 @@ struct RuleState {
     photometric_model: PhotometricModel,
     /// The index of the detection stage of its luminance transitions.
     detection: usize,
+    /// The index of its join in that stage, when it has one.
+    join: Option<usize>,
     /// The index of the detection stage of its red transitions.
     red_detection: usize,
     /// The window its area limit is measured in, or `None` for the whole
@@ -1043,6 +1094,25 @@ impl RuleState {
 /// `transition_limit`.
 fn runs_over(transition_limit: u32) -> usize {
     usize::try_from(transition_limit).expect("a count fits in usize") + 1
+}
+
+/// Sets the luminance a joined transition is measured from: the pixel's
+/// luminance at the frame `before`. A pixel joined when it has a transition
+/// in `joined` that the detector did not find, so no rule set reads its
+/// place in `origins` for anything else.
+fn measure_joined_from(
+    before: &[u32],
+    found: &[Option<Direction>],
+    joined: &[Option<Direction>],
+    origins: &mut [u32],
+) {
+    for (((origin, &before), found), joined) in
+        origins.iter_mut().zip(before).zip(found).zip(joined)
+    {
+        if found.is_none() && joined.is_some() {
+            *origin = before;
+        }
+    }
 }
 
 /// The pixels of a frame of this size.
@@ -1135,11 +1205,26 @@ impl Analyzer {
             // docs/adr/0068-a-red-flash-rule-holds-what-differs-from-the-luminance-rule.md
             let rule = &rule_set.luminance_flash;
             let red_rule = &rule_set.red_flash;
+            let motion = MotionFilter {
+                box_side: ViewingCondition::scaled_to_frame(
+                    rule.motion.box_side,
+                    format.width,
+                    format.height,
+                ),
+                test: rule.motion,
+            };
             let detection = analyzer.detection_stage(
                 photometry,
                 rule.critical_difference_for(transfer),
                 rule.lookback,
+                motion,
             );
+            let join = rule.patch_join.map(|join| {
+                analyzer.detections[detection].join(PatchFilter {
+                    box_side: motion.box_side,
+                    join,
+                })
+            });
             // A relaxed tier and scene changes ask how strong a transition
             // is.
             analyzer.detections[detection].measures_origins |=
@@ -1148,6 +1233,7 @@ impl Analyzer {
                 photometry,
                 red_rule.chromaticity_distance,
                 rule.lookback,
+                motion,
             );
             let admission = AdmissionRule::of(rule, viewing_condition, &format);
             // A relaxed tier asks the rings of the luminance transitions
@@ -1159,7 +1245,7 @@ impl Analyzer {
                 (
                     FlashKind::Luminance,
                     rule.clause,
-                    Detection::Luminance(detection),
+                    Detection::Luminance(detection, join),
                     rule.transition_limit().max(tier_limit),
                 ),
                 (
@@ -1178,6 +1264,7 @@ impl Analyzer {
                 rule_set: *rule_set,
                 photometric_model: model,
                 detection,
+                join,
                 red_detection,
                 window: window_of(rule.area.region, viewing_condition, &format),
                 kinds,
@@ -1227,11 +1314,13 @@ impl Analyzer {
         photometry: usize,
         critical_difference: CriticalDifference,
         lookback: Interval,
+        motion: MotionFilter,
     ) -> usize {
         if let Some(index) = self.detections.iter().position(|stage| {
             stage.photometry == photometry
                 && stage.critical_difference == critical_difference
                 && stage.lookback == lookback
+                && stage.motion == motion
         }) {
             return index;
         }
@@ -1240,6 +1329,11 @@ impl Analyzer {
             critical_difference,
             lookback,
             transitions: Vec::new(),
+            motion,
+            kept: Vec::new(),
+            any_kept: false,
+            dropped_motion: false,
+            joins: Vec::new(),
             measures_origins: false,
             origins: Vec::new(),
             any_transition: false,
@@ -1255,11 +1349,13 @@ impl Analyzer {
         photometry: usize,
         distance: ChromaticityDistance,
         lookback: Interval,
+        motion: MotionFilter,
     ) -> usize {
         if let Some(index) = self.red_detections.iter().position(|stage| {
             stage.photometry == photometry
                 && stage.distance == distance
                 && stage.lookback == lookback
+                && stage.motion == motion
         }) {
             return index;
         }
@@ -1268,7 +1364,10 @@ impl Analyzer {
             distance,
             lookback,
             transitions: Vec::new(),
-            any_transition: false,
+            motion,
+            kept: Vec::new(),
+            any_kept: false,
+            dropped_motion: false,
             against_black: false,
         });
         self.red_detections.len() - 1
@@ -1373,7 +1472,7 @@ impl Analyzer {
         Stages {
             luminance: self.photometries.len(),
             detection: self.detections.len(),
-            counting: counting(|detection| matches!(detection, Detection::Luminance(_))),
+            counting: counting(|detection| matches!(detection, Detection::Luminance(..))),
             red_detection: self.red_detections.len(),
             red_counting: counting(|detection| matches!(detection, Detection::Red(_))),
         }
@@ -1382,9 +1481,10 @@ impl Analyzer {
     /// Takes the next frame of the video.
     ///
     /// The stages run in the order of the analysis model: photometry,
-    /// transition detection, scene changes, admission, counting, flash area,
-    /// a relaxed tier, failures. De-interlacing, a spatial filter and motion
-    /// compensation would come before photometry. They are open points of
+    /// transition detection, the motion test and the join, scene changes,
+    /// admission, counting, flash area, a relaxed tier, failures. Scene
+    /// changes read the transitions as detected. De-interlacing and a
+    /// spatial filter would come before photometry. They are open points of
     /// the analysis model and do nothing: a frame is measured as it was
     /// decoded.
     ///
@@ -1482,6 +1582,39 @@ impl Analyzer {
                     &mut stage.transitions,
                 )
             };
+            let kept = stage.motion.keep(
+                &stage.transitions,
+                self.frame,
+                &mut self.scratch,
+                &mut stage.kept,
+            );
+            stage.dropped_motion |= kept.dropped;
+            stage.any_kept = kept.any;
+            for joined in &mut stage.joins {
+                joined.transitions.clone_from(&stage.kept);
+                // The planes come newest first, so the first is the frame
+                // before. A frame older than the lookback is not among
+                // them, and no pixel joins across such a gap.
+                let Some(&before) = earlier.first().filter(|_| kept.any) else {
+                    continue;
+                };
+                let now = luminance.now();
+                let transitions = &mut joined.transitions;
+                if joined
+                    .join
+                    .join(now, before, self.frame, &mut self.scratch, transitions)
+                {
+                    joined.any_joined = true;
+                    if stage.measures_origins {
+                        measure_joined_from(
+                            before,
+                            &stage.transitions,
+                            transitions,
+                            &mut stage.origins,
+                        );
+                    }
+                }
+            }
         }
         for stage in &mut self.red_detections {
             let reach = Reach::of(&self.clock, stage.lookback);
@@ -1505,8 +1638,15 @@ impl Analyzer {
                 stage.distance,
                 &mut stage.transitions,
             );
-            stage.any_transition = detected.any;
             stage.against_black |= detected.against_black;
+            let kept = stage.motion.keep(
+                &stage.transitions,
+                self.frame,
+                &mut self.scratch,
+                &mut stage.kept,
+            );
+            stage.dropped_motion |= kept.dropped;
+            stage.any_kept = kept.any;
         }
     }
 
@@ -1572,7 +1712,7 @@ impl Analyzer {
                 merge_from: stage.merge_interval.map(within),
             };
             let found = match stage.detection {
-                Detection::Luminance(index) => self.detections[index].frame_transitions(),
+                Detection::Luminance(index, join) => self.detections[index].frame_transitions(join),
                 Detection::Red(index) => self.red_detections[index].frame_transitions(),
             };
             stage.offer(
@@ -1708,6 +1848,11 @@ impl Analyzer {
                     red_against_black: red_detections[rule.red_detection].against_black,
                     viewing_condition,
                     fine_pattern_dropped: stages().any(CountingStage::dropped_a_fine_pattern),
+                    balanced_motion_dropped: detections[rule.detection].dropped_motion
+                        || red_detections[rule.red_detection].dropped_motion,
+                    joined_a_flashing_patch: rule
+                        .join
+                        .is_some_and(|join| detections[rule.detection].joins[join].any_joined),
                     relaxed_tier: rule.tier.as_ref().is_some_and(|tier| tier.decided),
                     relaxed_duration_from_a_full_ring: rule
                         .tier
@@ -1844,6 +1989,10 @@ struct Seen {
     viewing_condition: ViewingCondition,
     /// Whether a transition was dropped as part of a fine, balanced pattern.
     fine_pattern_dropped: bool,
+    /// Whether a transition was dropped as balanced motion.
+    balanced_motion_dropped: bool,
+    /// Whether a pixel got the transition of a flashing patch.
+    joined_a_flashing_patch: bool,
     /// Whether flashing above the flash limit went to a relaxed tier.
     relaxed_tier: bool,
     /// Whether a relaxed tier dated flashing from the first frame of a
@@ -1868,6 +2017,8 @@ impl ReliedOn {
             Self::DefaultViewingCondition => !seen.viewing_condition.is_stated(),
             Self::StatedViewingCondition => seen.viewing_condition.is_stated(),
             Self::FinePatternDropped => seen.fine_pattern_dropped,
+            Self::BalancedMotionDropped => seen.balanced_motion_dropped,
+            Self::JoinedAFlashingPatch => seen.joined_a_flashing_patch,
             Self::RelaxedTier => seen.relaxed_tier,
             Self::RelaxedDurationFromTheStartOfTheSecond => seen.relaxed_duration_from_a_full_ring,
         }

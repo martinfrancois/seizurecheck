@@ -13,6 +13,9 @@ pub(crate) enum Direction {
     Falling,
 }
 
+/// The two directions, rising first.
+pub(crate) const DIRECTIONS: [Direction; 2] = [Direction::Rising, Direction::Falling];
+
 impl Direction {
     /// A place for each direction in an array of two.
     pub(crate) const fn index(self) -> usize {

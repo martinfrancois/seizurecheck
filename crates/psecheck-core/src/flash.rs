@@ -15,6 +15,7 @@ pub(crate) mod clock;
 pub(crate) mod counting;
 pub(crate) mod detection;
 pub(crate) mod history;
+pub(crate) mod motion;
 pub(crate) mod red;
 pub(crate) mod scene;
 pub(crate) mod tier;

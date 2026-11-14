@@ -8,6 +8,9 @@
 //! notes.
 
 use super::interpretation::{
+    A_FLASHING_PATCH_TAKES_THE_PIXELS_THAT_MOVED_WITH_IT, BALANCED_MOTION_IS_NOT_COUNTED,
+};
+use super::interpretation::{
     CONSECUTIVE_FRAMES_ARE_ALWAYS_COMPARED, FINE_BALANCED_PATTERNS_DO_NOT_COUNT,
     FLASH_AREA_IS_COUNTED_PER_PIXEL, HDR_LIMITS_OF_THE_UNDERSTANDING_PAGE,
     HLG_ON_A_1000_CD_M2_DISPLAY, PQ_AT_ITS_ABSOLUTE_LUMINANCE, RED_AGAINST_BLACK_COUNTS,
@@ -20,6 +23,7 @@ use super::{
     FinePatternTest, FlashRule, MichelsonContrast, RedFlashRule, Region, RuleSet, RuleSetId,
     TRANSITION_LOOKBACK, VisualAngle,
 };
+use super::{BALANCED_MOTION_TEST, FLASHING_PATCH_JOIN};
 use crate::photometry::{SDR_WHITE_CD_M2, SdrVideoDisplay};
 
 /// Definition of a general flash: opposing changes in relative luminance of
@@ -100,7 +104,7 @@ pub const WCAG_2_3_1: RuleSet = RuleSet {
     standard: "WCAG 2.0, 2.1 and 2.2, Success Criterion 2.3.1",
     edition: "text of WCAG 2.2, measured with the current red definition",
     provisional: false,
-    analysis_version: 2,
+    analysis_version: 3,
     // The Understanding page for 2.3.1 sends content outside sRGB to the
     // limits of ITU-R BT.1702, whose Annex 2 Table 1 uses BT.1886.
     sdr_video_display: SdrVideoDisplay::Bt1886,
@@ -120,6 +124,8 @@ pub const WCAG_2_3_1: RuleSet = RuleSet {
         flash_limit: FLASH_LIMIT,
         // The text has no upper limit on the flash rate.
         merge_interval: None,
+        motion: BALANCED_MOTION_TEST,
+        patch_join: Some(FLASHING_PATCH_JOIN),
         admission: Admission::FinePattern(FinePatternTest {
             field_width_css_pixels: FIELD_WIDTH_CSS_PIXELS,
             coarse_from: FINE_SQUARES_BELOW,
@@ -146,6 +152,8 @@ pub const WCAG_2_3_1: RuleSet = RuleSet {
         CONSECUTIVE_FRAMES_ARE_ALWAYS_COMPARED,
         RUNS_IN_A_HALF_OPEN_SECOND,
         FLASH_AREA_IS_COUNTED_PER_PIXEL,
+        BALANCED_MOTION_IS_NOT_COUNTED,
+        A_FLASHING_PATCH_TAKES_THE_PIXELS_THAT_MOVED_WITH_IT,
         WINDOW_SCALES_WITH_THE_FRAME,
         TEN_DEGREE_FIELD_AS_A_SQUARE,
         FINE_BALANCED_PATTERNS_DO_NOT_COUNT,

@@ -34,6 +34,10 @@ pub enum ReliedOn {
     StatedViewingCondition,
     /// When a transition was dropped as part of a fine, balanced pattern.
     FinePatternDropped,
+    /// When a transition was dropped as balanced motion.
+    BalancedMotionDropped,
+    /// When a pixel got the transition of a flashing patch.
+    JoinedAFlashingPatch,
     /// When more than the area limit had more flashes within one second than
     /// the flash limit, so that a relaxed tier decided.
     RelaxedTier,
@@ -224,6 +228,21 @@ pub(super) const TEN_DEGREE_FIELD_AS_A_SQUARE: Interpretation = Interpretation {
     record: "docs/adr/0070-a-stated-viewing-condition-is-a-screen-in-millimetres-seen-head-on.md",
     relied_on: ReliedOn::StatedViewingCondition,
 };
+
+pub(super) const BALANCED_MOTION_IS_NOT_COUNTED: Interpretation = Interpretation {
+    id: "balanced-motion-is-not-counted",
+    summary: "A transition did not count because in every box of 128 pixels at 1920 by 1080 that holds it, rising and falling transitions differ by a quarter of their number or less and cover less than three quarters of the box, as under a pan. No text or tool publishes a method, and the numbers come from measurements on real footage: with every transition counted the verdict could be a fail.",
+    record: "docs/adr/0140-balanced-motion-is-not-counted.md",
+    relied_on: ReliedOn::BalancedMotionDropped,
+};
+
+pub(super) const A_FLASHING_PATCH_TAKES_THE_PIXELS_THAT_MOVED_WITH_IT: Interpretation =
+    Interpretation {
+        id: "a-flashing-patch-takes-the-pixels-that-moved-with-it",
+        summary: "A pixel counted a transition it did not reach on its own, because it got brighter or darker with a box of 128 pixels at 1920 by 1080 in which the transitions of that direction outnumber the others by half of the box or more. No text or tool publishes a method, and the numbers come from measurements on real footage: without it the verdict could be a pass.",
+        record: "docs/adr/0141-a-flashing-patch-takes-the-pixels-that-moved-with-it.md",
+        relied_on: ReliedOn::JoinedAFlashingPatch,
+    };
 
 pub(super) const FINE_BALANCED_PATTERNS_DO_NOT_COUNT: Interpretation = Interpretation {
     id: "fine-balanced-patterns-do-not-count",

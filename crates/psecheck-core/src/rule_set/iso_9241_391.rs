@@ -6,6 +6,9 @@
 //! own words and never quoted.
 
 use super::interpretation::{
+    A_FLASHING_PATCH_TAKES_THE_PIXELS_THAT_MOVED_WITH_IT, BALANCED_MOTION_IS_NOT_COUNTED,
+};
+use super::interpretation::{
     CONSECUTIVE_FRAMES_ARE_ALWAYS_COMPARED, FAST_FLASHES_MERGE, FLASH_AREA_IS_COUNTED_PER_PIXEL,
     HLG_ON_A_1000_CD_M2_DISPLAY, NO_HDR_RULE_SO_THE_SDR_LIMITS_APPLY, PQ_AT_ITS_ABSOLUTE_LUMINANCE,
     RED_AGAINST_BLACK_COUNTS, RED_DISTANCE_HAS_THIN_EVIDENCE, RED_ON_LINEAR_LIGHT_COUNTED_APART,
@@ -16,6 +19,7 @@ use super::{
     Admission, AreaLimit, ChromaticityDistance, Comparison, CriticalDifference, FlashRule,
     Interval, RedFlashRule, Region, RuleSet, RuleSetId, TRANSITION_LOOKBACK,
 };
+use super::{BALANCED_MOTION_TEST, FLASHING_PATCH_JOIN};
 use crate::photometry::SdrVideoDisplay;
 
 /// 5.2.1 i of the 2014 draft: opposing changes in luminance of at least
@@ -66,7 +70,7 @@ pub const ISO_9241_391: RuleSet = RuleSet {
     standard: "ISO 9241-391",
     edition: "provisional, from the 2014 draft ISO/DIS 9241-391",
     provisional: true,
-    analysis_version: 3,
+    analysis_version: 4,
     // Annex D only draws a typical curve. The limits and the 200 cd/m2 screen
     // are Ofcom's, so the display is Ofcom's too.
     sdr_video_display: SdrVideoDisplay::OfcomTable,
@@ -80,6 +84,8 @@ pub const ISO_9241_391: RuleSet = RuleSet {
         lookback: TRANSITION_LOOKBACK,
         flash_limit: FLASH_LIMIT,
         merge_interval: Some(Interval::fraction(1, FASTEST_COUNTED_FLASHES_PER_SECOND)),
+        motion: BALANCED_MOTION_TEST,
+        patch_join: Some(FLASHING_PATCH_JOIN),
         admission: Admission::All,
         area: AREA_LIMIT,
     },
@@ -103,6 +109,8 @@ pub const ISO_9241_391: RuleSet = RuleSet {
         RUNS_IN_A_HALF_OPEN_SECOND,
         FAST_FLASHES_MERGE,
         FLASH_AREA_IS_COUNTED_PER_PIXEL,
+        BALANCED_MOTION_IS_NOT_COUNTED,
+        A_FLASHING_PATCH_TAKES_THE_PIXELS_THAT_MOVED_WITH_IT,
         THE_WHOLE_FRAME_IS_ANALYSED,
         RED_ON_LINEAR_LIGHT_COUNTED_APART,
         RED_AGAINST_BLACK_COUNTS,

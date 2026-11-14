@@ -1,0 +1,15 @@
+# Spec Delta
+
+## MODIFIED Requirements
+
+### Requirement: The rule set is labelled as a proposal
+
+The rule set SHALL name itself "Trace Center 2024 proposal" and SHALL say in its edition that it
+is the proposal of 17 December 2024 and not a standard. Its analysis version SHALL be 3 and SHALL
+go up with every change that could alter a verdict against the proposal, as ADR 0032 records.
+Version 1 checked SDR content only. Version 2 counted every transition of moving content.
+
+#### Scenario: The label of the rule set
+
+- **WHEN** a video is analysed against the Trace Center 2024 proposal
+- **THEN** the result names the proposal, analysis version 3, and says that it is not a standard

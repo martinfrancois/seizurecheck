@@ -295,6 +295,106 @@ impl BalanceLimit {
     }
 }
 
+/// A share of the pixels of a box.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct BoxShare {
+    numerator: u32,
+    denominator: u32,
+}
+
+impl BoxShare {
+    /// A share of `numerator / denominator`.
+    ///
+    /// # Panics
+    ///
+    /// When the denominator is 0. In a constant that is a compile error.
+    #[must_use]
+    pub const fn of(numerator: u32, denominator: u32) -> Self {
+        assert!(denominator > 0, "a share has a denominator");
+        Self {
+            numerator,
+            denominator,
+        }
+    }
+
+    /// Whether `pixels` of a box of `box_pixels` pixels reach the share.
+    #[must_use]
+    pub fn is_reached(self, pixels: u64, box_pixels: u64) -> bool {
+        pixels * u64::from(self.denominator) >= box_pixels * u64::from(self.numerator)
+    }
+}
+
+/// The test for balanced motion, whose transitions do not count.
+///
+/// A transition is dropped when no position of the motion box that holds
+/// its pixel keeps its direction. A box keeps a direction when that
+/// direction is out of balance with the other and has more transitions, and
+/// it keeps both when `dense` of its pixels have a transition. The test is
+/// decided in `docs/adr/0140-balanced-motion-is-not-counted.md`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct MotionTest {
+    /// The side of the motion box in pixels of a 1920 by 1080 frame. It
+    /// scales with the frame.
+    pub box_side: u32,
+    /// How far rising and falling transitions in a box may be out of
+    /// balance and still be motion.
+    pub balance: BalanceLimit,
+    /// The share of a box's pixels with a transition from which the box
+    /// keeps both directions: a pattern that reverses in place changes
+    /// every pixel, a pan across it half of them or fewer.
+    pub dense: BoxShare,
+}
+
+impl MotionTest {
+    /// Whether a box of `box_pixels` pixels keeps the transitions of one
+    /// direction, of which it holds `own`, beside `other` of the other
+    /// direction.
+    #[must_use]
+    pub fn keeps(self, own: u32, other: u32, box_pixels: u64) -> bool {
+        self.dense
+            .is_reached(u64::from(own) + u64::from(other), box_pixels)
+            || (own > other && !self.balance.is_balanced(own, other))
+    }
+}
+
+/// The motion test of every rule set: no text or tool publishes a method,
+/// and the values come from measurements on real footage.
+pub const BALANCED_MOTION_TEST: MotionTest = MotionTest {
+    box_side: 128,
+    balance: BalanceLimit::share(1, 4),
+    dense: BoxShare::of(3, 4),
+};
+
+/// The join that counts a flash on moving content for what it covers.
+///
+/// A motion box is a flashing patch for one direction when the transitions
+/// of that direction outnumber those of the other by `share` of its pixels.
+/// A pixel of the patch without a transition of its own gets the patch's
+/// transition when its luminance moved that way since the frame before. The
+/// join is decided in
+/// `docs/adr/0141-a-flashing-patch-takes-the-pixels-that-moved-with-it.md`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PatchJoin {
+    /// The net share of a motion box's pixels that makes the box a flashing
+    /// patch.
+    pub share: BoxShare,
+}
+
+impl PatchJoin {
+    /// Whether a box of `box_pixels` pixels is a flashing patch for the
+    /// direction of which it holds `own` transitions, beside `other` of the
+    /// other direction.
+    #[must_use]
+    pub fn is_a_patch(self, own: u32, other: u32, box_pixels: u64) -> bool {
+        own > other && self.share.is_reached(u64::from(own - other), box_pixels)
+    }
+}
+
+/// The join of every rule set that measures a flash area per pixel.
+pub const FLASHING_PATCH_JOIN: PatchJoin = PatchJoin {
+    share: BoxShare::of(1, 2),
+};
+
 /// The test for a fine, balanced pattern, whose transitions do not count.
 ///
 /// A transition is dropped when it lies in no square block of
@@ -535,6 +635,13 @@ pub struct FlashRule {
     /// Flashes whose same-direction transitions are this close or closer
     /// merge into one flash. `None` when the text has no upper limit.
     pub merge_interval: Option<Interval>,
+    /// The test that keeps balanced motion out of the count, for luminance
+    /// and for red transitions. It runs before `admission`.
+    pub motion: MotionTest,
+    /// The join that gives a flashing patch the pixels that moved with it,
+    /// for luminance transitions, in the box of `motion`. `None` where the area limit is spent on
+    /// each transition, which leaves no count per pixel to fall short.
+    pub patch_join: Option<PatchJoin>,
     /// Which transitions reach the count.
     pub admission: Admission,
     /// The largest flash area the rule allows.

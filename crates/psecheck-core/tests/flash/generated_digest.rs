@@ -138,7 +138,7 @@ const PINNED: [(Case, &str); 7] = [
             frames: 45,
             fast_flashes_merge: false,
         },
-        "63ec68a79ba44fc02905d0822392580c3efc2842989cd544509b376c2aa1e647",
+        "0857720d0ed3d07e07364bfd71a7a4d04550845c99d478e866fb47ff393b3a37",
     ),
     (
         Case {
@@ -155,7 +155,7 @@ const PINNED: [(Case, &str); 7] = [
             frames: 160,
             fast_flashes_merge: true,
         },
-        "ef01d80507f22ff3bb45886fd1be75b0926752336a3cadef9bfdf4f1fff2a684",
+        "dbc79a951569c00c163b36ea8f3dc58cd44a359b2750a1b675792b5165243700",
     ),
     (
         Case {
@@ -172,7 +172,7 @@ const PINNED: [(Case, &str); 7] = [
             frames: 45,
             fast_flashes_merge: true,
         },
-        "6e29f98ca09bad6da156f9b28e8ceed9501457d8c260c8ee3ceca3ee3ae28d45",
+        "0cd2067914ec214e8bb1f7c128a33ba3cb45cfac359a52f2a431085b8802c9ff",
     ),
     (
         Case {
@@ -189,7 +189,7 @@ const PINNED: [(Case, &str); 7] = [
             frames: 45,
             fast_flashes_merge: false,
         },
-        "c6cb0835f8728a949993205dfad3b44d3e9e547a3a7b4625dbb17f0a367378af",
+        "bc736f20001348205d1354619204b8a9da7ef03f1b917f697cb347e624b89df7",
     ),
     (
         Case {
@@ -206,7 +206,7 @@ const PINNED: [(Case, &str); 7] = [
             frames: 40,
             fast_flashes_merge: false,
         },
-        "72f94f8f6f48d888eae044e6137c902ecc18a1bdc074dd50d36872a0ddcf3e5f",
+        "56f2770946e5df3b681fe668acb230175b96899e6e5c47442c03234a1e58a46d",
     ),
     (
         Case {
@@ -223,7 +223,7 @@ const PINNED: [(Case, &str); 7] = [
             frames: 80,
             fast_flashes_merge: false,
         },
-        "36c9c0c900bdecce498783f2c41c863740c1538a3dbeb90a7f44e733cf264c62",
+        "472d2438c0bae6ce01fca93868f637a5499f9d877c6eb624d10e0aa5b0754fb3",
     ),
     (
         Case {
@@ -240,7 +240,7 @@ const PINNED: [(Case, &str); 7] = [
             frames: 70,
             fast_flashes_merge: false,
         },
-        "f556c58358dce3cc880de59544e74659c7aae0a154c3dc2e3cc5f234649743b9",
+        "dc9544a8ed11b8e79de28fd6e5251a2b4c24795fea64c497cde1cf8b03d57bbb",
     ),
 ];
 

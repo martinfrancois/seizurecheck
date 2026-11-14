@@ -158,6 +158,35 @@ impl Cover {
         self.passed.total() > 0
     }
 
+    /// Tests the counts of every position of a square box of `side` pixels
+    /// on `set` and on `other` with `passes`, and returns whether any
+    /// position passed. The two sets are as large as each other.
+    pub(crate) fn mark_two(
+        &mut self,
+        set: &Integral,
+        other: &Integral,
+        side: u32,
+        passes: impl Fn(u32, u32) -> bool,
+    ) -> bool {
+        let positions = set.positions(side, side);
+        self.positions = positions;
+        self.passed.fill(
+            positions.columns,
+            positions.rows,
+            (0..positions.rows).flat_map(|top| {
+                let passes = &passes;
+                (0..positions.columns).map(move |left| {
+                    let (right, bottom) = (left + positions.width, top + positions.height);
+                    passes(
+                        set.count(left, top, right, bottom),
+                        other.count(left, top, right, bottom),
+                    )
+                })
+            }),
+        );
+        self.passed.total() > 0
+    }
+
     /// Whether the pixel lies in a window that passed.
     pub(crate) fn covers(&self, column: usize, row: usize) -> bool {
         let Positions {

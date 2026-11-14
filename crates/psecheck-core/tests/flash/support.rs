@@ -265,6 +265,19 @@ pub fn toggling(
         .collect()
 }
 
+/// One bit of noise for the numbers `frame` and `index`: a bit of their
+/// `SplitMix64` mix, so every run and the models outside this code base see
+/// the same noise.
+pub fn noise(frame: u64, index: u64) -> bool {
+    let mut mixed = ((frame << 32) + index).wrapping_mul(0x9E37_79B9_7F4A_7C15);
+    mixed ^= mixed >> 30;
+    mixed = mixed.wrapping_mul(0xBF58_476D_1CE4_E5B9);
+    mixed ^= mixed >> 27;
+    mixed = mixed.wrapping_mul(0x94D0_49BB_1331_11EB);
+    mixed ^= mixed >> 31;
+    mixed & 1 == 1
+}
+
 /// `pattern` repeated `times` times.
 pub fn repeated(pattern: &[[u16; 3]], times: usize) -> Vec<[u16; 3]> {
     pattern.repeat(times)

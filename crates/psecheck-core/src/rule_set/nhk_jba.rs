@@ -9,6 +9,9 @@
 //! Its rule 3 on regular patterns is not here yet.
 
 use super::interpretation::{
+    A_FLASHING_PATCH_TAKES_THE_PIXELS_THAT_MOVED_WITH_IT, BALANCED_MOTION_IS_NOT_COUNTED,
+};
+use super::interpretation::{
     CONSECUTIVE_FRAMES_ARE_ALWAYS_COMPARED, FLASH_AREA_IS_COUNTED_PER_PIXEL,
     HDR_READING_FOR_PQ_AND_HLG_CONTENT, HLG_ON_A_1000_CD_M2_DISPLAY,
     PERCENTAGES_ARE_SHARES_OF_THE_SDR_PEAK, PQ_AT_ITS_ABSOLUTE_LUMINANCE, RED_AGAINST_BLACK_COUNTS,
@@ -23,6 +26,7 @@ use super::{
     Interval, MichelsonContrast, RedFlashRule, Region, RelaxedTier, RuleSet, RuleSetId,
     SceneChangeRule, ShareOfTheDarkerState, StrengthLimit, TRANSITION_LOOKBACK, iso_9241_391,
 };
+use super::{BALANCED_MOTION_TEST, FLASHING_PATCH_JOIN};
 use crate::photometry::SdrVideoDisplay;
 
 /// Note 1: for measurement, the nominal peak level of an SDR signal is
@@ -127,7 +131,7 @@ pub const NHK_JBA_2020: RuleSet = RuleSet {
     standard: "NHK/JBA guideline",
     edition: "revision of 1 April 2020",
     provisional: false,
-    analysis_version: 1,
+    analysis_version: 2,
     // Note 1 sets the nominal peaks of ITU-R BT.1702, whose Annex 2 gives
     // SDR screen luminance through BT.1886.
     sdr_video_display: SdrVideoDisplay::Bt1886,
@@ -150,6 +154,8 @@ pub const NHK_JBA_2020: RuleSet = RuleSet {
         flash_limit: FLASH_LIMIT,
         // The text has no upper limit on the flash rate.
         merge_interval: None,
+        motion: BALANCED_MOTION_TEST,
+        patch_join: Some(FLASHING_PATCH_JOIN),
         admission: Admission::All,
         area: AREA_LIMIT,
     },
@@ -203,6 +209,8 @@ pub const NHK_JBA_2020: RuleSet = RuleSet {
         CONSECUTIVE_FRAMES_ARE_ALWAYS_COMPARED,
         RUNS_IN_A_HALF_OPEN_SECOND,
         FLASH_AREA_IS_COUNTED_PER_PIXEL,
+        BALANCED_MOTION_IS_NOT_COUNTED,
+        A_FLASHING_PATCH_TAKES_THE_PIXELS_THAT_MOVED_WITH_IT,
         THE_WHOLE_FRAME_IS_ANALYSED,
         RELAXED_TIER_ABOVE_THREE_FLASHES,
         RELAXED_DURATION_FROM_THE_START_OF_THE_SECOND,

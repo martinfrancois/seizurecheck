@@ -220,6 +220,19 @@ impl ViewingCondition {
         Ratio::larger(frame_width, screen_width, frame_height, screen_height)
     }
 
+    /// A length of `pixels` on the default display, in pixels of a frame
+    /// shown as large as it fits there, rounded down and at least one pixel.
+    ///
+    /// The box of the motion test and of the join scales this way under
+    /// every viewing condition: its size was measured as a share of the
+    /// frame, see `docs/adr/0140-balanced-motion-is-not-counted.md`.
+    pub(crate) fn scaled_to_frame(pixels: u32, frame_width: u32, frame_height: u32) -> u32 {
+        Self::Default
+            .frame_pixels_per_screen_unit(frame_width, frame_height)
+            .times_rounded_down(u128::from(pixels), 1)
+            .max(1)
+    }
+
     /// The window of a frame that stands for a 10 degree field of view.
     ///
     /// By default it is a rule set's own estimate of `css_width` by

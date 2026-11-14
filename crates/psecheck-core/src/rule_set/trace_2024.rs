@@ -7,6 +7,8 @@
 //! 17 December 2024. The names in quotes below are the headings of its
 //! definitions.
 
+use super::BALANCED_MOTION_TEST;
+use super::interpretation::BALANCED_MOTION_IS_NOT_COUNTED;
 use super::interpretation::{
     CONSECUTIVE_FRAMES_ARE_ALWAYS_COMPARED, FAST_FLASHES_WITHIN_15_MS_MERGE,
     HLG_ON_A_1000_CD_M2_DISPLAY, PQ_AT_ITS_ABSOLUTE_LUMINANCE, RED_AGAINST_BLACK_COUNTS,
@@ -89,7 +91,7 @@ pub const TRACE_2024: RuleSet = RuleSet {
     standard: "Trace Center 2024 proposal",
     edition: "proposal of 17 December 2024, not a standard",
     provisional: false,
-    analysis_version: 2,
+    analysis_version: 3,
     // "Reference luminance": SDR television is measured with the BT.1886
     // EOTF, with white at 200 cd/m2 and black at 0.
     sdr_video_display: SdrVideoDisplay::Bt1886,
@@ -114,6 +116,10 @@ pub const TRACE_2024: RuleSet = RuleSet {
         lookback: TRANSITION_LOOKBACK,
         flash_limit: FLASH_LIMIT,
         merge_interval: Some(Interval::milliseconds(FAST_FLASH_MILLISECONDS)),
+        motion: BALANCED_MOTION_TEST,
+        // The synchrony gate measures the area of each transition, and one of
+        // Trace's own tests changes its verdict with the join in front of it.
+        patch_join: None,
         admission: Admission::SynchronyGate(Interval::milliseconds(SYNCHRONY_MILLISECONDS)),
         area: AREA_LIMIT,
     },
@@ -134,6 +140,7 @@ pub const TRACE_2024: RuleSet = RuleSet {
         RUNS_IN_A_HALF_OPEN_SECOND,
         FAST_FLASHES_WITHIN_15_MS_MERGE,
         TRANSITIONS_PASS_A_SYNCHRONY_GATE,
+        BALANCED_MOTION_IS_NOT_COUNTED,
         WINDOW_SCALES_WITH_THE_FRAME,
         TEN_DEGREE_FIELD_AS_A_SQUARE,
         RED_ON_LINEAR_LIGHT_COUNTED_APART,

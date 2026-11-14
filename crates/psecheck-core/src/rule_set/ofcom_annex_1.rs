@@ -2,6 +2,9 @@
 //! luminance and red flashes on SDR, PQ and HLG content.
 
 use super::interpretation::{
+    A_FLASHING_PATCH_TAKES_THE_PIXELS_THAT_MOVED_WITH_IT, BALANCED_MOTION_IS_NOT_COUNTED,
+};
+use super::interpretation::{
     CONSECUTIVE_FRAMES_ARE_ALWAYS_COMPARED, FLASH_AREA_IS_COUNTED_PER_PIXEL,
     HLG_ON_A_1000_CD_M2_DISPLAY, NO_HDR_RULE_SO_THE_SDR_LIMITS_APPLY,
     PACING_FOLLOWS_FROM_THE_COUNT, PQ_AT_ITS_ABSOLUTE_LUMINANCE, RED_AGAINST_BLACK_COUNTS,
@@ -13,6 +16,7 @@ use super::{
     Admission, AreaLimit, ChromaticityDistance, Comparison, CriticalDifference, FlashRule,
     RedFlashRule, Region, RuleSet, RuleSetId, TRANSITION_LOOKBACK, iso_9241_391,
 };
+use super::{BALANCED_MOTION_TEST, FLASHING_PATCH_JOIN};
 use crate::photometry::SdrVideoDisplay;
 
 /// Annex 1, paragraph 3: a flash is a pair of opposing changes in luminance
@@ -61,7 +65,7 @@ pub const OFCOM_ANNEX_1: RuleSet = RuleSet {
     standard: "Ofcom Guidance Notes, Section 2, Annex 1",
     edition: "issue of 18 July 2017",
     provisional: false,
-    analysis_version: 3,
+    analysis_version: 4,
     // Footnotes 1 and 2 and the voltage table of the annex.
     sdr_video_display: SdrVideoDisplay::OfcomTable,
     luminance_flash: FlashRule {
@@ -75,6 +79,8 @@ pub const OFCOM_ANNEX_1: RuleSet = RuleSet {
         flash_limit: FLASH_LIMIT,
         // The text has no upper limit on the flash rate.
         merge_interval: None,
+        motion: BALANCED_MOTION_TEST,
+        patch_join: Some(FLASHING_PATCH_JOIN),
         admission: Admission::All,
         area: AREA_LIMIT,
     },
@@ -98,6 +104,8 @@ pub const OFCOM_ANNEX_1: RuleSet = RuleSet {
         RUNS_IN_A_HALF_OPEN_SECOND,
         PACING_FOLLOWS_FROM_THE_COUNT,
         FLASH_AREA_IS_COUNTED_PER_PIXEL,
+        BALANCED_MOTION_IS_NOT_COUNTED,
+        A_FLASHING_PATCH_TAKES_THE_PIXELS_THAT_MOVED_WITH_IT,
         THE_WHOLE_FRAME_IS_ANALYSED,
         RED_FLASH_BY_THE_ISO_DEFINITION,
         RED_ON_LINEAR_LIGHT_COUNTED_APART,
