@@ -117,12 +117,20 @@ pub(crate) struct Since {
 #[derive(Clone, Debug)]
 pub(crate) struct Counter {
     width: u32,
+    /// The pixels of a frame.
+    pixels: usize,
+    /// How many places a ring has.
+    ring: usize,
     /// One plane per ring place: `places[0]` holds each pixel's newest run,
     /// the last plane its oldest, and the places between are in the order of
     /// the runs' frames. Scanning for the pixels with a number of runs reads
     /// one plane only.
+    ///
+    /// Empty until the first transition: rings without a run hold nothing a
+    /// count can find, and many videos never have a red transition, so the
+    /// memory is taken only once a run needs it.
     places: Vec<Vec<Run>>,
-    /// The direction of each pixel's last transition.
+    /// The direction of each pixel's last transition, empty with `places`.
     last: Vec<Option<Direction>>,
     /// Whether any run merged into an earlier one.
     merged: bool,
@@ -159,8 +167,10 @@ impl Counter {
         let highest = *places.last().expect("at least one limit");
         Self {
             width,
-            places: vec![vec![Run::NONE; pixels]; highest + 1],
-            last: vec![None; pixels],
+            pixels,
+            ring: highest + 1,
+            places: Vec::new(),
+            last: Vec::new(),
             merged: false,
             asked: places
                 .into_iter()
@@ -188,6 +198,13 @@ impl Counter {
         now: FrameNumber,
         merge_from: Option<FrameNumber>,
     ) {
+        if self.places.is_empty() {
+            if transitions.iter().all(Option::is_none) {
+                return;
+            }
+            self.places = vec![vec![Run::NONE; self.pixels]; self.ring];
+            self.last = vec![None; self.pixels];
+        }
         for (pixel, transition) in transitions.iter().enumerate() {
             let Some(direction) = *transition else {
                 continue;
