@@ -27,6 +27,13 @@ pub const DEFAULT_DISPLAY_WIDTH: u32 = 1920;
 /// The height of that display in CSS pixels.
 pub const DEFAULT_DISPLAY_HEIGHT: u32 = 1080;
 
+/// The viewing distance in tenths of the picture height that the default
+/// viewing condition assumes for regular patterns: 3.2 picture heights, the
+/// design viewing distance of ITU-R BT.500 for a 1920 by 1080 picture, see
+/// `docs/adr/0022-pattern-viewing-distance-default.md`. Reports print it with
+/// the default viewing condition.
+pub const DEFAULT_PATTERN_VIEWING_DISTANCE_TENTHS_OF_PICTURE_HEIGHTS: u32 = 32;
+
 /// The field of view in degrees that the area limits of WCAG 2.3.1 and of
 /// the Trace Center 2024 proposal are written for. The two geometry
 /// constants below are worked out for this angle and change with it.

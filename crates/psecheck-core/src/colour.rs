@@ -129,10 +129,10 @@ pub(crate) const BT2020_LUMA_WEIGHTS: LumaWeights = LumaWeights {
 
 /// The code value of black in a narrow-range 8-bit signal (ITU-R BT.709-6,
 /// 4.6). Deeper signals scale it by a power of two.
-pub(crate) const NARROW_RANGE_BLACK_8_BIT: u32 = 16;
+pub const NARROW_RANGE_BLACK_8_BIT: u32 = 16;
 /// The code values between black and nominal white of narrow-range 8-bit
 /// R', G', B' or Y' (ITU-R BT.709-6, 4.6).
-pub(crate) const NARROW_RANGE_LUMA_SPAN_8_BIT: u32 = 219;
+pub const NARROW_RANGE_LUMA_SPAN_8_BIT: u32 = 219;
 /// The code values that narrow-range 8-bit Cb and Cr span (ITU-R BT.709-6,
 /// 4.6).
 pub(crate) const NARROW_RANGE_CHROMA_SPAN_8_BIT: u32 = 224;

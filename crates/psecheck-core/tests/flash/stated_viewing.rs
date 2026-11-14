@@ -263,3 +263,11 @@ fn a_frame_of_2_to_the_32_pixels_is_refused_for_the_rule_sets_with_windows() {
         assert_eq!(error, AnalysisError::TooManyPixels);
     }
 }
+
+#[test]
+fn the_default_pattern_viewing_distance_is_3_2_picture_heights() {
+    assert_eq!(
+        psecheck_core::viewing_condition::DEFAULT_PATTERN_VIEWING_DISTANCE_TENTHS_OF_PICTURE_HEIGHTS,
+        32
+    );
+}

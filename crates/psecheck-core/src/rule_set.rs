@@ -76,6 +76,32 @@ pub enum RuleSetId {
     Trace2024,
 }
 
+impl RuleSetId {
+    /// The identifier the command line takes and the reports write. It stays
+    /// the same between releases, and it changes only with the edition of
+    /// the text, because scripts select rule sets by it.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::ItuRBt1702 => "itu-r-bt1702-3",
+            Self::OfcomAnnex1 => "ofcom-annex-1",
+            Self::Iso9241_391 => "iso-9241-391",
+            Self::Wcag2_3_1 => "wcag-2-3-1",
+            Self::Trace2024 => "trace-2024",
+        }
+    }
+
+    /// Whether the rule set comes from a proposal rather than a published
+    /// standard. A report says so wherever it names the rule set.
+    #[must_use]
+    pub const fn is_proposal(self) -> bool {
+        match self {
+            Self::ItuRBt1702 | Self::OfcomAnnex1 | Self::Iso9241_391 | Self::Wcag2_3_1 => false,
+            Self::Trace2024 => true,
+        }
+    }
+}
+
 /// A span of time as an exact fraction of a second.
 ///
 /// Time comparisons use whole numbers only, so a frame can't move across the

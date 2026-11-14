@@ -37,6 +37,12 @@ use crate::viewing_condition::ViewingCondition;
 pub use crate::flash::counting::Bounds;
 pub use crate::viewing_condition::Window;
 
+/// What psecheck does not check yet, in words a report prints next to the verdicts.
+/// A pass means the video stays within the limits the rule set checks today,
+/// and these are not among them. Remove an entry in the change that starts
+/// checking it.
+pub const NOT_CHECKED_YET: &[&str] = &["regular patterns"];
+
 /// A pass or a fail of one video against one rule set.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Verdict {

@@ -702,3 +702,11 @@ fn a_change_after_a_pause_longer_than_the_counting_window_still_counts() {
     // Without the last frame there are six.
     assert_eq!(verdicts_of_frames_at(&seven_changes[..7]), ALL_PASS);
 }
+
+#[test]
+fn psecheck_does_not_check_regular_patterns_yet() {
+    assert_eq!(
+        psecheck_core::analysis::NOT_CHECKED_YET,
+        ["regular patterns"]
+    );
+}

@@ -600,3 +600,30 @@ fn the_hdr_critical_differences_hold_at_the_pq_peak() {
     assert!(hdr(WCAG_2_3_1).is_reached(darker, brighter));
     assert!(hdr(ITU_R_BT1702_3).is_reached(darker, brighter + 1));
 }
+
+#[test]
+fn each_rule_set_has_a_stable_identifier_for_the_command_line_and_reports() {
+    let identifiers: Vec<&str> = RULE_SETS
+        .iter()
+        .map(|rule_set| rule_set.id.as_str())
+        .collect();
+    assert_eq!(
+        identifiers,
+        [
+            "itu-r-bt1702-3",
+            "ofcom-annex-1",
+            "wcag-2-3-1",
+            "iso-9241-391",
+            "trace-2024",
+        ]
+    );
+}
+
+#[test]
+fn only_the_trace_rule_set_is_a_proposal() {
+    let proposals: Vec<bool> = RULE_SETS
+        .iter()
+        .map(|rule_set| rule_set.id.is_proposal())
+        .collect();
+    assert_eq!(proposals, [false, false, false, false, true]);
+}
