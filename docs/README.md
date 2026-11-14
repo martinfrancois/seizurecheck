@@ -239,6 +239,11 @@ UNVERIFIED marks.
   with them
 - [Sources](research/sources.md): the bibliography
 
+## Performance
+
+- [Performance](performance.md): how to measure the speed and memory of the analysis, the tests that
+  guard its results, and the figures of the latest measurement
+
 ## Releases
 
 - [Releasing](releasing.md): what a release holds, how to cut one, how to rebuild an archive and
