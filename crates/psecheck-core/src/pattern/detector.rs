@@ -1,0 +1,195 @@
+//! The pattern detector: every stage of the pattern check for one luminance plane and one set of
+//! parameters, with the state it keeps between frames.
+//!
+//! Rule sets whose parameters are equal share one detector, see "The check in one pass" in
+//! `docs/architecture/pattern-model.md`. Each frame is scanned when it arrives. Its patterns are
+//! measured when the next frame arrives, because a pattern pixel is on screen once the frame
+//! that shows it has ended 0.5 s or more after the pixel became one.
+
+use super::area::{self, AreaScratch, FramePatterns};
+use super::band::Band;
+use super::frame_map::{self, Dropped, MapPixel, MapRule, Tiles};
+use super::motion::{Class, MotionWindow};
+use super::scan::{self, ChainSample, DIRECTIONS, LineScratch};
+use super::timeline::Timeline;
+use crate::rule_set::{CriticalDifference, Interval};
+
+/// What makes two detectors the same.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct DetectorKey {
+    /// The photometry stage whose luminance the detector reads.
+    pub(crate) photometry: usize,
+    /// The difference two neighbouring stripes need.
+    pub(crate) critical_difference: CriticalDifference,
+    /// The fewest stripe pairs any of its rule sets counts.
+    pub(crate) least_pairs: u8,
+    /// Whether checkerboards are not counted.
+    pub(crate) checkerboards_exempt: bool,
+    /// How long a pattern must have been on screen to count.
+    pub(crate) time_on_screen: Interval,
+}
+
+/// A frame whose patterns are measured when the next frame arrives.
+#[derive(Clone, Copy, Debug)]
+struct Pending {
+    number: u32,
+    dropped: Dropped,
+}
+
+/// The patterns of one frame, as the rule sets read them.
+#[derive(Debug)]
+pub(crate) struct Measured<'a> {
+    /// The frame's number, from 1.
+    pub(crate) number: u32,
+    /// What the tile tests dropped.
+    pub(crate) dropped: Dropped,
+    /// The patterns on screen.
+    pub(crate) patterns: &'a FramePatterns,
+    /// The pair counts the patterns' pixels are counted at, the detector's.
+    pub(crate) pairs: &'a [u8],
+}
+
+/// One detector and its state.
+#[derive(Debug)]
+pub(crate) struct PatternDetector {
+    pub(crate) key: DetectorKey,
+    /// The pair counts its rule sets ask for, fewest first. The first is `key.least_pairs`.
+    pub(crate) pairs: Vec<u8>,
+    width: usize,
+    band: Band,
+    tiles: Tiles,
+    line: LineScratch,
+    chains: [Vec<ChainSample>; 4],
+    map: Vec<MapPixel>,
+    before: Vec<MapPixel>,
+    /// The frame at which each pixel became a pattern pixel, from 1; 0 for never.
+    first: Vec<u32>,
+    /// The frame at which it last was one; 0 for never.
+    last: Vec<u32>,
+    returned: Vec<bool>,
+    motion: MotionWindow,
+    classes: Vec<Class>,
+    pending: Option<Pending>,
+    area: AreaScratch,
+    found: FramePatterns,
+}
+
+impl PatternDetector {
+    pub(crate) fn new(key: DetectorKey, band: Band, width: usize, pixels: usize) -> Self {
+        let tiles = Tiles::new(band.tile, width, pixels / width);
+        Self {
+            key,
+            pairs: vec![key.least_pairs],
+            width,
+            band,
+            tiles,
+            line: LineScratch::default(),
+            chains: [(); 4].map(|()| vec![ChainSample::default(); pixels]),
+            map: vec![MapPixel::default(); pixels],
+            before: Vec::new(),
+            first: vec![0; pixels],
+            last: vec![0; pixels],
+            returned: vec![false; pixels],
+            motion: MotionWindow::new(tiles),
+            classes: Vec::new(),
+            pending: None,
+            area: AreaScratch::default(),
+            found: FramePatterns::default(),
+        }
+    }
+
+    /// Asks for the pixels with `pairs` or more to be counted apart.
+    pub(crate) fn ask_for(&mut self, pairs: u8) {
+        if !self.pairs.contains(&pairs) {
+            self.pairs.push(pairs);
+            self.pairs.sort_unstable();
+        }
+    }
+
+    /// Scans frame `number`, the newest frame of `timeline`, whose luminance is `luminance`.
+    pub(crate) fn scan(&mut self, number: u32, luminance: &[u32], timeline: &Timeline) {
+        for direction in DIRECTIONS {
+            scan::scan(
+                luminance,
+                self.width,
+                direction,
+                self.key.critical_difference,
+                &self.band,
+                &mut self.line,
+                &mut self.chains[direction.index()],
+            );
+        }
+        let has_before = number > 1;
+        if has_before {
+            core::mem::swap(&mut self.map, &mut self.before);
+            self.map.resize(self.before.len(), MapPixel::default());
+        }
+        let dropped = frame_map::build(
+            &self.chains,
+            self.width,
+            self.tiles,
+            MapRule {
+                strong_pairs: self.key.least_pairs,
+                finest: self.band.finest,
+                checkerboards_exempt: self.key.checkerboards_exempt,
+            },
+            &mut self.map,
+        );
+        // An absence counts as a gap while the frame after the last showing started less than
+        // the time on screen ago.
+        let gap_from = timeline.oldest_within(number, self.key.time_on_screen);
+        for (pixel, map) in self.map.iter().enumerate() {
+            self.returned[pixel] = false;
+            if map.pairs == 0 {
+                continue;
+            }
+            let last = self.last[pixel];
+            let gap = last != 0 && last + 1 >= gap_from;
+            self.returned[pixel] = gap && last + 1 != number;
+            if !gap {
+                self.first[pixel] = number;
+            }
+            self.last[pixel] = number;
+        }
+        let window_from = timeline.oldest_within(number, super::motion::WINDOW);
+        self.motion.push(
+            number,
+            has_before.then_some(self.before.as_slice()),
+            &self.map,
+            &self.returned,
+            self.width,
+            window_from,
+        );
+        self.motion.classes(&mut self.classes);
+        self.pending = Some(Pending { number, dropped });
+    }
+
+    /// Measures the patterns of the frame scanned last, which ended at `end` in ticks of the
+    /// timeline. `None` when no frame waits.
+    pub(crate) fn measure(&mut self, end: i128, timeline: &Timeline) -> Option<Measured<'_>> {
+        let pending = self.pending.take()?;
+        let on_screen_from = timeline.newest_before(end, self.key.time_on_screen);
+        area::find(
+            &self.map,
+            &self.first,
+            on_screen_from,
+            &self.classes,
+            self.width,
+            self.tiles,
+            &self.pairs,
+            &mut self.area,
+            &mut self.found,
+        );
+        Some(Measured {
+            number: pending.number,
+            dropped: pending.dropped,
+            patterns: &self.found,
+            pairs: &self.pairs,
+        })
+    }
+
+    /// The band the detector measures periods against.
+    pub(crate) fn band(&self) -> &Band {
+        &self.band
+    }
+}

@@ -678,6 +678,47 @@ pub struct RedFlashRule {
     pub distance_evidence: EvidenceNote,
 }
 
+/// A regular pattern counts once it has been on screen for 0.5 s: ISO 9241-391 5.3.1 states it,
+/// and the other texts get the same time by step 1a of the interpretation procedure, see
+/// `docs/adr/0098-a-pattern-counts-once-it-has-been-on-screen-for-half-a-second.md`.
+pub const PATTERN_TIME_ON_SCREEN: Interval = Interval::fraction(1, 2);
+
+/// The limits of a rule set for regular patterns: stripes, rings, spokes, spirals and rows of
+/// repeated elements. The detector's own constants are in `docs/architecture/pattern-model.md`
+/// and in the pattern module; a rule holds only what its text or its interpretation states.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "each flag is one yes-or-no statement of a text, and they vary independently"
+)]
+pub struct PatternRule {
+    /// The clause a failure of this rule breaks.
+    pub clause: &'static str,
+    /// Whether the clause is a recommendation, which a failure says.
+    pub recommendation: bool,
+    /// The least stripe pairs of a stationary pattern that count.
+    pub stationary_pairs: u8,
+    /// The least stripe pairs of a changing pattern that count.
+    pub changing_pairs: u8,
+    /// The largest share of the frame one stationary pattern may cover. Changing tiles count
+    /// toward it too, see `docs/adr/0100-pattern-motion-classes-from-polarity-flips.md`.
+    pub stationary_area: AreaLimit,
+    /// The largest share of the frame one changing pattern may cover.
+    pub changing_area: AreaLimit,
+    /// How long a pattern must have been on screen to count.
+    pub time_on_screen: Interval,
+    /// Whether the text itself states the time on screen. Where it does not, a large pattern
+    /// shown for a shorter time gets a warning.
+    pub text_states_time: bool,
+    /// Whether a pattern that flows smoothly in one direction is exempt.
+    pub flowing_exempt: bool,
+    /// Whether checkerboards are not counted.
+    pub checkerboards_exempt: bool,
+    /// The interpretations a pattern verdict under this rule can rely on.
+    pub interpretations: &'static [Interpretation],
+}
+
 /// The limits psecheck checks a video against for one standard.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[non_exhaustive]
@@ -707,6 +748,8 @@ pub struct RuleSet {
     pub relaxed_tier: Option<RelaxedTier>,
     /// The limits for scene changes, when the text has a rule for them.
     pub scene_change: Option<SceneChangeRule>,
+    /// The limits for regular patterns, or `None` when the text has no pattern rule.
+    pub pattern: Option<PatternRule>,
     /// The interpretations a verdict under this rule set can rely on.
     pub interpretations: &'static [Interpretation],
 }

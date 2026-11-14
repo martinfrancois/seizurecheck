@@ -273,3 +273,198 @@ pub(super) const RED_HAS_NO_RELAXED_TIER: Interpretation = Interpretation {
     record: "docs/adr/0016-iso-red-flash-definition-for-broadcast-standards.md",
     relied_on: ReliedOn::Always,
 };
+// The interpretations of the pattern check, in the order of the table "Interpretations and what
+// decided them" in docs/architecture/pattern-model.md.
+
+const ADR_0093: &str =
+    "docs/adr/0093-four-rule-sets-judge-regular-patterns-with-itu-r-numbers-for-nhk-jba.md";
+const ADR_0094: &str =
+    "docs/adr/0094-stripes-count-when-they-differ-by-the-flash-critical-difference.md";
+const ADR_0095: &str = "docs/adr/0095-pattern-band-of-0-41-to-18-5-cycles-per-degree.md";
+const ADR_0096: &str = "docs/adr/0096-find-patterns-by-chains-of-edges-along-scan-lines.md";
+const ADR_0097: &str = "docs/adr/0097-checkerboards-are-not-counted.md";
+const ADR_0098: &str =
+    "docs/adr/0098-a-pattern-counts-once-it-has-been-on-screen-for-half-a-second.md";
+const ADR_0099: &str = "docs/adr/0099-pattern-area-is-the-pixels-of-one-connected-pattern.md";
+const ADR_0100: &str = "docs/adr/0100-pattern-motion-classes-from-polarity-flips.md";
+
+pub(super) const FOUR_RULE_SETS_JUDGE_PATTERNS: Interpretation = Interpretation {
+    id: "four-rule-sets-judge-patterns",
+    summary: "ITU-R, Ofcom, ISO and NHK/JBA judge regular patterns: their texts have a pattern rule.",
+    record: ADR_0093,
+    relied_on: ReliedOn::Always,
+};
+
+pub(super) const PATTERN_RECOMMENDATION_IS_A_FAILURE: Interpretation = Interpretation {
+    id: "pattern-recommendation-is-a-failure",
+    summary: "A pattern over the limits of 5.3.1, which is a recommendation, is a failure, and the failure says that the clause is a recommendation.",
+    record: ADR_0093,
+    relied_on: ReliedOn::Always,
+};
+
+pub(super) const STRIPES_DIFFER_BY_THE_FLASH_CRITICAL_DIFFERENCE: Interpretation = Interpretation {
+    id: "stripes-differ-by-the-flash-critical-difference",
+    summary: "Two neighbouring stripes count when their luminances differ by the rule set's critical difference for a flash.",
+    record: ADR_0094,
+    relied_on: ReliedOn::Always,
+};
+
+pub(super) const EVERY_EDGE_NEEDS_THE_CRITICAL_DIFFERENCE: Interpretation = Interpretation {
+    id: "every-edge-needs-the-critical-difference",
+    summary: "Every edge of a pattern must reach the critical difference on its own, and the stripes of one pattern need not have equal luminance.",
+    record: ADR_0094,
+    relied_on: ReliedOn::Always,
+};
+
+pub(super) const CLEARLY_DISCERNIBLE_IS_DIFFERENCE_AND_BAND: Interpretation = Interpretation {
+    id: "clearly-discernible-is-difference-and-band",
+    summary: "A stripe is clearly discernible when it differs critically from its neighbours and its width lies in the band of 0.41 to 18.5 cycles per degree.",
+    record: ADR_0094,
+    relied_on: ReliedOn::Always,
+};
+
+pub(super) const PATTERN_BAND_0_41_TO_18_5_CYCLES_PER_DEGREE: Interpretation = Interpretation {
+    id: "pattern-band-0-41-to-18-5-cycles-per-degree",
+    summary: "Stripe pairs count between 0.41 and 18.5 cycles per degree of the viewer's vision, where the risk curve of Wilkins, Emmett and Harding (2005) is above zero, all with the same weight.",
+    record: ADR_0095,
+    relied_on: ReliedOn::Always,
+};
+
+pub(super) const PATTERN_DEFAULT_VIEWING_DISTANCE: Interpretation = Interpretation {
+    id: "pattern-default-viewing-distance",
+    summary: "Without a stated viewing condition the video fills a 1920 x 1080 display seen from 3.2 picture heights, which turns pixels into degrees for the pattern band.",
+    record: "docs/adr/0022-pattern-viewing-distance-default.md",
+    relied_on: ReliedOn::DefaultViewingCondition,
+};
+
+pub(super) const PATTERN_BAND_ENDS_WIDENED: Interpretation = Interpretation {
+    id: "pattern-band-ends-widened",
+    summary: "The ends of the band are widened by up to 8.6% for stripes at an angle to the scan lines and for the rounding of the period, so no stripe inside the band is missed.",
+    record: ADR_0095,
+    relied_on: ReliedOn::Always,
+};
+
+pub(super) const PATTERNS_ARE_CHAINS_OF_EDGES: Interpretation = Interpretation {
+    id: "patterns-are-chains-of-edges",
+    summary: "A pattern is a chain of edges of similar spacing along rows, columns or a diagonal, and its pairs are the edges of the chain counted in twos.",
+    record: ADR_0096,
+    relied_on: ReliedOn::Always,
+};
+
+pub(super) const PERIODS_MAY_DIFFER_BY_3_8: Interpretation = Interpretation {
+    id: "periods-may-differ-by-3-8",
+    summary: "Neighbouring periods of one chain may differ by one sample or by 3/8 of the longer one.",
+    record: ADR_0096,
+    relied_on: ReliedOn::Always,
+};
+
+pub(super) const ANY_STRIPES_COUNT: Interpretation = Interpretation {
+    id: "any-stripes-count",
+    summary: "k stripes on a plain surround are k pairs, curved stripes count along a straight line, and every duty cycle and profile counts.",
+    record: ADR_0096,
+    relied_on: ReliedOn::Always,
+};
+
+pub(super) const STRIPES_CONTINUE_ON_THE_NEXT_LINE: Interpretation = Interpretation {
+    id: "stripes-continue-on-the-next-line",
+    summary: "Stripes count in a tile where 7/10 of the pixels with a chain have a neighbour across the stripe with a chain of the same polarity, which noise does not have.",
+    record: ADR_0096,
+    relied_on: ReliedOn::Always,
+};
+
+pub(super) const A_STRIPE_THE_FRAME_EDGE_CUTS_COUNTS: Interpretation = Interpretation {
+    id: "a-stripe-the-frame-edge-cuts-counts",
+    summary: "A stripe that the frame's edge cuts counts as a stripe when it is no wider than the next stripe of its sense and its period is similar to the next one.",
+    record: ADR_0096,
+    relied_on: ReliedOn::Always,
+};
+
+pub(super) const NO_KIND_OF_PICTURE_IS_EXEMPT: Interpretation = Interpretation {
+    id: "no-kind-of-picture-is-exempt",
+    summary: "Fences, blinds, brick and striped cloth count like any other pattern when they meet the limits, because the texts name no exception.",
+    record: ADR_0096,
+    relied_on: ReliedOn::Always,
+};
+
+pub(super) const CHECKERBOARDS_ARE_NOT_COUNTED: Interpretation = Interpretation {
+    id: "checkerboards-are-not-counted",
+    summary: "Checkerboards are not counted, as ISO 9241-391 says in a note to 5.3.1.",
+    record: ADR_0097,
+    relied_on: ReliedOn::Always,
+};
+
+pub(super) const A_CHECKERBOARD_HAS_CROSSING_CHAINS: Interpretation = Interpretation {
+    id: "a-checkerboard-has-crossing-chains",
+    summary: "A tile is a checkerboard when half of its pixels with a chain have chains of close period along rows and columns, and half along both diagonals.",
+    record: ADR_0097,
+    relied_on: ReliedOn::Always,
+};
+
+pub(super) const A_PATTERN_COUNTS_AFTER_HALF_A_SECOND: Interpretation = Interpretation {
+    id: "a-pattern-counts-after-half-a-second",
+    summary: "A pattern counts once it has been on screen for 0.5 s, the time ISO 9241-391 states in 5.3.1.",
+    record: ADR_0098,
+    relied_on: ReliedOn::Always,
+};
+
+pub(super) const A_SHORT_ABSENCE_MAKES_A_FLASHING_PATTERN: Interpretation = Interpretation {
+    id: "a-short-absence-makes-a-flashing-pattern",
+    summary: "A pattern that is gone for less than 0.5 s keeps its time on screen, and its return makes it a flashing pattern, which is a changing one.",
+    record: ADR_0098,
+    relied_on: ReliedOn::Always,
+};
+
+pub(super) const PATTERN_AREA_IS_ONE_CONNECTED_PATTERN: Interpretation = Interpretation {
+    id: "pattern-area-is-one-connected-pattern",
+    summary: "The area limit applies to the pixels of each connected pattern as a share of the whole frame, and separate patterns are not added up.",
+    record: ADR_0099,
+    relied_on: ReliedOn::Always,
+};
+
+pub(super) const PATTERNS_ARE_ONE_WHEN_TILES_TOUCH: Interpretation = Interpretation {
+    id: "patterns-are-one-when-tiles-touch",
+    summary: "Pattern pixels belong to one pattern when their tiles, 16 pixels a side at 1920 x 1080, share a side.",
+    record: ADR_0099,
+    relied_on: ReliedOn::Always,
+};
+
+pub(super) const MOTION_CLASSES_FROM_POLARITY_FLIPS: Interpretation = Interpretation {
+    id: "motion-classes-from-polarity-flips",
+    summary: "A tile is changing, flowing or stationary by the light-dark flips of its pattern pixels within 0.5 s, and a drift slower than about half a period per second is stationary.",
+    record: ADR_0100,
+    relied_on: ReliedOn::Always,
+};
+
+pub(super) const CHANGING_TILES_COUNT_TOWARD_THE_STATIONARY_LIMIT: Interpretation =
+    Interpretation {
+        id: "changing-tiles-count-toward-the-stationary-limit",
+        summary: "The pixels of a pattern's changing tiles count toward the 40% limit of a stationary pattern together with its stationary tiles.",
+        record: ADR_0100,
+        relied_on: ReliedOn::Always,
+    };
+
+/// The interpretations of a pattern rule whose text states neither the time on screen nor the
+/// exemption of checkerboards: ITU-R and Ofcom.
+pub(super) const PATTERN_INTERPRETATIONS: &[Interpretation] = &[
+    FOUR_RULE_SETS_JUDGE_PATTERNS,
+    STRIPES_DIFFER_BY_THE_FLASH_CRITICAL_DIFFERENCE,
+    EVERY_EDGE_NEEDS_THE_CRITICAL_DIFFERENCE,
+    CLEARLY_DISCERNIBLE_IS_DIFFERENCE_AND_BAND,
+    PATTERN_BAND_0_41_TO_18_5_CYCLES_PER_DEGREE,
+    PATTERN_DEFAULT_VIEWING_DISTANCE,
+    PATTERN_BAND_ENDS_WIDENED,
+    PATTERNS_ARE_CHAINS_OF_EDGES,
+    PERIODS_MAY_DIFFER_BY_3_8,
+    ANY_STRIPES_COUNT,
+    STRIPES_CONTINUE_ON_THE_NEXT_LINE,
+    A_STRIPE_THE_FRAME_EDGE_CUTS_COUNTS,
+    NO_KIND_OF_PICTURE_IS_EXEMPT,
+    CHECKERBOARDS_ARE_NOT_COUNTED,
+    A_CHECKERBOARD_HAS_CROSSING_CHAINS,
+    A_PATTERN_COUNTS_AFTER_HALF_A_SECOND,
+    A_SHORT_ABSENCE_MAKES_A_FLASHING_PATTERN,
+    PATTERN_AREA_IS_ONE_CONNECTED_PATTERN,
+    PATTERNS_ARE_ONE_WHEN_TILES_TOUCH,
+    MOTION_CLASSES_FROM_POLARITY_FLIPS,
+    CHANGING_TILES_COUNT_TOWARD_THE_STATIONARY_LIMIT,
+];

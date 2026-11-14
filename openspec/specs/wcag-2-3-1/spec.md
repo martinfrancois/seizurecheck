@@ -295,3 +295,14 @@ interpretation, recorded in ADR 0042.
 - **WHEN** PQ or HLG content is analysed against this rule set
 - **THEN** the verdict lists `hdr-limits-of-the-understanding-page` and
   `pq-at-its-absolute-luminance` or `hlg-on-a-1000-cd-m2-display`
+
+### Requirement: The text has no pattern rule
+
+The text of WCAG 2.3.1 has no rule on regular patterns. The rule set SHALL have no pattern rule, its
+result SHALL hold no pattern result, and a report SHALL say that its verdict says nothing about
+patterns.
+
+#### Scenario: Stripes over the whole frame
+
+- **WHEN** still upright stripes with a period of 20 pixels cover the whole frame
+- **THEN** the result of WCAG 2.3.1 holds no pattern result, and its verdict depends on flashes only

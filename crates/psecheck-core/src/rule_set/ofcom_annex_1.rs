@@ -1,6 +1,7 @@
 //! Ofcom Guidance Notes, Section 2, Annex 1 (issue of 18 July 2017),
 //! luminance and red flashes on SDR, PQ and HLG content.
 
+use super::interpretation::PATTERN_INTERPRETATIONS;
 use super::interpretation::{
     CONSECUTIVE_FRAMES_ARE_ALWAYS_COMPARED, FLASH_AREA_IS_COUNTED_PER_PIXEL,
     HLG_ON_A_1000_CD_M2_DISPLAY, NO_HDR_RULE_SO_THE_SDR_LIMITS_APPLY,
@@ -11,7 +12,8 @@ use super::interpretation::{
 };
 use super::{
     Admission, AreaLimit, ChromaticityDistance, Comparison, CriticalDifference, FlashRule,
-    RedFlashRule, Region, RuleSet, RuleSetId, TRANSITION_LOOKBACK, iso_9241_391,
+    PATTERN_TIME_ON_SCREEN, PatternRule, RedFlashRule, Region, RuleSet, RuleSetId,
+    TRANSITION_LOOKBACK, iso_9241_391,
 };
 use crate::photometry::SdrVideoDisplay;
 
@@ -50,6 +52,28 @@ const AREA_LIMIT: AreaLimit = AreaLimit {
 /// `docs/adr/0016-iso-red-flash-definition-for-broadcast-standards.md`.
 const RED_CHROMATICITY_DISTANCE: ChromaticityDistance = iso_9241_391::RED_CHROMATICITY_DISTANCE;
 
+/// Paragraph 5: a regular pattern is harmful with "more than five light-dark pairs of stripes",
+/// so it counts from 6 pairs, stationary or changing.
+const PATTERN_PAIRS: u8 = 6;
+
+/// Paragraph 5.1 (i): a stationary pattern must not cover "more than 40% of the displayed
+/// screen area".
+const STATIONARY_PATTERN_AREA: AreaLimit = AreaLimit {
+    region: Region::WholeFrame,
+    numerator: 40,
+    denominator: 100,
+    comparison: Comparison::MoreThan,
+};
+
+/// Paragraph 5.1 (ii): a pattern that changes, oscillates, flashes or reverses in contrast must
+/// not cover "more than twenty five per cent of screen area".
+const CHANGING_PATTERN_AREA: AreaLimit = AreaLimit {
+    region: Region::WholeFrame,
+    numerator: 25,
+    denominator: 100,
+    comparison: Comparison::MoreThan,
+};
+
 /// Ofcom Guidance Notes, Section 2, Annex 1, issue of 18 July 2017.
 ///
 /// Paragraph 3.1.1 also accepts flashes whose leading edges are 9 frames or
@@ -61,7 +85,7 @@ pub const OFCOM_ANNEX_1: RuleSet = RuleSet {
     standard: "Ofcom Guidance Notes, Section 2, Annex 1",
     edition: "issue of 18 July 2017",
     provisional: false,
-    analysis_version: 3,
+    analysis_version: 4,
     // Footnotes 1 and 2 and the voltage table of the annex.
     sdr_video_display: SdrVideoDisplay::OfcomTable,
     luminance_flash: FlashRule {
@@ -87,6 +111,21 @@ pub const OFCOM_ANNEX_1: RuleSet = RuleSet {
     // changes.
     relaxed_tier: None,
     scene_change: None,
+    pattern: Some(PatternRule {
+        clause: "Annex 1, paragraphs 5 and 5.1",
+        recommendation: false,
+        stationary_pairs: PATTERN_PAIRS,
+        changing_pairs: PATTERN_PAIRS,
+        stationary_area: STATIONARY_PATTERN_AREA,
+        changing_area: CHANGING_PATTERN_AREA,
+        time_on_screen: PATTERN_TIME_ON_SCREEN,
+        text_states_time: false,
+        // Paragraph 5 exempts a pattern that flows smoothly in one direction.
+        flowing_exempt: true,
+        // The text is silent on checkerboards; ISO's note decides by step 1a.
+        checkerboards_exempt: true,
+        interpretations: PATTERN_INTERPRETATIONS,
+    }),
     interpretations: &[
         SRGB_CONTENT_ON_A_200_CD_M2_SCREEN,
         SDR_VIDEO_ON_THE_OFCOM_TABLE,

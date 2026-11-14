@@ -1,9 +1,11 @@
 //! The Trace Center's test media for luminance flashes and red flashes:
-//! every definition of the sets below gets the verdict Trace's lists expect
-//! under every rule set its set applies to, apart from the expectations
-//! listed in `NOT_MET`. The lists state no result for the NHK/JBA guideline.
-//! It is analysed on the videos for the broadcast standards all the same,
-//! and the result digest pins what it finds there.
+//! every definition of the sets below gets the flash verdict Trace's lists
+//! expect under every rule set its set applies to, apart from the
+//! expectations listed in `NOT_MET`. The lists are about flashes, so the
+//! verdict compared is that of the flash check alone. The lists state no
+//! result for the NHK/JBA guideline. It is analysed on the videos for the
+//! broadcast standards all the same, and the result digest pins what it
+//! finds there.
 
 use std::collections::BTreeSet;
 use std::sync::OnceLock;
@@ -20,7 +22,7 @@ use psecheck_testgen::trace::{
     KindVerdicts, RuleSet as TraceRuleSet, TraceTest, Verdict as TraceVerdict,
 };
 
-use crate::support::{Fail, Pass, analyse};
+use crate::support::{Fail, Pass, analyse, flash_verdict};
 
 /// The sets whose lists state a result for luminance flashes or red
 /// flashes: every set Trace has published for the five rule sets. The first
@@ -152,7 +154,7 @@ impl TraceResult {
             .zip(self.listed())
             .map(|(&rule_set, result)| {
                 let agrees = matches!(
-                    (self.expected, result.verdict),
+                    (self.expected, flash_verdict(result)),
                     (TraceVerdict::Pass, Pass) | (TraceVerdict::Fail, Fail)
                 );
                 (rule_set, agrees)
@@ -370,7 +372,7 @@ fn the_red_sets_fail_for_red_flashes_alone() {
                     );
                 }
             }
-            failing += usize::from(result.analysis.results[0].verdict == Fail);
+            failing += usize::from(flash_verdict(&result.analysis.results[0]) == Fail);
         }
         failing
     };
@@ -438,12 +440,7 @@ fn itu_r_ofcom_and_iso_agree_on_every_trace_video() {
     // On 8-bit sRGB at 30 frames per second the three rule sets differ in
     // nothing that can show.
     for result in results() {
-        let verdict = |id| {
-            result
-                .analysis
-                .result(id)
-                .map(|rule_set_result| rule_set_result.verdict)
-        };
+        let verdict = |id| result.analysis.result(id).map(flash_verdict);
         let itu_r = verdict(RuleSetId::ItuRBt1702);
         assert_eq!(
             itu_r,

@@ -18,7 +18,10 @@ Center 2024 proposal and, provisionally, ISO 9241-391, with the kind, the time s
 the place of every failure. WCAG and the proposal limit flashes to a quarter of a 10 degree field
 of view, so their verdicts assume a viewing condition: by default the video fills a display of
 1920 by 1080 CSS pixels, and you can state the screen size and the viewing distance instead.
-Regular patterns are not checked yet, so a pass is not yet a pass against a whole standard.
+The analysis also checks regular patterns, such as stripes, rings and fences, against the
+pattern rules of ITU-R BT.1702-3, Ofcom and ISO 9241-391. WCAG and the Trace Center proposal
+have no pattern rule. The command does not put pattern findings into its
+reports yet, so a run that finds a pattern failure or a pattern warning ends without a verdict.
 
 The analysis lives in the `psecheck-core` library. The library also has a rule set for the
 NHK/JBA guideline, which checks scene changes too and warns where flashing passes only through

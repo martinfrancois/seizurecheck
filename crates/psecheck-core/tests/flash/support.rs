@@ -2,9 +2,10 @@
 
 use std::sync::{Condvar, Mutex, PoisonError};
 
-use psecheck_core::analysis::{Analysis, Analyzer, Verdict};
+use psecheck_core::analysis::{Analysis, Analyzer, RuleSetResult, Verdict};
 use psecheck_core::colour::{ColourDescription, Matrix, Primaries, Range, Transfer};
 use psecheck_core::frame::{BitDepth, FieldOrder, Frame, FrameFormat, Pixels, TimeBase, Timestamp};
+use psecheck_core::photometry::PhotometricModel;
 use psecheck_core::rule_set::{
     FlashKind, ISO_9241_391, ITU_R_BT1702_3, OFCOM_ANNEX_1, RULE_SETS, RuleSet, TRACE_2024,
     WCAG_2_3_1,
@@ -357,9 +358,10 @@ pub fn analyse_as(
 /// estimate of `AnalysisMemory::of`. The test harness runs one test per core
 /// at once, and an analysis of a 1920 by 1080 frame holds hundreds of
 /// megabytes, so without a limit the memory of the binary grows with the
-/// number of cores. Two analyses of a 1920 by 1080 frame against four rule
-/// sets fit. An analysis that is larger than the limit runs alone. A test
-/// that analyses a large frame must go through `analyse_frames`. See
+/// number of cores. Two analyses of a 1920 by 1080 sRGB frame against the
+/// three broadcast rule sets fit, which share one pattern detector. An
+/// analysis that is larger than the limit runs alone. A test that analyses a
+/// large frame must go through `analyse_frames`. See
 /// `docs/adr/0089-the-flash-tests-analyse-within-a-memory-limit.md`.
 const ANALYSIS_BYTES_AT_ONCE: u64 = 1_300_000_000;
 
@@ -373,8 +375,8 @@ struct AnalysisMemory {
 }
 
 impl AnalysisMemory {
-    /// Waits until an analysis of `format` against `rule_sets` rule sets
-    /// fits next to the ones that are running.
+    /// Waits until an analysis of `format` against `rule_sets` fits next to
+    /// the ones that are running.
     ///
     /// The estimate is 70 bytes per pixel for the code values and two
     /// photometric models, and 60 more per rule set. That is above every
@@ -382,10 +384,13 @@ impl AnalysisMemory {
     /// `docs/adr/0067-red-detection-keeps-code-values-and-measures-chromaticity-on-demand.md`
     /// and
     /// `docs/adr/0086-a-relaxed-tier-measures-strength-and-duration-from-the-run-rings.md`.
-    fn of(format: &FrameFormat, rule_sets: usize) -> Self {
+    /// Each pattern detector adds 50, above the 46 that one held on sRGB
+    /// frames of 1920 by 1080 when the pattern check came.
+    fn of(format: &FrameFormat, rule_sets: &[RuleSet]) -> Self {
         let pixels = u64::from(format.width) * u64::from(format.height);
-        let rule_sets = u64::try_from(rule_sets).expect("a count fits in u64");
-        let bytes = pixels * (70 + 60 * rule_sets);
+        let count = |items: usize| u64::try_from(items).expect("a count fits in u64");
+        let bytes = pixels
+            * (70 + 60 * count(rule_sets.len()) + 50 * count(pattern_detectors(format, rule_sets)));
         let mut held = ANALYSIS_BYTES_HELD
             .lock()
             .unwrap_or_else(PoisonError::into_inner);
@@ -397,6 +402,30 @@ impl AnalysisMemory {
         *held += bytes;
         Self { bytes }
     }
+}
+
+/// How many pattern detectors an analysis of `format` against `rule_sets`
+/// runs. Rule sets share a detector where their photometric models, their
+/// critical differences for the content and the parameters of their pattern
+/// rules are equal, as `Analyzer::new` decides.
+fn pattern_detectors(format: &FrameFormat, rule_sets: &[RuleSet]) -> usize {
+    let transfer = format.colour.transfer;
+    let mut detectors = Vec::new();
+    for rule_set in rule_sets {
+        if let Some(pattern) = rule_set.pattern {
+            let detector = (
+                PhotometricModel::for_content(transfer, rule_set.sdr_video_display),
+                rule_set.luminance_flash.critical_difference_for(transfer),
+                pattern.stationary_pairs.min(pattern.changing_pairs),
+                pattern.checkerboards_exempt,
+                pattern.time_on_screen,
+            );
+            if !detectors.contains(&detector) {
+                detectors.push(detector);
+            }
+        }
+    }
+    detectors.len()
 }
 
 impl Drop for AnalysisMemory {
@@ -416,7 +445,7 @@ pub fn analyse_frames(
 ) -> Analysis {
     let mut frames = frames.peekable();
     let format = *frames.peek().expect("at least one frame").format();
-    let _memory = AnalysisMemory::of(&format, rule_sets.len());
+    let _memory = AnalysisMemory::of(&format, rule_sets);
     let mut analyzer = Analyzer::new(rule_sets, viewing_condition, format)
         .expect("content the rule sets can measure");
     for frame in frames {
@@ -425,12 +454,24 @@ pub fn analyse_frames(
     analyzer.finish().expect("at least one frame")
 }
 
-/// The ids of the interpretations a verdict of `rule_set` on `video` relied
-/// on.
+/// The verdict of the flash check alone: fail when the result has a flash
+/// failure. The pattern check can fail a rule set on its own.
+pub fn flash_verdict(result: &RuleSetResult) -> Verdict {
+    if result.failures.is_empty() {
+        Pass
+    } else {
+        Fail
+    }
+}
+
+/// The ids of the interpretations of the flash check that a verdict of
+/// `rule_set` on `video` relied on. The pattern check's own are tested with
+/// the pattern check.
 pub fn interpretation_ids(video: &Video, rule_set: &RuleSet) -> Vec<&'static str> {
     analyse(&video.definition(), &[*rule_set]).results[0]
         .interpretations
         .iter()
+        .filter(|interpretation| rule_set.interpretations.contains(interpretation))
         .map(|interpretation| interpretation.id)
         .collect()
 }

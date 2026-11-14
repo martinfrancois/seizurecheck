@@ -5,7 +5,7 @@ that restricts them. This page is the design the pattern check in `psecheck-core
 implement. A maintainer can implement the check from it, or audit the code against it, with no
 other source than the standards themselves.
 
-Status: design, written before the code. No pattern check exists in `psecheck-core` yet. A
+Status: design, written before the code. The `pattern` module of `psecheck-core` implements it. A
 throwaway prototype tested every choice on this page that a generated video can test. It got
 118 of 118 generated tests right, and all 23 reference clips it could decode pass.
 [Pattern prototype](../research/pattern-prototype.md) holds the measurements, the candidate
@@ -374,7 +374,7 @@ are the largest area of one pattern, as a share of the frame, in full runs of th
 | Content | What happens | Measured |
 | --- | --- | --- |
 | Text | Glyphs and the gaps between them give periods that do not stay similar over six pairs, and a line of text does not continue on the next scan line the way a stripe does. Text passes unless its lines are themselves at least six even stripes in the band, which ISO's note 2 to 5.3.1 says can provoke | pages of text-like blocks at three sizes: at most 0.99%; the reference clip with a credits crawl: 0.18% |
-| Fences, railings, blinds, shutters, brick, tiles, striped cloth | Nothing keeps them out. They are the regular patterns the texts mean. They count when they have more than five pairs that differ critically, lie in the band, cover more than the area limit and stay for 0.5 s. A pan across them is a flowing pattern while it is smooth | a brick wall over the whole frame fails with 100%; the same wall with joints under 20 cd/m2 from the bricks passes with 0%; the reference clip with a fence line across a prairie: 0.04% |
+| Fences, railings, blinds, shutters, brick, tiles, striped cloth | Nothing keeps them out. They are the regular patterns the texts mean. They count when they have more than five pairs that differ critically, lie in the band, cover more than the area limit and stay for 0.5 s. A smooth pan across boards and gaps of about equal width is a flowing pattern. Where the gaps are much narrower than the boards, part of the pan is changing, see the known limits | a brick wall over the whole frame fails with 100%; the same wall with joints under 20 cd/m2 from the bricks passes with 0%; the reference clip with a fence line across a prairie: 0.04% |
 | Foliage, grass, fur, gravel | Their edges come at uneven distances, so most chains break before six pairs, and the band, coherence and checkerboard tests drop most of the rest. The prototype did not measure the share of each test | the reference clips named for a forest and a meadow, both from an animated film: 0.15% and 0.10%; the clip of a prairie: 0.04% |
 | Water | Of the six clips that ran in full at wider tolerances, the sea is the first to fail, at 5/8. Generated negatives fail earlier, at 4/8, and they set the 3/8 | the reference clip of sea waves: 0.24% at a tolerance of 3/8, 9.56% at 4/8, and 40.28% at 5/8, which fails |
 | Film grain and compression noise | A difference below the critical difference makes no edge, so grain on a plain ground does nothing. Noise that does cross it has no even period and fails the coherence test | binary and grey noise in cells of 1 to 16 pixels, still and new in every frame: at most 8.35% |
@@ -499,9 +499,14 @@ flashes is changing, whatever its flips say.
   second, so every point of the pattern goes light and dark more than three times a second.
   The flash check judges that on its own ([patterns and flashes](#patterns-and-flashes)).
 - A pattern that turns back is changing while flips of both directions are in the window.
-- A pattern that turns about a point in one sense is flowing. The words "into, or out of the
-  screen" (Ofcom, paragraph 5; ITU-R, Attachment 1 to Annex 1) cover motion whose direction
-  differs over the frame.
+- A pattern that turns about a point in one sense flows where the flips of a tile have a side
+  in one direction. The words "into, or out of the screen" (Ofcom, paragraph 5; ITU-R,
+  Attachment 1 to Annex 1) cover motion whose direction differs over the frame. The rules above
+  do not make every such turn flow: 60 spokes turning at one period per second are flowing in
+  41.3% of the frame and changing in 37.3%, and they fail (known limits).
+- A flip has a side only when the pixel leaves the wider of the two stripes. Where the light and
+  the dark stripes differ much in width, the flips at the edges where the wider stripe advances
+  have none, and tiles that only those edges cross within 0.5 s are changing (known limits).
 - The shares 1/2 and 1/4 and the window of 0.5 s are psecheck's own. No source gives a
   speed or a measure of smoothness (steps 1a to 1d). The
   [pattern prototype](../research/pattern-prototype.md#motion-constants) ran each with a
@@ -575,7 +580,7 @@ decided (step 4):
 | Patterns add up | no pattern fails at a frame, and the sums of `S + Cs` or of `C` over all patterns of the frame exceed the limit | all four |
 | Uncounted pattern | for 0.5 s or longer without a break, the `fine` pixels in tiles that fail the coherence test or are two-directional are more than 25% of the frame, the lower of the two area limits. The warning gives both shares | all four |
 | Flowing pattern | a pattern has `4 * W > total` at a frame | all four |
-| Short pattern | pattern pixels with 6 or more pairs that are not yet on screen are more than 25% of the frame, and no failure of the rule set starts within the next 0.5 s | ITU-R, Ofcom, NHK/JBA |
+| Short pattern | pattern pixels with 6 or more pairs that are not yet on screen are more than 25% of the frame, no failure of the rule set starts within the next 0.5 s, and the pattern left: at the first frame after the span the pattern pixels on screen are 25% of the frame or less ([ADR 0116](../adr/0116-a-short-pattern-is-one-that-left-before-its-time-on-screen.md)) | ITU-R, Ofcom, NHK/JBA |
 
 The prototype computes the first warning and, per frame, the numbers behind the other three.
 The spans of 0.5 s in the second and fourth warning, `onset`, `even` and the period range are
@@ -713,6 +718,8 @@ Analysis         failures of kind stationary pattern and changing pattern, and t
 | Motion per tile | Stripes wider than a tile are part stationary until their edges cross every tile within 0.5 s, so a coarse pattern flows as a whole only from about one period per second | `drift-coarse-1-period-per-second`, `drift-coarse-half-period-per-second` |
 | A fast drift | Past about a sixth of a period per frame, a fifth at a period of 20 pixels, a drift is a changing pattern, not a flowing one. At the limit itself part of the frame is changing, at most 21.7% at seven frame rates from 20 to 60 frames per second | `drift-4-of-20-per-frame`, `drift-5-of-20-per-frame` |
 | Square arrangements of large dots, square grids of lines | Where the checkerboard test draws the line has no source. On a spacing of 20 pixels, round dots up to 13 pixels wide count and from 14 pixels they do not. A grid of lines 3 pixels wide every 24 pixels passes, with 4.6% of the frame in its largest pattern, and with lines 6 pixels wide it fails with 99.9%. A fine grid, 2 pixels every 12, passes because the chains along its diagonals fail the coherence test. Each pass carries the warning for an uncounted pattern. The [pattern prototype](../research/pattern-prototype.md#square-arrangements-and-the-checkerboard-rule) has the table | `dots-square-16-of-20`, `grid-3-of-24` |
+| Turning patterns | A pattern that turns about a point flows only where the flips of a tile have a side in one direction. 60 spokes turning at one period per second are 41.3% flowing, 37.3% changing and 20.5% stationary at the first frame that counts, and fail both limits. The prototype gives the same shares ([ADR 0117](../adr/0117-turning-patterns-and-pans-across-unequal-stripes-stay-partly-changing.md)) | `spokes_that_turn_at_one_period_a_second_are_partly_changing` in the core's pattern tests |
+| Pans across stripes of unequal width | A flip has a side only when the pixel leaves the wider stripe. A smooth pan at one period per second across a fence of boards 24 pixels wide and gaps of 12 is changing in up to 34.2% of the frame and fails. With boards and gaps of 18 pixels it flows. The prototype gives the same shares ([ADR 0117](../adr/0117-turning-patterns-and-pans-across-unequal-stripes-stay-partly-changing.md)) | `a_pan_across_a_fence_with_narrow_gaps_is_partly_changing` and `a_pan_across_a_fence_of_equal_boards_and_gaps_flows` in the core's pattern tests |
 | Stripes with fine texture or grain on them | Texture that crosses the critical difference inside a stripe makes extra edges and breaks the chain, so a noisy pattern can pass where a clean one fails | none |
 | Interlaced video | Frames are analysed as decoded. Combing on moving edges is a pattern with a period of 2 lines. At the default viewing condition that is inside the band for frames of fewer than about 660 lines, such as standard definition, and outside it for larger ones. The interlaced clip of the reference media passes | the reference clip |
 
@@ -737,7 +744,8 @@ failed.
 | Stripes on a plain surround, curved stripes, duty cycle and profile | scan | `k` stripes are `k` pairs, curved stripes count along a straight line, and any duty cycle and profile count |
 | Band ends widened for the scan directions and the rounding of the period | band setup and scan | counted up to 8.2% past the coarse end and 8.6% past the fine end |
 | Real fences, blinds, brick walls and striped cloth that fill a large part of the frame | the whole check | no exemption. The reference set holds no such clip |
-| A pattern that turns about a point | motion | flowing |
+| A pattern that turns about a point | motion | flowing where the flips of a tile have a side; 60 spokes at one period per second are 37.3% changing and fail |
+| A pan across stripes of unequal width | motion | tiles that only the edges where the wider stripe advances cross are changing; a fence of 24-pixel boards and 12-pixel gaps at one period per second is up to 34.2% changing and fails |
 | Film grain and compression noise that add edges inside stripes | the spatial pre-filter stage of the analysis model | no filter |
 | Whether separate patterns add up | pattern area | each on its own, with a warning |
 | Camera shake on a stationary pattern | motion | changing when half of the pattern pixels flip within 0.5 s |
@@ -828,3 +836,5 @@ The prototype ran on sRGB content at 30 frames per second only. The implementati
 | Patterns are one when their tiles of 16 pixels touch | agent choice; step 2 measured tiles of 8 and of 32 pixels | [ADR 0099](../adr/0099-pattern-area-is-the-pixels-of-one-connected-pattern.md) |
 | Stationary, changing and flowing come from polarity flips over 0.5 s | the texts for the classes; stricter reading for slow drift and for coarse stripes, where steps 1a to 1d give nothing and no clip holds a pattern large enough to decide; agent choice for the shares, with step 2 on a smaller and a larger value of each | [ADR 0100](../adr/0100-pattern-motion-classes-from-polarity-flips.md) |
 | Changing tiles count toward the 40% limit | stricter reading | [ADR 0100](../adr/0100-pattern-motion-classes-from-polarity-flips.md) |
+| A turning pattern and a pan across unequal stripes stay partly changing | stricter reading; no footage decides a change of the motion rule | [ADR 0117](../adr/0117-turning-patterns-and-pans-across-unequal-stripes-stay-partly-changing.md) |
+| A short pattern is one that left before its time on screen | agent choice: the warning marks what the time on screen decided | [ADR 0116](../adr/0116-a-short-pattern-is-one-that-left-before-its-time-on-screen.md) |

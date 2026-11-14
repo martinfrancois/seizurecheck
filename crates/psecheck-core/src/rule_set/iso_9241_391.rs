@@ -6,6 +6,18 @@
 //! own words and never quoted.
 
 use super::interpretation::{
+    A_CHECKERBOARD_HAS_CROSSING_CHAINS, A_SHORT_ABSENCE_MAKES_A_FLASHING_PATTERN,
+    A_STRIPE_THE_FRAME_EDGE_CUTS_COUNTS, ANY_STRIPES_COUNT,
+    CHANGING_TILES_COUNT_TOWARD_THE_STATIONARY_LIMIT, CLEARLY_DISCERNIBLE_IS_DIFFERENCE_AND_BAND,
+    EVERY_EDGE_NEEDS_THE_CRITICAL_DIFFERENCE, FOUR_RULE_SETS_JUDGE_PATTERNS,
+    MOTION_CLASSES_FROM_POLARITY_FLIPS, NO_KIND_OF_PICTURE_IS_EXEMPT,
+    PATTERN_AREA_IS_ONE_CONNECTED_PATTERN, PATTERN_BAND_0_41_TO_18_5_CYCLES_PER_DEGREE,
+    PATTERN_BAND_ENDS_WIDENED, PATTERN_DEFAULT_VIEWING_DISTANCE,
+    PATTERN_RECOMMENDATION_IS_A_FAILURE, PATTERNS_ARE_CHAINS_OF_EDGES,
+    PATTERNS_ARE_ONE_WHEN_TILES_TOUCH, PERIODS_MAY_DIFFER_BY_3_8,
+    STRIPES_CONTINUE_ON_THE_NEXT_LINE, STRIPES_DIFFER_BY_THE_FLASH_CRITICAL_DIFFERENCE,
+};
+use super::interpretation::{
     CONSECUTIVE_FRAMES_ARE_ALWAYS_COMPARED, FAST_FLASHES_MERGE, FLASH_AREA_IS_COUNTED_PER_PIXEL,
     HLG_ON_A_1000_CD_M2_DISPLAY, NO_HDR_RULE_SO_THE_SDR_LIMITS_APPLY, PQ_AT_ITS_ABSOLUTE_LUMINANCE,
     RED_AGAINST_BLACK_COUNTS, RED_DISTANCE_HAS_THIN_EVIDENCE, RED_ON_LINEAR_LIGHT_COUNTED_APART,
@@ -14,7 +26,8 @@ use super::interpretation::{
 };
 use super::{
     Admission, AreaLimit, ChromaticityDistance, Comparison, CriticalDifference, FlashRule,
-    Interval, RedFlashRule, Region, RuleSet, RuleSetId, TRANSITION_LOOKBACK,
+    Interval, PATTERN_TIME_ON_SCREEN, PatternRule, RedFlashRule, Region, RuleSet, RuleSetId,
+    TRANSITION_LOOKBACK,
 };
 use crate::photometry::SdrVideoDisplay;
 
@@ -60,13 +73,36 @@ pub(super) const RED_CHROMATICITY_DISTANCE: ChromaticityDistance = ChromaticityD
     comparison: Comparison::MoreThan,
 };
 
+/// 5.3.1 of the 2014 draft: a stationary pattern counts with more than 8 pairs of stripes, so
+/// from 9 pairs.
+const STATIONARY_PATTERN_PAIRS: u8 = 9;
+
+/// 5.3.1 of the 2014 draft: a pattern that changes counts with more than 5 pairs, so from 6.
+const CHANGING_PATTERN_PAIRS: u8 = 6;
+
+/// 5.3.1 of the 2014 draft: a stationary pattern covers more than 40% of the screen.
+const STATIONARY_PATTERN_AREA: AreaLimit = AreaLimit {
+    region: Region::WholeFrame,
+    numerator: 2,
+    denominator: 5,
+    comparison: Comparison::MoreThan,
+};
+
+/// 5.3.1 of the 2014 draft: a changing pattern covers more than 25% of the screen.
+const CHANGING_PATTERN_AREA: AreaLimit = AreaLimit {
+    region: Region::WholeFrame,
+    numerator: 1,
+    denominator: 4,
+    comparison: Comparison::MoreThan,
+};
+
 /// ISO 9241-391, provisional, from the 2014 draft.
 pub const ISO_9241_391: RuleSet = RuleSet {
     id: RuleSetId::Iso9241_391,
     standard: "ISO 9241-391",
     edition: "provisional, from the 2014 draft ISO/DIS 9241-391",
     provisional: true,
-    analysis_version: 3,
+    analysis_version: 4,
     // Annex D only draws a typical curve. The limits and the 200 cd/m2 screen
     // are Ofcom's, so the display is Ofcom's too.
     sdr_video_display: SdrVideoDisplay::OfcomTable,
@@ -92,6 +128,43 @@ pub const ISO_9241_391: RuleSet = RuleSet {
     // changes.
     relaxed_tier: None,
     scene_change: None,
+    pattern: Some(PatternRule {
+        clause: "5.3.1",
+        recommendation: true,
+        stationary_pairs: STATIONARY_PATTERN_PAIRS,
+        changing_pairs: CHANGING_PATTERN_PAIRS,
+        stationary_area: STATIONARY_PATTERN_AREA,
+        changing_area: CHANGING_PATTERN_AREA,
+        // 5.3.1 states the time: 0.5 s or longer.
+        time_on_screen: PATTERN_TIME_ON_SCREEN,
+        text_states_time: true,
+        // Note 1 to 5.3.1: a pattern that flows smoothly in one direction is not harmful.
+        flowing_exempt: true,
+        // Note 2 to 5.3.1: checkerboards are not counted.
+        checkerboards_exempt: true,
+        interpretations: &[
+            FOUR_RULE_SETS_JUDGE_PATTERNS,
+            PATTERN_RECOMMENDATION_IS_A_FAILURE,
+            STRIPES_DIFFER_BY_THE_FLASH_CRITICAL_DIFFERENCE,
+            EVERY_EDGE_NEEDS_THE_CRITICAL_DIFFERENCE,
+            CLEARLY_DISCERNIBLE_IS_DIFFERENCE_AND_BAND,
+            PATTERN_BAND_0_41_TO_18_5_CYCLES_PER_DEGREE,
+            PATTERN_DEFAULT_VIEWING_DISTANCE,
+            PATTERN_BAND_ENDS_WIDENED,
+            PATTERNS_ARE_CHAINS_OF_EDGES,
+            PERIODS_MAY_DIFFER_BY_3_8,
+            ANY_STRIPES_COUNT,
+            STRIPES_CONTINUE_ON_THE_NEXT_LINE,
+            A_STRIPE_THE_FRAME_EDGE_CUTS_COUNTS,
+            NO_KIND_OF_PICTURE_IS_EXEMPT,
+            A_CHECKERBOARD_HAS_CROSSING_CHAINS,
+            A_SHORT_ABSENCE_MAKES_A_FLASHING_PATTERN,
+            PATTERN_AREA_IS_ONE_CONNECTED_PATTERN,
+            PATTERNS_ARE_ONE_WHEN_TILES_TOUCH,
+            MOTION_CLASSES_FROM_POLARITY_FLIPS,
+            CHANGING_TILES_COUNT_TOWARD_THE_STATIONARY_LIMIT,
+        ],
+    }),
     interpretations: &[
         SRGB_CONTENT_ON_A_200_CD_M2_SCREEN,
         SDR_VIDEO_ON_THE_OFCOM_TABLE,
@@ -108,3 +181,35 @@ pub const ISO_9241_391: RuleSet = RuleSet {
         RED_AGAINST_BLACK_COUNTS,
     ],
 };
+
+#[cfg(test)]
+mod tests {
+    use super::ISO_9241_391;
+    use crate::rule_set::interpretation::{
+        A_PATTERN_COUNTS_AFTER_HALF_A_SECOND, CHECKERBOARDS_ARE_NOT_COUNTED,
+        PATTERN_INTERPRETATIONS, PATTERN_RECOMMENDATION_IS_A_FAILURE,
+    };
+
+    #[test]
+    fn iso_lists_the_shared_pattern_interpretations_with_the_recommendation() {
+        // A pattern interpretation added to the shared list fails this until ISO lists it too,
+        // or the text states it.
+        let stated = [
+            A_PATTERN_COUNTS_AFTER_HALF_A_SECOND,
+            CHECKERBOARDS_ARE_NOT_COUNTED,
+        ];
+        let rule = ISO_9241_391.pattern.expect("ISO has a pattern rule");
+        // The recommendation follows the first of the shared list, which says who judges patterns.
+        let mut expected = vec![
+            PATTERN_INTERPRETATIONS[0],
+            PATTERN_RECOMMENDATION_IS_A_FAILURE,
+        ];
+        expected.extend(
+            PATTERN_INTERPRETATIONS[1..]
+                .iter()
+                .filter(|interpretation| !stated.contains(interpretation))
+                .copied(),
+        );
+        assert_eq!(rule.interpretations, expected);
+    }
+}

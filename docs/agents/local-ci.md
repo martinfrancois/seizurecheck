@@ -22,7 +22,8 @@ broadcasts read-only, for the test that checks them; see
 `PSECHECK_FOOTAGE=/path/to/directory ci/run` mounts the directory that keeps the real footage
 and adds a last check, `cargo xtask real-footage --offline harmless`, which runs the harmless
 clips already in that directory through the command and compares the verdicts with the pinned
-ones. It takes about 8 minutes. Fill the directory once with
+ones. [Real footage](../reference-set/real-footage.md#running-it) says how long it took. Fill the
+directory once with
 `PSECHECK_FOOTAGE=/path/to/directory ci/run cargo xtask real-footage harmless`; see
 [Real footage](../reference-set/real-footage.md).
 

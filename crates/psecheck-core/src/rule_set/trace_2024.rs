@@ -126,6 +126,8 @@ pub const TRACE_2024: RuleSet = RuleSet {
     // changes.
     relaxed_tier: None,
     scene_change: None,
+    // The text has no rule for regular patterns.
+    pattern: None,
     interpretations: &[
         PQ_AT_ITS_ABSOLUTE_LUMINANCE,
         HLG_ON_A_1000_CD_M2_DISPLAY,

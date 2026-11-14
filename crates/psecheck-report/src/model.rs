@@ -13,7 +13,7 @@ use crate::ReportError;
 /// The version of the JSON report's schema, `MAJOR.MINOR`. A breaking change raises the major
 /// number and an addition the minor number; the rule is in
 /// `docs/adr/0060-json-report-is-a-versioned-contract-with-a-generated-schema.md`.
-pub const SCHEMA_VERSION: &str = "1.2";
+pub const SCHEMA_VERSION: &str = "1.3";
 
 /// The report of one analysis of one video file: one entry per analysed rule set, and no verdict
 /// across rule sets.
@@ -254,6 +254,10 @@ pub struct RuleSetResult {
     /// Statements that a limit of this rule set has little published evidence behind it. Added in
     /// schema version 1.2.
     pub evidence_notes: Vec<EvidenceNote>,
+    /// Whether the rule set's text has a rule on regular patterns. Where it has none, as in WCAG
+    /// 2.3.1 and the Trace Center 2024 proposal, the verdict says nothing about patterns. Added
+    /// in schema version 1.3.
+    pub pattern_rule: bool,
 }
 
 impl RuleSetResult {
@@ -453,7 +457,7 @@ pub struct Failure {
     pub end: Time,
     /// Every measured value next to its limit.
     pub measurements: Vec<Measurement>,
-    /// The flash area at the failure's peak.
+    /// The flash area, or the pattern's area, at the failure's peak.
     pub area: Area,
     /// Identifiers of the interpretations this failure relied on.
     pub interpretations: Vec<String>,
@@ -474,6 +478,12 @@ pub enum FailureKind {
     /// Abrupt changes of the whole picture, as the NHK/JBA guideline, revision of 1 April 2020,
     /// counts them.
     SceneChange,
+    /// A regular pattern that neither changes nor flows, over the limit for stationary patterns.
+    /// Added in schema version 1.3.
+    StationaryPattern,
+    /// A regular pattern that changes direction, oscillates, flashes or reverses its contrast,
+    /// over the limit for changing patterns. Added in schema version 1.3.
+    ChangingPattern,
 }
 
 /// A measured value next to the limit it broke.
@@ -502,6 +512,8 @@ pub enum Quantity {
     SceneChangesInOneSecond,
     /// How long a state lasted, in seconds.
     DurationSeconds,
+    /// Light-dark pairs of stripes in a pattern. Added in schema version 1.3.
+    StripePairs,
 }
 
 /// How a measured value breaks its limit.
@@ -514,10 +526,10 @@ pub enum Comparison {
     AtLeast,
 }
 
-/// A flash area: pixels and their share of the region they were measured in.
+/// A flash area or a pattern's area: pixels and their share of the region they were measured in.
 #[derive(Debug, Clone, PartialEq, Serialize, JsonSchema)]
 pub struct Area {
-    /// Pixels in the flash area inside the region.
+    /// Pixels of the area inside the region.
     pub(crate) pixels: u32,
     /// Where the area was measured.
     pub(crate) region: Region,
@@ -601,7 +613,7 @@ impl Area {
     }
 }
 
-/// Where a flash area was measured.
+/// Where an area was measured.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, JsonSchema)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum Region {
@@ -649,6 +661,19 @@ pub enum WarningKind {
     /// The verdict is a pass under the relaxed tier of rule 1 (3) of the NHK/JBA guideline,
     /// revision of 1 April 2020.
     RelaxedTier,
+    /// No pattern is over an area limit, but the patterns of a frame together are. Added in
+    /// schema version 1.3.
+    PatternsAddUp,
+    /// For 0.5 s or longer, stripes over 25% of the frame were not counted, because they do not
+    /// continue from one line to the next or cross like a checkerboard. Added in schema version
+    /// 1.3.
+    UncountedPattern,
+    /// A pattern over 25% of the frame flows smoothly in one direction, which the text exempts.
+    /// Added in schema version 1.3.
+    FlowingPattern,
+    /// A pattern over 25% of the frame left before it had been on screen for 0.5 s, a time the
+    /// text does not state. Added in schema version 1.3.
+    ShortPattern,
 }
 
 /// A named, documented choice of a measurable value where a standard bans something without

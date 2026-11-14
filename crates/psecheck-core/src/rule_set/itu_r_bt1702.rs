@@ -1,6 +1,7 @@
 //! ITU-R BT.1702-3 (11/2023), luminance and red flashes on SDR, PQ and HLG
 //! content.
 
+use super::interpretation::PATTERN_INTERPRETATIONS;
 use super::interpretation::{
     CONSECUTIVE_FRAMES_ARE_ALWAYS_COMPARED, FLASH_AREA_IS_COUNTED_PER_PIXEL,
     HLG_ON_A_1000_CD_M2_DISPLAY, PACING_FOLLOWS_FROM_THE_COUNT, PQ_AT_ITS_ABSOLUTE_LUMINANCE,
@@ -10,7 +11,8 @@ use super::interpretation::{
 };
 use super::{
     Admission, AreaLimit, ChromaticityDistance, Comparison, CriticalDifference, FlashRule,
-    MichelsonContrast, RedFlashRule, Region, RuleSet, RuleSetId, TRANSITION_LOOKBACK, iso_9241_391,
+    MichelsonContrast, PATTERN_TIME_ON_SCREEN, PatternRule, RedFlashRule, Region, RuleSet,
+    RuleSetId, TRANSITION_LOOKBACK, iso_9241_391,
 };
 use crate::photometry::SdrVideoDisplay;
 
@@ -60,6 +62,29 @@ const AREA_LIMIT: AreaLimit = AreaLimit {
 /// `docs/adr/0016-iso-red-flash-definition-for-broadcast-standards.md`.
 const RED_CHROMATICITY_DISTANCE: ChromaticityDistance = iso_9241_391::RED_CHROMATICITY_DISTANCE;
 
+/// Attachment 1 to Annex 1 (informative), for Guideline 2: a regular pattern is harmful with
+/// "more than five light and dark pairs" of stripes, so it counts from 6 pairs, stationary or
+/// changing.
+const PATTERN_PAIRS: u8 = 6;
+
+/// Attachment 1 to Annex 1: a stationary pattern must not cover "more than 40% of the displayed
+/// screen area".
+const STATIONARY_PATTERN_AREA: AreaLimit = AreaLimit {
+    region: Region::WholeFrame,
+    numerator: 40,
+    denominator: 100,
+    comparison: Comparison::MoreThan,
+};
+
+/// Attachment 1 to Annex 1: a pattern that changes, oscillates, flashes or reverses in contrast
+/// must not cover "more than 25% of the displayed screen area".
+const CHANGING_PATTERN_AREA: AreaLimit = AreaLimit {
+    region: Region::WholeFrame,
+    numerator: 25,
+    denominator: 100,
+    comparison: Comparison::MoreThan,
+};
+
 /// ITU-R BT.1702-3 (11/2023).
 ///
 /// The guideline also accepts flashes whose leading edges are 360 ms or more
@@ -70,7 +95,7 @@ pub const ITU_R_BT1702_3: RuleSet = RuleSet {
     standard: "ITU-R BT.1702-3",
     edition: "11/2023",
     provisional: false,
-    analysis_version: 3,
+    analysis_version: 4,
     // Annex 2 Table 1 gives SDR screen luminance through BT.1886.
     sdr_video_display: SdrVideoDisplay::Bt1886,
     luminance_flash: FlashRule {
@@ -99,6 +124,21 @@ pub const ITU_R_BT1702_3: RuleSet = RuleSet {
     // changes.
     relaxed_tier: None,
     scene_change: None,
+    pattern: Some(PatternRule {
+        clause: "Annex 1, Guideline 2, with the numbers of Attachment 1 to Annex 1",
+        recommendation: false,
+        stationary_pairs: PATTERN_PAIRS,
+        changing_pairs: PATTERN_PAIRS,
+        stationary_area: STATIONARY_PATTERN_AREA,
+        changing_area: CHANGING_PATTERN_AREA,
+        time_on_screen: PATTERN_TIME_ON_SCREEN,
+        text_states_time: false,
+        // Attachment 1 to Annex 1 exempts a pattern that flows smoothly in one direction.
+        flowing_exempt: true,
+        // The texts are silent on checkerboards; ISO's note decides by step 1a.
+        checkerboards_exempt: true,
+        interpretations: PATTERN_INTERPRETATIONS,
+    }),
     interpretations: &[
         SRGB_CONTENT_ON_A_200_CD_M2_SCREEN,
         SDR_VIDEO_ON_A_BT1886_DISPLAY,

@@ -1,0 +1,51 @@
+# Spec Delta
+
+## MODIFIED Requirements
+
+### Requirement: One pass gives a result per selected rule set
+
+The analysis core SHALL take the frames of one video in presentation order and return one result
+per selected rule set, in selection order. A result SHALL hold the rule set with its
+analysis version and provisional flag, the verdict, the failures, the warnings, any pattern
+result, the photometric model, the interpretations relied on and any window. A verdict SHALL
+fail exactly when it has a failure or pattern failure. The analysis SHALL also return its
+viewing condition and colour description.
+
+#### Scenario: Results in the order of selection
+
+- **WHEN** a video is analysed against ISO 9241-391 and ITU-R BT.1702-3, selected in that order
+- **THEN** the analysis returns the result of ISO 9241-391 first and the one of ITU-R BT.1702-3
+  second
+
+#### Scenario: A still video
+
+- **WHEN** every frame of a video shows the same picture without a regular pattern
+- **THEN** every selected rule set passes with no failure and no warning
+
+#### Scenario: A still pattern
+
+- **WHEN** every frame of a video shows still upright stripes with a period of 20 pixels over
+  the whole frame for 16 frames at 30 frames per second
+- **THEN** ITU-R BT.1702-3, Ofcom and ISO 9241-391 fail with a stationary pattern failure and no
+  flash failure, and WCAG 2.3.1 and the Trace Center 2024 proposal pass
+
+#### Scenario: A rule set with a window
+
+- **WHEN** a 1920 by 1080 video is analysed against WCAG 2.3.1 under the default viewing
+  condition
+- **THEN** the result names a window of 341 by 256 pixels
+
+#### Scenario: The photometric model of each verdict
+
+- **WHEN** SDR video is analysed against the five rule sets
+- **THEN** the results of ITU-R BT.1702-3, WCAG 2.3.1 and the Trace Center 2024 proposal name the
+  BT.1886 model, and those of Ofcom and ISO 9241-391 the Ofcom table model
+
+#### Scenario: PQ content without colour tags
+
+- **WHEN** a decoder hands over PQ content without tags as SDR video in BT.709 primaries, and the
+  10-bit greys 572 and 590 flash, which are 201.49 and 245.06 cd/m2 under PQ
+- **THEN** every rule set passes, because on a BT.1886 display the two are 54.09 and 58.80 cd/m2
+- **AND** the analysis names the colour description of SDR video and each result the BT.1886 or
+  the Ofcom table model, where the same frames tagged as PQ fail ITU-R BT.1702-3, WCAG 2.3.1 and
+  the Trace Center 2024 proposal

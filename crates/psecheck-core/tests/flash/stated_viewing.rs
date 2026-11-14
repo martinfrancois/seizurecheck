@@ -8,7 +8,7 @@
 //! down. The sizes here were worked out outside this code base in 60-digit
 //! decimal arithmetic.
 
-use psecheck_core::analysis::{AnalysisError, Analyzer, Window};
+use psecheck_core::analysis::{AnalysisError, Analyzer, RuleSetResult, Window};
 use psecheck_core::rule_set::{RULE_SETS, RuleSet, TRACE_2024, WCAG_2_3_1};
 use psecheck_core::viewing_condition::{ViewingCondition, ViewingConditionError};
 use psecheck_testgen::VideoDefinition;
@@ -177,14 +177,28 @@ fn a_field_larger_than_the_frame_counts_the_frame_against_a_quarter_of_the_field
 }
 
 #[test]
-fn the_whole_frame_rule_sets_do_not_depend_on_the_viewing_condition() {
+fn the_flash_check_of_the_whole_frame_rule_sets_does_not_depend_on_the_viewing_condition() {
+    // Their pattern check does: the viewing condition turns pixels into degrees for the band of
+    // stripe periods that count.
     let definition = flashing_block((320, 180), (0, 0), 320, 14_401);
     let default = analyse(&definition, &BROADCAST);
     let stated = analyse_under(desktop(), &definition, &BROADCAST);
-    assert_eq!(default.results, stated.results);
-    for result in &stated.results {
-        assert_eq!(result.verdict, Fail);
-        assert_eq!(result.window, None);
+    for (default, stated) in default.results.iter().zip(&stated.results) {
+        assert_eq!(default.failures, stated.failures);
+        assert_eq!(stated.verdict, Fail);
+        assert_eq!(stated.window, None);
+        let flash_interpretations = |result: &RuleSetResult| -> Vec<&str> {
+            result
+                .interpretations
+                .iter()
+                .filter(|interpretation| result.rule_set.interpretations.contains(interpretation))
+                .map(|interpretation| interpretation.id)
+                .collect()
+        };
+        assert_eq!(
+            flash_interpretations(default),
+            flash_interpretations(stated)
+        );
     }
 }
 

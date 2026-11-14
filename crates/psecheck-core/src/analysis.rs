@@ -10,10 +10,11 @@
 //! `docs/adr/0054-one-pass-core-with-rule-sets-as-data.md` in the repository
 //! says why.
 //!
-//! A verdict covers what the rule sets hold today: luminance flashes and red
-//! flashes on SDR content, and scene changes where a rule set limits them.
-//! Regular patterns are not checked yet, so a pass here is not yet a pass
-//! against the whole standard.
+//! A verdict covers luminance flashes, red flashes, scene changes where a
+//! rule set limits them and, for the rule sets whose text has a pattern
+//! rule, regular patterns. The pattern check shares the photometry stages
+//! and runs one pattern detector per photometric model, critical difference
+//! and pattern parameters, see `docs/architecture/pattern-model.md`.
 
 // Every number here is compared with a limit of a standard.
 #![deny(clippy::float_arithmetic)]
@@ -31,11 +32,14 @@ use crate::flash::red::{self, RedPlanes};
 use crate::flash::scene::SceneChanges;
 use crate::flash::tier::RunStrengths;
 use crate::frame::{Frame, FrameError, FrameFormat, Timestamp};
+use crate::pattern::{
+    Band, DetectorKey, PatternDetector, PatternResult, PatternRuleState, Timeline,
+};
 use crate::photometry::{Photometer, PhotometricModel};
 use crate::rule_set::{
     Admission, AreaLimit, AreaTest, COUNTING_WINDOW, ChromaticityDistance, CriticalDifference,
-    FlashKind, FlashRule, Interpretation, Interval, Region, RelaxedTier, ReliedOn, RuleSet,
-    RuleSetId, SceneChangeRule, StrengthLimit,
+    FlashKind, FlashRule, Interpretation, Interval, PatternRule, Region, RelaxedTier, ReliedOn,
+    RuleSet, RuleSetId, SceneChangeRule, StrengthLimit,
 };
 use crate::viewing_condition::ViewingCondition;
 
@@ -46,7 +50,7 @@ pub use crate::viewing_condition::Window;
 /// A pass means the video stays within the limits the rule set checks today,
 /// and these are not among them. Remove an entry in the change that starts
 /// checking it.
-pub const NOT_CHECKED_YET: &[&str] = &["regular patterns"];
+pub const NOT_CHECKED_YET: &[&str] = &[];
 
 /// A pass or a fail of one video against one rule set.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -193,16 +197,19 @@ pub struct RuleSetResult {
     /// The rule set, with its limits, its analysis version and whether its
     /// verdicts are provisional.
     pub rule_set: RuleSet,
-    /// Fail when there is any failure, else pass.
+    /// Fail when the result holds any failure or pattern failure, else pass.
     pub verdict: Verdict,
-    /// The failures in the order they began. Where several begin at the
-    /// same frame, the flash limit of luminance flashes comes first, then
-    /// the limits of a relaxed tier in the order flashes, strength,
-    /// duration, then red flashes, then scene changes.
+    /// The flash and scene change failures in the order they began. Where
+    /// several begin at the same frame, the flash limit of luminance flashes
+    /// comes first, then the limits of a relaxed tier in the order flashes,
+    /// strength, duration, then red flashes, then scene changes.
     pub failures: Vec<Failure>,
-    /// The warnings in the order they began. A warning never changes the
-    /// verdict.
+    /// The warnings of the flash check in the order they began. A warning
+    /// never changes the verdict.
     pub warnings: Vec<Warning>,
+    /// The failures and warnings of the pattern check, or `None` when the
+    /// rule set's text has no pattern rule.
+    pub pattern: Option<PatternResult>,
     /// The photometric model the verdict measured the video with. The
     /// content's transfer function and the rule set's display for SDR video
     /// decide it.
@@ -972,6 +979,8 @@ struct RuleState {
     /// Takes the place of the flash limit for luminance flashes.
     tier: Option<TierState>,
     scene: Option<SceneState>,
+    /// Its pattern rule with what was found, when the text has one.
+    pattern: Option<PatternRuleState>,
 }
 
 /// A flash area that breaks a rule set's limits at one frame.
@@ -1071,6 +1080,9 @@ pub struct Analyzer {
     rules: Vec<RuleState>,
     row: Vec<[u16; 3]>,
     scratch: Scratch,
+    /// The timestamps of every frame, when a rule set checks patterns.
+    timeline: Option<Timeline>,
+    patterns: Vec<PatternDetector>,
 }
 
 impl Analyzer {
@@ -1125,7 +1137,12 @@ impl Analyzer {
             rules: Vec::new(),
             row: Vec::new(),
             scratch: Scratch::default(),
+            timeline: None,
+            patterns: Vec::new(),
         };
+        // The band and the tile depend on the frame's size and the viewing
+        // condition only, so one serves every detector.
+        let band = Band::new(viewing_condition, format.width, format.height);
         for rule_set in rule_sets {
             let transfer = format.colour.transfer;
             let model = PhotometricModel::for_content(transfer, rule_set.sdr_video_display);
@@ -1135,11 +1152,9 @@ impl Analyzer {
             // docs/adr/0068-a-red-flash-rule-holds-what-differs-from-the-luminance-rule.md
             let rule = &rule_set.luminance_flash;
             let red_rule = &rule_set.red_flash;
-            let detection = analyzer.detection_stage(
-                photometry,
-                rule.critical_difference_for(transfer),
-                rule.lookback,
-            );
+            let critical_difference = rule.critical_difference_for(transfer);
+            let detection =
+                analyzer.detection_stage(photometry, critical_difference, rule.lookback);
             // A relaxed tier and scene changes ask how strong a transition
             // is.
             analyzer.detections[detection].measures_origins |=
@@ -1174,6 +1189,9 @@ impl Analyzer {
                     analyzer.counting_stage(detection, rule, highest_limit, admission, pixels);
                 KindState::new(kind, clause, counting)
             });
+            let pattern = rule_set.pattern.map(|pattern| {
+                analyzer.pattern_rule(pattern, photometry, critical_difference, band, pixels)
+            });
             analyzer.rules.push(RuleState {
                 rule_set: *rule_set,
                 photometric_model: model,
@@ -1189,6 +1207,7 @@ impl Analyzer {
                     changes: SceneChanges::new(rule, rule.strength_for(transfer)),
                     spans: Spans::default(),
                 }),
+                pattern,
             });
         }
         analyzer.stand_in_for_merging_stages();
@@ -1218,6 +1237,40 @@ impl Analyzer {
             saturated_red: History::new(pixels),
         });
         self.photometries.len() - 1
+    }
+
+    /// The state of `pattern` on the pattern detector it reads, which
+    /// counts the pairs the rule asks about.
+    fn pattern_rule(
+        &mut self,
+        pattern: PatternRule,
+        photometry: usize,
+        critical_difference: CriticalDifference,
+        band: Band,
+        pixels: usize,
+    ) -> PatternRuleState {
+        let key = DetectorKey {
+            photometry,
+            critical_difference,
+            least_pairs: pattern.stationary_pairs.min(pattern.changing_pairs),
+            checkerboards_exempt: pattern.checkerboards_exempt,
+            time_on_screen: pattern.time_on_screen,
+        };
+        let detector = self.pattern_detector(key, band, pixels);
+        self.patterns[detector].ask_for(pattern.stationary_pairs);
+        self.patterns[detector].ask_for(pattern.changing_pairs);
+        PatternRuleState::new(pattern, detector)
+    }
+
+    /// The index of the pattern detector with `key`, added when no rule set
+    /// before asked for it.
+    fn pattern_detector(&mut self, key: DetectorKey, band: Band, pixels: usize) -> usize {
+        if let Some(index) = self.patterns.iter().position(|stage| stage.key == key) {
+            return index;
+        }
+        self.patterns
+            .push(PatternDetector::new(key, band, self.frame.width, pixels));
+        self.patterns.len() - 1
     }
 
     /// The index of the detection stage for luminance transitions with these
@@ -1422,6 +1475,7 @@ impl Analyzer {
         self.track_scene_changes(number, at);
         self.admit_transitions(number, at);
         self.count_runs(false);
+        self.check_patterns(frame.timestamp());
         self.frames += 1;
         Ok(())
     }
@@ -1676,6 +1730,31 @@ impl Analyzer {
         }
     }
 
+    /// Measures the patterns of the frame before, which ends where the frame
+    /// at `timestamp` starts, then scans the newest frame for patterns.
+    fn check_patterns(&mut self, timestamp: Timestamp) {
+        if self.patterns.is_empty() {
+            return;
+        }
+        let timeline = self
+            .timeline
+            .get_or_insert_with(|| Timeline::new(timestamp.time_base));
+        timeline.push(timestamp.pts);
+        let frame_pixels = frame_pixels(self.frame);
+        measure_patterns(
+            &mut self.patterns,
+            &mut self.rules,
+            timeline,
+            i128::from(timestamp.pts),
+            frame_pixels,
+        );
+        let number = timeline.frames();
+        for detector in &mut self.patterns {
+            let luminance = self.photometries[detector.key.photometry].luminance.now();
+            detector.scan(number, luminance, timeline);
+        }
+    }
+
     /// Ends the video and gives the result per rule set.
     ///
     /// # Errors
@@ -1687,6 +1766,18 @@ impl Analyzer {
         }
         self.count_runs(true);
         let counting_for = self.countings_for();
+        let frame_pixels = frame_pixels(self.frame);
+        let timeline = self.timeline.as_ref();
+        if let Some(timeline) = timeline {
+            measure_patterns(
+                &mut self.patterns,
+                &mut self.rules,
+                timeline,
+                timeline.end_of_newest(),
+                frame_pixels,
+            );
+        }
+        let patterns = &self.patterns;
         let countings = &self.countings;
         let detections = &self.detections;
         let red_detections = &self.red_detections;
@@ -1714,13 +1805,23 @@ impl Analyzer {
                         .as_ref()
                         .is_some_and(|tier| tier.dated_from_a_full_ring),
                 };
+                let pattern_interpretations = rule
+                    .rule_set
+                    .pattern
+                    .map_or(&[][..], |pattern| pattern.interpretations);
                 let interpretations = rule
                     .rule_set
                     .interpretations
                     .iter()
+                    .chain(pattern_interpretations)
                     .filter(|interpretation| interpretation.relied_on.holds(&seen))
                     .copied()
                     .collect();
+                // A pattern rule has a detector, so the frames pushed made the timeline.
+                let pattern = rule.pattern.zip(timeline).map(|(state, timeline)| {
+                    let band = patterns[state.detector].band();
+                    state.finish(timeline, band, frame_pixels)
+                });
                 let [luminance, red] = rule.kinds.map(|state| state.spans);
                 let mut tier = rule.tier;
                 if let Some(tier) = &mut tier {
@@ -1744,13 +1845,10 @@ impl Analyzer {
                 failures.sort_by_key(|failure| failure.start.frame);
                 RuleSetResult {
                     rule_set: rule.rule_set,
-                    verdict: if failures.is_empty() {
-                        Verdict::Pass
-                    } else {
-                        Verdict::Fail
-                    },
+                    verdict: verdict(&failures, pattern.as_ref()),
                     failures,
                     warnings,
+                    pattern,
                     photometric_model: rule.photometric_model,
                     interpretations,
                     window: rule.window,
@@ -1763,6 +1861,37 @@ impl Analyzer {
             viewing_condition,
             results,
         })
+    }
+}
+
+/// Fail when a result holds any failure or pattern failure, else pass.
+fn verdict(failures: &[Failure], pattern: Option<&PatternResult>) -> Verdict {
+    if failures.is_empty() && pattern.is_none_or(|pattern| pattern.failures.is_empty()) {
+        Verdict::Pass
+    } else {
+        Verdict::Fail
+    }
+}
+
+/// Measures the patterns of the frame each detector scanned last, which
+/// ended at `end` in ticks of the timeline, and hands them to the rule sets
+/// that read the detector.
+fn measure_patterns(
+    detectors: &mut [PatternDetector],
+    rules: &mut [RuleState],
+    timeline: &Timeline,
+    end: i128,
+    frame_pixels: u64,
+) {
+    for (index, detector) in detectors.iter_mut().enumerate() {
+        let Some(measured) = detector.measure(end, timeline) else {
+            continue;
+        };
+        for state in rules.iter_mut().filter_map(|rule| rule.pattern.as_mut()) {
+            if state.detector == index {
+                state.track(&measured, frame_pixels);
+            }
+        }
     }
 }
 

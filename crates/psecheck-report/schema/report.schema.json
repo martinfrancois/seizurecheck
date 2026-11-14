@@ -24,7 +24,7 @@
     "schema_version": {
       "description": "The version of this schema, MAJOR.MINOR. The major number goes up with a breaking change, the minor number with an addition.",
       "type": "string",
-      "const": "1.2"
+      "const": "1.3"
     },
     "tool_version": {
       "description": "The version of psecheck that wrote the report.",
@@ -48,7 +48,7 @@
   ],
   "$defs": {
     "Area": {
-      "description": "A flash area: pixels and their share of the region they were measured in.",
+      "description": "A flash area or a pattern's area: pixels and their share of the region they were measured in.",
       "type": "object",
       "properties": {
         "comparison": {
@@ -60,7 +60,7 @@
           "type": "number"
         },
         "pixels": {
-          "description": "Pixels in the flash area inside the region.",
+          "description": "Pixels of the area inside the region.",
           "type": "integer",
           "format": "uint32",
           "minimum": 0
@@ -255,7 +255,7 @@
       "type": "object",
       "properties": {
         "area": {
-          "description": "The flash area at the failure's peak.",
+          "description": "The flash area, or the pattern's area, at the failure's peak.",
           "$ref": "#/$defs/Area"
         },
         "clause": {
@@ -321,6 +321,16 @@
           "description": "Abrupt changes of the whole picture, as the NHK/JBA guideline, revision of 1 April 2020,\ncounts them.",
           "type": "string",
           "const": "scene_change"
+        },
+        {
+          "description": "A regular pattern that neither changes nor flows, over the limit for stationary patterns.\nAdded in schema version 1.3.",
+          "type": "string",
+          "const": "stationary_pattern"
+        },
+        {
+          "description": "A regular pattern that changes direction, oscillates, flashes or reverses its contrast,\nover the limit for changing patterns. Added in schema version 1.3.",
+          "type": "string",
+          "const": "changing_pattern"
         }
       ]
     },
@@ -442,11 +452,16 @@
           "description": "How long a state lasted, in seconds.",
           "type": "string",
           "const": "duration_seconds"
+        },
+        {
+          "description": "Light-dark pairs of stripes in a pattern. Added in schema version 1.3.",
+          "type": "string",
+          "const": "stripe_pairs"
         }
       ]
     },
     "Region": {
-      "description": "Where a flash area was measured.",
+      "description": "Where an area was measured.",
       "oneOf": [
         {
           "description": "The whole frame.",
@@ -542,6 +557,10 @@
           "description": "The standard and edition, or the proposal, as a reader knows it.",
           "type": "string"
         },
+        "pattern_rule": {
+          "description": "Whether the rule set's text has a rule on regular patterns. Where it has none, as in WCAG\n2.3.1 and the Trace Center 2024 proposal, the verdict says nothing about patterns. Added\nin schema version 1.3.",
+          "type": "boolean"
+        },
         "photometric_model": {
           "description": "How the analysis turned the stored colour values into light for this verdict. Added in\nschema version 1.2.",
           "$ref": "#/$defs/PhotometricModel"
@@ -598,7 +617,8 @@
         "count_limits",
         "transition_counts_scope",
         "photometric_model",
-        "evidence_notes"
+        "evidence_notes",
+        "pattern_rule"
       ]
     },
     "Sha3Digest": {
@@ -799,6 +819,26 @@
           "description": "The verdict is a pass under the relaxed tier of rule 1 (3) of the NHK/JBA guideline,\nrevision of 1 April 2020.",
           "type": "string",
           "const": "relaxed_tier"
+        },
+        {
+          "description": "No pattern is over an area limit, but the patterns of a frame together are. Added in\nschema version 1.3.",
+          "type": "string",
+          "const": "patterns_add_up"
+        },
+        {
+          "description": "For 0.5 s or longer, stripes over 25% of the frame were not counted, because they do not\ncontinue from one line to the next or cross like a checkerboard. Added in schema version\n1.3.",
+          "type": "string",
+          "const": "uncounted_pattern"
+        },
+        {
+          "description": "A pattern over 25% of the frame flows smoothly in one direction, which the text exempts.\nAdded in schema version 1.3.",
+          "type": "string",
+          "const": "flowing_pattern"
+        },
+        {
+          "description": "A pattern over 25% of the frame left before it had been on screen for 0.5 s, a time the\ntext does not state. Added in schema version 1.3.",
+          "type": "string",
+          "const": "short_pattern"
         }
       ]
     },

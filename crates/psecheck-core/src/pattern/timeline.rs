@@ -1,0 +1,127 @@
+//! The timestamps of every frame, for the questions the pattern check asks about time.
+//!
+//! Times are compared as exact fractions, as the flash check's clock does. The pattern check
+//! keeps every timestamp because a failure reports the frame at which its pattern first showed,
+//! however long ago: eight bytes a frame.
+
+use crate::frame::{TimeBase, Timestamp};
+use crate::rule_set::Interval;
+
+/// The timestamps of the frames so far, in ticks of one time base.
+#[derive(Clone, Debug)]
+pub(crate) struct Timeline {
+    time_base: TimeBase,
+    /// The timestamp of frame `n` at index `n - 1`.
+    pts: Vec<i64>,
+}
+
+impl Timeline {
+    pub(crate) fn new(time_base: TimeBase) -> Self {
+        Self {
+            time_base,
+            pts: Vec::new(),
+        }
+    }
+
+    /// Takes the timestamp of the next frame, which the flash check's clock has accepted.
+    pub(crate) fn push(&mut self, pts: i64) {
+        self.pts.push(pts);
+    }
+
+    /// How many frames have arrived.
+    pub(crate) fn frames(&self) -> u32 {
+        u32::try_from(self.pts.len()).expect("the clock numbers frames in 32 bits")
+    }
+
+    /// The timestamp of frame `number`, from 1.
+    pub(crate) fn timestamp(&self, number: u32) -> Timestamp {
+        Timestamp {
+            pts: self.pts[index(number)],
+            time_base: self.time_base,
+        }
+    }
+
+    /// The timestamp of frame `number` in ticks.
+    pub(crate) fn ticks(&self, number: u32) -> i128 {
+        i128::from(self.pts[index(number)])
+    }
+
+    /// When the newest frame ends: at the timestamp after it, which no frame has yet, so one
+    /// frame time after it as the frames before it were spaced. A single frame ends where it
+    /// starts, because the core has no container duration to read.
+    pub(crate) fn end_of_newest(&self) -> i128 {
+        match self.pts.as_slice() {
+            [.., before, newest] => 2 * i128::from(*newest) - i128::from(*before),
+            [newest] => i128::from(*newest),
+            [] => 0,
+        }
+    }
+
+    /// Whether `ticks` is shorter than `span`.
+    fn is_shorter(&self, ticks: i128, span: Interval) -> bool {
+        // Fits 128 bits: timestamps are below 2^64, the factors below 2^32.
+        let ticks = u128::try_from(ticks).expect("later minus earlier");
+        ticks * u128::from(self.time_base.numerator()) * u128::from(span.denominator())
+            < u128::from(span.numerator()) * u128::from(self.time_base.denominator())
+    }
+
+    /// The oldest frame up to frame `number` that started less than `span` before it.
+    pub(crate) fn oldest_within(&self, number: u32, span: Interval) -> u32 {
+        let now = self.ticks(number);
+        let before = &self.pts[..index(number)];
+        let older = before.partition_point(|&pts| !self.is_shorter(now - i128::from(pts), span));
+        u32::try_from(older).expect("frames fit 32 bits") + 1
+    }
+
+    /// The newest frame that started `span` or longer before `ticks`, or 0 when none did.
+    pub(crate) fn newest_before(&self, ticks: i128, span: Interval) -> u32 {
+        let count = self.pts.partition_point(|&pts| {
+            ticks >= i128::from(pts) && !self.is_shorter(ticks - i128::from(pts), span)
+        });
+        u32::try_from(count).expect("frames fit 32 bits")
+    }
+}
+
+fn index(number: u32) -> usize {
+    usize::try_from(number - 1).expect("a frame number fits in usize")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Timeline;
+    use crate::frame::TimeBase;
+    use crate::rule_set::Interval;
+
+    const HALF: Interval = Interval::fraction(1, 2);
+
+    fn at_30_frames_per_second(frames: i64) -> Timeline {
+        let mut timeline = Timeline::new(TimeBase::new(1, 30).expect("a time base"));
+        for pts in 0..frames {
+            timeline.push(pts);
+        }
+        timeline
+    }
+
+    #[test]
+    fn half_a_second_back_at_30_frames_per_second_is_14_frames() {
+        let timeline = at_30_frames_per_second(40);
+        // Frame 20 starts at 19/30 s; frame 6 at 5/30 s, 14/30 s before it; frame 5, 15/30 s.
+        assert_eq!(timeline.oldest_within(20, HALF), 6);
+        assert_eq!(timeline.oldest_within(3, HALF), 1);
+    }
+
+    #[test]
+    fn a_frame_is_on_screen_once_its_end_is_half_a_second_after_its_start() {
+        let timeline = at_30_frames_per_second(40);
+        // Frame 15 ends at 15/30 s: frame 1 started 15/30 s before that.
+        assert_eq!(timeline.newest_before(timeline.ticks(16), HALF), 1);
+        assert_eq!(timeline.newest_before(timeline.ticks(15), HALF), 0);
+    }
+
+    #[test]
+    fn the_newest_frame_ends_one_frame_time_after_it_starts() {
+        let timeline = at_30_frames_per_second(3);
+        assert_eq!(timeline.end_of_newest(), 3);
+        assert_eq!(at_30_frames_per_second(1).end_of_newest(), 0);
+    }
+}

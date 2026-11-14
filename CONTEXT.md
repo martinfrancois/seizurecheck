@@ -130,6 +130,22 @@ A regular pattern whose stripes move smoothly in one direction, across, into or 
 screen. It is neither stationary nor changing, and the pattern rules exempt it.
 _Avoid_: Scrolling pattern, panning pattern, drifting pattern
 
+**Uncounted pattern**:
+Stripes that the pattern check found but did not count, because they do not continue from one
+line to the next or cross like a checkerboard. Over a quarter of the frame for 0.5 s, they raise
+a warning.
+_Avoid_: Ignored pattern, rejected pattern
+
+**Patterns that add up**:
+Patterns that are each under an area limit but together over it. psecheck measures each pattern
+on its own, so they raise a warning and do not fail.
+_Avoid_: Combined pattern, total pattern area
+
+**Short pattern**:
+A pattern over a quarter of the frame that left before it had been on screen for 0.5 s, under a
+rule set whose text does not state that time. It raises a warning.
+_Avoid_: Brief pattern, flashed pattern
+
 **Interpretation**:
 A named, documented choice of a measurable value where a standard bans something without saying
 how to measure it. A verdict lists every interpretation it relied on.
@@ -243,13 +259,14 @@ _Avoid_: Benchmark, scores
 
 **Failure**:
 One place where a video breaks a limit of a rule set: what failed, the clause, the start and end
-time, the measured values next to their limits, and the flash area. A rule set's verdict is a fail
-exactly when it has at least one failure.
+time, the measured values next to their limits, and the flash area or the pattern area. A rule
+set's verdict is a fail exactly when it has at least one failure.
 _Avoid_: Violation, error, hit, incident
 
 **Warning**:
-A finding of a rule set that does not change its verdict, such as extended flashing, or a pass
-under the relaxed tier of the NHK/JBA guideline.
+A finding of a rule set that does not change its verdict, such as extended flashing, a pass
+under the relaxed tier of the NHK/JBA guideline, or a flowing pattern over a quarter of the
+frame.
 _Avoid_: Soft fail, caution, partial fail
 
 **Fingerprint**:

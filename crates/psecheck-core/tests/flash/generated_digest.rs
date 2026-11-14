@@ -23,7 +23,7 @@ use psecheck_core::viewing_condition::ViewingCondition;
 use psecheck_testgen::workload::{Encoding, Palette, Picture, Workload, planes_420};
 use sha3::{Digest, Sha3_256};
 
-use crate::result_digest::{hex, result_text};
+use crate::result_digest::{flash_text, hex, result_text};
 use crate::support::analyse_frames;
 
 /// The frame size: odd in both directions, so that the last column and row of 4:2:0 content
@@ -138,7 +138,7 @@ const PINNED: [(Case, &str); 7] = [
             frames: 45,
             fast_flashes_merge: false,
         },
-        "63ec68a79ba44fc02905d0822392580c3efc2842989cd544509b376c2aa1e647",
+        "391e56de214ee84e4d23694e617b8be6138b03ae008569fb331202d3036f0f81",
     ),
     (
         Case {
@@ -155,7 +155,7 @@ const PINNED: [(Case, &str); 7] = [
             frames: 160,
             fast_flashes_merge: true,
         },
-        "ef01d80507f22ff3bb45886fd1be75b0926752336a3cadef9bfdf4f1fff2a684",
+        "a124c461e645128a862f30042a82364f7c0e2bd3602c589cf6c5caa1c0150901",
     ),
     (
         Case {
@@ -172,7 +172,7 @@ const PINNED: [(Case, &str); 7] = [
             frames: 45,
             fast_flashes_merge: true,
         },
-        "6e29f98ca09bad6da156f9b28e8ceed9501457d8c260c8ee3ceca3ee3ae28d45",
+        "117492ac4c4a5cf66d9cd1e2d7787869f5bf60e8a74433e27a69128ae2a629e1",
     ),
     (
         Case {
@@ -189,7 +189,7 @@ const PINNED: [(Case, &str); 7] = [
             frames: 45,
             fast_flashes_merge: false,
         },
-        "c6cb0835f8728a949993205dfad3b44d3e9e547a3a7b4625dbb17f0a367378af",
+        "291361ae1370191af568226008756c4c8e1126c0aa6577e3b4bb1f5dd4e82443",
     ),
     (
         Case {
@@ -206,7 +206,7 @@ const PINNED: [(Case, &str); 7] = [
             frames: 40,
             fast_flashes_merge: false,
         },
-        "72f94f8f6f48d888eae044e6137c902ecc18a1bdc074dd50d36872a0ddcf3e5f",
+        "c6b11ef15eff93d59aa02a614c13bdacd8033f56ec7df8e3dca24f3d5390ec92",
     ),
     (
         Case {
@@ -223,7 +223,7 @@ const PINNED: [(Case, &str); 7] = [
             frames: 80,
             fast_flashes_merge: false,
         },
-        "36c9c0c900bdecce498783f2c41c863740c1538a3dbeb90a7f44e733cf264c62",
+        "d4bb0ca61ac7a26e1e58d6b6ccb7f14116df8adaa74b432137c44e2a18d66d35",
     ),
     (
         Case {
@@ -240,28 +240,45 @@ const PINNED: [(Case, &str); 7] = [
             frames: 70,
             fast_flashes_merge: false,
         },
-        "f556c58358dce3cc880de59544e74659c7aae0a154c3dc2e3cc5f234649743b9",
+        "783481d7e6fde85b66326060990a3585f97bfc62167613da768ede19934e62a6",
     ),
 ];
 
-/// The SHA3-256 digest of everything the results of an analysis hold.
-fn digest(case: &Case, analysis: &Analysis) -> String {
-    let mut hasher = Sha3_256::new();
+/// The SHA3-256 digest of the flash results alone on each video of [`PINNED`], in its order:
+/// the digests it held before the pattern check. They show that the pattern check changed no
+/// flash result here either.
+const FLASH_PART: [&str; 7] = [
+    "63ec68a79ba44fc02905d0822392580c3efc2842989cd544509b376c2aa1e647",
+    "ef01d80507f22ff3bb45886fd1be75b0926752336a3cadef9bfdf4f1fff2a684",
+    "6e29f98ca09bad6da156f9b28e8ceed9501457d8c260c8ee3ceca3ee3ae28d45",
+    "c6cb0835f8728a949993205dfad3b44d3e9e547a3a7b4625dbb17f0a367378af",
+    "72f94f8f6f48d888eae044e6137c902ecc18a1bdc074dd50d36872a0ddcf3e5f",
+    "36c9c0c900bdecce498783f2c41c863740c1538a3dbeb90a7f44e733cf264c62",
+    "f556c58358dce3cc880de59544e74659c7aae0a154c3dc2e3cc5f234649743b9",
+];
+
+/// The SHA3-256 digest of everything the results of an analysis hold, and of their flash
+/// results alone.
+fn digests(case: &Case, analysis: &Analysis) -> (String, String) {
+    let mut whole = Sha3_256::new();
+    let mut flash = Sha3_256::new();
     for result in &analysis.results {
-        hasher.update(result_text("generated", case.name, analysis.frames, result));
+        whole.update(result_text("generated", case.name, analysis.frames, result));
+        flash.update(flash_text("generated", case.name, analysis.frames, result));
     }
-    hex(&hasher.finalize())
+    (hex(&whole.finalize()), hex(&flash.finalize()))
 }
 
 #[test]
 fn the_results_on_generated_content_have_not_changed() {
-    let found: Vec<(&str, String)> = PINNED
+    let found: Vec<(&str, (String, String))> = PINNED
         .iter()
-        .map(|(case, _)| (case.name, digest(case, &case.analysis())))
+        .map(|(case, _)| (case.name, digests(case, &case.analysis())))
         .collect();
-    let pinned: Vec<(&str, String)> = PINNED
+    let pinned: Vec<(&str, (String, String))> = PINNED
         .iter()
-        .map(|(case, digest)| (case.name, (*digest).to_owned()))
+        .zip(FLASH_PART)
+        .map(|((case, digest), flash)| (case.name, ((*digest).to_owned(), flash.to_owned())))
         .collect();
     assert_eq!(
         found, pinned,

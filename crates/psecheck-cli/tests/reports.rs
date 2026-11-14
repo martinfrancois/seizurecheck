@@ -46,14 +46,19 @@ fn json_to_standard_output_replaces_the_summary() {
     assert_eq!(output.status.code(), Some(1), "{}", stderr(&output));
     assert_eq!(stderr(&output), "");
     let report = json(&output);
-    assert_eq!(report["schema_version"], "1.2");
+    assert_eq!(report["schema_version"], "1.3");
     assert_eq!(schema_errors(&report), Vec::<String>::new());
     assert_eq!(report["video"]["width"], 64);
     assert_eq!(report["video"]["height"], 36);
-    assert_eq!(
-        report["not_checked"],
-        serde_json::json!(["regular patterns"])
-    );
+    assert_eq!(report["not_checked"], serde_json::json!([]));
+    let pattern_rules: Vec<&serde_json::Value> = report["rule_sets"]
+        .as_array()
+        .expect("a list of rule sets")
+        .iter()
+        .map(|entry| &entry["pattern_rule"])
+        .collect();
+    // ITU-R, Ofcom, WCAG, ISO and the Trace proposal, in the order the command analyses them.
+    assert_eq!(pattern_rules, [true, true, false, true, false]);
 }
 
 #[test]

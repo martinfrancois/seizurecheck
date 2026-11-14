@@ -192,6 +192,8 @@ pub const NHK_JBA_2020: RuleSet = RuleSet {
         area: SCENE_CHANGE_AREA,
         run_limit: SCENE_CHANGE_LIMIT,
     }),
+    // The pattern rule, rule 3, waits for a change of its own.
+    pattern: None,
     interpretations: &[
         SRGB_CONTENT_ON_A_200_CD_M2_SCREEN,
         SDR_VIDEO_ON_A_BT1886_DISPLAY,

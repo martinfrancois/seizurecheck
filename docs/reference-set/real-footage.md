@@ -33,7 +33,8 @@ reason, `changed` for a verdict or analysis version that differs from the result
 of checked, skipped and failed clips, and fails when anything changed or is unexplained.
 
 `ci/run` with `PSECHECK_FOOTAGE` set adds `cargo xtask real-footage --offline harmless` to the
-checks. That takes about 8 minutes and downloads nothing.
+checks. It downloads nothing. With the pattern check it took 31 minutes on a 24-core machine
+shared with other work, at a load average of 15 to 20.
 
 ### When the results change
 

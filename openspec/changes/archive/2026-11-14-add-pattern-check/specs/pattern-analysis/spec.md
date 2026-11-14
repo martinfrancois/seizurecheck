@@ -1,0 +1,130 @@
+# Spec Delta
+
+## ADDED Requirements
+
+### Requirement: Patterns are found as the pattern model specifies
+
+The analysis core SHALL find regular patterns as `docs/architecture/pattern-model.md` specifies:
+chains of edges that reach the rule set's critical difference along rows, columns and both
+diagonals, periods in the band of 0.41 to 18.5 cycles per degree under the viewing condition,
+neighbouring periods within 3/8, and stripes that continue on 7/10 of the neighbouring line.
+Checkerboards SHALL NOT count; the motion requirement below says which patterns flow.
+
+#### Scenario: A portrait frame
+
+- **WHEN** still upright stripes with a period of 5 pixels fill a 1080 by 1920 frame under the
+  default viewing condition, which fits it to a 1920 by 1080 display
+- **THEN** the video passes, because the period is 21.4 cycles per degree, and with a period of 6
+  pixels, 17.9 cycles per degree, it fails
+
+#### Scenario: A 4:3 frame
+
+- **WHEN** still upright stripes with a period of 20 pixels cover 768 by 810 pixels of a 1440 by
+  1080 frame, exactly 40% of it, or 769 by 810
+- **THEN** the first passes and the second fails
+
+### Requirement: The synthetic set gives its expected verdicts
+
+Every test of `docs/research/data/pattern-synthetic-set.json` SHALL give its expected verdict
+under each rule set psecheck checks, and raise the warnings the test names.
+
+#### Scenario: The synthetic set
+
+- **WHEN** each of the 118 tests of the set is analysed against ITU-R BT.1702-3, Ofcom and ISO
+  9241-391
+- **THEN** every verdict is the one the set expects, and every warning the set names is raised
+
+### Requirement: A pattern counts once it has been on screen for half a second
+
+A pattern pixel SHALL count once the frame that shows it ends 0.5 s or more after the first frame
+that showed it there, on exact timestamps. A frame SHALL end where the next one begins, and the
+last frame after the time between the last two frames. An absence shorter than 0.5 s SHALL keep
+the pixel's first frame and make it a flashing pattern.
+
+#### Scenario: One frame short of half a second at each frame rate
+
+- **WHEN** stripes over 50.4% of the frame are shown for 11 frames at 24 frames per second, 12 at
+  25, 14 at 30,000/1,001, 24 at 50 or 29 at 60, then black
+- **THEN** the video passes, with the warning for a short pattern under ITU-R BT.1702-3 and Ofcom
+
+#### Scenario: The first frame at or over half a second
+
+- **WHEN** the same stripes are shown for 12 frames at 24 frames per second, 13 at 25, 15 at
+  30,000/1,001, 25 at 50 or 30 at 60
+- **THEN** the video fails under ITU-R BT.1702-3, Ofcom and ISO 9241-391, with no warning
+
+### Requirement: Motion sorts each tile into stationary, changing or flowing
+
+Each tile SHALL be stationary, changing or flowing by the light-dark flips of its pattern pixels
+within the last 0.5 s, as the section "Motion" of the pattern model specifies. Flowing tiles
+SHALL count toward no limit.
+
+#### Scenario: Camera shake
+
+- **WHEN** still stripes over 30.6% of the frame, which pass, are shaken by up to 1 or up to 5
+  pixels each way in every frame
+- **THEN** the video fails, because the pattern is changing and over 25%
+
+#### Scenario: A pan across a fence
+
+- **WHEN** a fence of boards and gaps of 18 pixels each over the whole frame pans at one period a
+  second
+- **THEN** the video passes with the warning for a flowing pattern
+
+#### Scenario: A pan across boards much wider than the gaps
+
+- **WHEN** a fence of boards of 24 pixels and gaps of 12 pans at one period a second
+- **THEN** up to 34.2% of the frame is in changing tiles and the video fails, a known limit of
+  the motion rule
+
+### Requirement: A pattern failure
+
+A pattern failure SHALL be one unbroken span of frames at which a pattern of one kind, stationary
+or changing, is over its limit. It SHALL hold the clause, whether the clause is a recommendation,
+the first and last frame, the onset, the largest area with the frame's pixels and the limit, the
+bounds, the most stripe pairs, the shortest and longest period in pixels and in cycles per
+degree, and the pixels with even periods. A rule set SHALL fail when it has a pattern failure.
+
+#### Scenario: Still stripes over the whole frame
+
+- **WHEN** still upright stripes with a period of 20 pixels fill the frame for 16 frames at 30
+  frames per second
+- **THEN** ITU-R BT.1702-3, Ofcom and ISO 9241-391 each fail with one stationary pattern failure,
+  only the one of ISO 9241-391 says its clause is a recommendation, and WCAG 2.3.1 and the Trace
+  proposal pass with none
+
+### Requirement: Pattern warnings
+
+The warnings SHALL be patterns that add up, an uncounted pattern, a flowing pattern and, where
+the text does not state the time on screen, a short pattern, each over 25% of the frame, with its
+span. A warning SHALL NOT change a verdict. A short pattern SHALL be one that left: when its
+pattern pixels are on screen over 25% of the frame at the first frame after the span, no warning
+is raised.
+
+#### Scenario: Two changing patterns that add up
+
+- **WHEN** two patterns of 15.3% each reverse their contrast once a second, 406 pixels apart
+- **THEN** each rule set passes with the warning for patterns that add up
+
+#### Scenario: A checkerboard and binary noise
+
+- **WHEN** a checkerboard of 20-pixel squares covers 30.6% of the frame for 16 frames at 30
+  frames per second, or binary noise covers the whole frame
+- **THEN** each rule set passes with the warning for an uncounted pattern, and a checkerboard
+  shown for 14 frames raises none
+
+#### Scenario: A pattern that stays
+
+- **WHEN** still stripes over 30.6% of the frame stay on screen
+- **THEN** each rule set passes with no warning
+
+### Requirement: Rule sets with equal parameters share the work
+
+Rule sets whose pattern parameters are equal SHALL share one pass of the pattern check, and the
+result of a rule set SHALL be the same alone as together with others. The pattern check SHALL
+read the luminance the flash check reads and change no flash result.
+
+#### Scenario: Flash results on Trace's test media
+
+- **WHEN** Trace's test media are analysed against the five rule sets
+- **THEN** the digests of their flash results are those from before the pattern check

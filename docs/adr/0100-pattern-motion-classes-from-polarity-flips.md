@@ -99,7 +99,9 @@ stationary otherwise
 - A turn of direction makes the tile changing while both directions are inside the window.
 - A pattern that turns about a point in one sense is flowing. The words "into, or out of the
   screen" in Ofcom's and ITU-R's exemption already cover motion whose direction differs across
-  the frame, and at each tile a steady turn is the same motion as a drift.
+  the frame, and at each tile a steady turn is the same motion as a drift. The rule does not
+  give that class to 60 turning spokes, see
+  [ADR 0117](0117-turning-patterns-and-pans-across-unequal-stripes-stay-partly-changing.md).
 - A rule set fails when one pattern has changing tiles with more than 25% of the frame, or
   stationary and changing tiles together with more than 40%. Changing tiles count toward the
   40%, because a pattern that is part stationary and part changing is no less of a pattern.
@@ -136,7 +138,9 @@ carries a warning with the area.
 ### Consequences
 
 * Good, because a steady pan across a fence or a pattern that scrolls is exempt between the
-  slow and the fast end, as the texts say and as Harding FPA does.
+  slow and the fast end, as the texts say and as Harding FPA does. A pan across boards much
+  wider than the gaps is partly changing, see
+  [ADR 0117](0117-turning-patterns-and-pans-across-unequal-stripes-stay-partly-changing.md).
 * Good, because oscillation, reversal, a flashing pattern and a turn of direction each land in
   the changing class in the prototype.
 * Bad, because the shares of 1/2 and 1/4 have no published source. They are in the open

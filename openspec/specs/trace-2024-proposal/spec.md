@@ -305,3 +305,14 @@ more above that. A verdict on such content SHALL list `pq-at-its-absolute-lumina
 
 - **WHEN** 12-bit HLG content flashes between black and grey 1446, 20.04 cd/m2
 - **THEN** each change is a transition, and with grey 1445, 19.9957 cd/m2, none is
+
+### Requirement: The text has no pattern rule
+
+The text of the Trace Center 2024 proposal has no rule on regular patterns. The rule set SHALL have no pattern rule, its
+result SHALL hold no pattern result, and a report SHALL say that its verdict says nothing about
+patterns.
+
+#### Scenario: Stripes over the whole frame
+
+- **WHEN** still upright stripes with a period of 20 pixels cover the whole frame
+- **THEN** the result of the Trace Center 2024 proposal holds no pattern result, and its verdict depends on flashes only

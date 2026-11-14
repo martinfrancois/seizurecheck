@@ -133,6 +133,19 @@ fn entry(
         )));
     }
     let id = rule_set.id.as_str().to_owned();
+    // The report has the kinds of the pattern check, and this mapping does not fill them yet.
+    // Leaving a pattern failure out would contradict the verdict, and leaving a warning out
+    // would hide it, so the run gives no verdict instead.
+    if result
+        .pattern
+        .as_ref()
+        .is_some_and(|pattern| !pattern.failures.is_empty() || !pattern.warnings.is_empty())
+    {
+        return Err(error(format!(
+            "the command does not put the pattern check's findings under {} into reports yet",
+            rule_set.standard
+        )));
+    }
     let failures = result
         .failures
         .iter()
@@ -201,6 +214,7 @@ fn entry(
             summary: evidence.summary.to_owned(),
             record: evidence.record.to_owned(),
         }],
+        pattern_rule: rule_set.pattern.is_some(),
     })
 }
 
@@ -482,6 +496,11 @@ mod tests {
         ),
         (
             "RuleSetResult",
+            "pattern",
+            "no verdict where it holds a finding: the mapping of pattern results comes later",
+        ),
+        (
+            "RuleSetResult",
             "window",
             "the window and the share of a windowed area",
         ),
@@ -537,6 +556,7 @@ mod tests {
             "the count and area limits of both kinds",
         ),
         ("RuleSet", "red_flash", "the evidence note"),
+        ("RuleSet", "pattern", "whether the text has a pattern rule"),
         (
             "RuleSet",
             "relaxed_tier",

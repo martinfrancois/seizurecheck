@@ -46,9 +46,9 @@ because it is the only one measured that brings the binary from 9.7 GB to 2.2 GB
 
 * `analyse_frames` in `crates/psecheck-core/tests/flash/support.rs` waits until its analysis
   fits next to the running ones. It estimates 70 bytes per pixel, plus 60 bytes per pixel for
-  each rule set, and lets 1.3 GB run at once. An analysis above 1.3 GB runs alone. Every test
-  that analyses a large frame goes through it. The tests that build an `Analyzer` themselves
-  analyse frames of 4 by 4 pixels or fewer.
+  each rule set and 50 for each pattern detector, and lets 1.3 GB run at once. An analysis
+  above 1.3 GB runs alone. Every test that analyses a large frame goes through it. The tests
+  that build an `Analyzer` themselves analyse frames of 4 by 4 pixels or fewer.
 * `.cargo/config.toml` sets `MALLOC_MMAP_THRESHOLD_` to 131072, glibc's default of 128 KiB.
   Without the variable glibc raises the threshold, up to 32 MB, each time a program frees a
   block above it, and from then on keeps freed blocks below it for the thread that freed them.

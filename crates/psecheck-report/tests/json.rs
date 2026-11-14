@@ -10,7 +10,9 @@ use psecheck_report::{
     CountLimit, CountStretch, FailureKind, Report, ReportError, RuleSetKind, Verdict,
     ViewingCondition, Warning, WarningKind,
 };
-use support::{default_viewing_condition, input, iso, itu, nhk, number, time, video, wcag};
+use support::{
+    default_viewing_condition, input, iso, itu, itu_pattern, nhk, number, time, video, wcag,
+};
 
 fn example() -> Report {
     Report::new(
@@ -409,6 +411,51 @@ fn reports_extended_flashing_as_a_warning_beside_a_pass() {
             "count": 4
         }])
     );
+}
+
+#[test]
+fn reports_a_pattern_failure_and_the_pattern_warnings() {
+    let report = Report::new(
+        "0.1.0",
+        input(),
+        video(),
+        default_viewing_condition(),
+        Vec::new(),
+        vec![itu_pattern(), wcag()],
+    )
+    .expect("consistent");
+
+    let value = json_value(&report);
+    let failure = &value["rule_sets"][0]["failures"][0];
+
+    assert_eq!(failure["kind"], "stationary_pattern");
+    assert_eq!(
+        failure["measurements"][0],
+        serde_json::json!({
+            "quantity": "stripe_pairs",
+            "measured": 42,
+            "lower_bound": false,
+            "limit": 6,
+            "comparison": "at_least"
+        })
+    );
+    let kinds: Vec<&serde_json::Value> = value["rule_sets"][0]["warnings"]
+        .as_array()
+        .expect("a list of warnings")
+        .iter()
+        .map(|warning| &warning["kind"])
+        .collect();
+    assert_eq!(
+        kinds,
+        [
+            "patterns_add_up",
+            "uncounted_pattern",
+            "flowing_pattern",
+            "short_pattern"
+        ]
+    );
+    assert_eq!(value["rule_sets"][0]["pattern_rule"], true);
+    assert_eq!(value["rule_sets"][1]["pattern_rule"], false);
 }
 
 #[test]

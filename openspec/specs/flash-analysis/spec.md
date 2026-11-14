@@ -11,11 +11,11 @@ capability of each standard.
 ### Requirement: One pass gives a result per selected rule set
 
 The analysis core SHALL take the frames of one video in presentation order and return one result
-per selected rule set, in the order they were selected. A result SHALL hold the rule set with its
-analysis version and provisional flag, the verdict, the failures, the warnings, the photometric
-model, the interpretations relied on, and the rule set's window if any. A verdict SHALL be a fail
-exactly when there is a failure. The analysis SHALL also return its viewing condition and colour
-description.
+per selected rule set, in selection order. A result SHALL hold the rule set with its
+analysis version and provisional flag, the verdict, the failures, the warnings, any pattern
+result, the photometric model, the interpretations relied on and any window. A verdict SHALL
+fail exactly when it has a failure or pattern failure. The analysis SHALL also return its
+viewing condition and colour description.
 
 #### Scenario: Results in the order of selection
 
@@ -25,8 +25,15 @@ description.
 
 #### Scenario: A still video
 
-- **WHEN** every frame of a video shows the same picture
+- **WHEN** every frame of a video shows the same picture without a regular pattern
 - **THEN** every selected rule set passes with no failure and no warning
+
+#### Scenario: A still pattern
+
+- **WHEN** every frame of a video shows still upright stripes with a period of 20 pixels over
+  the whole frame for 16 frames at 30 frames per second
+- **THEN** ITU-R BT.1702-3, Ofcom and ISO 9241-391 fail with a stationary pattern failure and no
+  flash failure, and WCAG 2.3.1 and the Trace Center 2024 proposal pass
 
 #### Scenario: A rule set with a window
 

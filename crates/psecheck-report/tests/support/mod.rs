@@ -181,6 +181,7 @@ pub fn itu() -> RuleSetResult {
             peak_cd_m2: 200,
         },
         evidence_notes: vec![red_distance_note()],
+        pattern_rule: true,
     }
 }
 
@@ -231,6 +232,7 @@ pub fn wcag() -> RuleSetResult {
             peak_cd_m2: 200,
         },
         evidence_notes: vec![red_distance_note()],
+        pattern_rule: false,
     }
 }
 
@@ -269,6 +271,7 @@ pub fn nhk() -> RuleSetResult {
             peak_cd_m2: 10_000,
         },
         evidence_notes: vec![],
+        pattern_rule: true,
     }
 }
 
@@ -304,6 +307,7 @@ pub fn iso() -> RuleSetResult {
             peak_cd_m2: 200,
         },
         evidence_notes: vec![red_distance_note()],
+        pattern_rule: true,
     }
 }
 
@@ -334,5 +338,43 @@ pub fn still(rule_set: &str, failure: usize) -> Still {
             width: NonZeroU32::new(32).expect("non-zero"),
             height: NonZeroU32::new(20).expect("non-zero"),
         }),
+    }
+}
+
+/// ITU-R failing on a stationary pattern over 44.2% of the frame, with each pattern warning.
+pub fn itu_pattern() -> RuleSetResult {
+    let clause = "Annex 1, Guideline 2, with the numbers of Attachment 1 to Annex 1";
+    let warning = |kind, start, end| Warning {
+        kind,
+        clause: clause.to_owned(),
+        start: time(start, 30),
+        end: time(end, 30),
+        interpretations: vec![],
+    };
+    RuleSetResult {
+        failures: vec![Failure {
+            kind: FailureKind::StationaryPattern,
+            clause: clause.to_owned(),
+            start: time(15, 30),
+            end: time(60, 30),
+            measurements: vec![Measurement {
+                quantity: Quantity::StripePairs,
+                measured: Number::from(42),
+                lower_bound: false,
+                limit: Number::from(6),
+                comparison: Comparison::AtLeast,
+            }],
+            area: Area::whole_frame(916_480, frame_pixels(), number(0.4), Comparison::MoreThan),
+            interpretations: vec![],
+            rests_on_interpretation: false,
+        }],
+        warnings: vec![
+            warning(WarningKind::PatternsAddUp, 63, 75),
+            warning(WarningKind::UncountedPattern, 78, 96),
+            warning(WarningKind::FlowingPattern, 99, 111),
+            warning(WarningKind::ShortPattern, 114, 123),
+        ],
+        transition_counts: vec![],
+        ..itu()
     }
 }

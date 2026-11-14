@@ -261,6 +261,9 @@ fn notes(rule_set: &RuleSetResult) -> Vec<&'static str> {
              published text.",
         );
     }
+    if !rule_set.pattern_rule {
+        notes.push("The text has no pattern rule, so this verdict says nothing about patterns.");
+    }
     notes
 }
 
@@ -306,6 +309,8 @@ pub(crate) fn kind_label(kind: FailureKind) -> &'static str {
         FailureKind::LuminanceFlash => "Luminance flashes",
         FailureKind::RedFlash => "Red flashes",
         FailureKind::SceneChange => "Scene changes",
+        FailureKind::StationaryPattern => "Stationary pattern",
+        FailureKind::ChangingPattern => "Changing pattern",
     }
 }
 
@@ -314,6 +319,19 @@ fn counted(kind: FailureKind) -> &'static str {
     match kind {
         FailureKind::LuminanceFlash | FailureKind::RedFlash => "transitions",
         FailureKind::SceneChange => "scene changes",
+        // A pattern is judged by its area and time on screen, and no rule set counts patterns
+        // per second, so a count of patterns would be a mapping mistake.
+        FailureKind::StationaryPattern | FailureKind::ChangingPattern => "patterns",
+    }
+}
+
+/// What a failure's area is the area of.
+fn area_label(kind: FailureKind) -> &'static str {
+    match kind {
+        FailureKind::LuminanceFlash | FailureKind::RedFlash | FailureKind::SceneChange => {
+            "Flash area"
+        }
+        FailureKind::StationaryPattern | FailureKind::ChangingPattern => "Pattern area",
     }
 }
 
@@ -340,6 +358,10 @@ pub(crate) fn measurement(measurement: &Measurement) -> String {
         Quantity::DurationSeconds => format!(
             "lasted {measured} s ({})",
             format::limit(measurement.comparison, &format!("{limit} s"))
+        ),
+        Quantity::StripePairs => format!(
+            "{measured} light-dark pairs of stripes ({})",
+            format::limit(measurement.comparison, &limit)
         ),
     }
 }
@@ -472,6 +494,25 @@ fn warning_text(warning: &Warning) -> String {
             "Relaxed tier, {start} to {end}: the video passes only under the tier of this rule \
              set that allows more flashes for a short time. Clause: {clause}."
         ),
+        WarningKind::PatternsAddUp => format!(
+            "Patterns that add up, {start} to {end}: no pattern is over the area limit, but \
+             together they are. psecheck measures each pattern on its own, so it doesn't change \
+             the verdict. Clause: {clause}."
+        ),
+        WarningKind::UncountedPattern => format!(
+            "Uncounted pattern, {start} to {end}: stripes over 25% of the frame were not counted, \
+             because they don't continue from one line to the next or cross like a \
+             checkerboard. Clause: {clause}."
+        ),
+        WarningKind::FlowingPattern => format!(
+            "Flowing pattern, {start} to {end}: a pattern over 25% of the frame flows smoothly \
+             in one direction, which the text exempts. Clause: {clause}."
+        ),
+        WarningKind::ShortPattern => format!(
+            "Short pattern, {start} to {end}: a pattern over 25% of the frame left before it had \
+             been on screen for 0.5 s. The text gives no time, and psecheck counts a pattern \
+             from 0.5 s on. Clause: {clause}."
+        ),
     }
 }
 fn failure_view(
@@ -507,7 +548,7 @@ fn failure_view(
         ),
         clause: format!("Clause: {}", failure.clause),
         measurements: failure.measurements.iter().map(measurement).collect(),
-        area: format!("Flash area: {}", area(&failure.area)),
+        area: format!("{}: {}", area_label(failure.kind), area(&failure.area)),
         rests_on,
         stills: stills
             .iter()
@@ -581,6 +622,10 @@ fn timeline(rule_set: &RuleSetResult, duration: Time) -> Timeline {
         let kind = match warning.kind {
             WarningKind::ExtendedFlashing => "extended flashing warning",
             WarningKind::RelaxedTier => "relaxed tier warning",
+            WarningKind::PatternsAddUp => "patterns that add up warning",
+            WarningKind::UncountedPattern => "uncounted pattern warning",
+            WarningKind::FlowingPattern => "flowing pattern warning",
+            WarningKind::ShortPattern => "short pattern warning",
         };
         format!(
             "{} to {}: {kind}",
@@ -606,7 +651,10 @@ fn timeline(rule_set: &RuleSetResult, duration: Time) -> Timeline {
 
 fn series_class(kind: FailureKind) -> &'static str {
     match kind {
-        FailureKind::LuminanceFlash => "series-luminance",
+        // No rule set counts patterns, see `counted`, so a pattern has no series of its own.
+        FailureKind::LuminanceFlash
+        | FailureKind::StationaryPattern
+        | FailureKind::ChangingPattern => "series-luminance",
         FailureKind::RedFlash => "series-red",
         FailureKind::SceneChange => "series-scene",
     }

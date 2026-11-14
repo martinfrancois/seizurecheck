@@ -137,6 +137,8 @@ pub const WCAG_2_3_1: RuleSet = RuleSet {
     // changes.
     relaxed_tier: None,
     scene_change: None,
+    // The text has no rule for regular patterns.
+    pattern: None,
     interpretations: &[
         SDR_VIDEO_ON_A_BT1886_DISPLAY,
         PQ_AT_ITS_ABSOLUTE_LUMINANCE,

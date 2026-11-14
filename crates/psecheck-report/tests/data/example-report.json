@@ -1,5 +1,5 @@
 {
-  "schema_version": "1.2",
+  "schema_version": "1.3",
   "tool_version": "0.1.0",
   "input": {
     "name": "clip.mp4",
@@ -179,7 +179,8 @@
           "summary": "The distance of 0.2 on the CIE 1976 u'v' diagram rests on thin evidence.",
           "record": "docs/adr/0016-iso-red-flash-definition-for-broadcast-standards.md"
         }
-      ]
+      ],
+      "pattern_rule": true
     },
     {
       "id": "wcag-2-3-1",
@@ -272,7 +273,8 @@
           "summary": "The distance of 0.2 on the CIE 1976 u'v' diagram rests on thin evidence.",
           "record": "docs/adr/0016-iso-red-flash-definition-for-broadcast-standards.md"
         }
-      ]
+      ],
+      "pattern_rule": false
     },
     {
       "id": "nhk-jba-2020",
@@ -336,7 +338,8 @@
         "curve": "pq",
         "peak_cd_m2": 10000
       },
-      "evidence_notes": []
+      "evidence_notes": [],
+      "pattern_rule": true
     }
   ]
 }

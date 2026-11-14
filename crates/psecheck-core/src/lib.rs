@@ -12,6 +12,8 @@
 //! - [`viewing_condition`]: the screen size and viewing distance a verdict
 //!   assumes, for the rule sets that limit flashes to a share of the
 //!   viewer's field of view.
+//! - [`pattern`]: the failures and warnings of the pattern check, which the
+//!   analysis runs for the rule sets with a pattern rule.
 //! - [`analysis`]: the [`analysis::Analyzer`], which takes the frames of a
 //!   video and gives a verdict per rule set, with the failures behind it.
 //!
@@ -20,9 +22,12 @@
 //! Success Criterion 2.3.1, of ISO 9241-391 (provisional), of the Trace
 //! Center 2024 proposal, which is not a standard, and of the NHK/JBA
 //! guideline, with its relaxed tier and its limit on scene changes, for SDR
-//! and HDR content. Regular patterns are not checked yet, so a pass
-//! is not yet a pass against a whole standard.
-//! `docs/architecture/analysis-model.md` in the repository is the design.
+//! and HDR content. ITU-R, Ofcom and ISO also hold their rules for regular
+//! patterns. NHK/JBA's rule for them is not here yet, and WCAG and the Trace
+//! proposal have none.
+//! `docs/architecture/analysis-model.md` in the repository is the design of
+//! the flash check and `docs/architecture/pattern-model.md` of the pattern
+//! check.
 //!
 //! Three rules apply to everything added here:
 //!
@@ -43,6 +48,7 @@ pub mod colour;
 pub mod conversion;
 mod flash;
 pub mod frame;
+pub mod pattern;
 pub mod photometry;
 pub mod rule_set;
 pub mod viewing_condition;

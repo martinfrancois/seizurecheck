@@ -7,7 +7,9 @@ use psecheck_report::{
     CountStretch, Curve, FailureKind, PhotometricModel, Report, ReportError, Still,
     ViewingCondition,
 };
-use support::{default_viewing_condition, input, iso, itu, nhk, still, time, video, wcag};
+use support::{
+    default_viewing_condition, input, iso, itu, itu_pattern, nhk, still, time, video, wcag,
+};
 
 fn example() -> Report {
     Report::new(
@@ -445,7 +447,7 @@ fn shows_the_versions_and_the_fingerprint() {
     let html = html();
 
     assert!(html.contains("psecheck 0.1.0"));
-    assert!(html.contains("JSON schema version 1.2"));
+    assert!(html.contains("JSON schema version 1.3"));
     assert!(html.contains("analysis version 3"));
     assert!(html.contains("000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f"));
     assert!(html.contains("1,048,576 bytes"));
@@ -499,6 +501,40 @@ fn says_what_psecheck_does_not_check_yet() {
     assert!(html().contains(
         "psecheck does not check regular patterns yet, so a pass says nothing about them."
     ));
+}
+
+#[test]
+fn names_a_pattern_failure_and_each_pattern_warning() {
+    let report = Report::new(
+        "0.1.0",
+        input(),
+        video(),
+        default_viewing_condition(),
+        Vec::new(),
+        vec![itu_pattern()],
+    )
+    .expect("consistent");
+    let html = report.to_html(&[]).expect("no stills");
+
+    assert!(html.contains("Stationary pattern, 0:00.50 to 0:02.00"));
+    assert!(html.contains("42 light-dark pairs of stripes (the limit is 6; 6 or more fails)"));
+    assert!(html.contains("Pattern area: 44.2% of the frame"));
+    assert!(html.contains("Patterns that add up, 0:02.10 to 0:02.50"));
+    assert!(html.contains("Uncounted pattern, 0:02.60 to 0:03.20"));
+    assert!(html.contains("Flowing pattern, 0:03.30 to 0:03.70"));
+    assert!(html.contains("Short pattern, 0:03.80 to 0:04.10"));
+}
+
+#[test]
+fn says_when_a_text_has_no_pattern_rule() {
+    let html = html();
+
+    assert_eq!(
+        html.matches("The text has no pattern rule, so this verdict says nothing about patterns.")
+            .count(),
+        2,
+        "once in the summary and once in the section of WCAG 2.3.1"
+    );
 }
 
 #[test]

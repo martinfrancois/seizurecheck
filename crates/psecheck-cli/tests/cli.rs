@@ -329,16 +329,15 @@ fn the_summary_says_how_each_verdict_measured_the_light() {
 }
 
 #[test]
-fn the_summary_says_what_psecheck_does_not_check_yet() {
-    let directory = scratch("the_summary_says_what_psecheck_does_not_check_yet");
+fn the_summary_names_nothing_left_unchecked_now_that_patterns_are_checked() {
+    let directory =
+        scratch("the_summary_names_nothing_left_unchecked_now_that_patterns_are_checked");
     let video = still_video(&directory);
 
     let output = psecheck([video.as_os_str()]);
 
     assert!(
-        stdout(&output).contains(
-            "psecheck does not check regular patterns yet, so a pass says nothing about them."
-        ),
+        !stdout(&output).contains("does not check"),
         "{}",
         stdout(&output)
     );
@@ -456,6 +455,35 @@ fn a_viewing_condition_needs_both_options_with_whole_numbers_above_zero() {
             stderr(&output)
         );
     }
+}
+
+/// Upright black and white stripes with a period of 10 pixels over a whole frame of 640 by
+/// 360, still for one second at 20 frames per second: a stationary pattern of 64 pairs over
+/// the whole frame.
+fn striped_video(directory: &Path) -> PathBuf {
+    let path = directory.join("stripes.apng");
+    let stripes = (0..640)
+        .step_by(10)
+        .fold(Picture::filled(640, 360, BLACK), |picture, left| {
+            picture.with_rectangle((left, 0, 5, 360), WHITE)
+        });
+    write_apng(&path, 20, vec![stripes; 20].iter());
+    path
+}
+
+#[test]
+fn a_pattern_finding_gets_no_verdict_until_the_command_reports_it() {
+    let directory = scratch("a_pattern_finding_gets_no_verdict_until_the_command_reports_it");
+    let video = striped_video(&directory);
+
+    let output = psecheck([video.as_os_str()]);
+
+    assert_no_verdict(&output);
+    assert!(
+        stderr(&output).contains("the pattern check's findings"),
+        "{}",
+        stderr(&output)
+    );
 }
 
 #[test]
