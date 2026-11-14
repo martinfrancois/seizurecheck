@@ -1,0 +1,830 @@
+# Pattern model
+
+How psecheck finds regular patterns and how a measurement becomes a verdict under each rule set
+that restricts them. This page is the design the pattern check in `psecheck-core` will
+implement. A maintainer can implement the check from it, or audit the code against it, with no
+other source than the standards themselves.
+
+Status: design, written before the code. No pattern check exists in `psecheck-core` yet. A
+throwaway prototype tested every choice on this page that a generated video can test. It got
+118 of 118 generated tests right, and all 23 reference clips it could decode pass.
+[Pattern prototype](../research/pattern-prototype.md) holds the measurements, the candidate
+values that lost, and the definition of every generated test. Flashes are on the
+[analysis model](analysis-model.md) page. The pattern check reads the luminance planes that page
+defines and reports through the same result.
+
+What each standard says is in the digests under [standards](../standards/). The published
+science and the tools are in [pattern hazards](../research/pattern-hazards.md).
+
+## How to read this page
+
+- The terms are those of the [analysis model](analysis-model.md#how-to-read-this-page): rule
+  set, photometric model, critical difference, interpretation, the steps 1a to 1d, 2, 3 and 4
+  of the [four-step procedure](../adr/0015-four-step-procedure-for-interpretations.md).
+- A stripe is a run of pixels along a scan line that is light or dark against its neighbours. A
+  stripe pair is a light stripe and the dark stripe next to it. psecheck measures a regular
+  pattern as a run of stripe pairs with similar periods that continues on the neighbouring scan
+  lines. The sections below give each of those words a number.
+- Stricter reading, as a deciding step: steps 1a to 1d give nothing. Every generated test
+  that expects a pass and all 23 decoded clips pass under the reading that fails more content,
+  so they pass under the other reading too, and none of their verdicts changes between the two.
+  Step 2 then takes the stricter one. The other reading was run only where the page says so.
+  Each such reading is a row of the [interpretations](#interpretations-and-what-decided-them),
+  which a result lists when its verdict relied on it, and a row of the
+  [open points](#open-points-for-measurement-on-real-footage) (step 4).
+- A picture height is the height of the 1920 x 1080 display that the video is fitted to. A
+  video of another shape, such as a portrait one, is seen from 3.2 heights of that display and
+  not of its own picture.
+- Luminance is an integer in units of 1/65,536 cd/m2 on the screen a rule set assumes, as
+  photometry produces it. Lengths are in pixels of the video. Time is the exact rational
+  timestamp of a frame.
+- No public test video for patterns exists. Every expected result on this page is psecheck's
+  own, derived from the texts and the interpretations named here.
+- ISO 9241-391 is restated in our own words with clause numbers of the 2014 draft and never
+  quoted.
+
+## Rule sets
+
+Decision record:
+[ADR 0093](../adr/0093-four-rule-sets-judge-regular-patterns-with-itu-r-numbers-for-nhk-jba.md).
+
+| Item | ITU-R BT.1702-3 | Ofcom Annex 1 | ISO 9241-391 (provisional) | NHK/JBA 2020 |
+| --- | --- | --- | --- | --- |
+| Clause | Annex 1, Guideline 2; numbers in Attachment 1 to Annex 1 (informative) | paragraphs 5 and 5.1 | 5.3.1, a recommendation | rule 3, no numbers |
+| Orientation and shape | any orientation, parallel or radial, curved or straight, and rows of repeated elements such as dots (Guideline 2) | the same (paragraph 5) | any direction, parallel or radial, curved or straight (5.3.1) | stripes, spirals and concentric circles as examples (rule 3); otherwise as ITU-R (step 1a) |
+| Stripe pairs, stationary pattern | more than 5 | more than 5 | more than 8 | more than 5 (step 1a) |
+| Stripe pairs, changing pattern | more than 5 | more than 5 | more than 5 | more than 5 (step 1a) |
+| Area, stationary pattern | more than 40% of the frame | more than 40% | more than 40% | more than 40% (step 1a) |
+| Area, changing pattern | more than 25% | more than 25% | more than 25% | more than 25% (step 1a) |
+| Smooth flow in one direction | exempt | exempt | not harmful (note 1) | exempt (step 1a) |
+| Critical difference between stripes | as for a flash under Guideline 1 | darker below 160 cd/m2, 20 cd/m2 or more | darker below 160 cd/m2, 20 cd/m2 or more | as for a flash under rule 1 (2) (step 1a) |
+| Time on screen | 0.5 s or longer (step 1a) | 0.5 s or longer (step 1a) | 0.5 s or longer | 0.5 s or longer (step 1a) |
+| Checkerboards | not counted (step 1a) | not counted (step 1a) | not counted (note 2) | not counted (step 1a) |
+
+WCAG 2.2 Success Criterion 2.3.1 and the Trace Center 2024 proposal have no pattern rule. A
+result for either says so and runs no pattern check. WCAG's exemption for fine balanced patterns
+belongs to its flash rule and is in the analysis model.
+
+- ITU-R's Guideline 2 is the rule and has no numbers. The numbers of its informative attachment
+  are the standard's own and apply.
+- NHK/JBA asks that regular patterns not occupy most of the screen. Every number in its column
+  is ITU-R's, by step 1a. NHK's own detector of 1998 used 30% of the screen, a value its authors
+  call in-house and empirical, which ranks after a standard's number.
+- A pattern over the limits of ISO 5.3.1 is a failure of the provisional ISO rule set. The
+  failure says that the clause is a recommendation.
+
+### Critical difference
+
+Decision record:
+[ADR 0094](../adr/0094-stripes-count-when-they-differ-by-the-flash-critical-difference.md).
+
+Two neighbouring stripes with luminance `lo` and `hi` differ critically when:
+
+| Rule set | SDR content | HDR content (PQ, HLG) |
+| --- | --- | --- |
+| ITU-R | `lo < 160` and `hi - lo >= 20` | the same, or `lo >= 160` and `17 * (hi - lo) > hi + lo` |
+| Ofcom, ISO | `lo < 160` and `hi - lo >= 20` | the same |
+| NHK/JBA | `hi - lo >= 20` | `lo < 160` and `hi - lo >= 20`, or `lo >= 160` and `8 * (hi - lo) > lo` |
+
+These are the flash critical differences of the
+[analysis model](analysis-model.md#boundaries-as-encoded), in cd/m2. The luminance of a pixel
+comes from the rule set's photometric model. The two HDR forms of ITU-R and NHK/JBA are the same
+inequality.
+
+"Clearly discernible" (Ofcom, paragraph 5; ITU-R, Attachment 1 to Annex 1) has no measure in any text. On
+this page a stripe is clearly discernible when it differs critically from its neighbours and its
+width lies in the band of the next section.
+
+Contrast has no tolerance. Every edge of a chain must reach the critical difference on its own.
+The stripes of one chain may differ among themselves in luminance: a chain of stripes at 60, 90
+and 200 cd/m2 on black counts like one of equal stripes, because the texts limit the difference
+between a dark bar and a light bar and ask for nothing more.
+
+### Boundaries as encoded
+
+| Wording | Encoded as |
+| --- | --- |
+| "more than five light-dark pairs of stripes" (Ofcom, paragraph 5); "more than five light and dark pairs" (ITU-R, Attachment 1 to Annex 1) | a chain of 12 or more edges: `pairs >= 6` |
+| more than 8 pairs when stationary (ISO 5.3.1, restated) | a chain of 18 or more edges: `pairs >= 9` |
+| "more than 40% of the displayed screen area" (Ofcom, paragraph 5.1 (i); ITU-R, Attachment 1 to Annex 1) | `5 * area > 2 * total` |
+| "more than twenty five per cent of screen area" (Ofcom, paragraph 5.1 (ii)); "more than 25% of the displayed screen area" (ITU-R, Attachment 1 to Annex 1) | `4 * area > total` |
+| "below 160 cd.m-2 and differs from the lighter bars by 20 cd.m-2 or more" (Ofcom, paragraph 5.1 (iii)) | `lo < 160` and `hi - lo >= 20` |
+| lasting 0.5 s or longer (ISO 5.3.1, restated) | `2 * (end - first) >= 1 s` on rational time |
+
+ISO 5.3.1 has the same pair wording for a changing pattern, the same two area limits and the
+same luminance limit as Ofcom, restated here and encoded the same way.
+
+## The check in one pass
+
+Each frame goes through these stages once, after photometry.
+
+```text
+luminance plane (per photometric model)
+  -> scan                 per direction: edges, chains, per-pixel maps
+  -> frame map            per pixel: stripe pairs, period, polarity; band, coherence and
+                          checkerboard tests per tile
+  -> time on screen       per pixel: first and last frame as part of a pattern
+  -> motion               per tile: stationary, changing or flowing over the last 0.5 s
+  -> pattern area         per connected pattern and rule set: pixels per motion class
+  -> events               per rule set: failures and warnings
+```
+
+A **pattern detector** is one combination of photometric model, critical difference and
+viewing condition. Rule sets with equal parameters share one detector and all of its state.
+ISO differs from Ofcom only in the pair counts of the last stage, so the two always share a
+detector.
+
+| Content | Detectors |
+| --- | --- |
+| sRGB | ITU-R, Ofcom and ISO share one; NHK/JBA has its own |
+| SDR video | ITU-R (BT.1886); Ofcom and ISO (table model); NHK/JBA (BT.1886, its own difference) |
+| PQ and HLG | ITU-R and NHK/JBA share one; Ofcom and ISO share one |
+
+NHK/JBA's SDR difference finds an edge that ITU-R's does not only where the darker stripe is at
+160 cd/m2 or above, so the lighter one is at 180 or above. On a frame whose largest luminance is
+below 180 cd/m2 the two frame maps are identical, and where the two rule sets share a luminance
+plane the NHK/JBA detector takes the ITU-R map for that frame.
+
+## Viewing condition and band
+
+Decision records: [ADR 0022](../adr/0022-pattern-viewing-distance-default.md) for the default
+viewing condition,
+[ADR 0070](../adr/0070-a-stated-viewing-condition-is-a-screen-in-millimetres-seen-head-on.md)
+for a stated one,
+[ADR 0095](../adr/0095-pattern-band-of-0-41-to-18-5-cycles-per-degree.md) for the band.
+
+A stripe pair counts when it is between 1/18.5 and 1/0.41 degree wide for the viewer: 0.41 to
+18.5 cycles per degree. Outside that range the risk curve of Wilkins, Emmett and Harding (2005)
+is zero (step 1d). The curve peaks at 2.25 cycles per degree. psecheck applies the band as a
+cut and gives every stripe inside it the same weight.
+
+```text
+default      the video fitted to a 1920 x 1080 display seen from 3.2 picture heights
+k          = max(width / 1920, height / 1080)
+ppd        = k / degrees(2 * atan(1 / 6912))            # 60.3186 * k pixels per degree
+stated       a screen of w by h millimetres seen from d millimetres (ADR 0070)
+s          = max(width / w, height / h)                 # pixels per millimetre
+ppd        = 1 / degrees(2 * atan(1 / (2 * d * s)))
+pmin256    = floor(256 * ppd / 18.5 + 0.5)              # shortest period, in 1/256 pixel
+pmax256    = floor(256 * ppd / 0.41 + 0.5)              # longest period
+pmaxw256   = ceil(pmax256 * 277 / 256)                  # longest period along a scan line
+tile       = max(8, (2 * width + 120) div 240, (4 * height + 135) div 270)
+```
+
+| Frame | `ppd` | `pmin256` | `pmax256` | `pmaxw256` | Band in pixels | `tile` |
+| --- | --- | --- | --- | --- | --- | --- |
+| 1920 x 1080 | 60.32 | 835 | 37,662 | 40,752 | 3.26 to 147.1 | 16 |
+| 3840 x 2160 | 120.64 | 1,669 | 75,325 | 81,505 | 6.52 to 294.2 | 32 |
+| 1280 x 720 | 40.21 | 556 | 25,108 | 27,168 | 2.17 to 98.1 | 11 |
+| 720 x 576 | 32.17 | 445 | 20,087 | 21,735 | 1.74 to 78.5 | 9 |
+| 1080 x 1920 | 107.23 | 1,484 | 66,955 | 72,448 | 5.80 to 261.5 | 28 |
+| 1920 x 1080 on a screen of 480 x 270 mm seen from 432 mm | 30.16 | 417 | 18,831 | 20,376 | 1.63 to 73.6 | 16 |
+| 1920 x 1080 on the same screen seen from 1,728 mm | 120.64 | 1,669 | 75,325 | 81,505 | 6.52 to 294.2 | 16 |
+
+- These four numbers are the only floating-point results of the pattern check. They are
+  computed once per video in 64-bit floats with the `libm` crate, as the lookup tables are.
+- A scan line measures a stripe's period along the line. Among the four scan directions one is
+  always within 22.5 degrees of the stripe's normal, and along it the period measures at most
+  `1 / cos(22.5 degrees)` = 1.082 times its true length. `277 / 256` is that factor.
+  `pmaxw256` widens the coarse limit by it, so that no stripe inside the band is missed. The
+  fine limit is tested on the shortest period that any direction measures at the pixel. That
+  period is a mean over a chain, rounded down to 1/16 pixel, so the test adds the 1/16 back:
+  a period counts when `16 * (per16 + 1) > pmin256`. At 1920 x 1080 that is every chain with a
+  mean period of 3.25 pixels or more, against a band end of 3.26.
+  Stripes outside the band can count in the worst orientation: up to 8.2% past the coarse end,
+  down to 0.379 cycles per degree, and up to 8.6% past the fine end, up to 20.1 cycles per
+  degree, where the factor of 1.082 and the 1/16 pixel add up. This is the stricter reading.
+- One mapping serves the whole frame, the one at the centre of the screen.
+- `tile` is the side of the square tiles used for the tests per tile: 16 pixels scaled with the
+  frame and rounded half up, at least 8. Tiles start at the top left corner. The tiles of the
+  last row and column can be cut by the frame's edge. A tile depends on the frame's size only.
+  It is not the window of the flash check, which stands for a 10 degree field.
+- A result without a stated viewing condition carries the warning of ADR 0022, which names the
+  assumed 3.2 picture heights.
+
+## Scan
+
+Decision record:
+[ADR 0096](../adr/0096-find-patterns-by-chains-of-edges-along-scan-lines.md).
+
+The scan runs over every line of four directions: rows left to right (H), columns top to
+bottom (V), diagonals down and right (D1), and diagonals down and left (D2). One step along a
+row or a column is 256 units of 1/256 pixel, one step along a diagonal 362. Every pixel lies on
+exactly one line of each direction.
+
+### Edges
+
+Along a line with samples `v[0..n]`, edges come from tracking the extreme of the current stripe.
+`crit(lo, hi)` is the rule set's critical difference.
+
+```text
+mode = none; lowest = highest = v[0]
+for i in 1..n:
+    if mode == none:
+        lowest = min(lowest, v[i]); highest = max(highest, v[i])
+        if crit(lowest, v[i]):        edge at i, rising;  mode = light; ext = v[i]
+        else if crit(v[i], highest):  edge at i, falling; mode = dark;  ext = v[i]
+    else if mode == light:
+        if v[i] > ext:                ext = v[i]
+        else if crit(v[i], ext):      edge at i, falling; mode = dark;  ext = v[i]
+    else:
+        if v[i] < ext:                ext = v[i]
+        else if crit(ext, v[i]):      edge at i, rising;  mode = light; ext = v[i]
+```
+
+An edge at `i` means that sample `i` is the first of a new stripe. Edges alternate between
+rising and falling. A stripe's luminance is its extreme, so a soft edge or a sine profile makes
+an edge where the luminance has left the peak by the critical difference.
+
+### Chains
+
+The frame's edge ends the stripes that touch it. On a line of `n` samples with at least one
+edge, the scan adds an edge at sample 0 and one at `n`, each of the sense that alternates with
+its neighbour. A line without an edge gets none. The list is then `e[0..M]` with `e[0] = 0` and
+`e[M - 1] = n`.
+
+The period at edge `i` is `T[i] = e[i] - e[i - 2]`, the distance between two edges of the same
+sense, in steps. Two periods are similar when they differ by at most one step or by at most 3/8
+of the longer one:
+
+```text
+similar(a, b) = |a - b| <= 1 or 8 * |a - b| <= 3 * max(a, b)
+tlo = 2
+thi = ceil(pmaxw256 / step)             # step is 256 or 362
+```
+
+A chain is a run of consecutive edges `e[s..=t]`, built from left to right:
+
+```text
+s = 0; t = 0
+while t + 1 < M:
+    x = t + 1; restart = none
+    if x - s >= 2:
+        if T[x] < tlo or T[x] > thi:           restart = x - 1
+        else if x - s >= 3 and not joins(x):   restart = x - 2
+    if restart is none: t = x
+    else: keep(s, t); s = restart; t = x
+keep(s, t)
+
+joins(x) = similar(T[x], T[x - 1])
+           and not (x == 3 and T[2] > T[3])                # stripe cut by the start of the line
+           and not (x == M - 1 and T[M - 1] > T[M - 2])    # stripe cut by its end
+```
+
+`T[2]` holds the stripe at the start of the line and `T[M - 1]` the one at its end. A stripe
+that the frame cuts shows at most its whole width, so the period that holds it may be the
+shorter of two neighbouring periods and not the longer. Without the two conditions a margin of
+surround wider than the stripes would join a chain as one more stripe.
+
+`keep(s, t)` keeps a chain of `len = t - s + 1` edges when it has at least 2 stripe pairs and its
+mean period is not above the coarse limit:
+
+```text
+pairs = len div 2                                # at least 2
+span  = e[t] - e[s]
+2 * span * step <= pmaxw256 * (len - 1)
+per16 = (2 * span * step) div (16 * (len - 1))   # mean period in 1/16 pixel, at most 65,535
+even  = every pair of neighbouring periods of the chain is similar with 1/8 in place of 3/8
+```
+
+A kept chain writes to the samples from `e[s]` up to and not including `e[t]`, in the maps of
+its direction: `pairs` (at most 255), `per16`, `even`, the polarity of the sample's stripe
+(light after a rising edge), and the sample's distances `dl` and `dr` to the first and the last
+sample of its stripe (at most 255 each). Where two chains of one line overlap, the sample keeps
+the chain with more pairs, and on a tie the one that started first.
+
+- `k` light stripes on a dark surround give `2 k` edges and so `k` pairs. The surround after
+  the last stripe is its dark partner. Six light stripes are more than five pairs and fail.
+  This is the stricter reading.
+- A pattern that starts or ends at the frame's edge counts like one in the middle of the frame:
+  six light stripes of which the first touches the frame's edge are six pairs. A line that the
+  pattern fills from edge to edge with `k` stripes has `k + 1` edges and so `ceil(k / 2)` pairs:
+  six light and five dark stripes are six pairs, as six light stripes on a surround are.
+- A strip of surround between a pattern and the frame's edge counts as one more stripe when it
+  is no wider along the scan line than the next stripe of its sense and the period it forms is
+  similar to the next one. It then adds its own pixels to the pattern. A strip of 10 pixels
+  beside stripes of 50 does not count. The tests at an exact area limit keep their pattern 100 pixels from the frame's edge.
+- Curved stripes are counted along the straight scan line. Three concentric rings are six pairs
+  along a diameter.
+- Stripes of unequal widths count while neighbouring periods stay similar. Ofcom's wording
+  counts light-dark pairs and does not ask for equal widths.
+- Duty cycle and profile have no limit. Thin lines on a wide ground are pairs like stripes of
+  equal width, and a sine profile counts like a square one. No source gives a limit, so this is
+  the stricter reading.
+- The tolerance of 3/8 is the strictest value that keeps every negative of the prototype's set
+  passing (step 3). The candidates are in the
+  [pattern prototype](../research/pattern-prototype.md#regularity-tolerance).
+
+## Frame map
+
+The four directions are combined per pixel, then tested per tile.
+
+```text
+strong[d] = pairs[d] >= 6            weak[d] = pairs[d] >= 2
+any       = strong in at least one direction
+pairs     = largest pairs[d] of the four directions
+primary   = the direction with the smallest per16 among the strong ones; on a tie the first
+            of H, V, D1, D2
+period    = per16 of the primary direction
+polarity, dl, dr, even = those of the primary direction
+fine      = any and 16 * (period + 1) > pmin256
+```
+
+Per tile, with `c` the number of its `any` pixels:
+
+```text
+coherence
+    across(d) = (0, 1) for H, (1, 0) for V, (1, -1) for D1, (1, 1) for D2     # (dx, dy)
+    agree  = any pixels whose neighbour at across(primary) is inside the frame, is strong in
+             the primary direction, and has the same polarity there
+    coherent tile:  10 * agree >= 7 * c
+
+checkerboard
+    close(a, b) = |a - b| <= 16 or 4 * |a - b| <= max(a, b)                    # per16 values
+    hv = any pixels that are weak in H and in V with close(per16[H], per16[V])
+    dd = any pixels that are weak in D1 and in D2 with close(per16[D1], per16[D2])
+    two-directional tile:  2 * hv >= c and 2 * dd >= c
+
+pattern pixel = fine and in a coherent tile that is not two-directional
+```
+
+A pattern pixel carries `pairs`, `primary`, `polarity`, `dl`, `dr` and `even`. Everything after
+this section works on pattern pixels with 6 or more pairs, and for ISO's stationary limit on
+those with 9 or more.
+
+- Coherence. Stripes continue on the neighbouring parallel line, and noise does not. For a
+  diagonal direction the neighbour is the nearest pixel straight across the line, which is two
+  lines over. Without this rule eight tests of the prototype's set fail that should pass: seven
+  noise tests, with up to 60% of the frame in one pattern, and a checkerboard with squares of 3
+  pixels. A lower share drops fewer tiles and is the stricter value. 7/10 is the lowest tenth
+  that keeps every negative of the set passing (steps 2 and 3): with 6/10, grey noise in cells
+  of 12 pixels fails with 50.9% of the frame in one pattern. With 9/10, five positives pass.
+- Checkerboards
+  ([ADR 0097](../adr/0097-checkerboards-are-not-counted.md)). A checkerboard has chains of
+  similar period along rows and columns and along both diagonals. Stripes agree in one of the
+  two pairs at most. Rows of dots have no chains on the lines between the dots, so `hv` stays
+  below half of `c` until the dots fill about two thirds of their spacing.
+
+## Text, fences, foliage, water and grain
+
+No kind of picture has a rule of its own. Each is judged by pairs, critical difference, band,
+regularity, coherence, area and time, and this table says which of them decides. The numbers
+are the largest area of one pattern, as a share of the frame, in full runs of the prototype.
+
+| Content | What happens | Measured |
+| --- | --- | --- |
+| Text | Glyphs and the gaps between them give periods that do not stay similar over six pairs, and a line of text does not continue on the next scan line the way a stripe does. Text passes unless its lines are themselves at least six even stripes in the band, which ISO's note 2 to 5.3.1 says can provoke | pages of text-like blocks at three sizes: at most 0.99%; the reference clip with a credits crawl: 0.18% |
+| Fences, railings, blinds, shutters, brick, tiles, striped cloth | Nothing keeps them out. They are the regular patterns the texts mean. They count when they have more than five pairs that differ critically, lie in the band, cover more than the area limit and stay for 0.5 s. A pan across them is a flowing pattern while it is smooth | a brick wall over the whole frame fails with 100%; the same wall with joints under 20 cd/m2 from the bricks passes with 0%; the reference clip with a fence line across a prairie: 0.04% |
+| Foliage, grass, fur, gravel | Their edges come at uneven distances, so most chains break before six pairs, and the band, coherence and checkerboard tests drop most of the rest. The prototype did not measure the share of each test | the reference clips named for a forest and a meadow, both from an animated film: 0.15% and 0.10%; the clip of a prairie: 0.04% |
+| Water | Of the six clips that ran in full at wider tolerances, the sea is the first to fail, at 5/8. Generated negatives fail earlier, at 4/8, and they set the 3/8 | the reference clip of sea waves: 0.24% at a tolerance of 3/8, 9.56% at 4/8, and 40.28% at 5/8, which fails |
+| Film grain and compression noise | A difference below the critical difference makes no edge, so grain on a plain ground does nothing. Noise that does cross it has no even period and fails the coherence test | binary and grey noise in cells of 1 to 16 pixels, still and new in every frame: at most 8.35% |
+
+- A real fence, blind or brick wall that fails does so under the texts as written, which name
+  no exception for photographed patterns. The result shows the pattern's bounds, pair count and
+  period, so a reader can see what was found.
+- Grain or texture that crosses the critical difference inside a stripe adds edges and can
+  break a chain, so a noisy pattern can pass where a clean one fails. This is in the known
+  limits and the open points.
+- The reference set has no clip in which a fence, blinds or bricks fill a large part of the
+  frame, and none with striped clothing. The open points name the footage that is missing.
+
+## Time on screen
+
+Decision record:
+[ADR 0098](../adr/0098-a-pattern-counts-once-it-has-been-on-screen-for-half-a-second.md).
+
+Per pixel the detector keeps `first` and `last`, the frame numbers at which the pixel became and
+last was a pattern pixel with 6 or more pairs. `t[f]` is the timestamp of frame `f`, and a frame
+ends at `t[f + 1]`. The last frame of a video ends after the duration the container gives it, or
+after the time between the last two frames.
+
+```text
+at frame f, for a pattern pixel:
+    gap      = last exists and t[f] - t[last + 1] < 0.5 s
+    returned = gap and last != f - 1
+    if not gap: first = f
+    last = f
+    on screen = t[f + 1] - t[first] >= 0.5 s
+```
+
+- A pixel is counted from the frame at which it has been on screen for 0.5 s or longer: the
+  15th frame in a row at 30 frames per second, the 13th at 25, the 30th at 60.
+- An absence shorter than 0.5 s does not reset `first`. The pixel that returns is a `returned`
+  pixel for the motion test, so a pattern shown in bursts is a flashing pattern.
+- The verdict of frame `f` needs `t[f + 1]`, so the check of a frame runs when the next frame
+  arrives, as the flash check does.
+- The detector keeps the timestamps of the frames of the last 0.5 s and of one frame before
+  them. An older `first` is on screen, and an older `last` is an absence of 0.5 s or more.
+
+## Motion
+
+Decision record:
+[ADR 0100](../adr/0100-pattern-motion-classes-from-polarity-flips.md).
+
+The texts name three kinds of pattern: stationary, changing (the stripes change direction,
+oscillate, flash or reverse in contrast), and flowing smoothly in one direction, which is
+exempt. psecheck sorts every tile into one of the three from the flips of its pixels. A
+stationary pattern is one whose tiles are neither changing nor flowing.
+
+Per frame and pixel, against the frame before:
+
+```text
+flip    = pattern pixel with 6 or more pairs in both frames, same primary direction,
+          other polarity
+left    = dl + dr of the frame before          # width of the stripe the pixel left, less one
+joined  = dl + dr of this frame                # width of the stripe it joined, less one
+sided   = flip and left >= joined
+deep    = sided and 4 * min(dl, dr) >= left    # dl, dr of the frame before
+back    = sided and not deep and dl < dr
+forward = sided and not deep and dr < dl
+```
+
+`back` and `forward` are counted per tile and primary direction, `flip`, `deep` and `returned`
+per tile.
+
+- A drifting stripe flips the pixels at one end of each stripe, all on the same side.
+- A flip tells a side only from the wider of the two stripes. A thin line that moves by more
+  than its own width leaves pixels that sat in its middle, and those say nothing about the
+  direction. The pixels it enters sat at one end of the wide stripe next to it.
+- A reversal of contrast flips every pixel, half of them deep.
+
+Per tile, over the window of frames `w` with `t[f] - t[w] < 0.5 s`:
+
+```text
+present = pattern pixels with 6 or more pairs in the tile at frame f
+B[d], F[d] = sums of back and forward per direction d over the window
+d*     = the direction with the largest B[d] + F[d]; on a tile with none, no direction
+with   = max(F[d*], B[d*])              against = min(F[d*], B[d*])
+moved  = sum of flip                    deeps = sum of deep
+flash  = sum of returned
+
+enough     = present > 0 and 2 * moved >= present
+flashing   = present > 0 and 2 * flash >= present
+flowing    = enough and not flashing and with > 0 and 4 * (with + against) >= moved
+             and 4 * against <= with and 4 * deeps <= moved
+changing   = flashing or (enough and not flowing)
+stationary = neither
+```
+
+On a tie `d*` is the first of H, V, D1, D2. The three classes exclude each other: a tile that
+flashes is changing, whatever its flips say.
+
+- A tile is flowing when at least half of its pattern pixels flipped within 0.5 s, at least a
+  quarter of those flips have a side in the main direction, the flips against that direction
+  are at most a quarter of those with it, and at most a quarter of all flips were deep.
+- The slow end. Half of the pattern pixels flip within 0.5 s when the stripes drift by half a
+  period per second, whatever the widths of the light and the dark stripes. A slower drift is
+  stationary: it meets the 40% limit and is not exempt (stricter reading).
+- Motion is judged per tile. A tile that lies inside one stripe sees a flip only when an edge
+  crosses it. Stripes wider than a tile are therefore part flowing and part stationary until
+  their edges cross every tile within 0.5 s. Stripes 48 pixels wide on tiles of 16 fail as
+  stationary at half a period per second and flow at one period per second. This is the
+  stricter reading. No other reading was measured, and it is in the open points.
+- The fast end. A large step per frame flips pixels in the middle half of a stripe, and the
+  tile is changing. The limit follows from the deep rule and was measured at one period only.
+  A step of `j` pixels flips the `j` pixels at one end of each stripe of `width` pixels. The
+  `ceil((width - 1) / 4)` pixels nearest the end are not deep. At most a quarter of the flips may
+  be deep, so `j` can be up to 4/3 of that number: about a third of the stripe, a sixth of the
+  period, and a fifth for a period of 20 pixels. There a step of 4 pixels a frame sits exactly
+  on the limit, with one flip in four deep, and a step of 5 is changing.
+- The test with 4 pixels a frame passes at each of seven frame rates from 20 to 60 frames per
+  second, and the test with 5 pixels fails at each
+  ([pattern prototype](../research/pattern-prototype.md#the-fast-end-of-flow-at-seven-frame-rates)).
+  At 30 frames per second, 20.0% of the frame is in changing tiles at the first frame that
+  counts, and none after it. At 24, 25 and 48 frames per second the drift does not cover a
+  whole number of periods in 0.5 s, and about a fifth of the frame stays in changing tiles.
+  The largest share at any rate is 21.7%. A whole-frame pattern at this exact step is close to
+  the 25% limit.
+- At 20 frames per second and above, a drift past the fast end is more than three periods per
+  second, so every point of the pattern goes light and dark more than three times a second.
+  The flash check judges that on its own ([patterns and flashes](#patterns-and-flashes)).
+- A pattern that turns back is changing while flips of both directions are in the window.
+- A pattern that turns about a point in one sense is flowing. The words "into, or out of the
+  screen" (Ofcom, paragraph 5; ITU-R, Attachment 1 to Annex 1) cover motion whose direction
+  differs over the frame.
+- The shares 1/2 and 1/4 and the window of 0.5 s are psecheck's own. No source gives a
+  speed or a measure of smoothness (steps 1a to 1d). The
+  [pattern prototype](../research/pattern-prototype.md#motion-constants) ran each with a
+  smaller and a larger value (step 2). The tests of the set pin the share of pixels that
+  must flip and the deep share, and they bound the share of flips with a side from above. They
+  do not pin the share that may go against the direction, and they do not tell a window of 1 s from one of 0.5 s. The
+  reference clips cannot decide either, because none holds a pattern large enough for its class
+  to matter. The values stay in the
+  [open points](#open-points-for-measurement-on-real-footage).
+
+## Pattern area and verdict
+
+Decision record:
+[ADR 0099](../adr/0099-pattern-area-is-the-pixels-of-one-connected-pattern.md).
+
+A pattern tile is a tile with at least one pattern pixel that has 6 or more pairs and is on
+screen. Pattern tiles that share a side form one pattern. For each pattern and rule set, with
+`ps` and `pc` the pairs a stationary and a changing pattern need (9 and 6 for ISO, 6 and 6 for
+the others) and `total` the pixels of the frame:
+
+```text
+count(tile, p) = pixels of the tile that are pattern pixels with p or more pairs, on screen
+S  = sum of count(tile, ps) over the stationary tiles of the pattern
+Cs = sum of count(tile, ps) over its changing tiles
+C  = sum of count(tile, pc) over its changing tiles
+W  = sum of count(tile, pc) over its flowing tiles
+
+changing failure:    4 * C > total
+stationary failure:  5 * (S + Cs) > 2 * total
+```
+
+- The rule set fails at a frame when any pattern has a changing or a stationary failure.
+- Changing tiles count toward the 40% limit too. A pattern that is part stationary and part
+  changing is no less of a pattern.
+- Flowing tiles count toward neither limit.
+- An object in front of a pattern splits it when a whole row or column of tiles between the
+  parts has no pattern pixel. Captions over a pattern take out the pixels they cover.
+- Area is a share of the whole frame, with no border trimmed
+  ([ADR 0036](../adr/0036-analyse-the-whole-frame.md)).
+
+Worked example, 1920 x 1080, `total` = 2,073,600. Upright stripes with a period of 20 pixels
+fill a rectangle on black from column 100 to column 1,123 and from row 100 to row 909. Each of
+the 810 rows has its first rising edge at column 100 and its last falling edge at column 1,124,
+so 1,024 pattern pixels. The area is 1,024 x 810 = 829,440 pixels: `5 * 829,440 = 4,147,200`,
+which is not above `2 * total = 4,147,200`, pass. One column more gives 830,250 pixels:
+`4,151,250 > 4,147,200`, fail.
+
+## Failures and warnings
+
+A failure is one unbroken span of frames at which a rule set has a stationary failure, or one
+at which it has a changing failure, like a flash failure
+([ADR 0066](../adr/0066-a-failure-is-an-unbroken-span-of-frames-over-the-area-limit.md)). The
+two kinds break different limits and make separate failures. A failure holds:
+
+- the clause, and for ISO the note that 5.3.1 is a recommendation;
+- the kind, stationary or changing;
+- `start` and `end`, the first and last frame of the span, and `onset`, the smallest `first` of
+  the failing pattern's pixels at `start`;
+- `area_pixels`, the largest `S + Cs` or `C` of a failing pattern in the span, with
+  `region_pixels = total` and the limit;
+- `bounds`, the smallest rectangle around the tiles of the failing patterns over the span;
+- the largest pair count, the shortest and the longest `period` among the pattern's pixels at
+  the frame of the largest area, in pixels and in cycles per degree;
+- `even_pixels`, the number of those pixels with `even` set.
+
+Warnings never change a verdict. Each one shows a case that an interpretation on this page
+decided (step 4):
+
+| Warning | Raised when | Rule sets |
+| --- | --- | --- |
+| Patterns add up | no pattern fails at a frame, and the sums of `S + Cs` or of `C` over all patterns of the frame exceed the limit | all four |
+| Uncounted pattern | for 0.5 s or longer without a break, the `fine` pixels in tiles that fail the coherence test or are two-directional are more than 25% of the frame, the lower of the two area limits. The warning gives both shares | all four |
+| Flowing pattern | a pattern has `4 * W > total` at a frame | all four |
+| Short pattern | pattern pixels with 6 or more pairs that are not yet on screen are more than 25% of the frame, and no failure of the rule set starts within the next 0.5 s | ITU-R, Ofcom, NHK/JBA |
+
+The prototype computes the first warning and, per frame, the numbers behind the other three.
+The spans of 0.5 s in the second and fourth warning, `onset`, `even` and the period range are
+specified here and were not run.
+
+A result lists every interpretation that the pattern verdict of a rule set relied on. These are
+the rows of the [table at the end of this page](#interpretations-and-what-decided-them). All of
+them apply to all four rule sets, with these exceptions:
+
+- NHK/JBA's numbers taken from ITU-R: NHK/JBA only.
+- A pattern over a recommendation counted as a failure: ISO only.
+- The time on screen and the checkerboard rule are interpretations under ITU-R, Ofcom and
+  NHK/JBA. Under ISO they are the text's own and are not listed.
+- The default viewing condition is listed only when the user stated none.
+
+## Patterns and flashes
+
+The flash check and the pattern check run on the same luminance planes and know nothing of each
+other. One piece of content can fail both.
+
+- A pattern that reverses its contrast or flashes more than three times a second over more than
+  a quarter of the frame fails the flash rule, whatever its stripe count.
+- The pattern rule fails a changing pattern at any rate. A pattern over 30.6% of the frame that
+  reverses once a second makes two transitions a second, which no flash rule counts, and fails
+  the pattern rule.
+- A pattern that is on screen for less than 0.5 s is no pattern failure. Shown again and again
+  with short gaps it is a flashing pattern.
+- A pattern that drifts faster than three periods per second makes every point it covers go
+  light and dark more than three times a second. The pattern check calls it flowing up to about
+  a sixth of a period per frame and changing above that. The flash check counts the transitions
+  either way.
+- Each failure names its own clause, so a report shows both.
+
+## Numbers and determinism
+
+The rules of the [analysis model](analysis-model.md#numbers-and-determinism) hold
+([ADR 0053](../adr/0053-integer-photometry-and-pixel-counts-for-identical-verdicts.md)).
+
+- The band limits are the only floating-point results. A unit test pins `pmin256`, `pmax256`,
+  `pmaxw256` and `tile` for the rows of the table above.
+- Luminance fits 32 bits. Every product on this page fits 64 bits. The largest is
+  `17 * (hi - lo)` in ITU-R's HDR difference: PQ reaches 10,000 cd/m2, which is 655,360,000
+  units, so the product stays below 1.2 x 10^10.
+- Periods are steps, in whole samples. `per16` is in 1/16 pixel, rounded down.
+- Areas are pixel counts in 32 bits.
+- The lines of a direction are independent, and a pixel lies on one line per direction, so
+  lines can be scanned in any order or in parallel. Tile sums and pattern sums are integers and
+  are added in tile order.
+- Patterns are found by a search over tiles in row order. Their numbering does not reach a
+  result. A failure reports sums, extremes and rectangles.
+
+## Cost
+
+Measured on the prototype. Its scan is compiled integer code that does the same work per sample
+as the Rust code will. Its other stages are array code in NumPy. One thread of an Intel Core
+Ultra 9 285 that ran other work at the time, one 1920 x 1080 frame, one detector. The scan and
+the frame map are medians of 7 runs. The whole prototype is one frame through every stage, scan,
+frame map, time on screen, motion and area, as the median of 5 frames.
+
+| Frame | Scan of all four directions | Frame map in NumPy | Whole prototype |
+| --- | --- | --- | --- |
+| Uniform grey | 22 ms | 136 ms | 249 ms |
+| Stripes, period 20 pixels | 72 ms | 127 ms | 275 ms |
+| Stripes at 30 degrees, period 5 pixels | 68 ms | 121 ms | 286 ms |
+| Checkerboard, squares of 8 pixels | 61 ms | 122 ms | 282 ms |
+| Text-like blocks | 64 ms | 127 ms | 274 ms |
+| Binary noise per pixel | 124 ms | 134 ms | 348 ms |
+| Three frames of reference clips | 33 to 71 ms | 112 to 116 ms | 243 to 285 ms |
+
+- The scan reads every sample four times. Its cost grows with the number of edges: a flat frame
+  is the cheapest, noise the dearest. The two diagonal directions take about half of the time
+  or more.
+- The machine was shared. A second run of the same frames gave scans up to 22 ms apart from
+  these, 50 ms against 72 ms for the stripes, so the table is good to about a quarter.
+- The prototype as a whole takes 0.25 to 0.35 s per frame and detector. Most of that is NumPy
+  making many passes over whole arrays, which says little about Rust.
+- For scale: the flash stages of all five rule sets, in Rust, take 27 ms for a still picture
+  and 302 ms for new noise in every frame on one core of a shared machine
+  ([analysis model](analysis-model.md#shape-of-the-core)).
+- What Rust must reach, on one thread of the machine named above, for the whole pattern check
+  of one 1920 x 1080 frame and one detector, every stage included: 30 ms for the flat frame,
+  100 ms for the stripes with a period of 20 pixels, and 165 ms for the noise frame. That is the
+  measured scan plus a third for the stages after it, which read each map once where the scan
+  reads the frame four times. The third is an estimate and was not measured.
+- These numbers are the design's target and not a requirement in a spec
+  ([ADR 0018](../adr/0018-cpu-only-and-a-benchmark-instead-of-a-speed-target.md)). The
+  benchmark in CI gets a pattern case with the stripe frame and the noise frame of this table
+  and fails on a clear slowdown.
+- A video needs up to three pattern detectors. With rows as bands on several threads the scan
+  scales with the cores, because lines are independent.
+- Memory per detector, in the plain layout: six bytes per pixel and direction for the maps of
+  the current frame, 12 bytes per pixel for `first`, `last` and the frame before, and eleven
+  counters per tile and frame of the window. At 1920 x 1080 and 30 frames per second that is
+  about 80 MB.
+
+## Shape of the core
+
+The pattern check fits the core of the analysis model
+([ADR 0054](../adr/0054-one-pass-core-with-rule-sets-as-data.md)) without a change to the flash
+stages.
+
+```text
+RuleSet          gains an optional pattern rule:
+                 clause references, pairs when stationary, pairs when changing,
+                 area limits as fractions (2/5 and 1/4), time on screen (1/2 s),
+                 critical difference (the rule set's own for flashes),
+                 flow exemption, checkerboard exemption, whether the text states the time,
+                 interpretations
+PatternDetector  photometric model + critical difference + band limits + tile;
+                 owns the maps of the frame before, first and last per pixel, the window of
+                 tile counters; shared by rule sets with equal parameters
+Analyzer         new, push and finish as today; new already takes the viewing condition
+Analysis         failures of kind stationary pattern and changing pattern, and the four
+                 warnings, next to the flash failures of each rule set
+```
+
+- A rule set without a pattern rule (WCAG, Trace 2024) creates no detector. Its result says
+  that the text has no pattern rule.
+- The constants of this page are data of the detector, not of a rule set: the tolerance 3/8,
+  the coherence share 7/10, the checkerboard shares and period tolerance, the tile size, the
+  motion shares and window. A rule set holds only what its text or its interpretation states.
+- The analysis version of each of the four rule sets rises with the change that adds the
+  pattern check, and with any later change to a constant of this page.
+- Tests come from the test generator. It gains the pattern layers the
+  [pattern prototype](../research/pattern-prototype.md#definition-format) defines.
+
+## Known limits
+
+| Limit | What happens | Test |
+| --- | --- | --- |
+| Rows of repeated elements between the scan directions | A square arrangement of dots is found when its rows run within about 4 degrees of horizontal, vertical or a diagonal. Turned by 12 degrees it passes. Ofcom and ITU-R count such rows in any orientation | `dots-square-turned-12`, expected to pass and marked as a limit |
+| Checkerboards turned by 10 to 30 degrees | They pass, as upright ones do. With squares of 4 to 40 pixels at most 2.1% of the frame counts: the checkerboard test or the coherence test drops the other tiles | none |
+| Band ends | Stripes up to 8.2% past the coarse end and 8.6% past the fine end can count, depending on their angle. At the fine end a chain counts from a mean period of 3.25 pixels at 1920 x 1080, 0.4% below the band end, before the angle | `band-period-159`, `band-period-23-over-7` |
+| The frame's edge | A strip of surround between a pattern and the frame's edge counts as one more stripe when it is no wider along the scan line than the next stripe of its sense and its period is similar to the next one | `pairs-6-from-frame-edge`, `pairs-6-to-frame-edge` |
+| Motion per tile | Stripes wider than a tile are part stationary until their edges cross every tile within 0.5 s, so a coarse pattern flows as a whole only from about one period per second | `drift-coarse-1-period-per-second`, `drift-coarse-half-period-per-second` |
+| A fast drift | Past about a sixth of a period per frame, a fifth at a period of 20 pixels, a drift is a changing pattern, not a flowing one. At the limit itself part of the frame is changing, at most 21.7% at seven frame rates from 20 to 60 frames per second | `drift-4-of-20-per-frame`, `drift-5-of-20-per-frame` |
+| Square arrangements of large dots, square grids of lines | Where the checkerboard test draws the line has no source. On a spacing of 20 pixels, round dots up to 13 pixels wide count and from 14 pixels they do not. A grid of lines 3 pixels wide every 24 pixels passes, with 4.6% of the frame in its largest pattern, and with lines 6 pixels wide it fails with 99.9%. A fine grid, 2 pixels every 12, passes because the chains along its diagonals fail the coherence test. Each pass carries the warning for an uncounted pattern. The [pattern prototype](../research/pattern-prototype.md#square-arrangements-and-the-checkerboard-rule) has the table | `dots-square-16-of-20`, `grid-3-of-24` |
+| Stripes with fine texture or grain on them | Texture that crosses the critical difference inside a stripe makes extra edges and breaks the chain, so a noisy pattern can pass where a clean one fails | none |
+| Interlaced video | Frames are analysed as decoded. Combing on moving edges is a pattern with a period of 2 lines. At the default viewing condition that is inside the band for frames of fewer than about 660 lines, such as standard definition, and outside it for larger ones. The interlaced clip of the reference media passes | the reference clip |
+
+## Open points for measurement on real footage
+
+None of these has a published source. Each has one place in the design, so settling it changes
+one constant or one rule. They go to step 2 of the interpretation procedure when the reference
+set holds real footage of water, foliage, fabric, architecture and broadcasts known to have
+failed.
+
+| Open point | Where it lives | State until measured |
+| --- | --- | --- |
+| Regularity tolerance | `similar` in the scan | 3/8, the strictest value that keeps every negative passing |
+| Coherence share | frame map | 7/10 |
+| Checkerboard shares and period tolerance | frame map | 1/2, 1/2 and 1/4 |
+| Tile size, which decides what splits a pattern | band setup | 16 pixels at 1920 x 1080 |
+| Speed at which a drift becomes smooth flow | motion | half a period per second for stripes narrower than a tile, up to about one period per second for coarse ones |
+| Step per frame at which a drift stops being smooth | motion | about a sixth of a period per frame |
+| Shares of the flow test | motion | 1/4 of the flips with a side, flips against the direction at most 1/4 of those with it, 1/4 deep |
+| Motion judged per tile and not per pattern | motion | per tile |
+| A stripe that the frame's edge cuts | scan | a stripe, when it is no wider than the next one of its sense and its period is similar to the next one |
+| Stripes on a plain surround, curved stripes, duty cycle and profile | scan | `k` stripes are `k` pairs, curved stripes count along a straight line, and any duty cycle and profile count |
+| Band ends widened for the scan directions and the rounding of the period | band setup and scan | counted up to 8.2% past the coarse end and 8.6% past the fine end |
+| Real fences, blinds, brick walls and striped cloth that fill a large part of the frame | the whole check | no exemption. The reference set holds no such clip |
+| A pattern that turns about a point | motion | flowing |
+| Film grain and compression noise that add edges inside stripes | the spatial pre-filter stage of the analysis model | no filter |
+| Whether separate patterns add up | pattern area | each on its own, with a warning |
+| Camera shake on a stationary pattern | motion | changing when half of the pattern pixels flip within 0.5 s |
+| Camera shake on a drifting pattern | motion | flowing or changing by the shares of the flow test. No test covers it |
+| An absence shorter than 0.5 s | time on screen | a flashing pattern, which is changing |
+| Changing tiles and the 40% limit | pattern area | changing tiles count toward it together with stationary ones |
+
+## Tests psecheck must generate
+
+The implementation's tests render the synthetic set of the
+[pattern prototype](../research/pattern-prototype.md#the-synthetic-set) with the test generator
+and must give the expected verdict of every test, per rule set. The set is data:
+[`pattern-synthetic-set.json`](../research/data/pattern-synthetic-set.json). Its groups:
+
+1. Stripe pairs: 5, 6, 8 and 9 light stripes on black and dark stripes on white, stationary and
+   reversing. Six pairs fail ITU-R, Ofcom and NHK/JBA and pass ISO when stationary. Five and six
+   pairs that start at the frame's edge, and six that end at it.
+2. Area: stationary stripes over exactly 40% and over 40.04%; reversing stripes over exactly 25%
+   and over 25.04%.
+3. Critical difference: stripes 19.998 and 20.002 cd/m2 apart; a darker stripe of 159.82 and of
+   161.39 cd/m2, where only NHK/JBA fails the second; a sine profile.
+4. Band: periods of 3 and 4 pixels, a mean period of 23/7 pixels, and periods of 147, 159 and
+   160 pixels at 1920 x 1080; 6 and 8 pixels at 3840 x 2160; 2 and 3 pixels at 1280 x 720; stated
+   viewing conditions of 1.6 and 6.4 picture heights.
+5. Orientation: stripes at ten angles from 15 to 157.5 degrees, and a period of 5 pixels at 30
+   degrees.
+6. Curved and radial: concentric rings, 60 spokes, a spiral.
+7. Rows of repeated elements: dots in square and hexagonal arrangement, rows of dots, a square
+   arrangement at 45 degrees, bricks, a grid of lines.
+8. Checkerboards: squares of 2 to 73 pixels and one turned by 45 degrees.
+9. Time: a pattern shown for 14 and for 15 frames; shown once for 12 frames; shown 6 frames on
+   and 6 off.
+10. Motion: drifts of a quarter, one and three periods per second; steps of 4 and of 5 pixels a
+    frame at a period of 20; thin lines at 0.75 and at 2.8 periods per second; stripes three
+    tiles wide at half and at one period per second; rings that grow from the centre. Each
+    changing kind over 30.6% of the frame, which fails, and over 20.2%, which passes:
+    oscillation, contrast reversal once and 7.5 times a second, a pattern shown 6 frames on and
+    6 off, and a turn of direction.
+11. Several patterns and objects in front: two patterns of 22.3% each; one of 44.2%; a bar of 8
+    and of 64 pixels across it; text-like blocks over stripes.
+12. Regularity: periods that alternate between 20 and 32 pixels, and between 20 and 33; bars of
+    unlike widths.
+13. Negatives: binary noise in cells of 1 to 16 pixels, still and new every frame; grey noise;
+    pages of text-like blocks at three sizes in both polarities; bricks below the critical
+    difference; a ramp; a flat frame.
+
+The prototype ran on sRGB content at 30 frames per second only. The implementation adds:
+
+14. The time tests at 24, 25, 30,000/1,001, 50 and 60 frames per second: one frame short of
+    0.5 s and the first frame at or over it.
+15. SDR video under ITU-R (BT.1886) and under Ofcom (table model) with code values on both sides
+    of 20 and 160 cd/m2 between the stripes.
+16. PQ and HLG content: stripes with the darker stripe at 160 cd/m2 or above on both sides of a
+    Michelson contrast of 1/17, failing under ITU-R and NHK/JBA and passing under Ofcom and ISO.
+17. A 4:3 and a portrait file, for the scaling of band and tile.
+18. A pattern that turns about its centre, a pattern under camera shake of 1 and of 5 pixels,
+    and a pan across a fence-like pattern at one period per second.
+19. Each warning: patterns that add up, a checkerboard and binary noise over 25%, a flowing
+    pattern over 25%, a pattern over 40% shown for 14 frames.
+20. The reference clips: every clip of the reference media that the implementation's decoder
+    reads passes all four rule sets. The prototype's decoder could not read
+    `simple-animated-clock.webp`, so the result of that clip is not known yet.
+
+## Interpretations and what decided them
+
+| Interpretation | Decided by | Record |
+| --- | --- | --- |
+| ITU-R, Ofcom, ISO and NHK/JBA get a pattern verdict; WCAG and the Trace proposal do not | the texts | [ADR 0093](../adr/0093-four-rule-sets-judge-regular-patterns-with-itu-r-numbers-for-nhk-jba.md) |
+| NHK/JBA's "most of the screen" is ITU-R's 40% and 25% with more than five pairs | step 1a | [ADR 0093](../adr/0093-four-rule-sets-judge-regular-patterns-with-itu-r-numbers-for-nhk-jba.md) |
+| A pattern over ISO 5.3.1, a recommendation, is a failure | owner's decision that patterns are in the verdict (ADR 0012); agent choice for the wording | [ADR 0093](../adr/0093-four-rule-sets-judge-regular-patterns-with-itu-r-numbers-for-nhk-jba.md) |
+| Stripes count when they differ by the rule set's flash critical difference | the texts; step 1a for NHK/JBA | [ADR 0094](../adr/0094-stripes-count-when-they-differ-by-the-flash-critical-difference.md) |
+| Every edge needs the critical difference, and the stripes of a pattern need not match each other in luminance | the texts | [ADR 0094](../adr/0094-stripes-count-when-they-differ-by-the-flash-critical-difference.md) |
+| "Clearly discernible" is the critical difference plus the band | the texts for the difference; step 1d for the band | [ADR 0094](../adr/0094-stripes-count-when-they-differ-by-the-flash-critical-difference.md), [ADR 0095](../adr/0095-pattern-band-of-0-41-to-18-5-cycles-per-degree.md) |
+| Stripe pairs count between 0.41 and 18.5 cycles per degree | step 1d (Wilkins 2005), after step 1c gave two tools that disagree; step 2 on sampled frames found no clip near a limit with either band | [ADR 0095](../adr/0095-pattern-band-of-0-41-to-18-5-cycles-per-degree.md) |
+| Pixels become degrees on a 1920 x 1080 display at 3.2 picture heights | agent choice announced to the owner (ADR 0022) | [ADR 0022](../adr/0022-pattern-viewing-distance-default.md), [ADR 0095](../adr/0095-pattern-band-of-0-41-to-18-5-cycles-per-degree.md) |
+| The band ends are widened by up to 8.6% for the scan directions and the rounding of the period | stricter reading | [ADR 0095](../adr/0095-pattern-band-of-0-41-to-18-5-cycles-per-degree.md) |
+| Patterns are chains of edges along scan lines in four directions | agent choice among methods; the texts' own quantities | [ADR 0096](../adr/0096-find-patterns-by-chains-of-edges-along-scan-lines.md) |
+| Neighbouring periods may differ by 3/8 | steps 2 and 3 | [ADR 0096](../adr/0096-find-patterns-by-chains-of-edges-along-scan-lines.md) |
+| `k` stripes on a plain surround are `k` pairs; curved stripes count along a straight line; any duty cycle and profile count | stricter reading | [ADR 0096](../adr/0096-find-patterns-by-chains-of-edges-along-scan-lines.md) |
+| Stripes must continue on 7/10 of the neighbouring line | steps 2 and 3 | [ADR 0096](../adr/0096-find-patterns-by-chains-of-edges-along-scan-lines.md) |
+| A stripe that the frame's edge cuts is a stripe | stricter reading: steps 1a to 1d give nothing, and the 23 clips pass in full runs with the rule and, before it was added, without it | [ADR 0096](../adr/0096-find-patterns-by-chains-of-edges-along-scan-lines.md) |
+| No kind of picture is exempt: fences, blinds, brick and cloth count when they meet the limits | the texts, which name no exception | [ADR 0096](../adr/0096-find-patterns-by-chains-of-edges-along-scan-lines.md) |
+| Checkerboards are not counted | ISO's note for ISO; step 1a for the others | [ADR 0097](../adr/0097-checkerboards-are-not-counted.md) |
+| A checkerboard is a tile with chains of close period in both pairs of crossing directions, on half of its pixels | agent choice; step 2 measured a smaller and a larger value of each constant | [ADR 0097](../adr/0097-checkerboards-are-not-counted.md) |
+| A pattern counts after 0.5 s on screen, under all four | ISO's text; step 1a for the others | [ADR 0098](../adr/0098-a-pattern-counts-once-it-has-been-on-screen-for-half-a-second.md) |
+| An absence shorter than 0.5 s makes a flashing pattern | stricter reading | [ADR 0098](../adr/0098-a-pattern-counts-once-it-has-been-on-screen-for-half-a-second.md) |
+| Area is the pixels of one connected pattern as a share of the frame | the texts' wording; step 1c (Harding FPA, IRIS) | [ADR 0099](../adr/0099-pattern-area-is-the-pixels-of-one-connected-pattern.md) |
+| Patterns are one when their tiles of 16 pixels touch | agent choice; step 2 measured tiles of 8 and of 32 pixels | [ADR 0099](../adr/0099-pattern-area-is-the-pixels-of-one-connected-pattern.md) |
+| Stationary, changing and flowing come from polarity flips over 0.5 s | the texts for the classes; stricter reading for slow drift and for coarse stripes, where steps 1a to 1d give nothing and no clip holds a pattern large enough to decide; agent choice for the shares, with step 2 on a smaller and a larger value of each | [ADR 0100](../adr/0100-pattern-motion-classes-from-polarity-flips.md) |
+| Changing tiles count toward the 40% limit | stricter reading | [ADR 0100](../adr/0100-pattern-motion-classes-from-polarity-flips.md) |

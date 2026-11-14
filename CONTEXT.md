@@ -81,6 +81,31 @@ Light and dark stripes that a viewer can clearly tell apart, in any orientation,
 curved, including rows of repeated elements such as dots.
 _Avoid_: Spatial pattern, stripes, grating
 
+**Stripe pair**:
+A light stripe and the dark stripe next to it, counted along a straight line across a regular
+pattern. The pattern rules limit how many pairs a pattern may have.
+_Avoid_: Cycle, bar pair, line pair
+
+**Pattern area**:
+The pixels of one connected regular pattern, as a share of the frame. Separate patterns in one
+frame are measured one by one.
+_Avoid_: Pattern region, pattern coverage
+
+**Stationary pattern**:
+A regular pattern whose stripes stay where they are, or drift too slowly to count as a flowing
+pattern. It has the higher of the two area limits.
+_Avoid_: Static pattern, still pattern
+
+**Changing pattern**:
+A regular pattern whose stripes change direction, oscillate, flash or reverse in contrast. Its
+area limit is lower than that of a stationary pattern.
+_Avoid_: Moving pattern, dynamic pattern
+
+**Flowing pattern**:
+A regular pattern whose stripes move smoothly in one direction, across, into or out of the
+screen. It is neither stationary nor changing, and the pattern rules exempt it.
+_Avoid_: Scrolling pattern, panning pattern, drifting pattern
+
 **Interpretation**:
 A named, documented choice of a measurable value where a standard bans something without saying
 how to measure it. A verdict lists every interpretation it relied on.

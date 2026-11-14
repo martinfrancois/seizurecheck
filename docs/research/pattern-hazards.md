@@ -114,3 +114,8 @@ and the viewing distance were named as the open points for step 2 of
 distance then got a stated default with an override ([ADR 0022](../adr/0022-pattern-viewing-distance-default.md)). The
 stripe definition and the duty cycle were not discussed with the owner; they are open, and the
 change that specifies the pattern rules has to settle them through the same procedure.
+
+The [pattern model](../architecture/pattern-model.md) settled them on 2026-11-14, each with its
+decision record: the stripe definition, regularity, the area method, duration, motion and
+checkerboards. Duty cycle and waveform have no limit there. Stripes of any duty cycle and any
+profile count when they meet the critical difference.

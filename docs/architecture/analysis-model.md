@@ -10,8 +10,9 @@ flashes and the red flashes of ITU-R BT.1702-3, Ofcom, ISO 9241-391, WCAG 2.3.1 
 Center 2024 proposal on SDR and HDR content, with the viewing condition and the windows. The
 NHK/JBA rule set and warnings are design only. A throwaway prototype tested every choice on
 this page that Trace's test media can test. [Trace test media](../research/trace-test-media.md)
-holds the results. Regular patterns are out of scope here and get their own page; the section on
-the shape of the core says what this design leaves ready for them.
+holds the results. Regular patterns are out of scope here and have their own page, the
+[pattern model](pattern-model.md); the section on the shape of the core says what this design
+leaves ready for them.
 
 What each standard says, clause by clause, is in the digests under [standards](../standards/).
 The published sources for each gap are in
@@ -887,7 +888,8 @@ What the code has of this today, and where it differs:
   counter of every rule set it can reach.
 - Room for regular patterns. The pattern check reads the same luminance planes that
   photometry produces and the same viewing condition, and reports failures through the same
-  `Analysis`. Nothing in the flash stages needs to change for it.
+  `Analysis`. Nothing in the flash stages needs to change for it. Its design is the
+  [pattern model](pattern-model.md).
 
 ## Open points for measurement on real footage
 

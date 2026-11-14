@@ -1,0 +1,4493 @@
+{
+ "schema": 1,
+ "tests": [
+  {
+   "id": "pairs-5",
+   "note": "5 light stripes on black, 50.0% of the frame",
+   "width": 1920,
+   "height": 1080,
+   "fps": [
+    30,
+    1
+   ],
+   "frames": 16,
+   "background": 0,
+   "layers": [
+    {
+     "pattern": {
+      "type": "stripes",
+      "a": 0,
+      "b": 1,
+      "period": 120,
+      "duty": 60,
+      "light": 255,
+      "dark": 0
+     },
+     "shape": {
+      "type": "rect",
+      "x": 0,
+      "y": 120,
+      "w": 1920,
+      "h": 600
+     }
+    }
+   ],
+   "expect": {
+    "itu": "pass",
+    "ofcom": "pass",
+    "iso": "pass",
+    "nhk": "pass"
+   }
+  },
+  {
+   "id": "pairs-6",
+   "note": "6 light stripes, 50.9%",
+   "width": 1920,
+   "height": 1080,
+   "fps": [
+    30,
+    1
+   ],
+   "frames": 16,
+   "background": 0,
+   "layers": [
+    {
+     "pattern": {
+      "type": "stripes",
+      "a": 0,
+      "b": 1,
+      "period": 100,
+      "duty": 50,
+      "light": 255,
+      "dark": 0
+     },
+     "shape": {
+      "type": "rect",
+      "x": 0,
+      "y": 100,
+      "w": 1920,
+      "h": 600
+     }
+    }
+   ],
+   "expect": {
+    "itu": "fail",
+    "ofcom": "fail",
+    "iso": "pass",
+    "nhk": "fail"
+   }
+  },
+  {
+   "id": "pairs-8",
+   "note": "8 light stripes, 52.1%",
+   "width": 1920,
+   "height": 1080,
+   "fps": [
+    30,
+    1
+   ],
+   "frames": 16,
+   "background": 0,
+   "layers": [
+    {
+     "pattern": {
+      "type": "stripes",
+      "a": 0,
+      "b": 1,
+      "period": 75,
+      "duty": 37,
+      "light": 255,
+      "dark": 0
+     },
+     "shape": {
+      "type": "rect",
+      "x": 0,
+      "y": 150,
+      "w": 1920,
+      "h": 600
+     }
+    }
+   ],
+   "expect": {
+    "itu": "fail",
+    "ofcom": "fail",
+    "iso": "pass",
+    "nhk": "fail"
+   }
+  },
+  {
+   "id": "pairs-9",
+   "note": "9 light stripes, 51.9%",
+   "width": 1920,
+   "height": 1080,
+   "fps": [
+    30,
+    1
+   ],
+   "frames": 16,
+   "background": 0,
+   "layers": [
+    {
+     "pattern": {
+      "type": "stripes",
+      "a": 0,
+      "b": 1,
+      "period": 66,
+      "duty": 33,
+      "light": 255,
+      "dark": 0
+     },
+     "shape": {
+      "type": "rect",
+      "x": 0,
+      "y": 132,
+      "w": 1920,
+      "h": 594
+     }
+    }
+   ],
+   "expect": {
+    "itu": "fail",
+    "ofcom": "fail",
+    "iso": "fail",
+    "nhk": "fail"
+   }
+  },
+  {
+   "id": "pairs-5-dark-on-white",
+   "note": "5 dark stripes on white",
+   "width": 1920,
+   "height": 1080,
+   "fps": [
+    30,
+    1
+   ],
+   "frames": 16,
+   "background": 255,
+   "layers": [
+    {
+     "pattern": {
+      "type": "stripes",
+      "a": 0,
+      "b": 1,
+      "period": 120,
+      "duty": 60,
+      "light": 0,
+      "dark": 255
+     },
+     "shape": {
+      "type": "rect",
+      "x": 0,
+      "y": 120,
+      "w": 1920,
+      "h": 600
+     }
+    }
+   ],
+   "expect": {
+    "itu": "pass",
+    "ofcom": "pass",
+    "iso": "pass",
+    "nhk": "pass"
+   }
+  },
+  {
+   "id": "pairs-6-dark-on-white",
+   "note": "6 dark stripes on white",
+   "width": 1920,
+   "height": 1080,
+   "fps": [
+    30,
+    1
+   ],
+   "frames": 16,
+   "background": 255,
+   "layers": [
+    {
+     "pattern": {
+      "type": "stripes",
+      "a": 0,
+      "b": 1,
+      "period": 100,
+      "duty": 50,
+      "light": 0,
+      "dark": 255
+     },
+     "shape": {
+      "type": "rect",
+      "x": 0,
+      "y": 100,
+      "w": 1920,
+      "h": 600
+     }
+    }
+   ],
+   "expect": {
+    "itu": "fail",
+    "ofcom": "fail",
+    "iso": "pass",
+    "nhk": "fail"
+   }
+  },
+  {
+   "id": "pairs-6-from-frame-edge",
+   "note": "6 light stripes, the first at the left edge of the frame, 41.3% up to the last falling edge",
+   "width": 1920,
+   "height": 1080,
+   "fps": [
+    30,
+    1
+   ],
+   "frames": 16,
+   "background": 0,
+   "layers": [
+    {
+     "pattern": {
+      "type": "stripes",
+      "a": 1,
+      "b": 0,
+      "period": 144,
+      "duty": 72,
+      "light": 255,
+      "dark": 0
+     },
+     "shape": {
+      "type": "rect",
+      "x": 0,
+      "y": 0,
+      "w": 864,
+      "h": 1080
+     }
+    }
+   ],
+   "expect": {
+    "itu": "fail",
+    "ofcom": "fail",
+    "iso": "pass",
+    "nhk": "fail"
+   },
+   "reading": "the frame's edge ends the first stripe"
+  },
+  {
+   "id": "pairs-5-from-frame-edge",
+   "note": "5 light stripes, the first at the left edge of the frame",
+   "width": 1920,
+   "height": 1080,
+   "fps": [
+    30,
+    1
+   ],
+   "frames": 16,
+   "background": 0,
+   "layers": [
+    {
+     "pattern": {
+      "type": "stripes",
+      "a": 1,
+      "b": 0,
+      "period": 144,
+      "duty": 72,
+      "light": 255,
+      "dark": 0
+     },
+     "shape": {
+      "type": "rect",
+      "x": 0,
+      "y": 0,
+      "w": 720,
+      "h": 1080
+     }
+    }
+   ],
+   "expect": {
+    "itu": "pass",
+    "ofcom": "pass",
+    "iso": "pass",
+    "nhk": "pass"
+   }
+  },
+  {
+   "id": "pairs-6-to-frame-edge",
+   "note": "6 light stripes, the last cut to 59 px by the right edge of the frame, 40.6%",
+   "width": 1920,
+   "height": 1080,
+   "fps": [
+    30,
+    1
+   ],
+   "frames": 16,
+   "background": 0,
+   "layers": [
+    {
+     "pattern": {
+      "type": "bars",
+      "a": -1,
+      "b": 0,
+      "widths": [
+       60,
+       72,
+       72,
+       72,
+       72,
+       72,
+       72,
+       72,
+       72,
+       72,
+       72,
+       1140
+      ],
+      "light": 255,
+      "dark": 0
+     },
+     "shape": {
+      "type": "rect",
+      "x": 1000,
+      "y": 0,
+      "w": 920,
+      "h": 1080
+     }
+    }
+   ],
+   "expect": {
+    "itu": "fail",
+    "ofcom": "fail",
+    "iso": "pass",
+    "nhk": "fail"
+   },
+   "reading": "the frame's edge ends the last stripe"
+  },
+  {
+   "id": "area-stationary-40.00",
+   "note": "vertical stripes, 1024 x 810 = exactly 40%",
+   "width": 1920,
+   "height": 1080,
+   "fps": [
+    30,
+    1
+   ],
+   "frames": 16,
+   "background": 0,
+   "layers": [
+    {
+     "pattern": {
+      "type": "stripes",
+      "a": 1,
+      "b": 0,
+      "period": 20,
+      "duty": 10,
+      "light": 255,
+      "dark": 0
+     },
+     "shape": {
+      "type": "rect",
+      "x": 100,
+      "y": 100,
+      "w": 1024,
+      "h": 810
+     }
+    }
+   ],
+   "expect": {
+    "itu": "pass",
+    "ofcom": "pass",
+    "iso": "pass",
+    "nhk": "pass"
+   }
+  },
+  {
+   "id": "area-stationary-40.04",
+   "note": "1025 x 810 = 40.04%",
+   "width": 1920,
+   "height": 1080,
+   "fps": [
+    30,
+    1
+   ],
+   "frames": 16,
+   "background": 0,
+   "layers": [
+    {
+     "pattern": {
+      "type": "stripes",
+      "a": 1,
+      "b": 0,
+      "period": 20,
+      "duty": 10,
+      "light": 255,
+      "dark": 0
+     },
+     "shape": {
+      "type": "rect",
+      "x": 100,
+      "y": 100,
+      "w": 1025,
+      "h": 810
+     }
+    }
+   ],
+   "expect": {
+    "itu": "fail",
+    "ofcom": "fail",
+    "iso": "fail",
+    "nhk": "fail"
+   }
+  },
+  {
+   "id": "area-changing-25.00",
+   "note": "contrast reversal every 8 frames, 648 x 800 = exactly 25%",
+   "width": 1920,
+   "height": 1080,
+   "fps": [
+    30,
+    1
+   ],
+   "frames": 40,
+   "background": 0,
+   "layers": [
+    {
+     "pattern": {
+      "type": "stripes",
+      "a": 1,
+      "b": 0,
+      "period": 20,
+      "duty": 10,
+      "light": 255,
+      "dark": 0
+     },
+     "shape": {
+      "type": "rect",
+      "x": 100,
+      "y": 100,
+      "w": 648,
+      "h": 800
+     },
+     "motion": {
+      "type": "reverse",
+      "every": 8
+     }
+    }
+   ],
+   "expect": {
+    "itu": "pass",
+    "ofcom": "pass",
+    "iso": "pass",
+    "nhk": "pass"
+   }
+  },
+  {
+   "id": "area-changing-25.04",
+   "note": "649 x 800 = 25.04%",
+   "width": 1920,
+   "height": 1080,
+   "fps": [
+    30,
+    1
+   ],
+   "frames": 40,
+   "background": 0,
+   "layers": [
+    {
+     "pattern": {
+      "type": "stripes",
+      "a": 1,
+      "b": 0,
+      "period": 20,
+      "duty": 10,
+      "light": 255,
+      "dark": 0
+     },
+     "shape": {
+      "type": "rect",
+      "x": 100,
+      "y": 100,
+      "w": 649,
+      "h": 800
+     },
+     "motion": {
+      "type": "reverse",
+      "every": 8
+     }
+    }
+   ],
+   "expect": {
+    "itu": "fail",
+    "ofcom": "fail",
+    "iso": "fail",
+    "nhk": "fail"
+   }
+  },
+  {
+   "id": "iso-changing-6-pairs",
+   "note": "6 pairs reversing over 50.9%: changing needs more than 5 pairs under every rule set",
+   "width": 1920,
+   "height": 1080,
+   "fps": [
+    30,
+    1
+   ],
+   "frames": 40,
+   "background": 0,
+   "layers": [
+    {
+     "pattern": {
+      "type": "stripes",
+      "a": 0,
+      "b": 1,
+      "period": 100,
+      "duty": 50,
+      "light": 255,
+      "dark": 0
+     },
+     "shape": {
+      "type": "rect",
+      "x": 0,
+      "y": 100,
+      "w": 1920,
+      "h": 600
+     },
+     "motion": {
+      "type": "reverse",
+      "every": 8
+     }
+    }
+   ],
+   "expect": {
+    "itu": "fail",
+    "ofcom": "fail",
+    "iso": "fail",
+    "nhk": "fail"
+   }
+  },
+  {
+   "id": "changing-5-pairs",
+   "note": "5 pairs reversing over 50%",
+   "width": 1920,
+   "height": 1080,
+   "fps": [
+    30,
+    1
+   ],
+   "frames": 40,
+   "background": 0,
+   "layers": [
+    {
+     "pattern": {
+      "type": "stripes",
+      "a": 0,
+      "b": 1,
+      "period": 120,
+      "duty": 60,
+      "light": 255,
+      "dark": 0
+     },
+     "shape": {
+      "type": "rect",
+      "x": 0,
+      "y": 120,
+      "w": 1920,
+      "h": 600
+     },
+     "motion": {
+      "type": "reverse",
+      "every": 8
+     }
+    }
+   ],
+   "expect": {
+    "itu": "pass",
+    "ofcom": "pass",
+    "iso": "pass",
+    "nhk": "pass"
+   }
+  },
+  {
+   "id": "contrast-19.998",
+   "note": "greys 32 and 95: 2.889 and 22.887 cd/m2",
+   "width": 1920,
+   "height": 1080,
+   "fps": [
+    30,
+    1
+   ],
+   "frames": 16,
+   "background": 32,
+   "layers": [
+    {
+     "pattern": {
+      "type": "stripes",
+      "a": 1,
+      "b": 0,
+      "period": 20,
+      "duty": 10,
+      "light": 95,
+      "dark": 32
+     },
+     "shape": {
+      "type": "full"
+     }
+    }
+   ],
+   "expect": {
+    "itu": "pass",
+    "ofcom": "pass",
+    "iso": "pass",
+    "nhk": "pass"
+   }
+  },
+  {
+   "id": "contrast-20.002",
+   "note": "greys 161 and 180: 71.280 and 91.282 cd/m2",
+   "width": 1920,
+   "height": 1080,
+   "fps": [
+    30,
+    1
+   ],
+   "frames": 16,
+   "background": 161,
+   "layers": [
+    {
+     "pattern": {
+      "type": "stripes",
+      "a": 1,
+      "b": 0,
+      "period": 20,
+      "duty": 10,
+      "light": 180,
+      "dark": 161
+     },
+     "shape": {
+      "type": "full"
+     }
+    }
+   ],
+   "expect": {
+    "itu": "fail",
+    "ofcom": "fail",
+    "iso": "fail",
+    "nhk": "fail"
+   }
+  },
+  {
+   "id": "dark-159.82",
+   "note": "greys 231 and 255: darker stripe 159.82 cd/m2",
+   "width": 1920,
+   "height": 1080,
+   "fps": [
+    30,
+    1
+   ],
+   "frames": 16,
+   "background": 231,
+   "layers": [
+    {
+     "pattern": {
+      "type": "stripes",
+      "a": 1,
+      "b": 0,
+      "period": 20,
+      "duty": 10,
+      "light": 255,
+      "dark": 231
+     },
+     "shape": {
+      "type": "full"
+     }
+    }
+   ],
+   "expect": {
+    "itu": "fail",
+    "ofcom": "fail",
+    "iso": "fail",
+    "nhk": "fail"
+   }
+  },
+  {
+   "id": "dark-161.39",
+   "note": "greys 232 and 255: darker stripe 161.39 cd/m2, no limit on the darker stripe under NHK/JBA for SDR",
+   "width": 1920,
+   "height": 1080,
+   "fps": [
+    30,
+    1
+   ],
+   "frames": 16,
+   "background": 232,
+   "layers": [
+    {
+     "pattern": {
+      "type": "stripes",
+      "a": 1,
+      "b": 0,
+      "period": 20,
+      "duty": 10,
+      "light": 255,
+      "dark": 232
+     },
+     "shape": {
+      "type": "full"
+     }
+    }
+   ],
+   "expect": {
+    "itu": "pass",
+    "ofcom": "pass",
+    "iso": "pass",
+    "nhk": "fail"
+   }
+  },
+  {
+   "id": "sine-full",
+   "note": "sine profile, period 20",
+   "width": 1920,
+   "height": 1080,
+   "fps": [
+    30,
+    1
+   ],
+   "frames": 16,
+   "background": 0,
+   "layers": [
+    {
+     "pattern": {
+      "type": "stripes",
+      "a": 1,
+      "b": 0,
+      "period": 20,
+      "duty": 10,
+      "light": 255,
+      "dark": 0,
+      "wave": "sine"
+     },
+     "shape": {
+      "type": "full"
+     }
+    }
+   ],
+   "expect": {
+    "itu": "fail",
+    "ofcom": "fail",
+    "iso": "fail",
+    "nhk": "fail"
+   }
+  },
+  {
+   "id": "band-period-3",
+   "note": "period 3 px = 20.1 cycles per degree at the default",
+   "width": 1920,
+   "height": 1080,
+   "fps": [
+    30,
+    1
+   ],
+   "frames": 16,
+   "background": 0,
+   "layers": [
+    {
+     "pattern": {
+      "type": "stripes",
+      "a": 1,
+      "b": 0,
+      "period": 3,
+      "duty": 1,
+      "light": 255,
+      "dark": 0
+     },
+     "shape": {
+      "type": "full"
+     }
+    }
+   ],
+   "expect": {
+    "itu": "pass",
+    "ofcom": "pass",
+    "iso": "pass",
+    "nhk": "pass"
+   }
+  },
+  {
+   "id": "band-period-4",
+   "note": "period 4 px = 15.1 cycles per degree",
+   "width": 1920,
+   "height": 1080,
+   "fps": [
+    30,
+    1
+   ],
+   "frames": 16,
+   "background": 0,
+   "layers": [
+    {
+     "pattern": {
+      "type": "stripes",
+      "a": 1,
+      "b": 0,
+      "period": 4,
+      "duty": 2,
+      "light": 255,
+      "dark": 0
+     },
+     "shape": {
+      "type": "full"
+     }
+    }
+   ],
+   "expect": {
+    "itu": "fail",
+    "ofcom": "fail",
+    "iso": "fail",
+    "nhk": "fail"
+   }
+  },
+  {
+   "id": "band-period-23-over-7",
+   "note": "runs of 2 and 1 px five times, then 2 and 2 px twice: mean period 23/7 px = 18.4 cycles per degree",
+   "width": 1920,
+   "height": 1080,
+   "fps": [
+    30,
+    1
+   ],
+   "frames": 16,
+   "background": 0,
+   "layers": [
+    {
+     "pattern": {
+      "type": "bars",
+      "a": 1,
+      "b": 0,
+      "widths": [
+       2,
+       1,
+       2,
+       1,
+       2,
+       1,
+       2,
+       1,
+       2,
+       1,
+       2,
+       2,
+       2,
+       2
+      ],
+      "light": 255,
+      "dark": 0
+     },
+     "shape": {
+      "type": "full"
+     }
+    }
+   ],
+   "expect": {
+    "itu": "fail",
+    "ofcom": "fail",
+    "iso": "fail",
+    "nhk": "fail"
+   },
+   "reading": "a mean period between two sixteenths of a pixel counts when its upper end is inside the band"
+  },
+  {
+   "id": "band-period-147",
+   "note": "period 147 px = 0.410 cycles per degree",
+   "width": 1920,
+   "height": 1080,
+   "fps": [
+    30,
+    1
+   ],
+   "frames": 16,
+   "background": 0,
+   "layers": [
+    {
+     "pattern": {
+      "type": "stripes",
+      "a": 1,
+      "b": 0,
+      "period": 147,
+      "duty": 73,
+      "light": 255,
+      "dark": 0
+     },
+     "shape": {
+      "type": "full"
+     }
+    }
+   ],
+   "expect": {
+    "itu": "fail",
+    "ofcom": "fail",
+    "iso": "fail",
+    "nhk": "fail"
+   }
+  },
+  {
+   "id": "band-period-159",
+   "note": "period 159 px = 0.379 cycles per degree: inside the widened coarse limit of 159.2 px",
+   "width": 1920,
+   "height": 1080,
+   "fps": [
+    30,
+    1
+   ],
+   "frames": 16,
+   "background": 0,
+   "layers": [
+    {
+     "pattern": {
+      "type": "stripes",
+      "a": 1,
+      "b": 0,
+      "period": 159,
+      "duty": 79,
+      "light": 255,
+      "dark": 0
+     },
+     "shape": {
+      "type": "full"
+     }
+    }
+   ],
+   "expect": {
+    "itu": "fail",
+    "ofcom": "fail",
+    "iso": "fail",
+    "nhk": "fail"
+   },
+   "reading": "the coarse limit is widened by 277/256"
+  },
+  {
+   "id": "band-period-160",
+   "note": "period 160 px = 0.377 cycles per degree",
+   "width": 1920,
+   "height": 1080,
+   "fps": [
+    30,
+    1
+   ],
+   "frames": 16,
+   "background": 0,
+   "layers": [
+    {
+     "pattern": {
+      "type": "stripes",
+      "a": 1,
+      "b": 0,
+      "period": 160,
+      "duty": 80,
+      "light": 255,
+      "dark": 0
+     },
+     "shape": {
+      "type": "full"
+     }
+    }
+   ],
+   "expect": {
+    "itu": "pass",
+    "ofcom": "pass",
+    "iso": "pass",
+    "nhk": "pass"
+   }
+  },
+  {
+   "id": "viewing-6.4h-period-6",
+   "note": "period 6 px seen from 6.4 picture heights = 20.1 cycles per degree",
+   "width": 1920,
+   "height": 1080,
+   "fps": [
+    30,
+    1
+   ],
+   "frames": 16,
+   "background": 0,
+   "layers": [
+    {
+     "pattern": {
+      "type": "stripes",
+      "a": 1,
+      "b": 0,
+      "period": 6,
+      "duty": 3,
+      "light": 255,
+      "dark": 0
+     },
+     "shape": {
+      "type": "full"
+     }
+    }
+   ],
+   "expect": {
+    "itu": "pass",
+    "ofcom": "pass",
+    "iso": "pass",
+    "nhk": "pass"
+   },
+   "viewing": {
+    "screen_width_mm": 480,
+    "screen_height_mm": 270,
+    "viewing_distance_mm": 1728
+   }
+  },
+  {
+   "id": "viewing-6.4h-period-8",
+   "note": "period 8 px from 6.4 picture heights = 15.1 cycles per degree",
+   "width": 1920,
+   "height": 1080,
+   "fps": [
+    30,
+    1
+   ],
+   "frames": 16,
+   "background": 0,
+   "layers": [
+    {
+     "pattern": {
+      "type": "stripes",
+      "a": 1,
+      "b": 0,
+      "period": 8,
+      "duty": 4,
+      "light": 255,
+      "dark": 0
+     },
+     "shape": {
+      "type": "full"
+     }
+    }
+   ],
+   "expect": {
+    "itu": "fail",
+    "ofcom": "fail",
+    "iso": "fail",
+    "nhk": "fail"
+   },
+   "viewing": {
+    "screen_width_mm": 480,
+    "screen_height_mm": 270,
+    "viewing_distance_mm": 1728
+   }
+  },
+  {
+   "id": "viewing-1.6h-period-2",
+   "note": "period 2 px seen from 1.6 picture heights = 15.1 cycles per degree",
+   "width": 1920,
+   "height": 1080,
+   "fps": [
+    30,
+    1
+   ],
+   "frames": 16,
+   "background": 0,
+   "layers": [
+    {
+     "pattern": {
+      "type": "stripes",
+      "a": 1,
+      "b": 0,
+      "period": 2,
+      "duty": 1,
+      "light": 255,
+      "dark": 0
+     },
+     "shape": {
+      "type": "full"
+     }
+    }
+   ],
+   "expect": {
+    "itu": "fail",
+    "ofcom": "fail",
+    "iso": "fail",
+    "nhk": "fail"
+   },
+   "viewing": {
+    "screen_width_mm": 480,
+    "screen_height_mm": 270,
+    "viewing_distance_mm": 432
+   }
+  },
+  {
+   "id": "viewing-1.6h-period-79",
+   "note": "period 79 px from 1.6 picture heights = 0.382 cycles per degree: inside the widened coarse limit",
+   "width": 1920,
+   "height": 1080,
+   "fps": [
+    30,
+    1
+   ],
+   "frames": 16,
+   "background": 0,
+   "layers": [
+    {
+     "pattern": {
+      "type": "stripes",
+      "a": 1,
+      "b": 0,
+      "period": 79,
+      "duty": 39,
+      "light": 255,
+      "dark": 0
+     },
+     "shape": {
+      "type": "full"
+     }
+    }
+   ],
+   "expect": {
+    "itu": "fail",
+    "ofcom": "fail",
+    "iso": "fail",
+    "nhk": "fail"
+   },
+   "viewing": {
+    "screen_width_mm": 480,
+    "screen_height_mm": 270,
+    "viewing_distance_mm": 432
+   },
+   "reading": "the coarse limit is widened by 277/256"
+  },
+  {
+   "id": "viewing-1.6h-period-80",
+   "note": "period 80 px from 1.6 picture heights = 0.377 cycles per degree",
+   "width": 1920,
+   "height": 1080,
+   "fps": [
+    30,
+    1
+   ],
+   "frames": 16,
+   "background": 0,
+   "layers": [
+    {
+     "pattern": {
+      "type": "stripes",
+      "a": 1,
+      "b": 0,
+      "period": 80,
+      "duty": 40,
+      "light": 255,
+      "dark": 0
+     },
+     "shape": {
+      "type": "full"
+     }
+    }
+   ],
+   "expect": {
+    "itu": "pass",
+    "ofcom": "pass",
+    "iso": "pass",
+    "nhk": "pass"
+   },
+   "viewing": {
+    "screen_width_mm": 480,
+    "screen_height_mm": 270,
+    "viewing_distance_mm": 432
+   }
+  },
+  {
+   "id": "uhd-period-6",
+   "note": "3840 x 2160, period 6 px = 20.1 cycles per degree",
+   "width": 3840,
+   "height": 2160,
+   "fps": [
+    30,
+    1
+   ],
+   "frames": 16,
+   "background": 0,
+   "layers": [
+    {
+     "pattern": {
+      "type": "stripes",
+      "a": 1,
+      "b": 0,
+      "period": 6,
+      "duty": 3,
+      "light": 255,
+      "dark": 0
+     },
+     "shape": {
+      "type": "full"
+     }
+    }
+   ],
+   "expect": {
+    "itu": "pass",
+    "ofcom": "pass",
+    "iso": "pass",
+    "nhk": "pass"
+   }
+  },
+  {
+   "id": "uhd-period-8",
+   "note": "3840 x 2160, period 8 px",
+   "width": 3840,
+   "height": 2160,
+   "fps": [
+    30,
+    1
+   ],
+   "frames": 16,
+   "background": 0,
+   "layers": [
+    {
+     "pattern": {
+      "type": "stripes",
+      "a": 1,
+      "b": 0,
+      "period": 8,
+      "duty": 4,
+      "light": 255,
+      "dark": 0
+     },
+     "shape": {
+      "type": "full"
+     }
+    }
+   ],
+   "expect": {
+    "itu": "fail",
+    "ofcom": "fail",
+    "iso": "fail",
+    "nhk": "fail"
+   }
+  },
+  {
+   "id": "hd720-period-2",
+   "note": "1280 x 720, period 2 px = 20.1 cycles per degree",
+   "width": 1280,
+   "height": 720,
+   "fps": [
+    30,
+    1
+   ],
+   "frames": 16,
+   "background": 0,
+   "layers": [
+    {
+     "pattern": {
+      "type": "stripes",
+      "a": 1,
+      "b": 0,
+      "period": 2,
+      "duty": 1,
+      "light": 255,
+      "dark": 0
+     },
+     "shape": {
+      "type": "full"
+     }
+    }
+   ],
+   "expect": {
+    "itu": "pass",
+    "ofcom": "pass",
+    "iso": "pass",
+    "nhk": "pass"
+   }
+  },
+  {
+   "id": "hd720-period-3",
+   "note": "1280 x 720, period 3 px = 13.4 cycles per degree",
+   "width": 1280,
+   "height": 720,
+   "fps": [
+    30,
+    1
+   ],
+   "frames": 16,
+   "background": 0,
+   "layers": [
+    {
+     "pattern": {
+      "type": "stripes",
+      "a": 1,
+      "b": 0,
+      "period": 3,
+      "duty": 1,
+      "light": 255,
+      "dark": 0
+     },
+     "shape": {
+      "type": "full"
+     }
+    }
+   ],
+   "expect": {
+    "itu": "fail",
+    "ofcom": "fail",
+    "iso": "fail",
+    "nhk": "fail"
+   }
+  },
+  {
+   "id": "angle-15",
+   "note": "stripes turned by 15 degrees, period 20 px",
+   "width": 1920,
+   "height": 1080,
+   "fps": [
+    30,
+    1
+   ],
+   "frames": 16,
+   "background": 0,
+   "layers": [
+    {
+     "pattern": {
+      "type": "stripes",
+      "light": 255,
+      "dark": 0,
+      "a": 989,
+      "b": 265,
+      "period": 20480,
+      "duty": 10240
+     },
+     "shape": {
+      "type": "full"
+     }
+    }
+   ],
+   "expect": {
+    "itu": "fail",
+    "ofcom": "fail",
+    "iso": "fail",
+    "nhk": "fail"
+   }
+  },
+  {
+   "id": "angle-22.5",
+   "note": "stripes turned by 22.5 degrees, period 20 px",
+   "width": 1920,
+   "height": 1080,
+   "fps": [
+    30,
+    1
+   ],
+   "frames": 16,
+   "background": 0,
+   "layers": [
+    {
+     "pattern": {
+      "type": "stripes",
+      "light": 255,
+      "dark": 0,
+      "a": 946,
+      "b": 392,
+      "period": 20480,
+      "duty": 10240
+     },
+     "shape": {
+      "type": "full"
+     }
+    }
+   ],
+   "expect": {
+    "itu": "fail",
+    "ofcom": "fail",
+    "iso": "fail",
+    "nhk": "fail"
+   }
+  },
+  {
+   "id": "angle-30",
+   "note": "stripes turned by 30 degrees, period 20 px",
+   "width": 1920,
+   "height": 1080,
+   "fps": [
+    30,
+    1
+   ],
+   "frames": 16,
+   "background": 0,
+   "layers": [
+    {
+     "pattern": {
+      "type": "stripes",
+      "light": 255,
+      "dark": 0,
+      "a": 887,
+      "b": 512,
+      "period": 20480,
+      "duty": 10240
+     },
+     "shape": {
+      "type": "full"
+     }
+    }
+   ],
+   "expect": {
+    "itu": "fail",
+    "ofcom": "fail",
+    "iso": "fail",
+    "nhk": "fail"
+   }
+  },
+  {
+   "id": "angle-45",
+   "note": "stripes turned by 45 degrees, period 20 px",
+   "width": 1920,
+   "height": 1080,
+   "fps": [
+    30,
+    1
+   ],
+   "frames": 16,
+   "background": 0,
+   "layers": [
+    {
+     "pattern": {
+      "type": "stripes",
+      "light": 255,
+      "dark": 0,
+      "a": 724,
+      "b": 724,
+      "period": 20480,
+      "duty": 10240
+     },
+     "shape": {
+      "type": "full"
+     }
+    }
+   ],
+   "expect": {
+    "itu": "fail",
+    "ofcom": "fail",
+    "iso": "fail",
+    "nhk": "fail"
+   }
+  },
+  {
+   "id": "angle-60",
+   "note": "stripes turned by 60 degrees, period 20 px",
+   "width": 1920,
+   "height": 1080,
+   "fps": [
+    30,
+    1
+   ],
+   "frames": 16,
+   "background": 0,
+   "layers": [
+    {
+     "pattern": {
+      "type": "stripes",
+      "light": 255,
+      "dark": 0,
+      "a": 512,
+      "b": 887,
+      "period": 20480,
+      "duty": 10240
+     },
+     "shape": {
+      "type": "full"
+     }
+    }
+   ],
+   "expect": {
+    "itu": "fail",
+    "ofcom": "fail",
+    "iso": "fail",
+    "nhk": "fail"
+   }
+  },
+  {
+   "id": "angle-75",
+   "note": "stripes turned by 75 degrees, period 20 px",
+   "width": 1920,
+   "height": 1080,
+   "fps": [
+    30,
+    1
+   ],
+   "frames": 16,
+   "background": 0,
+   "layers": [
+    {
+     "pattern": {
+      "type": "stripes",
+      "light": 255,
+      "dark": 0,
+      "a": 265,
+      "b": 989,
+      "period": 20480,
+      "duty": 10240
+     },
+     "shape": {
+      "type": "full"
+     }
+    }
+   ],
+   "expect": {
+    "itu": "fail",
+    "ofcom": "fail",
+    "iso": "fail",
+    "nhk": "fail"
+   }
+  },
+  {
+   "id": "angle-90",
+   "note": "stripes turned by 90 degrees, period 20 px",
+   "width": 1920,
+   "height": 1080,
+   "fps": [
+    30,
+    1
+   ],
+   "frames": 16,
+   "background": 0,
+   "layers": [
+    {
+     "pattern": {
+      "type": "stripes",
+      "light": 255,
+      "dark": 0,
+      "a": 0,
+      "b": 1024,
+      "period": 20480,
+      "duty": 10240
+     },
+     "shape": {
+      "type": "full"
+     }
+    }
+   ],
+   "expect": {
+    "itu": "fail",
+    "ofcom": "fail",
+    "iso": "fail",
+    "nhk": "fail"
+   }
+  },
+  {
+   "id": "angle-120",
+   "note": "stripes turned by 120 degrees, period 20 px",
+   "width": 1920,
+   "height": 1080,
+   "fps": [
+    30,
+    1
+   ],
+   "frames": 16,
+   "background": 0,
+   "layers": [
+    {
+     "pattern": {
+      "type": "stripes",
+      "light": 255,
+      "dark": 0,
+      "a": -512,
+      "b": 887,
+      "period": 20480,
+      "duty": 10240
+     },
+     "shape": {
+      "type": "full"
+     }
+    }
+   ],
+   "expect": {
+    "itu": "fail",
+    "ofcom": "fail",
+    "iso": "fail",
+    "nhk": "fail"
+   }
+  },
+  {
+   "id": "angle-135",
+   "note": "stripes turned by 135 degrees, period 20 px",
+   "width": 1920,
+   "height": 1080,
+   "fps": [
+    30,
+    1
+   ],
+   "frames": 16,
+   "background": 0,
+   "layers": [
+    {
+     "pattern": {
+      "type": "stripes",
+      "light": 255,
+      "dark": 0,
+      "a": -724,
+      "b": 724,
+      "period": 20480,
+      "duty": 10240
+     },
+     "shape": {
+      "type": "full"
+     }
+    }
+   ],
+   "expect": {
+    "itu": "fail",
+    "ofcom": "fail",
+    "iso": "fail",
+    "nhk": "fail"
+   }
+  },
+  {
+   "id": "angle-157.5",
+   "note": "stripes turned by 157.5 degrees, period 20 px",
+   "width": 1920,
+   "height": 1080,
+   "fps": [
+    30,
+    1
+   ],
+   "frames": 16,
+   "background": 0,
+   "layers": [
+    {
+     "pattern": {
+      "type": "stripes",
+      "light": 255,
+      "dark": 0,
+      "a": -946,
+      "b": 392,
+      "period": 20480,
+      "duty": 10240
+     },
+     "shape": {
+      "type": "full"
+     }
+    }
+   ],
+   "expect": {
+    "itu": "fail",
+    "ofcom": "fail",
+    "iso": "fail",
+    "nhk": "fail"
+   }
+  },
+  {
+   "id": "angle-30-period-5",
+   "note": "stripes at 30 degrees, period 5 px",
+   "width": 1920,
+   "height": 1080,
+   "fps": [
+    30,
+    1
+   ],
+   "frames": 16,
+   "background": 0,
+   "layers": [
+    {
+     "pattern": {
+      "type": "stripes",
+      "light": 255,
+      "dark": 0,
+      "a": 887,
+      "b": 512,
+      "period": 5120,
+      "duty": 2560
+     },
+     "shape": {
+      "type": "full"
+     }
+    }
+   ],
+   "expect": {
+    "itu": "fail",
+    "ofcom": "fail",
+    "iso": "fail",
+    "nhk": "fail"
+   }
+  },
+  {
+   "id": "concentric",
+   "note": "concentric rings, period 20 px",
+   "width": 1920,
+   "height": 1080,
+   "fps": [
+    30,
+    1
+   ],
+   "frames": 16,
+   "background": 0,
+   "layers": [
+    {
+     "pattern": {
+      "type": "concentric",
+      "cx": 960,
+      "cy": 540,
+      "period": 20,
+      "duty": 10,
+      "light": 255,
+      "dark": 0
+     },
+     "shape": {
+      "type": "full"
+     }
+    }
+   ],
+   "expect": {
+    "itu": "fail",
+    "ofcom": "fail",
+    "iso": "fail",
+    "nhk": "fail"
+   }
+  },
+  {
+   "id": "radial-60",
+   "note": "60 light spokes",
+   "width": 1920,
+   "height": 1080,
+   "fps": [
+    30,
+    1
+   ],
+   "frames": 16,
+   "background": 0,
+   "layers": [
+    {
+     "pattern": {
+      "type": "radial",
+      "cx": 960,
+      "cy": 540,
+      "spokes": 60,
+      "light": 255,
+      "dark": 0
+     },
+     "shape": {
+      "type": "full"
+     }
+    }
+   ],
+   "expect": {
+    "itu": "fail",
+    "ofcom": "fail",
+    "iso": "fail",
+    "nhk": "fail"
+   }
+  },
+  {
+   "id": "spiral",
+   "note": "spiral, 24 px between turns",
+   "width": 1920,
+   "height": 1080,
+   "fps": [
+    30,
+    1
+   ],
+   "frames": 16,
+   "background": 0,
+   "layers": [
+    {
+     "pattern": {
+      "type": "spiral",
+      "cx": 960,
+      "cy": 540,
+      "period": 24,
+      "duty": 12,
+      "light": 255,
+      "dark": 0
+     },
+     "shape": {
+      "type": "full"
+     }
+    }
+   ],
+   "expect": {
+    "itu": "fail",
+    "ofcom": "fail",
+    "iso": "fail",
+    "nhk": "fail"
+   }
+  },
+  {
+   "id": "dots-square-10-of-20",
+   "note": "round dots 10 px wide every 20 px, square arrangement",
+   "width": 1920,
+   "height": 1080,
+   "fps": [
+    30,
+    1
+   ],
+   "frames": 16,
+   "background": 0,
+   "layers": [
+    {
+     "pattern": {
+      "type": "dots",
+      "light": 255,
+      "dark": 0,
+      "a": 1,
+      "b": 0,
+      "pitch_u": 20,
+      "pitch_v": 20,
+      "diam": 10
+     },
+     "shape": {
+      "type": "full"
+     }
+    }
+   ],
+   "expect": {
+    "itu": "fail",
+    "ofcom": "fail",
+    "iso": "fail",
+    "nhk": "fail"
+   }
+  },
+  {
+   "id": "dots-hex-10-of-20",
+   "note": "round dots, rows offset by half a pitch",
+   "width": 1920,
+   "height": 1080,
+   "fps": [
+    30,
+    1
+   ],
+   "frames": 16,
+   "background": 0,
+   "layers": [
+    {
+     "pattern": {
+      "type": "dots",
+      "light": 255,
+      "dark": 0,
+      "a": 1,
+      "b": 0,
+      "pitch_u": 20,
+      "pitch_v": 17,
+      "diam": 10,
+      "hex": true
+     },
+     "shape": {
+      "type": "full"
+     }
+    }
+   ],
+   "expect": {
+    "itu": "fail",
+    "ofcom": "fail",
+    "iso": "fail",
+    "nhk": "fail"
+   }
+  },
+  {
+   "id": "dots-rows-12-by-30",
+   "note": "dots 8 px wide, 12 px apart in rows 30 px apart",
+   "width": 1920,
+   "height": 1080,
+   "fps": [
+    30,
+    1
+   ],
+   "frames": 16,
+   "background": 0,
+   "layers": [
+    {
+     "pattern": {
+      "type": "dots",
+      "light": 255,
+      "dark": 0,
+      "a": 1,
+      "b": 0,
+      "pitch_u": 12,
+      "pitch_v": 30,
+      "diam": 8
+     },
+     "shape": {
+      "type": "full"
+     }
+    }
+   ],
+   "expect": {
+    "itu": "fail",
+    "ofcom": "fail",
+    "iso": "fail",
+    "nhk": "fail"
+   }
+  },
+  {
+   "id": "dots-square-16-of-20",
+   "note": "dots 16 px wide every 20 px: reads as a checkerboard",
+   "width": 1920,
+   "height": 1080,
+   "fps": [
+    30,
+    1
+   ],
+   "frames": 16,
+   "background": 0,
+   "layers": [
+    {
+     "pattern": {
+      "type": "dots",
+      "light": 255,
+      "dark": 0,
+      "a": 1,
+      "b": 0,
+      "pitch_u": 20,
+      "pitch_v": 20,
+      "diam": 16
+     },
+     "shape": {
+      "type": "full"
+     }
+    }
+   ],
+   "expect": {
+    "itu": "pass",
+    "ofcom": "pass",
+    "iso": "pass",
+    "nhk": "pass"
+   },
+   "warns": [
+    "uncounted-pattern"
+   ]
+  },
+  {
+   "id": "dots-square-45",
+   "note": "square arrangement turned by 45 degrees",
+   "width": 1920,
+   "height": 1080,
+   "fps": [
+    30,
+    1
+   ],
+   "frames": 16,
+   "background": 0,
+   "layers": [
+    {
+     "pattern": {
+      "type": "dots",
+      "light": 255,
+      "dark": 0,
+      "a": 1,
+      "b": 1,
+      "pitch_u": 28,
+      "pitch_v": 28,
+      "diam": 14
+     },
+     "shape": {
+      "type": "full"
+     }
+    }
+   ],
+   "expect": {
+    "itu": "fail",
+    "ofcom": "fail",
+    "iso": "fail",
+    "nhk": "fail"
+   }
+  },
+  {
+   "id": "dots-square-turned-12",
+   "note": "square arrangement turned by 12 degrees: a known limit, the lines of the analysis miss the rows",
+   "width": 1920,
+   "height": 1080,
+   "fps": [
+    30,
+    1
+   ],
+   "frames": 16,
+   "background": 0,
+   "layers": [
+    {
+     "pattern": {
+      "type": "dots",
+      "light": 255,
+      "dark": 0,
+      "a": 1002,
+      "b": 213,
+      "pitch_u": 20480,
+      "pitch_v": 20480,
+      "diam": 10240
+     },
+     "shape": {
+      "type": "full"
+     }
+    }
+   ],
+   "expect": {
+    "itu": "pass",
+    "ofcom": "pass",
+    "iso": "pass",
+    "nhk": "pass"
+   },
+   "limit": "Ofcom paragraph 5 counts rows of repeated elements in any orientation"
+  },
+  {
+   "id": "grid-3-of-24",
+   "note": "light lines 3 px wide every 24 px in both directions",
+   "width": 1920,
+   "height": 1080,
+   "fps": [
+    30,
+    1
+   ],
+   "frames": 16,
+   "background": 0,
+   "layers": [
+    {
+     "pattern": {
+      "type": "grid",
+      "pitch": 24,
+      "line": 3,
+      "light": 255,
+      "dark": 0
+     },
+     "shape": {
+      "type": "full"
+     }
+    }
+   ],
+   "expect": {
+    "itu": "pass",
+    "ofcom": "pass",
+    "iso": "pass",
+    "nhk": "pass"
+   },
+   "warns": [
+    "uncounted-pattern"
+   ],
+   "reading": "a square grid of lines is two-directional in most tiles"
+  },
+  {
+   "id": "bricks",
+   "note": "brick bond, light joints 3 px wide, courses 24 px",
+   "width": 1920,
+   "height": 1080,
+   "fps": [
+    30,
+    1
+   ],
+   "frames": 16,
+   "background": 0,
+   "layers": [
+    {
+     "pattern": {
+      "type": "bricks",
+      "bh": 24,
+      "bl": 60,
+      "mortar": 3,
+      "light": 200,
+      "dark": 60
+     },
+     "shape": {
+      "type": "full"
+     }
+    }
+   ],
+   "expect": {
+    "itu": "fail",
+    "ofcom": "fail",
+    "iso": "fail",
+    "nhk": "fail"
+   }
+  },
+  {
+   "id": "checker-2",
+   "note": "checkerboard, squares of 2 px",
+   "width": 1920,
+   "height": 1080,
+   "fps": [
+    30,
+    1
+   ],
+   "frames": 16,
+   "background": 0,
+   "layers": [
+    {
+     "pattern": {
+      "type": "checker",
+      "a": 1,
+      "b": 0,
+      "size": 2,
+      "light": 255,
+      "dark": 0
+     },
+     "shape": {
+      "type": "full"
+     }
+    }
+   ],
+   "expect": {
+    "itu": "pass",
+    "ofcom": "pass",
+    "iso": "pass",
+    "nhk": "pass"
+   },
+   "reading": "below the band along the diagonals, so nothing is counted or warned about"
+  },
+  {
+   "id": "checker-3",
+   "note": "checkerboard, squares of 3 px",
+   "width": 1920,
+   "height": 1080,
+   "fps": [
+    30,
+    1
+   ],
+   "frames": 16,
+   "background": 0,
+   "layers": [
+    {
+     "pattern": {
+      "type": "checker",
+      "a": 1,
+      "b": 0,
+      "size": 3,
+      "light": 255,
+      "dark": 0
+     },
+     "shape": {
+      "type": "full"
+     }
+    }
+   ],
+   "expect": {
+    "itu": "pass",
+    "ofcom": "pass",
+    "iso": "pass",
+    "nhk": "pass"
+   },
+   "warns": [
+    "uncounted-pattern"
+   ]
+  },
+  {
+   "id": "checker-4",
+   "note": "checkerboard, squares of 4 px",
+   "width": 1920,
+   "height": 1080,
+   "fps": [
+    30,
+    1
+   ],
+   "frames": 16,
+   "background": 0,
+   "layers": [
+    {
+     "pattern": {
+      "type": "checker",
+      "a": 1,
+      "b": 0,
+      "size": 4,
+      "light": 255,
+      "dark": 0
+     },
+     "shape": {
+      "type": "full"
+     }
+    }
+   ],
+   "expect": {
+    "itu": "pass",
+    "ofcom": "pass",
+    "iso": "pass",
+    "nhk": "pass"
+   },
+   "warns": [
+    "uncounted-pattern"
+   ]
+  },
+  {
+   "id": "checker-8",
+   "note": "checkerboard, squares of 8 px",
+   "width": 1920,
+   "height": 1080,
+   "fps": [
+    30,
+    1
+   ],
+   "frames": 16,
+   "background": 0,
+   "layers": [
+    {
+     "pattern": {
+      "type": "checker",
+      "a": 1,
+      "b": 0,
+      "size": 8,
+      "light": 255,
+      "dark": 0
+     },
+     "shape": {
+      "type": "full"
+     }
+    }
+   ],
+   "expect": {
+    "itu": "pass",
+    "ofcom": "pass",
+    "iso": "pass",
+    "nhk": "pass"
+   },
+   "warns": [
+    "uncounted-pattern"
+   ]
+  },
+  {
+   "id": "checker-20",
+   "note": "checkerboard, squares of 20 px",
+   "width": 1920,
+   "height": 1080,
+   "fps": [
+    30,
+    1
+   ],
+   "frames": 16,
+   "background": 0,
+   "layers": [
+    {
+     "pattern": {
+      "type": "checker",
+      "a": 1,
+      "b": 0,
+      "size": 20,
+      "light": 255,
+      "dark": 0
+     },
+     "shape": {
+      "type": "full"
+     }
+    }
+   ],
+   "expect": {
+    "itu": "pass",
+    "ofcom": "pass",
+    "iso": "pass",
+    "nhk": "pass"
+   },
+   "warns": [
+    "uncounted-pattern"
+   ]
+  },
+  {
+   "id": "checker-60",
+   "note": "checkerboard, squares of 60 px",
+   "width": 1920,
+   "height": 1080,
+   "fps": [
+    30,
+    1
+   ],
+   "frames": 16,
+   "background": 0,
+   "layers": [
+    {
+     "pattern": {
+      "type": "checker",
+      "a": 1,
+      "b": 0,
+      "size": 60,
+      "light": 255,
+      "dark": 0
+     },
+     "shape": {
+      "type": "full"
+     }
+    }
+   ],
+   "expect": {
+    "itu": "pass",
+    "ofcom": "pass",
+    "iso": "pass",
+    "nhk": "pass"
+   },
+   "warns": [
+    "uncounted-pattern"
+   ]
+  },
+  {
+   "id": "checker-73",
+   "note": "checkerboard, squares of 73 px",
+   "width": 1920,
+   "height": 1080,
+   "fps": [
+    30,
+    1
+   ],
+   "frames": 16,
+   "background": 0,
+   "layers": [
+    {
+     "pattern": {
+      "type": "checker",
+      "a": 1,
+      "b": 0,
+      "size": 73,
+      "light": 255,
+      "dark": 0
+     },
+     "shape": {
+      "type": "full"
+     }
+    }
+   ],
+   "expect": {
+    "itu": "pass",
+    "ofcom": "pass",
+    "iso": "pass",
+    "nhk": "pass"
+   },
+   "warns": [
+    "uncounted-pattern"
+   ]
+  },
+  {
+   "id": "checker-diamond-20",
+   "note": "checkerboard turned by 45 degrees",
+   "width": 1920,
+   "height": 1080,
+   "fps": [
+    30,
+    1
+   ],
+   "frames": 16,
+   "background": 0,
+   "layers": [
+    {
+     "pattern": {
+      "type": "checker",
+      "a": 1,
+      "b": 1,
+      "size": 28,
+      "light": 255,
+      "dark": 0
+     },
+     "shape": {
+      "type": "full"
+     }
+    }
+   ],
+   "expect": {
+    "itu": "pass",
+    "ofcom": "pass",
+    "iso": "pass",
+    "nhk": "pass"
+   },
+   "warns": [
+    "uncounted-pattern"
+   ]
+  },
+  {
+   "id": "stationary-50",
+   "note": "stationary, 50.4%",
+   "width": 1920,
+   "height": 1080,
+   "fps": [
+    30,
+    1
+   ],
+   "frames": 16,
+   "background": 0,
+   "layers": [
+    {
+     "pattern": {
+      "type": "stripes",
+      "a": 1,
+      "b": 0,
+      "period": 20,
+      "duty": 10,
+      "light": 255,
+      "dark": 0
+     },
+     "shape": {
+      "type": "rect",
+      "x": 100,
+      "y": 0,
+      "w": 968,
+      "h": 1080
+     }
+    }
+   ],
+   "expect": {
+    "itu": "fail",
+    "ofcom": "fail",
+    "iso": "fail",
+    "nhk": "fail"
+   }
+  },
+  {
+   "id": "stationary-30",
+   "note": "stationary, 30.6%",
+   "width": 1920,
+   "height": 1080,
+   "fps": [
+    30,
+    1
+   ],
+   "frames": 16,
+   "background": 0,
+   "layers": [
+    {
+     "pattern": {
+      "type": "stripes",
+      "a": 1,
+      "b": 0,
+      "period": 20,
+      "duty": 10,
+      "light": 255,
+      "dark": 0
+     },
+     "shape": {
+      "type": "rect",
+      "x": 100,
+      "y": 0,
+      "w": 588,
+      "h": 1080
+     }
+    }
+   ],
+   "expect": {
+    "itu": "pass",
+    "ofcom": "pass",
+    "iso": "pass",
+    "nhk": "pass"
+   }
+  },
+  {
+   "id": "shown-14-frames",
+   "note": "50.4% for 14 frames (0.467 s), then black",
+   "width": 1920,
+   "height": 1080,
+   "fps": [
+    30,
+    1
+   ],
+   "frames": 30,
+   "background": 0,
+   "layers": [
+    {
+     "pattern": {
+      "type": "stripes",
+      "a": 1,
+      "b": 0,
+      "period": 20,
+      "duty": 10,
+      "light": 255,
+      "dark": 0
+     },
+     "shape": {
+      "type": "rect",
+      "x": 100,
+      "y": 0,
+      "w": 968,
+      "h": 1080
+     },
+     "motion": {
+      "type": "flash",
+      "on": 14,
+      "off": 1000
+     }
+    }
+   ],
+   "expect": {
+    "itu": "pass",
+    "ofcom": "pass",
+    "iso": "pass",
+    "nhk": "pass"
+   },
+   "warns": [
+    "short"
+   ]
+  },
+  {
+   "id": "shown-15-frames",
+   "note": "50.4% for 15 frames (0.500 s), then black",
+   "width": 1920,
+   "height": 1080,
+   "fps": [
+    30,
+    1
+   ],
+   "frames": 30,
+   "background": 0,
+   "layers": [
+    {
+     "pattern": {
+      "type": "stripes",
+      "a": 1,
+      "b": 0,
+      "period": 20,
+      "duty": 10,
+      "light": 255,
+      "dark": 0
+     },
+     "shape": {
+      "type": "rect",
+      "x": 100,
+      "y": 0,
+      "w": 968,
+      "h": 1080
+     },
+     "motion": {
+      "type": "flash",
+      "on": 15,
+      "off": 1000
+     }
+    }
+   ],
+   "expect": {
+    "itu": "fail",
+    "ofcom": "fail",
+    "iso": "fail",
+    "nhk": "fail"
+   }
+  },
+  {
+   "id": "drift-3-periods-per-second",
+   "note": "whole frame drifting 2 px a frame in one direction",
+   "width": 1920,
+   "height": 1080,
+   "fps": [
+    30,
+    1
+   ],
+   "frames": 45,
+   "background": 0,
+   "layers": [
+    {
+     "pattern": {
+      "type": "stripes",
+      "a": 1,
+      "b": 0,
+      "period": 20,
+      "duty": 10,
+      "light": 255,
+      "dark": 0
+     },
+     "shape": {
+      "type": "full"
+     },
+     "motion": {
+      "type": "drift",
+      "num": 2
+     }
+    }
+   ],
+   "expect": {
+    "itu": "pass",
+    "ofcom": "pass",
+    "iso": "pass",
+    "nhk": "pass"
+   },
+   "warns": [
+    "flowing"
+   ]
+  },
+  {
+   "id": "drift-quarter-period-per-second",
+   "note": "whole frame drifting 1 px every 6 frames: counted as stationary",
+   "width": 1920,
+   "height": 1080,
+   "fps": [
+    30,
+    1
+   ],
+   "frames": 60,
+   "background": 0,
+   "layers": [
+    {
+     "pattern": {
+      "type": "stripes",
+      "a": 1,
+      "b": 0,
+      "period": 20,
+      "duty": 10,
+      "light": 255,
+      "dark": 0
+     },
+     "shape": {
+      "type": "full"
+     },
+     "motion": {
+      "type": "drift",
+      "num": 1,
+      "den": 6
+     }
+    }
+   ],
+   "expect": {
+    "itu": "fail",
+    "ofcom": "fail",
+    "iso": "fail",
+    "nhk": "fail"
+   },
+   "reading": "a drift slower than half a period per second counts as stationary"
+  },
+  {
+   "id": "drift-1-period-per-second",
+   "note": "whole frame drifting 2 px every 3 frames",
+   "width": 1920,
+   "height": 1080,
+   "fps": [
+    30,
+    1
+   ],
+   "frames": 60,
+   "background": 0,
+   "layers": [
+    {
+     "pattern": {
+      "type": "stripes",
+      "a": 1,
+      "b": 0,
+      "period": 20,
+      "duty": 10,
+      "light": 255,
+      "dark": 0
+     },
+     "shape": {
+      "type": "full"
+     },
+     "motion": {
+      "type": "drift",
+      "num": 2,
+      "den": 3
+     }
+    }
+   ],
+   "expect": {
+    "itu": "pass",
+    "ofcom": "pass",
+    "iso": "pass",
+    "nhk": "pass"
+   },
+   "warns": [
+    "flowing"
+   ]
+  },
+  {
+   "id": "drift-4-of-20-per-frame",
+   "note": "whole frame drifting 4 px a frame at a period of 20 px: the largest step that still counts as smooth flow, with exactly a quarter of the flips deep; 6 periods a second, which the flash check judges on its own",
+   "width": 1920,
+   "height": 1080,
+   "fps": [
+    30,
+    1
+   ],
+   "frames": 45,
+   "background": 0,
+   "layers": [
+    {
+     "pattern": {
+      "type": "stripes",
+      "a": 1,
+      "b": 0,
+      "period": 20,
+      "duty": 10,
+      "light": 255,
+      "dark": 0
+     },
+     "shape": {
+      "type": "full"
+     },
+     "motion": {
+      "type": "drift",
+      "num": 4
+     }
+    }
+   ],
+   "expect": {
+    "itu": "pass",
+    "ofcom": "pass",
+    "iso": "pass",
+    "nhk": "pass"
+   },
+   "warns": [
+    "flowing"
+   ]
+  },
+  {
+   "id": "drift-5-of-20-per-frame",
+   "note": "whole frame drifting 5 px a frame at a period of 20 px: two of five flips are deep, too coarse a step for smooth flow; 7.5 periods a second, which the flash check judges on its own",
+   "width": 1920,
+   "height": 1080,
+   "fps": [
+    30,
+    1
+   ],
+   "frames": 45,
+   "background": 0,
+   "layers": [
+    {
+     "pattern": {
+      "type": "stripes",
+      "a": 1,
+      "b": 0,
+      "period": 20,
+      "duty": 10,
+      "light": 255,
+      "dark": 0
+     },
+     "shape": {
+      "type": "full"
+     },
+     "motion": {
+      "type": "drift",
+      "num": 5
+     }
+    }
+   ],
+   "expect": {
+    "itu": "fail",
+    "ofcom": "fail",
+    "iso": "fail",
+    "nhk": "fail"
+   },
+   "reading": "a drift in steps above about a sixth of a period per frame, a fifth at this period, is a changing pattern"
+  },
+  {
+   "id": "drift-thin-lines",
+   "note": "lines 3 px wide every 32 px drifting 3 px a frame, 2.8 periods a second",
+   "width": 1920,
+   "height": 1080,
+   "fps": [
+    30,
+    1
+   ],
+   "frames": 45,
+   "background": 0,
+   "layers": [
+    {
+     "pattern": {
+      "type": "stripes",
+      "a": 1,
+      "b": 0,
+      "period": 32,
+      "duty": 3,
+      "light": 255,
+      "dark": 0
+     },
+     "shape": {
+      "type": "full"
+     },
+     "motion": {
+      "type": "drift",
+      "num": 3
+     }
+    }
+   ],
+   "expect": {
+    "itu": "pass",
+    "ofcom": "pass",
+    "iso": "pass",
+    "nhk": "pass"
+   },
+   "warns": [
+    "flowing"
+   ]
+  },
+  {
+   "id": "drift-thin-lines-slow",
+   "note": "lines 3 px wide every 12 px drifting 3 px every 10 frames, 0.75 periods a second: flow, as stripes of equal width are at that speed",
+   "width": 1920,
+   "height": 1080,
+   "fps": [
+    30,
+    1
+   ],
+   "frames": 60,
+   "background": 0,
+   "layers": [
+    {
+     "pattern": {
+      "type": "stripes",
+      "a": 1,
+      "b": 0,
+      "period": 12,
+      "duty": 3,
+      "light": 255,
+      "dark": 0
+     },
+     "shape": {
+      "type": "full"
+     },
+     "motion": {
+      "type": "drift",
+      "num": 3,
+      "den": 10
+     }
+    }
+   ],
+   "expect": {
+    "itu": "pass",
+    "ofcom": "pass",
+    "iso": "pass",
+    "nhk": "pass"
+   },
+   "warns": [
+    "flowing"
+   ]
+  },
+  {
+   "id": "drift-coarse-1-period-per-second",
+   "note": "stripes 48 px wide, three tiles, drifting 16 px every 5 frames: an edge crosses every tile within 0.5 s",
+   "width": 1920,
+   "height": 1080,
+   "fps": [
+    30,
+    1
+   ],
+   "frames": 60,
+   "background": 0,
+   "layers": [
+    {
+     "pattern": {
+      "type": "stripes",
+      "a": 1,
+      "b": 0,
+      "period": 96,
+      "duty": 48,
+      "light": 255,
+      "dark": 0
+     },
+     "shape": {
+      "type": "full"
+     },
+     "motion": {
+      "type": "drift",
+      "num": 16,
+      "den": 5
+     }
+    }
+   ],
+   "expect": {
+    "itu": "pass",
+    "ofcom": "pass",
+    "iso": "pass",
+    "nhk": "pass"
+   },
+   "warns": [
+    "flowing"
+   ]
+  },
+  {
+   "id": "drift-coarse-half-period-per-second",
+   "note": "the same stripes drifting 8 px every 5 frames: the tiles that no edge crosses within 0.5 s are stationary",
+   "width": 1920,
+   "height": 1080,
+   "fps": [
+    30,
+    1
+   ],
+   "frames": 60,
+   "background": 0,
+   "layers": [
+    {
+     "pattern": {
+      "type": "stripes",
+      "a": 1,
+      "b": 0,
+      "period": 96,
+      "duty": 48,
+      "light": 255,
+      "dark": 0
+     },
+     "shape": {
+      "type": "full"
+     },
+     "motion": {
+      "type": "drift",
+      "num": 8,
+      "den": 5
+     }
+    }
+   ],
+   "expect": {
+    "itu": "fail",
+    "ofcom": "fail",
+    "iso": "fail",
+    "nhk": "fail"
+   },
+   "reading": "motion is judged per tile, so stripes wider than a tile flow as a whole only when their edges cross every tile within 0.5 s"
+  },
+  {
+   "id": "oscillate-30",
+   "note": "30.6% moving 5 px to and fro, 3 cycles a second",
+   "width": 1920,
+   "height": 1080,
+   "fps": [
+    30,
+    1
+   ],
+   "frames": 45,
+   "background": 0,
+   "layers": [
+    {
+     "pattern": {
+      "type": "stripes",
+      "a": 1,
+      "b": 0,
+      "period": 20,
+      "duty": 10,
+      "light": 255,
+      "dark": 0
+     },
+     "shape": {
+      "type": "rect",
+      "x": 100,
+      "y": 0,
+      "w": 588,
+      "h": 1080
+     },
+     "motion": {
+      "type": "oscillate",
+      "amp": 5,
+      "period": 10
+     }
+    }
+   ],
+   "expect": {
+    "itu": "fail",
+    "ofcom": "fail",
+    "iso": "fail",
+    "nhk": "fail"
+   }
+  },
+  {
+   "id": "oscillate-20",
+   "note": "20.2% moving to and fro",
+   "width": 1920,
+   "height": 1080,
+   "fps": [
+    30,
+    1
+   ],
+   "frames": 45,
+   "background": 0,
+   "layers": [
+    {
+     "pattern": {
+      "type": "stripes",
+      "a": 1,
+      "b": 0,
+      "period": 20,
+      "duty": 10,
+      "light": 255,
+      "dark": 0
+     },
+     "shape": {
+      "type": "rect",
+      "x": 100,
+      "y": 0,
+      "w": 388,
+      "h": 1080
+     },
+     "motion": {
+      "type": "oscillate",
+      "amp": 5,
+      "period": 10
+     }
+    }
+   ],
+   "expect": {
+    "itu": "pass",
+    "ofcom": "pass",
+    "iso": "pass",
+    "nhk": "pass"
+   }
+  },
+  {
+   "id": "reverse-1hz-30",
+   "note": "30.6% reversing contrast every 15 frames; 2 transitions a second, fewer than any flash rule counts",
+   "width": 1920,
+   "height": 1080,
+   "fps": [
+    30,
+    1
+   ],
+   "frames": 60,
+   "background": 0,
+   "layers": [
+    {
+     "pattern": {
+      "type": "stripes",
+      "a": 1,
+      "b": 0,
+      "period": 20,
+      "duty": 10,
+      "light": 255,
+      "dark": 0
+     },
+     "shape": {
+      "type": "rect",
+      "x": 100,
+      "y": 0,
+      "w": 588,
+      "h": 1080
+     },
+     "motion": {
+      "type": "reverse",
+      "every": 15
+     }
+    }
+   ],
+   "expect": {
+    "itu": "fail",
+    "ofcom": "fail",
+    "iso": "fail",
+    "nhk": "fail"
+   }
+  },
+  {
+   "id": "reverse-7.5hz-30",
+   "note": "30.6% reversing contrast every 2 frames, 15 transitions a second, which the flash check judges on its own",
+   "width": 1920,
+   "height": 1080,
+   "fps": [
+    30,
+    1
+   ],
+   "frames": 45,
+   "background": 0,
+   "layers": [
+    {
+     "pattern": {
+      "type": "stripes",
+      "a": 1,
+      "b": 0,
+      "period": 20,
+      "duty": 10,
+      "light": 255,
+      "dark": 0
+     },
+     "shape": {
+      "type": "rect",
+      "x": 100,
+      "y": 0,
+      "w": 588,
+      "h": 1080
+     },
+     "motion": {
+      "type": "reverse",
+      "every": 2
+     }
+    }
+   ],
+   "expect": {
+    "itu": "fail",
+    "ofcom": "fail",
+    "iso": "fail",
+    "nhk": "fail"
+   }
+  },
+  {
+   "id": "flash-pattern-30",
+   "note": "30.6% shown 6 frames, hidden 6 frames, repeatedly",
+   "width": 1920,
+   "height": 1080,
+   "fps": [
+    30,
+    1
+   ],
+   "frames": 60,
+   "background": 0,
+   "layers": [
+    {
+     "pattern": {
+      "type": "stripes",
+      "a": 1,
+      "b": 0,
+      "period": 20,
+      "duty": 10,
+      "light": 255,
+      "dark": 0
+     },
+     "shape": {
+      "type": "rect",
+      "x": 100,
+      "y": 0,
+      "w": 588,
+      "h": 1080
+     },
+     "motion": {
+      "type": "flash",
+      "on": 6,
+      "off": 6
+     }
+    }
+   ],
+   "expect": {
+    "itu": "fail",
+    "ofcom": "fail",
+    "iso": "fail",
+    "nhk": "fail"
+   }
+  },
+  {
+   "id": "flash-once-12-frames",
+   "note": "50.4% shown once for 12 frames",
+   "width": 1920,
+   "height": 1080,
+   "fps": [
+    30,
+    1
+   ],
+   "frames": 45,
+   "background": 0,
+   "layers": [
+    {
+     "pattern": {
+      "type": "stripes",
+      "a": 1,
+      "b": 0,
+      "period": 20,
+      "duty": 10,
+      "light": 255,
+      "dark": 0
+     },
+     "shape": {
+      "type": "rect",
+      "x": 100,
+      "y": 0,
+      "w": 968,
+      "h": 1080
+     },
+     "motion": {
+      "type": "flash",
+      "on": 12,
+      "off": 1000
+     }
+    }
+   ],
+   "expect": {
+    "itu": "pass",
+    "ofcom": "pass",
+    "iso": "pass",
+    "nhk": "pass"
+   },
+   "warns": [
+    "short"
+   ]
+  },
+  {
+   "id": "direction-change-30",
+   "note": "30.6% drifting 2 px a frame, turning back after one second",
+   "width": 1920,
+   "height": 1080,
+   "fps": [
+    30,
+    1
+   ],
+   "frames": 60,
+   "background": 0,
+   "layers": [
+    {
+     "pattern": {
+      "type": "stripes",
+      "a": 1,
+      "b": 0,
+      "period": 20,
+      "duty": 10,
+      "light": 255,
+      "dark": 0
+     },
+     "shape": {
+      "type": "rect",
+      "x": 100,
+      "y": 0,
+      "w": 588,
+      "h": 1080
+     },
+     "motion": {
+      "type": "jump",
+      "num": 2,
+      "turn": 30
+     }
+    }
+   ],
+   "expect": {
+    "itu": "fail",
+    "ofcom": "fail",
+    "iso": "fail",
+    "nhk": "fail"
+   }
+  },
+  {
+   "id": "rings-flowing-out",
+   "note": "concentric rings growing by 2 px a frame",
+   "width": 1920,
+   "height": 1080,
+   "fps": [
+    30,
+    1
+   ],
+   "frames": 45,
+   "background": 0,
+   "layers": [
+    {
+     "pattern": {
+      "type": "concentric",
+      "cx": 960,
+      "cy": 540,
+      "period": 20,
+      "duty": 10,
+      "light": 255,
+      "dark": 0
+     },
+     "shape": {
+      "type": "full"
+     },
+     "motion": {
+      "type": "drift",
+      "num": 2
+     }
+    }
+   ],
+   "expect": {
+    "itu": "pass",
+    "ofcom": "pass",
+    "iso": "pass",
+    "nhk": "pass"
+   },
+   "warns": [
+    "flowing"
+   ]
+  },
+  {
+   "id": "reverse-20",
+   "note": "20.2% reversing contrast every 8 frames",
+   "width": 1920,
+   "height": 1080,
+   "fps": [
+    30,
+    1
+   ],
+   "frames": 40,
+   "background": 0,
+   "layers": [
+    {
+     "pattern": {
+      "type": "stripes",
+      "a": 1,
+      "b": 0,
+      "period": 20,
+      "duty": 10,
+      "light": 255,
+      "dark": 0
+     },
+     "shape": {
+      "type": "rect",
+      "x": 100,
+      "y": 0,
+      "w": 388,
+      "h": 1080
+     },
+     "motion": {
+      "type": "reverse",
+      "every": 8
+     }
+    }
+   ],
+   "expect": {
+    "itu": "pass",
+    "ofcom": "pass",
+    "iso": "pass",
+    "nhk": "pass"
+   }
+  },
+  {
+   "id": "reverse-1hz-20",
+   "note": "20.2% reversing contrast every 15 frames",
+   "width": 1920,
+   "height": 1080,
+   "fps": [
+    30,
+    1
+   ],
+   "frames": 60,
+   "background": 0,
+   "layers": [
+    {
+     "pattern": {
+      "type": "stripes",
+      "a": 1,
+      "b": 0,
+      "period": 20,
+      "duty": 10,
+      "light": 255,
+      "dark": 0
+     },
+     "shape": {
+      "type": "rect",
+      "x": 100,
+      "y": 0,
+      "w": 388,
+      "h": 1080
+     },
+     "motion": {
+      "type": "reverse",
+      "every": 15
+     }
+    }
+   ],
+   "expect": {
+    "itu": "pass",
+    "ofcom": "pass",
+    "iso": "pass",
+    "nhk": "pass"
+   }
+  },
+  {
+   "id": "reverse-7.5hz-20",
+   "note": "20.2% reversing contrast every 2 frames",
+   "width": 1920,
+   "height": 1080,
+   "fps": [
+    30,
+    1
+   ],
+   "frames": 45,
+   "background": 0,
+   "layers": [
+    {
+     "pattern": {
+      "type": "stripes",
+      "a": 1,
+      "b": 0,
+      "period": 20,
+      "duty": 10,
+      "light": 255,
+      "dark": 0
+     },
+     "shape": {
+      "type": "rect",
+      "x": 100,
+      "y": 0,
+      "w": 388,
+      "h": 1080
+     },
+     "motion": {
+      "type": "reverse",
+      "every": 2
+     }
+    }
+   ],
+   "expect": {
+    "itu": "pass",
+    "ofcom": "pass",
+    "iso": "pass",
+    "nhk": "pass"
+   }
+  },
+  {
+   "id": "flash-pattern-20",
+   "note": "20.2% shown 6 frames, hidden 6 frames, repeatedly",
+   "width": 1920,
+   "height": 1080,
+   "fps": [
+    30,
+    1
+   ],
+   "frames": 60,
+   "background": 0,
+   "layers": [
+    {
+     "pattern": {
+      "type": "stripes",
+      "a": 1,
+      "b": 0,
+      "period": 20,
+      "duty": 10,
+      "light": 255,
+      "dark": 0
+     },
+     "shape": {
+      "type": "rect",
+      "x": 100,
+      "y": 0,
+      "w": 388,
+      "h": 1080
+     },
+     "motion": {
+      "type": "flash",
+      "on": 6,
+      "off": 6
+     }
+    }
+   ],
+   "expect": {
+    "itu": "pass",
+    "ofcom": "pass",
+    "iso": "pass",
+    "nhk": "pass"
+   }
+  },
+  {
+   "id": "direction-change-20",
+   "note": "20.2% drifting 2 px a frame, turning back after one second",
+   "width": 1920,
+   "height": 1080,
+   "fps": [
+    30,
+    1
+   ],
+   "frames": 60,
+   "background": 0,
+   "layers": [
+    {
+     "pattern": {
+      "type": "stripes",
+      "a": 1,
+      "b": 0,
+      "period": 20,
+      "duty": 10,
+      "light": 255,
+      "dark": 0
+     },
+     "shape": {
+      "type": "rect",
+      "x": 100,
+      "y": 0,
+      "w": 388,
+      "h": 1080
+     },
+     "motion": {
+      "type": "jump",
+      "num": 2,
+      "turn": 30
+     }
+    }
+   ],
+   "expect": {
+    "itu": "pass",
+    "ofcom": "pass",
+    "iso": "pass",
+    "nhk": "pass"
+   }
+  },
+  {
+   "id": "two-patterns-22-each",
+   "note": "two patterns of 22.3% each, 372 px apart: each is measured on its own",
+   "width": 1920,
+   "height": 1080,
+   "fps": [
+    30,
+    1
+   ],
+   "frames": 16,
+   "background": 0,
+   "layers": [
+    {
+     "pattern": {
+      "type": "stripes",
+      "a": 1,
+      "b": 0,
+      "period": 20,
+      "duty": 10,
+      "light": 255,
+      "dark": 0
+     },
+     "shape": {
+      "type": "rect",
+      "x": 100,
+      "y": 0,
+      "w": 428,
+      "h": 1080
+     }
+    },
+    {
+     "pattern": {
+      "type": "stripes",
+      "a": 1,
+      "b": 0,
+      "period": 20,
+      "duty": 10,
+      "light": 255,
+      "dark": 0
+     },
+     "shape": {
+      "type": "rect",
+      "x": 900,
+      "y": 0,
+      "w": 428,
+      "h": 1080
+     }
+    }
+   ],
+   "expect": {
+    "itu": "pass",
+    "ofcom": "pass",
+    "iso": "pass",
+    "nhk": "pass"
+   },
+   "warns": [
+    "patterns-add-up"
+   ]
+  },
+  {
+   "id": "one-pattern-44",
+   "note": "one pattern of 44.2%",
+   "width": 1920,
+   "height": 1080,
+   "fps": [
+    30,
+    1
+   ],
+   "frames": 16,
+   "background": 0,
+   "layers": [
+    {
+     "pattern": {
+      "type": "stripes",
+      "a": 1,
+      "b": 0,
+      "period": 20,
+      "duty": 10,
+      "light": 255,
+      "dark": 0
+     },
+     "shape": {
+      "type": "rect",
+      "x": 100,
+      "y": 0,
+      "w": 848,
+      "h": 1080
+     }
+    }
+   ],
+   "expect": {
+    "itu": "fail",
+    "ofcom": "fail",
+    "iso": "fail",
+    "nhk": "fail"
+   }
+  },
+  {
+   "id": "occluder-8",
+   "note": "44.2% with a grey bar 8 px wide across it: still one pattern",
+   "width": 1920,
+   "height": 1080,
+   "fps": [
+    30,
+    1
+   ],
+   "frames": 16,
+   "background": 0,
+   "layers": [
+    {
+     "pattern": {
+      "type": "stripes",
+      "a": 1,
+      "b": 0,
+      "period": 20,
+      "duty": 10,
+      "light": 255,
+      "dark": 0
+     },
+     "shape": {
+      "type": "rect",
+      "x": 100,
+      "y": 0,
+      "w": 848,
+      "h": 1080
+     }
+    },
+    {
+     "pattern": {
+      "type": "flat",
+      "grey": 128
+     },
+     "shape": {
+      "type": "rect",
+      "x": 520,
+      "y": 0,
+      "w": 8,
+      "h": 1080
+     }
+    }
+   ],
+   "expect": {
+    "itu": "fail",
+    "ofcom": "fail",
+    "iso": "fail",
+    "nhk": "fail"
+   }
+  },
+  {
+   "id": "occluder-64",
+   "note": "44.2% with a grey bar 64 px wide across it: two patterns of 20.4%",
+   "width": 1920,
+   "height": 1080,
+   "fps": [
+    30,
+    1
+   ],
+   "frames": 16,
+   "background": 0,
+   "layers": [
+    {
+     "pattern": {
+      "type": "stripes",
+      "a": 1,
+      "b": 0,
+      "period": 20,
+      "duty": 10,
+      "light": 255,
+      "dark": 0
+     },
+     "shape": {
+      "type": "rect",
+      "x": 100,
+      "y": 0,
+      "w": 848,
+      "h": 1080
+     }
+    },
+    {
+     "pattern": {
+      "type": "flat",
+      "grey": 128
+     },
+     "shape": {
+      "type": "rect",
+      "x": 496,
+      "y": 0,
+      "w": 64,
+      "h": 1080
+     }
+    }
+   ],
+   "expect": {
+    "itu": "pass",
+    "ofcom": "pass",
+    "iso": "pass",
+    "nhk": "pass"
+   },
+   "warns": [
+    "patterns-add-up"
+   ]
+  },
+  {
+   "id": "text-over-pattern",
+   "note": "whole frame of stripes under text-like blocks",
+   "width": 1920,
+   "height": 1080,
+   "fps": [
+    30,
+    1
+   ],
+   "frames": 16,
+   "background": 0,
+   "layers": [
+    {
+     "pattern": {
+      "type": "stripes",
+      "a": 1,
+      "b": 0,
+      "period": 20,
+      "duty": 10,
+      "light": 255,
+      "dark": 0
+     },
+     "shape": {
+      "type": "full"
+     }
+    },
+    {
+     "pattern": {
+      "type": "text",
+      "pitch": 60,
+      "glyph": 40,
+      "cell": 24,
+      "seed": 3,
+      "light": 255,
+      "dark": 0
+     },
+     "shape": {
+      "type": "rect",
+      "x": 200,
+      "y": 200,
+      "w": 600,
+      "h": 400
+     }
+    }
+   ],
+   "expect": {
+    "itu": "fail",
+    "ofcom": "fail",
+    "iso": "fail",
+    "nhk": "fail"
+   }
+  },
+  {
+   "id": "regular-20-32",
+   "note": "periods alternate 20 and 32 px: neighbouring periods differ by exactly 3/8 of the longer",
+   "width": 1920,
+   "height": 1080,
+   "fps": [
+    30,
+    1
+   ],
+   "frames": 16,
+   "background": 0,
+   "layers": [
+    {
+     "pattern": {
+      "type": "bars",
+      "a": 1,
+      "b": 0,
+      "widths": [
+       10,
+       10,
+       10,
+       22
+      ],
+      "light": 255,
+      "dark": 0
+     },
+     "shape": {
+      "type": "full"
+     }
+    }
+   ],
+   "expect": {
+    "itu": "fail",
+    "ofcom": "fail",
+    "iso": "fail",
+    "nhk": "fail"
+   }
+  },
+  {
+   "id": "regular-20-33",
+   "note": "periods alternate 20 and 33 px",
+   "width": 1920,
+   "height": 1080,
+   "fps": [
+    30,
+    1
+   ],
+   "frames": 16,
+   "background": 0,
+   "layers": [
+    {
+     "pattern": {
+      "type": "bars",
+      "a": 1,
+      "b": 0,
+      "widths": [
+       10,
+       10,
+       10,
+       23
+      ],
+      "light": 255,
+      "dark": 0
+     },
+     "shape": {
+      "type": "full"
+     }
+    }
+   ],
+   "expect": {
+    "itu": "pass",
+    "ofcom": "pass",
+    "iso": "pass",
+    "nhk": "pass"
+   }
+  },
+  {
+   "id": "bars-unlike-widths",
+   "note": "bars 5 to 33 px wide in a fixed order",
+   "width": 1920,
+   "height": 1080,
+   "fps": [
+    30,
+    1
+   ],
+   "frames": 16,
+   "background": 0,
+   "layers": [
+    {
+     "pattern": {
+      "type": "bars",
+      "a": 1,
+      "b": 0,
+      "widths": [
+       5,
+       17,
+       9,
+       30,
+       12,
+       7,
+       22,
+       14,
+       6,
+       26,
+       11,
+       19,
+       8,
+       33
+      ],
+      "light": 255,
+      "dark": 0
+     },
+     "shape": {
+      "type": "full"
+     }
+    }
+   ],
+   "expect": {
+    "itu": "pass",
+    "ofcom": "pass",
+    "iso": "pass",
+    "nhk": "pass"
+   }
+  },
+  {
+   "id": "bars-irregular",
+   "note": "bars 4 to 90 px wide",
+   "width": 1920,
+   "height": 1080,
+   "fps": [
+    30,
+    1
+   ],
+   "frames": 16,
+   "background": 0,
+   "layers": [
+    {
+     "pattern": {
+      "type": "bars",
+      "a": 1,
+      "b": 0,
+      "widths": [
+       4,
+       6,
+       30,
+       40,
+       5,
+       5,
+       60,
+       90,
+       8,
+       8,
+       44,
+       70,
+       6,
+       4,
+       50,
+       80
+      ],
+      "light": 255,
+      "dark": 0
+     },
+     "shape": {
+      "type": "full"
+     }
+    }
+   ],
+   "expect": {
+    "itu": "pass",
+    "ofcom": "pass",
+    "iso": "pass",
+    "nhk": "pass"
+   }
+  },
+  {
+   "id": "noise-cell-1",
+   "note": "binary noise in cells of 1 px",
+   "width": 1920,
+   "height": 1080,
+   "fps": [
+    30,
+    1
+   ],
+   "frames": 16,
+   "background": 0,
+   "layers": [
+    {
+     "pattern": {
+      "type": "noise",
+      "seed": 1,
+      "binary": true,
+      "cell": 1,
+      "light": 255,
+      "dark": 0
+     },
+     "shape": {
+      "type": "full"
+     }
+    }
+   ],
+   "expect": {
+    "itu": "pass",
+    "ofcom": "pass",
+    "iso": "pass",
+    "nhk": "pass"
+   }
+  },
+  {
+   "id": "noise-cell-2",
+   "note": "binary noise in cells of 2 px",
+   "width": 1920,
+   "height": 1080,
+   "fps": [
+    30,
+    1
+   ],
+   "frames": 16,
+   "background": 0,
+   "layers": [
+    {
+     "pattern": {
+      "type": "noise",
+      "seed": 1,
+      "binary": true,
+      "cell": 2,
+      "light": 255,
+      "dark": 0
+     },
+     "shape": {
+      "type": "full"
+     }
+    }
+   ],
+   "expect": {
+    "itu": "pass",
+    "ofcom": "pass",
+    "iso": "pass",
+    "nhk": "pass"
+   }
+  },
+  {
+   "id": "noise-cell-4",
+   "note": "binary noise in cells of 4 px",
+   "width": 1920,
+   "height": 1080,
+   "fps": [
+    30,
+    1
+   ],
+   "frames": 16,
+   "background": 0,
+   "layers": [
+    {
+     "pattern": {
+      "type": "noise",
+      "seed": 1,
+      "binary": true,
+      "cell": 4,
+      "light": 255,
+      "dark": 0
+     },
+     "shape": {
+      "type": "full"
+     }
+    }
+   ],
+   "expect": {
+    "itu": "pass",
+    "ofcom": "pass",
+    "iso": "pass",
+    "nhk": "pass"
+   }
+  },
+  {
+   "id": "noise-cell-8",
+   "note": "binary noise in cells of 8 px",
+   "width": 1920,
+   "height": 1080,
+   "fps": [
+    30,
+    1
+   ],
+   "frames": 16,
+   "background": 0,
+   "layers": [
+    {
+     "pattern": {
+      "type": "noise",
+      "seed": 1,
+      "binary": true,
+      "cell": 8,
+      "light": 255,
+      "dark": 0
+     },
+     "shape": {
+      "type": "full"
+     }
+    }
+   ],
+   "expect": {
+    "itu": "pass",
+    "ofcom": "pass",
+    "iso": "pass",
+    "nhk": "pass"
+   }
+  },
+  {
+   "id": "noise-cell-16",
+   "note": "binary noise in cells of 16 px",
+   "width": 1920,
+   "height": 1080,
+   "fps": [
+    30,
+    1
+   ],
+   "frames": 16,
+   "background": 0,
+   "layers": [
+    {
+     "pattern": {
+      "type": "noise",
+      "seed": 1,
+      "binary": true,
+      "cell": 16,
+      "light": 255,
+      "dark": 0
+     },
+     "shape": {
+      "type": "full"
+     }
+    }
+   ],
+   "expect": {
+    "itu": "pass",
+    "ofcom": "pass",
+    "iso": "pass",
+    "nhk": "pass"
+   }
+  },
+  {
+   "id": "noise-grey-cell-12",
+   "note": "grey noise in cells of 12 px",
+   "width": 1920,
+   "height": 1080,
+   "fps": [
+    30,
+    1
+   ],
+   "frames": 16,
+   "background": 0,
+   "layers": [
+    {
+     "pattern": {
+      "type": "noise",
+      "seed": 1,
+      "lo": 0,
+      "hi": 255,
+      "cell": 12,
+      "light": 0,
+      "dark": 0
+     },
+     "shape": {
+      "type": "full"
+     }
+    }
+   ],
+   "expect": {
+    "itu": "pass",
+    "ofcom": "pass",
+    "iso": "pass",
+    "nhk": "pass"
+   }
+  },
+  {
+   "id": "noise-grey",
+   "note": "grey noise per pixel",
+   "width": 1920,
+   "height": 1080,
+   "fps": [
+    30,
+    1
+   ],
+   "frames": 16,
+   "background": 0,
+   "layers": [
+    {
+     "pattern": {
+      "type": "noise",
+      "seed": 1,
+      "lo": 0,
+      "hi": 255,
+      "light": 0,
+      "dark": 0
+     },
+     "shape": {
+      "type": "full"
+     }
+    }
+   ],
+   "expect": {
+    "itu": "pass",
+    "ofcom": "pass",
+    "iso": "pass",
+    "nhk": "pass"
+   }
+  },
+  {
+   "id": "noise-live",
+   "note": "binary noise per pixel, new every frame",
+   "width": 1920,
+   "height": 1080,
+   "fps": [
+    30,
+    1
+   ],
+   "frames": 30,
+   "background": 0,
+   "layers": [
+    {
+     "pattern": {
+      "type": "noise",
+      "seed": 1,
+      "binary": true,
+      "live": true,
+      "light": 255,
+      "dark": 0
+     },
+     "shape": {
+      "type": "full"
+     }
+    }
+   ],
+   "expect": {
+    "itu": "pass",
+    "ofcom": "pass",
+    "iso": "pass",
+    "nhk": "pass"
+   }
+  },
+  {
+   "id": "noise-live-cell-4",
+   "note": "binary noise in cells of 4 px, new every frame",
+   "width": 1920,
+   "height": 1080,
+   "fps": [
+    30,
+    1
+   ],
+   "frames": 30,
+   "background": 0,
+   "layers": [
+    {
+     "pattern": {
+      "type": "noise",
+      "seed": 1,
+      "binary": true,
+      "live": true,
+      "cell": 4,
+      "light": 255,
+      "dark": 0
+     },
+     "shape": {
+      "type": "full"
+     }
+    }
+   ],
+   "expect": {
+    "itu": "pass",
+    "ofcom": "pass",
+    "iso": "pass",
+    "nhk": "pass"
+   }
+  },
+  {
+   "id": "text-page-12",
+   "note": "text-like blocks, lines every 12 px, light on dark",
+   "width": 1920,
+   "height": 1080,
+   "fps": [
+    30,
+    1
+   ],
+   "frames": 16,
+   "background": 0,
+   "layers": [
+    {
+     "pattern": {
+      "type": "text",
+      "pitch": 12,
+      "glyph": 8,
+      "cell": 5,
+      "seed": 3,
+      "light": 255,
+      "dark": 0
+     },
+     "shape": {
+      "type": "full"
+     }
+    }
+   ],
+   "expect": {
+    "itu": "pass",
+    "ofcom": "pass",
+    "iso": "pass",
+    "nhk": "pass"
+   }
+  },
+  {
+   "id": "text-page-12-dark-on-light",
+   "note": "the same, dark on light",
+   "width": 1920,
+   "height": 1080,
+   "fps": [
+    30,
+    1
+   ],
+   "frames": 16,
+   "background": 255,
+   "layers": [
+    {
+     "pattern": {
+      "type": "text",
+      "pitch": 12,
+      "glyph": 8,
+      "cell": 5,
+      "seed": 3,
+      "light": 0,
+      "dark": 255
+     },
+     "shape": {
+      "type": "full"
+     }
+    }
+   ],
+   "expect": {
+    "itu": "pass",
+    "ofcom": "pass",
+    "iso": "pass",
+    "nhk": "pass"
+   }
+  },
+  {
+   "id": "text-page-30",
+   "note": "text-like blocks, lines every 30 px, light on dark",
+   "width": 1920,
+   "height": 1080,
+   "fps": [
+    30,
+    1
+   ],
+   "frames": 16,
+   "background": 0,
+   "layers": [
+    {
+     "pattern": {
+      "type": "text",
+      "pitch": 30,
+      "glyph": 18,
+      "cell": 12,
+      "seed": 3,
+      "light": 255,
+      "dark": 0
+     },
+     "shape": {
+      "type": "full"
+     }
+    }
+   ],
+   "expect": {
+    "itu": "pass",
+    "ofcom": "pass",
+    "iso": "pass",
+    "nhk": "pass"
+   }
+  },
+  {
+   "id": "text-page-30-dark-on-light",
+   "note": "the same, dark on light",
+   "width": 1920,
+   "height": 1080,
+   "fps": [
+    30,
+    1
+   ],
+   "frames": 16,
+   "background": 255,
+   "layers": [
+    {
+     "pattern": {
+      "type": "text",
+      "pitch": 30,
+      "glyph": 18,
+      "cell": 12,
+      "seed": 3,
+      "light": 0,
+      "dark": 255
+     },
+     "shape": {
+      "type": "full"
+     }
+    }
+   ],
+   "expect": {
+    "itu": "pass",
+    "ofcom": "pass",
+    "iso": "pass",
+    "nhk": "pass"
+   }
+  },
+  {
+   "id": "text-page-60",
+   "note": "text-like blocks, lines every 60 px, light on dark",
+   "width": 1920,
+   "height": 1080,
+   "fps": [
+    30,
+    1
+   ],
+   "frames": 16,
+   "background": 0,
+   "layers": [
+    {
+     "pattern": {
+      "type": "text",
+      "pitch": 60,
+      "glyph": 40,
+      "cell": 24,
+      "seed": 3,
+      "light": 255,
+      "dark": 0
+     },
+     "shape": {
+      "type": "full"
+     }
+    }
+   ],
+   "expect": {
+    "itu": "pass",
+    "ofcom": "pass",
+    "iso": "pass",
+    "nhk": "pass"
+   }
+  },
+  {
+   "id": "text-page-60-dark-on-light",
+   "note": "the same, dark on light",
+   "width": 1920,
+   "height": 1080,
+   "fps": [
+    30,
+    1
+   ],
+   "frames": 16,
+   "background": 255,
+   "layers": [
+    {
+     "pattern": {
+      "type": "text",
+      "pitch": 60,
+      "glyph": 40,
+      "cell": 24,
+      "seed": 3,
+      "light": 0,
+      "dark": 255
+     },
+     "shape": {
+      "type": "full"
+     }
+    }
+   ],
+   "expect": {
+    "itu": "pass",
+    "ofcom": "pass",
+    "iso": "pass",
+    "nhk": "pass"
+   }
+  },
+  {
+   "id": "bricks-low-contrast",
+   "note": "bricks of grey 60 to 80 with joints of grey 90: under 20 cd/m2",
+   "width": 1920,
+   "height": 1080,
+   "fps": [
+    30,
+    1
+   ],
+   "frames": 16,
+   "background": 0,
+   "layers": [
+    {
+     "pattern": {
+      "type": "bricks",
+      "bh": 24,
+      "bl": 60,
+      "mortar": 3,
+      "vary": true,
+      "seed": 5,
+      "lo": 60,
+      "hi": 80,
+      "mortar_grey": 90,
+      "light": 0,
+      "dark": 0
+     },
+     "shape": {
+      "type": "full"
+     }
+    }
+   ],
+   "expect": {
+    "itu": "pass",
+    "ofcom": "pass",
+    "iso": "pass",
+    "nhk": "pass"
+   }
+  },
+  {
+   "id": "ramp",
+   "note": "smooth ramp from black to white",
+   "width": 1920,
+   "height": 1080,
+   "fps": [
+    30,
+    1
+   ],
+   "frames": 16,
+   "background": 0,
+   "layers": [
+    {
+     "pattern": {
+      "type": "ramp",
+      "lo": 0,
+      "hi": 255,
+      "light": 0,
+      "dark": 0
+     },
+     "shape": {
+      "type": "full"
+     }
+    }
+   ],
+   "expect": {
+    "itu": "pass",
+    "ofcom": "pass",
+    "iso": "pass",
+    "nhk": "pass"
+   }
+  },
+  {
+   "id": "flat-grey",
+   "note": "uniform grey",
+   "width": 1920,
+   "height": 1080,
+   "fps": [
+    30,
+    1
+   ],
+   "frames": 16,
+   "background": 0,
+   "layers": [
+    {
+     "pattern": {
+      "type": "flat",
+      "grey": 128,
+      "light": 0,
+      "dark": 0
+     },
+     "shape": {
+      "type": "full"
+     }
+    }
+   ],
+   "expect": {
+    "itu": "pass",
+    "ofcom": "pass",
+    "iso": "pass",
+    "nhk": "pass"
+   }
+  }
+ ]
+}

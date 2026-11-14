@@ -12,6 +12,8 @@ the specifications are under [openspec/](../openspec/).
   digests](#standards-digests).
 - To learn how psecheck measures a flash and turns the measurement into a verdict, read the
   [analysis model](architecture/analysis-model.md).
+- To learn how psecheck finds a regular pattern and judges it, read the
+  [pattern model](architecture/pattern-model.md).
 - To change how psecheck works, read [AGENTS.md](../AGENTS.md) and the pages under
   [agents/](agents/) first.
 
@@ -82,6 +84,17 @@ How flashes are measured, summed up in the [analysis model](architecture/analysi
 - [ADR 0064](adr/0064-the-frame-before-is-always-inside-the-lookback.md): the frame before is compared also when it is more than 66 ms old
 - [ADR 0065](adr/0065-run-rings-hold-frame-numbers-in-one-plane-per-ring-place.md): how the counting stage stores its runs, with the measured memory and speed
 - [ADR 0066](adr/0066-a-failure-is-an-unbroken-span-of-frames-over-the-area-limit.md): what one failure is and which numbers it holds
+
+How regular patterns are measured, summed up in the [pattern model](architecture/pattern-model.md):
+
+- [ADR 0093](adr/0093-four-rule-sets-judge-regular-patterns-with-itu-r-numbers-for-nhk-jba.md): which rule sets judge patterns, and the limits of each
+- [ADR 0094](adr/0094-stripes-count-when-they-differ-by-the-flash-critical-difference.md): stripes count when they differ by the flash critical difference
+- [ADR 0095](adr/0095-pattern-band-of-0-41-to-18-5-cycles-per-degree.md): stripe pairs count between 0.41 and 18.5 cycles per degree
+- [ADR 0096](adr/0096-find-patterns-by-chains-of-edges-along-scan-lines.md): patterns are chains of edges along scan lines, with the regularity tolerance
+- [ADR 0097](adr/0097-checkerboards-are-not-counted.md): checkerboards are not counted
+- [ADR 0098](adr/0098-a-pattern-counts-once-it-has-been-on-screen-for-half-a-second.md): a pattern counts after half a second on screen
+- [ADR 0099](adr/0099-pattern-area-is-the-pixels-of-one-connected-pattern.md): pattern area is the pixels of one connected pattern
+- [ADR 0100](adr/0100-pattern-motion-classes-from-polarity-flips.md): stationary, changing and flowing patterns
 
 The program:
 
@@ -170,6 +183,9 @@ How the work is run:
 - [Analysis model](architecture/analysis-model.md): how psecheck measures flashes, red flashes and
   scene changes under each rule set, with the limits, the algorithms, worked numbers and the
   source that decided each interpretation
+- [Pattern model](architecture/pattern-model.md): how psecheck finds regular patterns and judges
+  them under ITU-R, Ofcom, ISO and NHK/JBA, with the limits, the algorithm, the measured cost and
+  the tests the implementation must generate
 
 ## Standards digests
 
@@ -194,6 +210,9 @@ UNVERIFIED marks.
 - [Flash measurement details](research/flash-measurement-details.md): what the standards leave open
   about measuring flashes, and the published sources for each gap
 - [Pattern hazards](research/pattern-hazards.md): the science and the rules on regular patterns
+- [Pattern prototype](research/pattern-prototype.md): what a prototype of the pattern model
+  measured on generated videos and on the reference clips, with the candidate values that lost
+  and the definition of every generated test
 - [Language and decoding stack](research/language-and-decoding-stack.md): the language comparison
   and FFmpeg facts
 - [Existing tools](research/existing-tools.md): Harding FPA, PEAT, IRIS and others, and how psecheck

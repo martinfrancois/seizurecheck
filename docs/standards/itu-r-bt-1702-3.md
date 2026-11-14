@@ -128,6 +128,8 @@ HDR reading uses "160 or above" and "more than 1/8" in the same way
 | Overscan (Note 4) | [ADR 0036](../adr/0036-analyse-the-whole-frame.md) |
 | The HDR boundary at exactly 1/17 and at 160 cd/m2 | [ADR 0052](../adr/0052-itu-r-guideline-1-wording-decides-the-hdr-flash-boundary.md): Guideline 1 as written |
 | SDR content with the darker image at 160 cd/m2 or more (Guideline 1 applies the Michelson rule to HDR only) | [ADR 0052](../adr/0052-itu-r-guideline-1-wording-decides-the-hdr-flash-boundary.md): no transition exists there for SDR content |
-| "Clearly discernible" stripes, regularity, how pattern area is measured, pattern duration | Open; step 2 of the four-step procedure, see [pattern hazards](../research/pattern-hazards.md) |
+| "Clearly discernible" stripes, regularity, how pattern area is measured | The [pattern model](../architecture/pattern-model.md): stripes that meet the critical difference between 0.41 and 18.5 cycles per degree ([ADR 0094](../adr/0094-stripes-count-when-they-differ-by-the-flash-critical-difference.md), [ADR 0095](../adr/0095-pattern-band-of-0-41-to-18-5-cycles-per-degree.md)), found as chains of edges along scan lines ([ADR 0096](../adr/0096-find-patterns-by-chains-of-edges-along-scan-lines.md)), with the area of each connected pattern ([ADR 0099](../adr/0099-pattern-area-is-the-pixels-of-one-connected-pattern.md)) |
+| Pattern duration | [ADR 0098](../adr/0098-a-pattern-counts-once-it-has-been-on-screen-for-half-a-second.md): 0.5 s or longer, ISO's number |
+| Checkerboards; how slow a drift is stationary and what flows smoothly | [ADR 0097](../adr/0097-checkerboards-are-not-counted.md) and [ADR 0100](../adr/0100-pattern-motion-classes-from-polarity-flips.md) |
 | Viewing distance for patterns | [ADR 0022](../adr/0022-pattern-viewing-distance-default.md) |
 | Who may override: Note 1 allows regional and distributor variations | psecheck reports against the Recommendation's text only |
