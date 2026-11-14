@@ -109,6 +109,34 @@ impl Clock {
             .expect("the newest frame is within every span")
     }
 
+    /// The timestamp of frame `number`, which must be the newest frame, the
+    /// frame before it, or a frame within the retention of the newest one.
+    ///
+    /// # Panics
+    ///
+    /// When the clock no longer keeps the frame.
+    pub(crate) fn timestamp_of(&self, number: FrameNumber) -> Timestamp {
+        let time_base = self.time_base.expect("set by the first frame");
+        let &(_, pts) = self
+            .recent
+            .iter()
+            .find(|&&(kept, _)| kept == number)
+            .expect("the clock keeps the frames a counting window reaches");
+        Timestamp { pts, time_base }
+    }
+
+    /// Whether the time from `earlier` to `later`, two timestamps of this
+    /// video, is longer than `span`. Unlike [`Self::oldest_within`], the two
+    /// may be as far apart as the video is long.
+    pub(crate) fn is_longer_apart(
+        &self,
+        earlier: Timestamp,
+        later: Timestamp,
+        span: Interval,
+    ) -> bool {
+        !self.is_within(earlier.pts, later.pts, span, Edge::Inside)
+    }
+
     /// Whether the frame at `earlier` is within `span` before the frame at
     /// `now`: `(now - earlier) * time base <= span`, cross-multiplied.
     fn is_within(&self, earlier: i64, now: i64, span: Interval, edge: Edge) -> bool {

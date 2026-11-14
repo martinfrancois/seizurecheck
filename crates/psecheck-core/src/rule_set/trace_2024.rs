@@ -99,14 +99,14 @@ pub const TRACE_2024: RuleSet = RuleSet {
         // 200 cd/m2 for SDR television: the white of the SDR screen.
         critical_difference: CriticalDifference {
             least_change_cd_m2: SDR_WHITE_CD_M2 * LEAST_CHANGE_PERCENT / 100,
-            darker_state_below_cd_m2: SDR_WHITE_CD_M2 * DARKER_STATE_BELOW_PERCENT / 100,
+            darker_state_below_cd_m2: Some(SDR_WHITE_CD_M2 * DARKER_STATE_BELOW_PERCENT / 100),
             bright_state_contrast: Some(BRIGHT_STATE_CONTRAST),
         },
         // The same shares of the HDR reference luminance, on the displayed
         // light of PQ and HLG content.
         hdr_critical_difference: CriticalDifference {
             least_change_cd_m2: HDR_REFERENCE_CD_M2 * LEAST_CHANGE_PERCENT / 100,
-            darker_state_below_cd_m2: HDR_REFERENCE_CD_M2 * DARKER_STATE_BELOW_PERCENT / 100,
+            darker_state_below_cd_m2: Some(HDR_REFERENCE_CD_M2 * DARKER_STATE_BELOW_PERCENT / 100),
             bright_state_contrast: Some(BRIGHT_STATE_CONTRAST),
         },
         // "Qualifying duration": 66 ms or less to reach the critical
@@ -122,6 +122,10 @@ pub const TRACE_2024: RuleSet = RuleSet {
         chromaticity_distance: RED_CHROMATICITY_DISTANCE,
         distance_evidence: RED_DISTANCE_HAS_THIN_EVIDENCE,
     },
+    // The text has no tier above the flash limit and no rule for scene
+    // changes.
+    relaxed_tier: None,
+    scene_change: None,
     interpretations: &[
         PQ_AT_ITS_ABSOLUTE_LUMINANCE,
         HLG_ON_A_1000_CD_M2_DISPLAY,

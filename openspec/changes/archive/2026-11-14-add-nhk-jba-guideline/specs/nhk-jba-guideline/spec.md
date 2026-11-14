@@ -1,0 +1,528 @@
+# Spec Delta
+
+## ADDED Requirements
+
+### Requirement: On SDR content a luminance transition is a change of 20 cd/m2 or more
+
+Rule 1 (2) of the NHK/JBA guideline, revision of 1 April 2020, judges flashing from a luminance
+change of 10 percent or more. A change in screen luminance SHALL count as a transition on SDR
+content when the brighter state exceeds the darker one by 20 cd/m2 or more, whatever the level of
+the darker state. Luminance is compared in units of 1/65,536 cd/m2.
+
+#### Scenario: A change of exactly 20 cd/m2
+
+- **WHEN** a frame of 16-bit sRGB content flashes between grey 60 and grey 22,892, which are 929
+  and 1,311,649 units, exactly 20 cd/m2 apart
+- **THEN** each change is a transition
+
+#### Scenario: A change one unit below 20 cd/m2
+
+- **WHEN** a frame of 16-bit sRGB content flashes between grey 14 and grey 22,886, which are
+  1,310,719 units apart
+- **THEN** no change is a transition
+
+#### Scenario: A darker state above 160 cd/m2
+
+- **WHEN** a frame of 16-bit sRGB content flashes between grey 59,638, which is 161.48 cd/m2, and
+  grey 62,791, exactly 20 cd/m2 above it
+- **THEN** each change is a transition
+- **AND** between grey 59,547 and grey 62,706, one unit less apart, none is
+
+### Requirement: The percentages of the guideline are shares of a 200 cd/m2 peak
+
+The guideline states its luminance changes for SDR content as 10 and 20 percent and does not say
+of what. The rule set SHALL read them as 20 and 40 cd/m2: the guideline's own reading for HDR
+content puts those numbers in their place, and its note 1 sets the peak of an SDR signal to 200
+cd/m2. This is an interpretation, recorded in ADR 0050, and a result on sRGB content or SDR video
+lists it as `percentages-are-shares-of-the-sdr-peak`.
+
+#### Scenario: The limits in cd/m2
+
+- **WHEN** a caller reads the limits of the rule set for SDR content
+- **THEN** the critical difference is 20 cd/m2, and the strength limits of the relaxed tier and
+  of scene changes are 40 cd/m2
+
+### Requirement: More than three flashes within one second are held against the relaxed tier
+
+Under rule 1, a pixel SHALL belong to the flash area when it has more than three flashes, counted
+as more than six transitions, within one second. Rule 1 (2) names an area above one quarter of
+the screen: while the flash area is more than 25% of the pixels of the frame, the relaxed tier of
+rule 1 (3) SHALL decide. An area of exactly 25% is no finding.
+
+#### Scenario: Six transitions within one second
+
+- **WHEN** the whole frame has six transitions within one second
+- **THEN** the rule set passes without a warning
+
+#### Scenario: Seven gentle transitions within one second
+
+- **WHEN** the whole frame changes seven times within one second between 8-bit sRGB grey 108 and
+  grey 142, which are 24.11 cd/m2 apart
+- **THEN** the rule set passes with a warning that names rule 1 (3)
+
+#### Scenario: The seventh transition exactly one second after the first
+
+- **WHEN** the seventh transition is 30 frames after the first at 30 frames per second
+- **THEN** the rule set passes without a warning
+- **AND** at 29 frames it passes with a warning
+
+#### Scenario: Exactly a quarter of an eight by eight frame
+
+- **WHEN** 16 of the 64 pixels have seven transitions within one second
+- **THEN** the rule set passes without a warning
+- **AND** with 17 pixels it passes with a warning
+
+#### Scenario: Other frame rates
+
+- **WHEN** seven transitions span 23 frames at 24 frames per second, 59 frames at 60, or 29
+  frames at 30,000/1,001
+- **THEN** the rule set passes with a warning
+- **AND** with one frame more at each rate it passes without one
+
+### Requirement: The relaxed tier allows at most five flashes within one second
+
+Under rule 1 (3), the rule set SHALL fail at a frame when the flash area is over the area limit
+and the pixels with more than five flashes, counted as more than ten transitions, within one
+second are more than 25% of the pixels of the frame. The failure SHALL name rule 1 (3) and this
+limit.
+
+#### Scenario: Ten transitions within one second
+
+- **WHEN** the whole frame has ten gentle transitions within one second
+- **THEN** the rule set passes with a warning
+
+#### Scenario: Eleven transitions within one second
+
+- **WHEN** the whole frame has eleven gentle transitions within one second
+- **THEN** the rule set fails for more than five flashes, with 11 transitions in the failure
+- **AND** with the eleventh exactly one second after the first, it passes with a warning
+
+#### Scenario: Fast flashes on exactly a quarter of the frame
+
+- **WHEN** 16 of 64 pixels have eleven transitions within one second and one more pixel has seven
+- **THEN** the rule set passes with a warning
+- **AND** with 17 pixels at eleven transitions it fails
+
+### Requirement: The relaxed tier allows a luminance change of 40 cd/m2 or less
+
+Under rule 1 (3), the luminance change is kept to 20 percent or less. The rule set SHALL fail at
+a frame when the flash area is over the area limit and those of its pixels that have a run
+stronger than the strength limit within one second are more than 25% of the pixels of the frame.
+On SDR content the strength limit is 40 cd/m2, and a change of exactly 40 cd/m2 stays within the
+tier. The failure SHALL name rule 1 (3) and this limit.
+
+#### Scenario: A change of exactly 40 cd/m2
+
+- **WHEN** half of a frame of 16-bit sRGB content changes seven times within one second between
+  grey 407 and grey 31,789, which are 2,621,440 units apart, exactly 40 cd/m2
+- **THEN** the rule set passes with a warning
+
+#### Scenario: A change one unit above 40 cd/m2
+
+- **WHEN** the two greys are 522 and 31,799, which are 2,621,441 units apart
+- **THEN** the rule set fails for the strength
+
+#### Scenario: Strong flashes on exactly a quarter of the frame
+
+- **WHEN** 16 of 64 pixels change seven times within one second between black and white and one
+  more pixel changes as often between grey 108 and grey 142
+- **THEN** the rule set passes with a warning
+- **AND** with 17 pixels between black and white it fails
+
+#### Scenario: A strong flash more than a second ago
+
+- **WHEN** a flash between black and white is followed, more than one second later, by seven
+  transitions between black and grey 90 within one second
+- **THEN** the rule set passes with a warning
+- **AND** when the seven runs within one second include the strong flash, it fails
+
+### Requirement: The strength of a run is its largest change
+
+The strength of a run SHALL be the largest change between the luminance before its first member
+and any of its members. How the strength is measured is recorded in ADR 0086.
+
+#### Scenario: A run in two steps
+
+- **WHEN** half of a frame of 8-bit sRGB content repeats grey 0, grey 90, grey 125, grey 125,
+  grey 90 and grey 0, which are 0, 20.45 and 41.02 cd/m2, at 30 frames per second
+- **THEN** the rule set fails for the strength, because the two steps up are one run that ends
+  41.02 cd/m2 above the black before it
+
+#### Scenario: A fall after a slow rise
+
+- **WHEN** half of an eight by eight frame of 8-bit sRGB content rises from black by 29.99 cd/m2
+  in one frame and by 24.11 cd/m2 more over the next two frames, falls back to black in one
+  frame, and repeats that every six frames at 30 frames per second
+- **THEN** the rule set fails for the strength of the relaxed tier, because each fall is a run of
+  54.10 cd/m2
+- **AND** with a rise of 20.45 and 18.48 cd/m2 and a fall of 38.92 cd/m2 it passes with a warning
+
+### Requirement: The relaxed tier allows no more than two seconds in a row
+
+Under rule 1 (3), flashing above the criterion of rule 1 (2) never goes on for more than 2
+seconds. The rule set SHALL fail from the frame at which the duration of the flashing is longer
+than 2 seconds, and the failure SHALL name rule 1 (3), this limit, and the two transitions the
+duration runs between. A duration of exactly 2 seconds stays within the tier.
+
+#### Scenario: Exactly two seconds
+
+- **WHEN** the whole frame has a gentle transition every third frame from frame 3 to frame 63 at
+  30 frames per second
+- **THEN** the rule set passes with a warning
+
+#### Scenario: One frame more than two seconds
+
+- **WHEN** the transitions go from frame 3 to frame 60 and one more comes at frame 64
+- **THEN** the rule set fails from frame 64 to frame 74, and the failure names the transitions at
+  frame 3 and frame 64
+
+#### Scenario: Other frame rates
+
+- **WHEN** such flashing lasts 48 frames at 24 frames per second, 120 frames at 60, or 59 frames
+  at 30,000/1,001
+- **THEN** the rule set passes with a warning
+- **AND** with one frame more at each rate it fails for the duration
+
+### Requirement: The duration runs between transitions of the flash area
+
+The duration SHALL run from the oldest transition of the flash area within the second before the
+first frame at which the flash area is over the area limit, to the latest transition of the
+flash area while it stays over the limit. This is an interpretation, recorded in ADR 0050 and
+ADR 0086.
+
+#### Scenario: A pause
+
+- **WHEN** two seconds of such flashing are followed by 36 frames without a transition and by two
+  more seconds of flashing
+- **THEN** the rule set passes with two warnings
+
+### Requirement: A pixel with more transitions than the analysis keeps dates the flashing early
+
+Where a pixel had more transitions in the first second of the flashing than the analysis keeps
+for it, the duration SHALL run from the first frame of that second, and the result SHALL list
+the interpretation `relaxed-duration-from-the-start-of-the-second`. This is an interpretation,
+recorded in ADR 0086.
+
+#### Scenario: More transitions than the analysis keeps
+
+- **WHEN** at 60 frames per second a quarter of the frame changes at every frame from frame 1 on,
+  and from frame 106 on one more pixel has more than three flashes within one second
+- **THEN** the duration runs from frame 47, the first frame of the second before frame 106, and
+  the result lists `relaxed-duration-from-the-start-of-the-second`
+- **AND** the rule set passes with a warning when the fast changes end at frame 167, and fails
+  when they end at frame 168
+
+### Requirement: A red transition follows the definition of ISO 9241-391
+
+Rule 1 (1) asks for particular care with flashing of "vivid red" and gives no number. The rule
+set SHALL use the definition of ISO 9241-391 for a red transition: exactly one of the two colours is
+a saturated red and they are more than 0.2 apart on the CIE 1976 u'v' diagram. This is an
+interpretation, recorded in ADR 0016, and a result lists it as `red-flash-by-the-iso-definition`.
+
+#### Scenario: Seven red transitions within one second
+
+- **WHEN** the whole frame changes seven times within one second between (197, 96, 37), a
+  saturated red, and (194, 66, 217), which is just more than 0.2 away and as bright
+- **THEN** the rule set fails with a red flash failure that names rule 1 (1) and the flash limit
+- **AND** with six such changes, or with the seventh exactly one second after the first, it
+  passes without a warning
+
+### Requirement: Red flashes have no relaxed tier
+
+The rule set SHALL fail at a frame when the pixels with more than three red flashes, counted as
+more than six red transitions, within one second are more than 25% of the pixels of the frame,
+whatever the strength and the duration of the flashing. This is an interpretation, recorded in
+ADR 0016, and a result lists it as `red-has-no-relaxed-tier`.
+
+#### Scenario: Red flashes that the tier would allow as luminance flashes
+
+- **WHEN** half of the frame changes seven times within one second between grey 60 and the red
+  primary, which are 33.48 cd/m2 apart
+- **THEN** the rule set fails for the red flashes, and the luminance flashes of the same pixels
+  draw the warning of the relaxed tier
+
+#### Scenario: Exactly a quarter of the frame
+
+- **WHEN** 16 of 64 pixels have seven red transitions within one second
+- **THEN** the rule set passes
+- **AND** with 17 pixels it fails
+
+### Requirement: A scene change is a strong transition on at least 80% of the frame
+
+Rule 2 limits inversions and abrupt scene changes whose luminance change exceeds 20 percent. A
+frame SHALL be a scene change when at least 80% of its pixels have a transition stronger than the
+strength limit at that frame, in either direction. On SDR content the strength limit is 40 cd/m2,
+with no condition on the darker state. The guideline gives no share of the frame. The 80% is an
+interpretation, recorded in ADR 0050, and a result lists it as
+`scene-change-on-most-of-the-frame`.
+
+#### Scenario: 80 percent of a ten by ten frame
+
+- **WHEN** 80 of 100 pixels change between black and white four times in turn within one second
+- **THEN** each change is a scene change and the rule set fails
+- **AND** with 79 pixels no change is a scene change and the rule set passes
+
+#### Scenario: A frame without an exact 80 percent
+
+- **WHEN** 40 of the 49 pixels of a seven by seven frame change in the same way
+- **THEN** each change is a scene change
+- **AND** with 39 pixels, where 80% are 39.2, none is
+
+#### Scenario: A change of exactly 40 cd/m2
+
+- **WHEN** a frame of 16-bit sRGB content changes between grey 407 and grey 31,789, exactly 40
+  cd/m2 apart
+- **THEN** no change is a scene change
+- **AND** between grey 522 and grey 31,799, one unit further apart, each change is one
+
+### Requirement: A scene change has the direction of its larger part
+
+The direction of a scene change SHALL be the one of the larger part of its pixels, and rising
+when the parts are equal.
+
+#### Scenario: Both directions at once
+
+- **WHEN** 50% of the frame goes from black to white while 30% goes from white to black
+- **THEN** the frame is a scene change in the rising direction
+- **AND** with 50% and 29% it is none
+
+#### Scenario: Equal parts
+
+- **WHEN** 40% of the frame goes up while 40% goes down at two frames, and each is followed by a
+  scene change in which 60% of the frame goes down
+- **THEN** the four scene changes alternate, rising and falling, and the rule set fails
+- **AND** when 60% of the frame goes up in the two others, the four are one run and the rule set
+  passes
+
+### Requirement: More than three scene changes within one second break the limit
+
+Under rule 2, scene changes SHALL be counted like the transitions of a pixel: consecutive scene
+changes in one direction are one run, a run counts once at its first scene change, and the rule
+set SHALL fail at a frame when more than three runs began within one second. The failure SHALL
+name rule 2 and the limit on scene changes. This is an interpretation, recorded in ADR 0050.
+
+#### Scenario: Three scene changes within one second
+
+- **WHEN** the whole frame changes between black and white three times within one second
+- **THEN** the rule set passes
+
+#### Scenario: Four scene changes within one second
+
+- **WHEN** it changes four times in turn within one second
+- **THEN** the rule set fails for scene changes, with 4 in the failure
+- **AND** with the fourth exactly one second after the first, it passes
+
+#### Scenario: Four steps in one direction
+
+- **WHEN** the whole frame goes from black to white in four steps of more than 40 cd/m2 each and
+  back to black in one
+- **THEN** the rule set passes, because the four steps up are one run
+
+#### Scenario: Flashing that breaks both rules
+
+- **WHEN** the whole frame changes between black and white seven times in turn within one second
+- **THEN** the rule set fails for scene changes from the fourth change and for the strength of
+  the relaxed tier from the seventh
+
+#### Scenario: Other frame rates
+
+- **WHEN** four scene changes span 23 frames at 24 frames per second, 59 frames at 60, or 29
+  frames at 30,000/1,001
+- **THEN** the rule set fails
+- **AND** with one frame more at each rate it passes
+
+### Requirement: SDR video is measured on a BT.1886 display
+
+Note 1 of the guideline sets the nominal peak of an SDR signal to 200 cd/m2, as ITU-R BT.1702
+does. For SDR video, the rule set SHALL use the BT.1886 photometric model with white at 200
+cd/m2. This is an interpretation, recorded in ADR 0042.
+
+#### Scenario: 10-bit code values around 20 cd/m2
+
+- **WHEN** half of a frame of 10-bit narrow-range SDR video changes seven times within one second
+  between code value 64 and code value 400, which is 20.06 cd/m2
+- **THEN** the rule set passes with a warning
+- **AND** with code value 399, 19.91 cd/m2, it passes without one
+
+#### Scenario: 10-bit code values around 40 cd/m2
+
+- **WHEN** the brighter code value is 512, which is 40.003 cd/m2
+- **THEN** the rule set fails for the strength of the relaxed tier, and four such changes of the
+  whole frame within one second fail for scene changes
+- **AND** with code value 511, 39.79 cd/m2, the seven changes pass with a warning and the four
+  pass
+
+#### Scenario: 8-bit code values above 160 cd/m2
+
+- **WHEN** half of a frame of 8-bit narrow-range SDR video changes seven times within one second
+  between code value 217, which is 162.80 cd/m2, and code value 227, 20.12 cd/m2 above it
+- **THEN** the rule set passes with a warning
+- **AND** between code values 216 and 226, which are 19.98 cd/m2 apart, it passes without one
+
+#### Scenario: A strong change above nominal white
+
+- **WHEN** half of a frame of 8-bit narrow-range SDR video changes seven times within one second
+  between code value 235, nominal white at 200 cd/m2, and code value 255, 46.67 cd/m2 above it
+- **THEN** the rule set fails for the strength of the relaxed tier, although the change is less
+  than a quarter of the darker state, and four such changes of the whole frame within one second
+  fail for scene changes
+- **AND** between code value 216, 160.86 cd/m2, and code value 235, 39.14 cd/m2 above it, the
+  seven changes pass with a warning
+
+### Requirement: PQ and HLG content gets the guideline's reading for HDR content
+
+The guideline restates its limits for HDR video that contains regions above 200 cd/m2. The rule
+set SHALL apply that reading to content with the PQ or the HLG transfer function, whatever its
+brightest region, and the limits for SDR content to sRGB content and SDR video. Which content
+counts as HDR is an interpretation, recorded in ADR 0050, and a result on PQ or HLG content
+lists it as `hdr-reading-for-pq-and-hlg-content`.
+
+#### Scenario: What a result on PQ content lists
+
+- **WHEN** a video with the PQ transfer function is analysed
+- **THEN** the result lists `hdr-reading-for-pq-and-hlg-content`
+- **AND** it does not list `percentages-are-shares-of-the-sdr-peak`, which a result on sRGB
+  content or SDR video lists
+
+### Requirement: On HDR content a transition is 20 cd/m2 or an eighth of a bright darker state
+
+Under the reading for HDR content, a change SHALL count as a transition when the darker state is
+below 160 cd/m2 and the brighter state exceeds it by 20 cd/m2 or more, or when the darker state
+is 160 cd/m2 or more and the change is more than 1/8 of the darker state. An eighth of the darker
+state is a Michelson contrast of 1/17, so the critical difference equals the one of ITU-R
+BT.1702-3 for HDR content.
+
+#### Scenario: PQ, 20 cd/m2 above black
+
+- **WHEN** half of a frame of 10-bit PQ content changes seven times within one second between
+  code value 64 and code value 377, which is 20.07 cd/m2
+- **THEN** the rule set passes with a warning
+- **AND** with code value 376, 19.80 cd/m2, it passes without one
+
+#### Scenario: PQ, an eighth of 1,000 cd/m2
+
+- **WHEN** the darker code value is 723, which is 1,004.19 cd/m2, and the brighter one 735,
+  1,138.60 cd/m2, more than the 1,129.72 that are an eighth above the darker state
+- **THEN** the rule set passes with a warning
+- **AND** with code value 734, 1,126.75 cd/m2, it passes without one, although the change is
+  122.56 cd/m2
+
+#### Scenario: PQ, exactly an eighth at exactly 160 cd/m2
+
+- **WHEN** half of a frame of 10-bit PQ content flashes between the colours (624, 505, 435),
+  exactly 160 cd/m2, and (516, 576, 545), exactly 180 cd/m2
+- **THEN** no change is a transition
+- **AND** between (451, 578, 348) and (570, 550, 624), each one unit of 1/65,536 cd/m2 darker,
+  each change is one, because the darker state is below 160 cd/m2 and the change is 20 cd/m2
+
+#### Scenario: HLG, 20 cd/m2 above black
+
+- **WHEN** half of a frame of 10-bit HLG content changes seven times within one second between
+  code value 64 and code value 362, which is 20.12 cd/m2
+- **THEN** the rule set passes with a warning
+- **AND** with code value 361, 19.96 cd/m2, it passes without one
+
+#### Scenario: HLG, an eighth of a bright darker state
+
+- **WHEN** the darker code value is 800, which is 356.30 cd/m2, and the brighter one 817, 403.05
+  cd/m2, more than the 400.84 that are an eighth above the darker state
+- **THEN** the rule set passes with a warning
+- **AND** with code value 816, 400.13 cd/m2, it passes without one
+
+#### Scenario: Stages shared with ITU-R BT.1702-3
+
+- **WHEN** PQ or HLG content is analysed against ITU-R BT.1702-3 and the NHK/JBA guideline
+- **THEN** one detection stage finds the luminance transitions of both
+
+### Requirement: On HDR content a strong change is a share of a bright darker state
+
+On PQ and HLG content, the strength limit of the relaxed tier and of scene changes SHALL be more
+than 40 cd/m2 for a darker state below 160 cd/m2 and more than 1/4 of the darker state from 160
+cd/m2 on, as the guideline's reading for HDR content states for both. For a run of the relaxed
+tier, the darker state is the lower of the luminance before the run and the luminance of its
+member.
+
+#### Scenario: PQ, 40 cd/m2 above black
+
+- **WHEN** half of a frame of 10-bit PQ content changes seven times within one second between
+  code value 64 and code value 432, which is 40.35 cd/m2
+- **THEN** the rule set fails for the strength of the relaxed tier, and four such changes of the
+  whole frame within one second fail for scene changes
+- **AND** with code value 431, 39.86 cd/m2, the seven changes pass with a warning and the four
+  pass
+
+#### Scenario: PQ, a quarter of 1,000 cd/m2
+
+- **WHEN** the darker code value is 723, which is 1,004.19 cd/m2, and the brighter one 745,
+  1,264.19 cd/m2, more than the 1,255.24 that are a quarter above the darker state
+- **THEN** the rule set fails for the strength of the relaxed tier, and four such changes of the
+  whole frame within one second fail for scene changes
+- **AND** with code value 744, 1,251.04 cd/m2, the seven changes pass with a warning and the four
+  pass, although the change is 246.84 cd/m2
+
+#### Scenario: PQ, both sides of 160 cd/m2
+
+- **WHEN** the darker code value is 551, which is 159.97 cd/m2
+- **THEN** the seven changes break the strength limit with code value 572, 201.49 cd/m2, and stay
+  within it with code value 571, 199.30 cd/m2
+- **AND** from code value 552, which is 161.75 cd/m2, they break it with code value 573, 203.70
+  cd/m2, and stay within it with code value 572
+
+#### Scenario: HLG, a quarter of a bright darker state
+
+- **WHEN** half of a frame of 10-bit HLG content changes seven times within one second between
+  code value 800, which is 356.30 cd/m2, and code value 831, 446.35 cd/m2, more than the 445.37
+  that are a quarter above the darker state
+- **THEN** the rule set fails for the strength of the relaxed tier, and four such changes of the
+  whole frame within one second fail for scene changes
+- **AND** with code value 830, 443.10 cd/m2, the seven changes pass with a warning and the four
+  pass
+
+#### Scenario: HLG, 40 cd/m2 below 160 cd/m2
+
+- **WHEN** the darker code value is 616, which is 100.29 cd/m2, and the brighter one 667, 40.002
+  cd/m2 above it
+- **THEN** the rule set fails for the strength of the relaxed tier
+- **AND** with code value 666, 139.35 cd/m2, it passes with a warning
+
+### Requirement: HDR content is measured at the peaks of note 1
+
+Note 1 of the guideline sets the nominal peak of an HLG signal to 1,000 cd/m2 and of a PQ signal
+to 10,000 cd/m2. The rule set SHALL measure PQ content at the luminance the PQ curve codes and
+HLG content on a display with its peak at 1,000 cd/m2, as ITU-R BT.1702-3 does, and a result
+SHALL name that photometric model. Red flashes on PQ and HLG content SHALL fail as on SDR
+content, without a relaxed tier.
+
+#### Scenario: The interpretations of a verdict on PQ content
+
+- **WHEN** PQ content is analysed against the rule set
+- **THEN** the result names the PQ model and lists `pq-at-its-absolute-luminance` first and
+  `hdr-reading-for-pq-and-hlg-content` second, and it does not list
+  `percentages-are-shares-of-the-sdr-peak`
+
+#### Scenario: The interpretations of a verdict on HLG content
+
+- **WHEN** HLG content is analysed against the rule set
+- **THEN** the result names the HLG model and lists `hlg-on-a-1000-cd-m2-display` first and
+  `hdr-reading-for-pq-and-hlg-content` second
+
+#### Scenario: Red flashes of PQ content
+
+- **WHEN** half of a frame of 10-bit PQ content in BT.2020 primaries changes seven times within
+  one second between the saturated red (600, 300, 300) and (554, 468, 184), 0.2000002 away on the
+  u'v' diagram and within 9 cd/m2 of the red
+- **THEN** the rule set fails for red flashes
+- **AND** with (554, 460, 408), 0.1999995 away, it passes without a warning
+
+### Requirement: The rule set states its edition and analysis version
+
+The rule set SHALL name its standard as "NHK/JBA guideline" and its edition as "revision of 1
+April 2020", and its verdicts are not provisional. Its analysis version SHALL be 1 and SHALL go
+up with every change that could alter a verdict against this guideline, as ADR 0032 records.
+Version 1 checks luminance flashes, red flashes and scene changes on SDR and HDR content.
+
+#### Scenario: The first analysis version
+
+- **WHEN** a video is analysed against this rule set
+- **THEN** the result names the NHK/JBA guideline, revision of 1 April 2020, analysis version 1,
+  not provisional

@@ -192,6 +192,31 @@ fn an_unknown_rule_set_lists_the_known_identifiers() {
 }
 
 #[test]
+fn the_nhk_jba_guideline_is_not_offered_until_the_report_can_show_its_results() {
+    let directory = scratch("the_nhk_jba_guideline_is_not_offered");
+    let video = still_video(&directory);
+
+    let help = psecheck(["--help"]);
+    assert!(!stdout(&help).contains("nhk-jba-2020"), "{}", stdout(&help));
+
+    let output = psecheck([
+        "--standard".as_ref(),
+        "nhk-jba-2020".as_ref(),
+        video.as_os_str(),
+    ]);
+    assert_eq!(output.status.code(), Some(2));
+    assert_eq!(stdout(&output), "");
+    let error = stderr(&output);
+    assert!(
+        error.contains("--standard nhk-jba-2020: the command offers no rule set"),
+        "{error}"
+    );
+    for identifier in IDENTIFIERS {
+        assert!(error.contains(identifier), "{identifier} missing: {error}");
+    }
+}
+
+#[test]
 fn a_video_without_a_change_of_light_passes_every_rule_set() {
     let directory = scratch("a_video_without_a_change_of_light_passes_every_rule_set");
     let video = still_video(&directory);

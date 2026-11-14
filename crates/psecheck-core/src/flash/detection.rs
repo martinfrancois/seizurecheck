@@ -23,6 +23,15 @@ impl Direction {
     }
 }
 
+/// A transition of one pixel with the luminance it is measured from.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Measured {
+    direction: Direction,
+    /// The earlier luminance the newest one is compared with: the lowest
+    /// low before a rise, the highest high before a fall.
+    origin: u32,
+}
+
 /// The transition of one pixel at the newest frame, if it has one.
 ///
 /// `now` is the pixel's luminance at the newest frame and `earlier` its
@@ -42,6 +51,16 @@ pub(crate) fn transition(
     earlier: impl IntoIterator<Item = u32>,
     critical: CriticalDifference,
 ) -> Option<Direction> {
+    measured(now, earlier, critical).map(|found| found.direction)
+}
+
+/// The transition of one pixel at the newest frame with the luminance it is
+/// measured from, if the pixel has one.
+fn measured(
+    now: u32,
+    earlier: impl IntoIterator<Item = u32>,
+    critical: CriticalDifference,
+) -> Option<Measured> {
     let mut earlier = earlier.into_iter();
     let before = earlier.next().filter(|&before| before != now)?;
     // At most one of the two is ever set: the search stops at the first
@@ -64,8 +83,14 @@ pub(crate) fn transition(
         }
     }
     match (lowest, highest) {
-        (Some(low), _) if critical.is_reached(low, now) => Some(Direction::Rising),
-        (_, Some(high)) if critical.is_reached(now, high) => Some(Direction::Falling),
+        (Some(low), _) if critical.is_reached(low, now) => Some(Measured {
+            direction: Direction::Rising,
+            origin: low,
+        }),
+        (_, Some(high)) if critical.is_reached(now, high) => Some(Measured {
+            direction: Direction::Falling,
+            origin: high,
+        }),
         _ => None,
     }
 }
@@ -92,5 +117,36 @@ pub(crate) fn detect(
         any |= found.is_some();
         found
     }));
+    any
+}
+
+/// The transition of every pixel at the newest frame, like [`detect`], with
+/// the luminance each transition is measured from.
+///
+/// `origins` gets, for a pixel with a transition, the lowest low before its
+/// rise or the highest high before its fall, and for every other pixel its
+/// luminance at the newest frame. So the change between a pixel's origin and
+/// its luminance now is the strength of its transition, and no change where
+/// it has none.
+pub(crate) fn detect_with_origins(
+    now: &[u32],
+    earlier: &[&[u32]],
+    critical: CriticalDifference,
+    transitions: &mut Vec<Option<Direction>>,
+    origins: &mut Vec<u32>,
+) -> bool {
+    let mut any = false;
+    transitions.clear();
+    origins.clear();
+    for (pixel, &luminance) in now.iter().enumerate() {
+        let found = measured(
+            luminance,
+            earlier.iter().map(|plane| plane[pixel]),
+            critical,
+        );
+        any |= found.is_some();
+        transitions.push(found.map(|found| found.direction));
+        origins.push(found.map_or(luminance, |found| found.origin));
+    }
     any
 }

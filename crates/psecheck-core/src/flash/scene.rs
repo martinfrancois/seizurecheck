@@ -1,0 +1,81 @@
+//! Scene changes: frames in which most pixels have a strong transition at
+//! once, counted like the transitions of one pixel.
+//!
+//! The model is decided in
+//! `docs/adr/0050-nhk-jba-limits-in-candela-with-a-relaxed-tier-and-scene-changes.md`.
+
+use super::clock::FrameNumber;
+use super::counting::Counter;
+use super::detection::Direction;
+use crate::rule_set::{SceneChangeRule, StrengthLimit};
+
+/// The scene changes of one video under one rule.
+#[derive(Clone, Debug)]
+pub(crate) struct SceneChanges {
+    rule: SceneChangeRule,
+    /// The one of the rule's strength limits that applies to the content.
+    strength: StrengthLimit,
+    /// The runs of scene changes, kept like the runs of a frame of one
+    /// pixel.
+    counter: Counter,
+}
+
+impl SceneChanges {
+    /// No scene change yet, for content that `strength` applies to.
+    pub(crate) fn new(rule: SceneChangeRule, strength: StrengthLimit) -> Self {
+        Self {
+            rule,
+            strength,
+            counter: Counter::new(1, 1, &[rule.run_limit]),
+        }
+    }
+
+    /// Takes the transitions of frame `now` and returns how many pixels took
+    /// part in a scene change, when the frame is one.
+    ///
+    /// `origins` holds the luminance each transition is measured from and
+    /// `luminance` the luminance at `now`. A pixel takes part with a
+    /// transition stronger than the rule's strength, in either direction.
+    /// The scene change has the direction of most of them, and rising when
+    /// as many rose as fell.
+    pub(crate) fn record(
+        &mut self,
+        transitions: &[Option<Direction>],
+        origins: &[u32],
+        luminance: &[u32],
+        frame_pixels: u64,
+        now: FrameNumber,
+    ) -> Option<u64> {
+        let strength = self.strength;
+        let mut rising: u64 = 0;
+        let mut falling: u64 = 0;
+        for ((transition, &origin), &luminance) in transitions.iter().zip(origins).zip(luminance) {
+            match transition {
+                Some(Direction::Rising) if strength.is_exceeded(origin, luminance) => rising += 1,
+                Some(Direction::Falling) if strength.is_exceeded(luminance, origin) => {
+                    falling += 1;
+                }
+                _ => {}
+            }
+        }
+        let taking_part = rising + falling;
+        if !self.rule.area.is_exceeded(taking_part, frame_pixels) {
+            return None;
+        }
+        let direction = if rising >= falling {
+            Direction::Rising
+        } else {
+            Direction::Falling
+        };
+        self.counter.record(&[Some(direction)], now, None);
+        Some(taking_part)
+    }
+
+    /// Whether more runs of scene changes than the rule allows began among
+    /// the frames from `window_from` on, the oldest frame inside the
+    /// counting window.
+    pub(crate) fn are_over_the_limit(&self, window_from: FrameNumber) -> bool {
+        let runs = usize::try_from(self.rule.run_limit).expect("a count fits in usize") + 1;
+        self.counter.flash_area(runs, window_from).bounds.is_some()
+    }
+}

@@ -29,7 +29,7 @@ const DARKER_STATE_BELOW_CD_M2: u32 = 160;
 /// for a darker image at 160 cd/m2 or above.
 const CRITICAL_DIFFERENCE: CriticalDifference = CriticalDifference {
     least_change_cd_m2: LEAST_CHANGE_CD_M2,
-    darker_state_below_cd_m2: DARKER_STATE_BELOW_CD_M2,
+    darker_state_below_cd_m2: Some(DARKER_STATE_BELOW_CD_M2),
     bright_state_contrast: None,
 };
 
@@ -88,6 +88,10 @@ pub const ISO_9241_391: RuleSet = RuleSet {
         chromaticity_distance: RED_CHROMATICITY_DISTANCE,
         distance_evidence: RED_DISTANCE_HAS_THIN_EVIDENCE,
     },
+    // The text has no tier above the flash limit and no rule for scene
+    // changes.
+    relaxed_tier: None,
+    scene_change: None,
     interpretations: &[
         SRGB_CONTENT_ON_A_200_CD_M2_SCREEN,
         SDR_VIDEO_ON_THE_OFCOM_TABLE,

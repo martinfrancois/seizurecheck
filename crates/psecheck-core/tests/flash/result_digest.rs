@@ -8,20 +8,22 @@
 
 use std::fmt::Write;
 
-use psecheck_core::analysis::{Failure, RuleSetResult, Verdict};
+use psecheck_core::analysis::{Failure, Limit, RuleSetResult, Verdict, Warning, WarningKind};
 use psecheck_core::rule_set::RuleSetId;
 use sha3::{Digest, Sha3_256};
 
+use crate::nhk_jba::trace_scene;
 use crate::trace::results;
 
 /// The analysis version and the SHA3-256 digest of the results, per rule set.
 ///
-/// A digest covers the Trace videos whose set applies to the rule set. When
-/// a digest changes, some verdict, failure, window or list of
-/// interpretations changed on them. If that is intended, raise
-/// `analysis_version` of the rule set, and put the new version and the new
-/// digest here in the same change.
-const PINNED: [(RuleSetId, u32, &str); 5] = [
+/// A digest covers the Trace videos whose set applies to the rule set. The
+/// one of the NHK/JBA guideline covers the videos for ITU-R BT.1702-3 and
+/// the 12 of Trace's set for scene changes. When a digest changes, some
+/// verdict, failure, warning, window or list of interpretations changed on
+/// them. If that is intended, raise `analysis_version` of the rule set, and
+/// put the new version and the new digest here in the same change.
+const PINNED: [(RuleSetId, u32, &str); 6] = [
     (
         RuleSetId::ItuRBt1702,
         3,
@@ -47,7 +49,29 @@ const PINNED: [(RuleSetId, u32, &str); 5] = [
         2,
         "6eee32b46fee116a11b168e4b136b675119fd66f94a8cb164d76d09cef1b89df",
     ),
+    (
+        RuleSetId::NhkJba,
+        1,
+        "bd35645bd70903c54052de52b687996a15745138b8332c3d90416480c5e85160",
+    ),
 ];
+
+/// The limit a failure broke, for the limits that only a rule set with a
+/// relaxed tier or a rule for scene changes has. A failure of the flash
+/// limit names none, so its line ends as it does without this text.
+fn limit_text(limit: Limit) -> String {
+    match limit {
+        Limit::Flashes => String::new(),
+        Limit::RelaxedFlashes => "; relaxed tier, flashes".to_owned(),
+        Limit::RelaxedStrength => "; relaxed tier, strength".to_owned(),
+        Limit::RelaxedDuration { since, until } => format!(
+            "; relaxed tier, duration from frame {} at pts {} to frame {} at pts {}",
+            since.frame, since.timestamp.pts, until.frame, until.timestamp.pts
+        ),
+        Limit::SceneChanges => "; scene changes".to_owned(),
+        other => panic!("a limit this digest has no text for: {other:?}"),
+    }
+}
 
 fn failure_line(failure: &Failure) -> String {
     let Failure {
@@ -60,6 +84,7 @@ fn failure_line(failure: &Failure) -> String {
         region_pixels,
         bounds,
         window,
+        limit,
         ..
     } = failure;
     // A rule set that measures the whole frame names no window, and its
@@ -72,13 +97,43 @@ fn failure_line(failure: &Failure) -> String {
     });
     format!(
         "  {kind}; {clause}; frames {}..={}; pts {}..={} x {}/{} s; {transitions} transitions; \
-         {area_pixels}/{region_pixels} pixels; columns {}..{}, rows {}..{}{window}\n",
+         {area_pixels}/{region_pixels} pixels; columns {}..{}, rows {}..{}{window}{}\n",
         start.frame,
         end.frame,
         start.timestamp.pts,
         end.timestamp.pts,
         start.timestamp.time_base.numerator(),
         start.timestamp.time_base.denominator(),
+        bounds.left,
+        bounds.right,
+        bounds.top,
+        bounds.bottom,
+        limit_text(*limit),
+    )
+}
+
+fn warning_line(warning: &Warning) -> String {
+    let Warning {
+        kind,
+        clause,
+        start,
+        end,
+        area_pixels,
+        region_pixels,
+        bounds,
+        ..
+    } = warning;
+    let kind = match kind {
+        WarningKind::RelaxedTier => "relaxed tier",
+        other => panic!("a warning this digest has no text for: {other:?}"),
+    };
+    format!(
+        "  warning: {kind}; {clause}; frames {}..={}; pts {}..={}; \
+         {area_pixels}/{region_pixels} pixels; columns {}..{}, rows {}..{}\n",
+        start.frame,
+        end.frame,
+        start.timestamp.pts,
+        end.timestamp.pts,
         bounds.left,
         bounds.right,
         bounds.top,
@@ -109,6 +164,9 @@ fn result_text(set: &str, test: &str, frames: u64, result: &RuleSetResult) -> St
     for failure in &result.failures {
         lines.push_str(&failure_line(failure));
     }
+    for warning in &result.warnings {
+        lines.push_str(&warning_line(warning));
+    }
     lines
 }
 
@@ -125,6 +183,19 @@ fn digest(id: RuleSetId) -> String {
             trace.analysis.frames,
             result,
         ));
+    }
+    // Trace's set for scene changes names no standard. Only the NHK/JBA
+    // guideline has a rule for them, so only its digest covers the set.
+    if id == RuleSetId::NhkJba {
+        for scene in trace_scene::results() {
+            let result = scene.analysis.result(id).expect("a selected rule set");
+            hasher.update(result_text(
+                trace_scene::SET,
+                &scene.test,
+                scene.analysis.frames,
+                result,
+            ));
+        }
     }
     hasher
         .finalize()

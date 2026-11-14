@@ -12,11 +12,11 @@
 use std::fmt;
 use std::num::{NonZeroU32, NonZeroU64};
 
-use psecheck_core::analysis::{Analysis, Bounds, Failure, RuleSetResult, Verdict, Window};
+use psecheck_core::analysis::{Analysis, Bounds, Failure, Limit, RuleSetResult, Verdict, Window};
 use psecheck_core::colour::{ColourDescription, Matrix, Primaries, Range, Transfer};
 use psecheck_core::frame::{FrameFormat, TimeBase, Timestamp};
 use psecheck_core::photometry::{HLG_PEAK_CD_M2, PQ_PEAK_CD_M2, PhotometricModel, SDR_WHITE_CD_M2};
-use psecheck_core::rule_set::{AreaTest, Comparison, FlashKind, Region, RuleSet};
+use psecheck_core::rule_set::{AreaTest, Comparison, FlashKind, RULE_SETS, Region, RuleSet};
 use psecheck_core::viewing_condition::{
     DEFAULT_DISPLAY_HEIGHT, DEFAULT_DISPLAY_WIDTH,
     DEFAULT_PATTERN_VIEWING_DISTANCE_TENTHS_OF_PICTURE_HEIGHTS, ViewingCondition,
@@ -74,6 +74,22 @@ fn denominator(time_base: TimeBase) -> NonZeroU64 {
         .expect("a time base has a denominator above 0")
 }
 
+/// Whether the report has a place for every result the rule set can give.
+///
+/// It has none yet for the limits of a relaxed tier, for the warning of a pass through one, or
+/// for scene changes, so the NHK/JBA guideline is not offered. Why, and what must exist before it
+/// is:
+/// `docs/adr/0088-the-command-offers-a-rule-set-once-the-report-can-show-its-results.md`.
+fn can_be_reported(rule_set: &RuleSet) -> bool {
+    rule_set.relaxed_tier.is_none() && rule_set.scene_change.is_none()
+}
+
+/// The rule sets the command offers, in psecheck's order: the core's rule sets whose results
+/// the report can show.
+pub fn offered_rule_sets() -> Vec<RuleSet> {
+    RULE_SETS.into_iter().filter(can_be_reported).collect()
+}
+
 /// One rule set's entry with what the summary needs besides it.
 #[derive(Debug, Clone)]
 pub struct Entry {
@@ -109,6 +125,13 @@ fn entry(
     decoder: &[report::Interpretation],
 ) -> Result<report::RuleSetResult, MappingError> {
     let rule_set = &result.rule_set;
+    if !can_be_reported(rule_set) || !result.warnings.is_empty() {
+        return Err(error(format!(
+            "the report can't show the results of the rule set {} yet: it has no place for a \
+             relaxed tier, its warnings or scene changes",
+            rule_set.standard
+        )));
+    }
     let id = rule_set.id.as_str().to_owned();
     let failures = result
         .failures
@@ -155,7 +178,7 @@ fn entry(
         },
         provisional: rule_set.provisional,
         failures,
-        // The core gives no warnings yet.
+        // A result with a warning was refused above.
         warnings: Vec::new(),
         interpretations,
         transition_counts,
@@ -193,6 +216,12 @@ fn failure(
         FlashKind::Red => report::FailureKind::RedFlash,
         other => return Err(error(format!("the report has no name for a {other}"))),
     };
+    if failure.limit != Limit::Flashes {
+        return Err(error(format!(
+            "a failure of {} breaks a limit the report has no measurement for",
+            rule_set.standard
+        )));
+    }
     // A red flash has the count and area limits of a luminance flash.
     let flash = &rule_set.luminance_flash;
     let limit = flash.transition_limit();
@@ -412,8 +441,10 @@ mod tests {
     use psecheck_core::frame::{
         BitDepth, FieldOrder, Frame, FrameFormat, Pixels, TimeBase, Timestamp,
     };
-    use psecheck_core::rule_set::RULE_SETS;
+    use psecheck_core::rule_set::{NHK_JBA_2020, RULE_SETS, RuleSet};
     use psecheck_core::viewing_condition::ViewingCondition;
+
+    use super::{Clock, entries, offered_rule_sets};
 
     /// The fields of the core's result, by the type that holds them, with what the mapping does
     /// with each. A field the core adds fails `every_field_of_the_core_s_result_is_mapped_or_left_out`
@@ -446,11 +477,21 @@ mod tests {
         ("RuleSetResult", "interpretations", "the interpretations"),
         (
             "RuleSetResult",
+            "warnings",
+            "refused when there is one: the report can't show it yet",
+        ),
+        (
+            "RuleSetResult",
             "window",
             "the window and the share of a windowed area",
         ),
         ("Failure", "kind", "the failure's kind"),
         ("Failure", "clause", "the clause"),
+        (
+            "Failure",
+            "limit",
+            "refused unless it is the flash limit, which the measurement states",
+        ),
         ("Failure", "start", "the start time"),
         ("Failure", "end", "the end time"),
         (
@@ -496,6 +537,16 @@ mod tests {
             "the count and area limits of both kinds",
         ),
         ("RuleSet", "red_flash", "the evidence note"),
+        (
+            "RuleSet",
+            "relaxed_tier",
+            "refused when there is one: the report can't show its limits yet",
+        ),
+        (
+            "RuleSet",
+            "scene_change",
+            "refused when there is one: the report can't show its limit yet",
+        ),
         (
             "RuleSet",
             "interpretations",
@@ -586,10 +637,14 @@ mod tests {
         ),
     ];
 
-    /// An analysis under every rule set of a frame that switches between saturated red and
-    /// black, which fails each of them with luminance flashes and red flashes, and WCAG inside a
-    /// window.
+    /// An analysis under every rule set the command offers of a frame that switches between
+    /// saturated red and black, which fails each of them with luminance flashes and red flashes,
+    /// and WCAG inside a window.
     fn failing_analysis() -> Analysis {
+        analysis_of_red_flashes(&offered_rule_sets())
+    }
+
+    fn analysis_of_red_flashes(rule_sets: &[RuleSet]) -> Analysis {
         let format = FrameFormat {
             width: 64,
             height: 36,
@@ -602,7 +657,7 @@ mod tests {
             },
             field_order: FieldOrder::Progressive,
         };
-        let mut analyzer = Analyzer::new(&RULE_SETS, ViewingCondition::Default, format)
+        let mut analyzer = Analyzer::new(rule_sets, ViewingCondition::Default, format)
             .expect("the format can be analysed");
         for frame in 0..20 {
             let colour: [u16; 3] = if frame % 2 == 0 {
@@ -671,7 +726,7 @@ mod tests {
     #[test]
     fn the_failing_analysis_fails_every_rule_set_with_both_kinds() {
         let analysis = failing_analysis();
-        assert_eq!(analysis.results.len(), RULE_SETS.len());
+        assert_eq!(analysis.results.len(), offered_rule_sets().len());
         for result in &analysis.results {
             assert_eq!(result.failures.len(), 2, "{}", result.rule_set.standard);
         }
@@ -681,6 +736,41 @@ mod tests {
                 .iter()
                 .any(|failure| failure.window.is_some())
         }));
+    }
+
+    #[test]
+    fn the_command_offers_every_rule_set_but_the_nhk_jba_guideline() {
+        let offered: Vec<&str> = offered_rule_sets()
+            .iter()
+            .map(|rule_set| rule_set.id.as_str())
+            .collect();
+        let others: Vec<&str> = RULE_SETS
+            .iter()
+            .map(|rule_set| rule_set.id.as_str())
+            .filter(|&id| id != "nhk-jba-2020")
+            .collect();
+        assert_eq!(offered, others);
+    }
+
+    /// When this test fails because the mapping gives a report, the report can show the
+    /// results of the NHK/JBA guideline: offer the rule set, and remove the test and
+    /// `can_be_reported`.
+    #[test]
+    fn a_result_under_the_nhk_jba_guideline_gets_no_report_yet() {
+        let analysis = analysis_of_red_flashes(&[NHK_JBA_2020]);
+        let clock = Clock {
+            first: Timestamp {
+                pts: 0,
+                time_base: TimeBase::new(1, 20).expect("a time base"),
+            },
+        };
+        let refused = entries(&analysis, clock, &[]).expect_err("no report");
+        assert_eq!(
+            refused.to_string(),
+            "the result of the analysis can't be put in a report: the report can't show the \
+             results of the rule set NHK/JBA guideline yet: it has no place for a relaxed tier, \
+             its warnings or scene changes"
+        );
     }
 
     #[test]

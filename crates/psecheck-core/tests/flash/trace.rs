@@ -1,17 +1,19 @@
 //! The Trace Center's test media for luminance flashes and red flashes:
 //! every definition of the sets below gets the verdict Trace's lists expect
 //! under every rule set its set applies to, apart from the expectations
-//! listed in `NOT_MET`.
+//! listed in `NOT_MET`. The lists state no result for the NHK/JBA guideline.
+//! It is analysed on the videos for the broadcast standards all the same,
+//! and the result digest pins what it finds there.
 
 use std::collections::BTreeSet;
 use std::sync::OnceLock;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::thread;
 
-use psecheck_core::analysis::Analysis;
+use psecheck_core::analysis::{Analysis, RuleSetResult};
 use psecheck_core::rule_set::{
-    FlashKind, ISO_9241_391, ITU_R_BT1702_3, OFCOM_ANNEX_1, RuleSet, RuleSetId, TRACE_2024,
-    WCAG_2_3_1,
+    FlashKind, ISO_9241_391, ITU_R_BT1702_3, NHK_JBA_2020, OFCOM_ANNEX_1, RuleSet, RuleSetId,
+    TRACE_2024, WCAG_2_3_1,
 };
 use psecheck_testgen::TraceMedia;
 use psecheck_testgen::trace::{
@@ -129,18 +131,25 @@ pub struct TraceResult {
     /// The verdict per kind of flash, where the set's list states it.
     pub expected_kinds: Option<KindVerdicts>,
     /// The rule sets the set's list applies to, as Trace names them and in
-    /// the order of the results of `analysis`.
+    /// the order of the first results of `analysis`.
     pub rule_sets: Vec<TraceRuleSet>,
+    /// The results of those rule sets and, after them, the result of the
+    /// NHK/JBA guideline on the videos for ITU-R BT.1702-3.
     pub analysis: Analysis,
 }
 
 impl TraceResult {
+    /// The results of the rule sets the set's list applies to.
+    fn listed(&self) -> &[RuleSetResult] {
+        &self.analysis.results[..self.rule_sets.len()]
+    }
+
     /// Whether the analysis found the listed verdict under each rule set the
     /// list applies to.
     fn agreement(&self) -> impl Iterator<Item = (TraceRuleSet, bool)> {
         self.rule_sets
             .iter()
-            .zip(&self.analysis.results)
+            .zip(self.listed())
             .map(|(&rule_set, result)| {
                 let agrees = matches!(
                     (self.expected, result.verdict),
@@ -151,12 +160,17 @@ impl TraceResult {
     }
 }
 
-/// Analyses `test` against the rule sets its set applies to.
+/// Analyses `test` against the rule sets its set applies to. A video for
+/// ITU-R BT.1702-3 is also analysed against the NHK/JBA guideline, which
+/// shares part of its limits and of its work.
 fn result_of(media: &TraceMedia, test: &TraceTest) -> TraceResult {
-    let (rule_sets, names): (Vec<RuleSet>, Vec<TraceRuleSet>) = RULE_SET_NAMES
+    let (mut rule_sets, names): (Vec<RuleSet>, Vec<TraceRuleSet>) = RULE_SET_NAMES
         .into_iter()
         .filter(|&(_, name)| test.verdict(name).is_some())
         .unzip();
+    if names.contains(&TraceRuleSet::ItuR) {
+        rule_sets.push(NHK_JBA_2020);
+    }
     let definition = media.definition(test).expect("a readable definition");
     TraceResult {
         set: test.set().to_owned(),
@@ -313,7 +327,7 @@ fn the_combined_sets_fail_for_the_kinds_their_lists_name() {
         let expected = result
             .expected_kinds
             .expect("a combined set lists a verdict per kind");
-        for rule_set in &result.analysis.results {
+        for rule_set in result.listed() {
             let fails_for =
                 |kind: FlashKind| rule_set.failures.iter().any(|failure| failure.kind == kind);
             assert_eq!(
@@ -345,7 +359,7 @@ fn the_red_sets_fail_for_red_flashes_alone() {
             .iter()
             .filter(|result| result.set.starts_with(prefix))
         {
-            for rule_set in &result.analysis.results {
+            for rule_set in result.listed() {
                 for failure in &rule_set.failures {
                     assert_eq!(
                         failure.kind,
@@ -388,6 +402,7 @@ fn every_set_is_analysed_against_the_rule_sets_it_applies_to() {
             RuleSetId::Wcag2_3_1,
             RuleSetId::Iso9241_391,
             RuleSetId::Trace2024,
+            RuleSetId::NhkJba,
         ]
     );
     assert_eq!(
@@ -396,6 +411,7 @@ fn every_set_is_analysed_against_the_rule_sets_it_applies_to() {
             RuleSetId::ItuRBt1702,
             RuleSetId::OfcomAnnex1,
             RuleSetId::Iso9241_391,
+            RuleSetId::NhkJba,
         ]
     );
     assert_eq!(rule_sets_of("wcagc_30fps_area01"), [RuleSetId::Wcag2_3_1]);
@@ -414,6 +430,7 @@ fn every_set_is_analysed_against_the_rule_sets_it_applies_to() {
     assert_eq!(videos(RuleSetId::Iso9241_391), 138);
     assert_eq!(videos(RuleSetId::Wcag2_3_1), 52);
     assert_eq!(videos(RuleSetId::Trace2024), 176);
+    assert_eq!(videos(RuleSetId::NhkJba), 138);
 }
 
 #[test]

@@ -38,7 +38,7 @@ const DARKER_STATE_BELOW_PERCENT: u32 = 80;
 /// `docs/adr/0042-photometric-model-per-standard-and-content-type.md`.
 const HDR_CRITICAL_DIFFERENCE: CriticalDifference = CriticalDifference {
     least_change_cd_m2: 20,
-    darker_state_below_cd_m2: 160,
+    darker_state_below_cd_m2: Some(160),
     bright_state_contrast: Some(MichelsonContrast {
         numerator: 1,
         denominator: 17,
@@ -110,7 +110,7 @@ pub const WCAG_2_3_1: RuleSet = RuleSet {
         // shares of the maximum are shares of that white.
         critical_difference: CriticalDifference {
             least_change_cd_m2: SDR_WHITE_CD_M2 * LEAST_CHANGE_PERCENT / 100,
-            darker_state_below_cd_m2: SDR_WHITE_CD_M2 * DARKER_STATE_BELOW_PERCENT / 100,
+            darker_state_below_cd_m2: Some(SDR_WHITE_CD_M2 * DARKER_STATE_BELOW_PERCENT / 100),
             // The Understanding page has a contrast rule for brighter
             // images, for HDR content only.
             bright_state_contrast: None,
@@ -133,6 +133,10 @@ pub const WCAG_2_3_1: RuleSet = RuleSet {
         chromaticity_distance: RED_CHROMATICITY_DISTANCE,
         distance_evidence: RED_DISTANCE_HAS_THIN_EVIDENCE,
     },
+    // The text has no tier above the flash limit and no rule for scene
+    // changes.
+    relaxed_tier: None,
+    scene_change: None,
     interpretations: &[
         SDR_VIDEO_ON_A_BT1886_DISPLAY,
         PQ_AT_ITS_ABSOLUTE_LUMINANCE,

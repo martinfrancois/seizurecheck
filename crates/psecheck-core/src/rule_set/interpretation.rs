@@ -14,6 +14,8 @@ pub enum ReliedOn {
     SrgbContent,
     /// When the content is SDR video.
     SdrVideoContent,
+    /// When the content has the sRGB transfer function or is SDR video.
+    SdrContent,
     /// When the content has the PQ transfer function.
     PqContent,
     /// When the content has the HLG transfer function.
@@ -32,6 +34,12 @@ pub enum ReliedOn {
     StatedViewingCondition,
     /// When a transition was dropped as part of a fine, balanced pattern.
     FinePatternDropped,
+    /// When more than the area limit had more flashes within one second than
+    /// the flash limit, so that a relaxed tier decided.
+    RelaxedTier,
+    /// When a pixel had more transitions than the analysis keeps for it in
+    /// the second in which flashing first went to a relaxed tier.
+    RelaxedDurationFromTheStartOfTheSecond,
 }
 
 /// A documented choice of how to measure what a standard leaves open.
@@ -222,4 +230,46 @@ pub(super) const FINE_BALANCED_PATTERNS_DO_NOT_COUNT: Interpretation = Interpret
     summary: "A transition did not count because it lies in no square of 0.1 degree that changes in one direction and the rising and falling transitions within 0.2 degree around it differ by a quarter of their number or less. The limit of a quarter has no published source: with every transition counted the verdict could be a fail.",
     record: "docs/adr/0055-wcag-fine-balanced-patterns-by-a-block-and-balance-test.md",
     relied_on: ReliedOn::FinePatternDropped,
+};
+
+pub(super) const PERCENTAGES_ARE_SHARES_OF_THE_SDR_PEAK: Interpretation = Interpretation {
+    id: "percentages-are-shares-of-the-sdr-peak",
+    summary: "On SDR content the 10 and 20 percent of the guideline are 20 and 40 cd/m2, shares of the 200 cd/m2 peak of its note 1 and the numbers of its own reading for HDR content, with no condition on the darker state.",
+    record: "docs/adr/0050-nhk-jba-limits-in-candela-with-a-relaxed-tier-and-scene-changes.md",
+    relied_on: ReliedOn::SdrContent,
+};
+
+pub(super) const HDR_READING_FOR_PQ_AND_HLG_CONTENT: Interpretation = Interpretation {
+    id: "hdr-reading-for-pq-and-hlg-content",
+    summary: "PQ and HLG content gets the guideline's reading for HDR content, whatever its brightest region: with a darker state below 160 cd/m2 a transition is a change of 20 cd/m2 or more and a strong change is one above 40 cd/m2, and from 160 cd/m2 on they are changes above 1/8 and above 1/4 of the darker state.",
+    record: "docs/adr/0050-nhk-jba-limits-in-candela-with-a-relaxed-tier-and-scene-changes.md",
+    relied_on: ReliedOn::HdrContent,
+};
+
+pub(super) const RELAXED_TIER_ABOVE_THREE_FLASHES: Interpretation = Interpretation {
+    id: "relaxed-tier-above-three-flashes",
+    summary: "More than 3 flashes within one second on more than a quarter of the frame pass only while no more than a quarter of the frame has more than 5 flashes within one second, no more than a quarter has a run of transitions above 40 cd/m2 or, on HDR content with a darker state of 160 cd/m2 or more, above a quarter of the darker state, and the flashing lasts no more than 2 seconds from the first transition of its first second to its latest.",
+    record: "docs/adr/0050-nhk-jba-limits-in-candela-with-a-relaxed-tier-and-scene-changes.md",
+    relied_on: ReliedOn::RelaxedTier,
+};
+
+pub(super) const RELAXED_DURATION_FROM_THE_START_OF_THE_SECOND: Interpretation = Interpretation {
+    id: "relaxed-duration-from-the-start-of-the-second",
+    summary: "Where a pixel had more than 11 transitions within the second in which flashing first exceeded 3 flashes on more than a quarter of the frame, the 2 seconds of the relaxed tier run from the first frame of that second.",
+    record: "docs/adr/0086-a-relaxed-tier-measures-strength-and-duration-from-the-run-rings.md",
+    relied_on: ReliedOn::RelaxedDurationFromTheStartOfTheSecond,
+};
+
+pub(super) const SCENE_CHANGE_ON_MOST_OF_THE_FRAME: Interpretation = Interpretation {
+    id: "scene-change-on-most-of-the-frame",
+    summary: "A scene change is a frame in which at least 80% of the pixels have a transition above 40 cd/m2 or, on HDR content with a darker state of 160 cd/m2 or more, above a quarter of the darker state, and scene changes are counted like the transitions of one pixel: consecutive ones in the same direction count once.",
+    record: "docs/adr/0050-nhk-jba-limits-in-candela-with-a-relaxed-tier-and-scene-changes.md",
+    relied_on: ReliedOn::Always,
+};
+
+pub(super) const RED_HAS_NO_RELAXED_TIER: Interpretation = Interpretation {
+    id: "red-has-no-relaxed-tier",
+    summary: "Red flashes fail above 3 within one second on more than a quarter of the frame, with no relaxed tier, because the guideline asks for particular care with red.",
+    record: "docs/adr/0016-iso-red-flash-definition-for-broadcast-standards.md",
+    relied_on: ReliedOn::Always,
 };

@@ -14,6 +14,7 @@
 mod interpretation;
 mod iso_9241_391;
 mod itu_r_bt1702;
+mod nhk_jba;
 mod ofcom_annex_1;
 mod trace_2024;
 mod wcag_2_3_1;
@@ -28,18 +29,20 @@ use crate::photometry::{
 pub use interpretation::{EvidenceNote, Interpretation, ReliedOn};
 pub use iso_9241_391::ISO_9241_391;
 pub use itu_r_bt1702::ITU_R_BT1702_3;
+pub use nhk_jba::NHK_JBA_2020;
 pub use ofcom_annex_1::OFCOM_ANNEX_1;
 pub use trace_2024::TRACE_2024;
 pub use wcag_2_3_1::WCAG_2_3_1;
 
 /// Every rule set psecheck has, in the order the standards table of the
 /// README lists them.
-pub const RULE_SETS: [RuleSet; 5] = [
+pub const RULE_SETS: [RuleSet; 6] = [
     ITU_R_BT1702_3,
     OFCOM_ANNEX_1,
     WCAG_2_3_1,
     ISO_9241_391,
     TRACE_2024,
+    NHK_JBA_2020,
 ];
 
 /// A transition must reach the critical difference within 66 ms, under every
@@ -51,9 +54,10 @@ pub const TRANSITION_LOOKBACK: Interval = Interval::milliseconds(66);
 /// The span in which flashes are counted: "any one second" in ITU-R BT.1702-3
 /// Annex 1 Guideline 1, "any one-second period" in Ofcom Annex 1 paragraph
 /// 3.1.1 and in the WCAG 2.2 definition of the flash thresholds, one second
-/// in ISO 9241-391 5.2.1 (2014 draft), and a "one-second span" in the Trace
-/// Center 2024 proposal. A transition exactly one second after another is
-/// outside it, see
+/// in ISO 9241-391 5.2.1 (2014 draft), a "one-second span" in the Trace
+/// Center 2024 proposal, and one second in rules 1 and 2 of the NHK/JBA
+/// guideline. A transition exactly one second after another is outside it,
+/// see
 /// `docs/adr/0044-count-runs-of-transitions-in-a-half-open-second.md`.
 pub const COUNTING_WINDOW: Interval = Interval::fraction(1, 1);
 
@@ -74,6 +78,9 @@ pub enum RuleSetId {
     Wcag2_3_1,
     /// The Trace Center 2024 proposal, which is not a standard.
     Trace2024,
+    /// The guideline of NHK and the Japan Commercial Broadcasters
+    /// Association on animation and similar visual techniques.
+    NhkJba,
 }
 
 impl RuleSetId {
@@ -88,6 +95,7 @@ impl RuleSetId {
             Self::Iso9241_391 => "iso-9241-391",
             Self::Wcag2_3_1 => "wcag-2-3-1",
             Self::Trace2024 => "trace-2024",
+            Self::NhkJba => "nhk-jba-2020",
         }
     }
 
@@ -96,7 +104,11 @@ impl RuleSetId {
     #[must_use]
     pub const fn is_proposal(self) -> bool {
         match self {
-            Self::ItuRBt1702 | Self::OfcomAnnex1 | Self::Iso9241_391 | Self::Wcag2_3_1 => false,
+            Self::ItuRBt1702
+            | Self::OfcomAnnex1
+            | Self::Iso9241_391
+            | Self::Wcag2_3_1
+            | Self::NhkJba => false,
             Self::Trace2024 => true,
         }
     }
@@ -186,7 +198,9 @@ pub struct CriticalDifference {
     /// more.
     pub least_change_cd_m2: u32,
     /// That rule applies when the darker state is below this many cd/m2.
-    pub darker_state_below_cd_m2: u32,
+    /// `None` when the text puts no condition on the darker state, so that
+    /// the rule applies to every state.
+    pub darker_state_below_cd_m2: Option<u32>,
     /// The contrast that makes a transition when the darker state is not
     /// below that level. `None` when the text has no rule for such states
     /// on this content, so that they have no transition.
@@ -200,7 +214,10 @@ impl CriticalDifference {
     #[must_use]
     pub fn is_reached(self, darker: u32, brighter: u32) -> bool {
         let units = u64::from(LUMINANCE_UNITS_PER_CD_M2);
-        if u64::from(darker) < u64::from(self.darker_state_below_cd_m2) * units {
+        let below_the_level = self
+            .darker_state_below_cd_m2
+            .is_none_or(|level| u64::from(darker) < u64::from(level) * units);
+        if below_the_level {
             u64::from(brighter.saturating_sub(darker)) >= u64::from(self.least_change_cd_m2) * units
         } else {
             self.bright_state_contrast
@@ -299,6 +316,55 @@ pub struct FinePatternTest {
     pub balance_box: VisualAngle,
     /// How far out of balance the box may be.
     pub balance: BalanceLimit,
+}
+
+/// A share of the darker state that limits a change, for darker states from
+/// a level on.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ShareOfTheDarkerState {
+    /// The share applies when the darker state is at this many cd/m2 or
+    /// above.
+    pub darker_state_from_cd_m2: u32,
+    /// The limit is `numerator / denominator` of the darker state.
+    pub numerator: u32,
+    /// See `numerator`.
+    pub denominator: u32,
+}
+
+/// A limit on how strong a change between a darker and a brighter state may
+/// be.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct StrengthLimit {
+    /// The change in cd/m2 the limit is at.
+    pub change_cd_m2: u32,
+    /// Whether a change of exactly the limit breaks it.
+    pub comparison: Comparison,
+    /// The limit for brighter states, which takes the place of the one in
+    /// cd/m2 there. `None` when the text has one limit for every state.
+    pub bright_state_share: Option<ShareOfTheDarkerState>,
+}
+
+impl StrengthLimit {
+    /// Whether the change between two luminances, both in units of 1/65,536
+    /// cd/m2, breaks the limit. `brighter` must not be below `darker`.
+    #[must_use]
+    pub fn is_exceeded(self, darker: u32, brighter: u32) -> bool {
+        let units = u128::from(LUMINANCE_UNITS_PER_CD_M2);
+        let change = u128::from(brighter.saturating_sub(darker));
+        let darker = u128::from(darker);
+        let share = self
+            .bright_state_share
+            .filter(|share| darker >= u128::from(share.darker_state_from_cd_m2) * units);
+        match share {
+            Some(share) => self.comparison.is_broken(
+                change * u128::from(share.denominator),
+                darker * u128::from(share.numerator),
+            ),
+            None => self
+                .comparison
+                .is_broken(change, u128::from(self.change_cd_m2) * units),
+        }
+    }
 }
 
 /// Which transitions reach the count.
@@ -503,6 +569,96 @@ impl FlashRule {
     }
 }
 
+/// Limits that take the place of the flash limit while flashing stays within
+/// all of them.
+///
+/// A rule set with a relaxed tier does not fail when more than its area limit
+/// has more flashes within [`COUNTING_WINDOW`] than its flash limit. It fails
+/// when that flashing also breaks one of the three limits here, each measured
+/// against the same area limit, and a pass through the tier draws a warning.
+/// Only luminance flashes have the tier: red flashes fail at the flash limit,
+/// see `docs/adr/0016-iso-red-flash-definition-for-broadcast-standards.md`.
+/// How the tier turns into a verdict is decided in
+/// `docs/adr/0050-nhk-jba-limits-in-candela-with-a-relaxed-tier-and-scene-changes.md`.
+///
+/// The analysis measures a tier on the whole frame, from every transition:
+/// it refuses a rule set that has one next to an area limit in a window or
+/// an admission rule other than [`Admission::All`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct RelaxedTier {
+    /// The clause a failure of the tier breaks.
+    pub clause: &'static str,
+    /// More flashes than this within [`COUNTING_WINDOW`] break the tier.
+    pub flash_limit: u32,
+    /// A run of transitions stronger than this breaks the tier, on SDR
+    /// content. A run's strength is the largest change between the luminance
+    /// before its first member and any of its members.
+    pub strength: StrengthLimit,
+    /// The same limit on PQ and HLG content.
+    pub hdr_strength: StrengthLimit,
+    /// Flashing above the flash limit of the rule that goes on for longer
+    /// than this breaks the tier.
+    pub longest: Interval,
+}
+
+impl RelaxedTier {
+    /// The most transitions a pixel may see within [`COUNTING_WINDOW`] under
+    /// the tier.
+    #[must_use]
+    pub const fn transition_limit(&self) -> u32 {
+        self.flash_limit * TRANSITIONS_PER_FLASH
+    }
+
+    /// The strength limit for content with this transfer function.
+    #[must_use]
+    pub const fn strength_for(&self, transfer: Transfer) -> StrengthLimit {
+        strength_for(transfer, self.strength, self.hdr_strength)
+    }
+}
+
+/// The one of two strength limits that applies to content with this
+/// transfer function.
+const fn strength_for(transfer: Transfer, sdr: StrengthLimit, hdr: StrengthLimit) -> StrengthLimit {
+    match transfer {
+        Transfer::Srgb | Transfer::SdrVideo => sdr,
+        Transfer::Pq | Transfer::Hlg => hdr,
+    }
+}
+
+/// The limits for scene changes: frames in which most pixels have a strong
+/// transition at once.
+///
+/// Scene changes are counted like the transitions of one pixel: consecutive
+/// scene changes in one direction are one run, and a run counts once. Like a
+/// [`RelaxedTier`], the rule belongs to a rule set that measures the whole
+/// frame and admits every transition.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct SceneChangeRule {
+    /// The clause a failure of this rule breaks.
+    pub clause: &'static str,
+    /// A pixel takes part in a scene change with a transition stronger than
+    /// this, on SDR content.
+    pub strength: StrengthLimit,
+    /// The same limit on PQ and HLG content.
+    pub hdr_strength: StrengthLimit,
+    /// A frame is a scene change when the pixels that take part break this
+    /// limit.
+    pub area: AreaLimit,
+    /// More runs of scene changes than this within [`COUNTING_WINDOW`] break
+    /// the rule.
+    pub run_limit: u32,
+}
+
+impl SceneChangeRule {
+    /// The strength limit for content with this transfer function.
+    #[must_use]
+    pub const fn strength_for(&self, transfer: Transfer) -> StrengthLimit {
+        strength_for(transfer, self.strength, self.hdr_strength)
+    }
+}
+
 /// What a rule set's red flashes have of their own.
 ///
 /// Everything else is the rule set's [`FlashRule`] for luminance flashes: a
@@ -546,6 +702,11 @@ pub struct RuleSet {
     /// What red flashes have of their own. Their other limits are those of
     /// `luminance_flash`.
     pub red_flash: RedFlashRule,
+    /// The limits that take the place of the flash limit for luminance
+    /// flashes, when the text has such a tier.
+    pub relaxed_tier: Option<RelaxedTier>,
+    /// The limits for scene changes, when the text has a rule for them.
+    pub scene_change: Option<SceneChangeRule>,
     /// The interpretations a verdict under this rule set can rely on.
     pub interpretations: &'static [Interpretation],
 }

@@ -19,7 +19,8 @@ use psecheck_core::viewing_condition::ViewingCondition;
 use psecheck_testgen::ColourEncoding;
 
 use crate::support::{
-    ALL_FAIL, ALL_PASS, BLACK, BROADCAST, Video, WHITE, analyse, grey, interpretation_ids, toggling,
+    ALL_FAIL, ALL_PASS, BLACK, BROADCAST, Fail, Video, WHITE, WITHOUT_A_TIER, analyse, grey,
+    interpretation_ids, toggling,
 };
 
 fn srgb_format(width: u32, height: u32) -> FrameFormat {
@@ -55,7 +56,12 @@ fn grey_frame(code: u16, timestamp: Timestamp) -> Frame {
 }
 
 fn analyzer() -> Analyzer {
-    Analyzer::new(&RULE_SETS, ViewingCondition::Default, srgb_format(2, 2)).expect("sRGB content")
+    Analyzer::new(
+        &WITHOUT_A_TIER,
+        ViewingCondition::Default,
+        srgb_format(2, 2),
+    )
+    .expect("sRGB content")
 }
 
 #[test]
@@ -72,7 +78,7 @@ fn pq_and_hlg_content_gets_a_verdict_under_every_rule_set() {
             .expect("a valid frame");
         analyzer.push(&frame).expect("the first frame");
         let analysis = analyzer.finish().expect("one frame");
-        assert_eq!(analysis.results.len(), 5, "{transfer}");
+        assert_eq!(analysis.results.len(), 6, "{transfer}");
         for result in &analysis.results {
             assert_eq!(result.verdict, Verdict::Pass, "{transfer}");
         }
@@ -292,7 +298,7 @@ fn only_the_iso_verdict_is_provisional() {
         .iter()
         .map(|result| result.rule_set.provisional)
         .collect();
-    assert_eq!(provisional, [false, false, false, true, false]);
+    assert_eq!(provisional, [false, false, false, true, false, false]);
 }
 
 #[test]
@@ -495,7 +501,8 @@ fn y_cb_cr_frames_are_converted_and_analysed() {
         .iter()
         .map(|result| result.verdict)
         .collect();
-    assert_eq!(verdicts, ALL_FAIL);
+    // Under the NHK/JBA guideline the changes are scene changes.
+    assert_eq!(verdicts, [Fail; 6]);
 }
 
 fn sdr_video_format() -> FrameFormat {
@@ -533,7 +540,7 @@ fn rule_sets_with_equal_limits_share_their_stages() {
     // proposal adds a contrast rule for bright states. ITU-R and Ofcom count
     // together. ISO and the proposal each merge fast flashes at their own
     // interval, WCAG drops fine patterns, and the proposal has its gate.
-    assert_eq!(stage_counts(&RULE_SETS, srgb_format(2, 2)), (1, 2, 4));
+    assert_eq!(stage_counts(&WITHOUT_A_TIER, srgb_format(2, 2)), (1, 2, 4));
     assert_eq!(stage_counts(&BROADCAST, srgb_format(2, 2)), (1, 1, 2));
     assert_eq!(
         stage_counts(&[ITU_R_BT1702_3, WCAG_2_3_1], srgb_format(2, 2)),
@@ -555,7 +562,7 @@ fn sdr_video_is_measured_once_per_assumed_display() {
     // ITU-R, WCAG and the Trace Center 2024 proposal assume a BT.1886
     // display, Ofcom and ISO the Ofcom table. Ofcom and ISO share photometry
     // and detection and count apart, and so do ITU-R and WCAG.
-    assert_eq!(stage_counts(&RULE_SETS, sdr_video_format()), (2, 3, 5));
+    assert_eq!(stage_counts(&WITHOUT_A_TIER, sdr_video_format()), (2, 3, 5));
     assert_eq!(stage_counts(&BROADCAST, sdr_video_format()), (2, 2, 3));
     assert_eq!(
         stage_counts(&[OFCOM_ANNEX_1, ISO_9241_391], sdr_video_format()),
@@ -584,13 +591,19 @@ fn hdr_content_is_measured_once_and_detected_per_contrast_rule() {
     // Counting splits as for SDR video. Red detection does not depend on the
     // critical difference.
     for transfer in [Transfer::Pq, Transfer::Hlg] {
-        assert_eq!(stage_counts(&RULE_SETS, hdr_format(transfer)), (1, 3, 5));
+        assert_eq!(
+            stage_counts(&WITHOUT_A_TIER, hdr_format(transfer)),
+            (1, 3, 5)
+        );
         assert_eq!(stage_counts(&BROADCAST, hdr_format(transfer)), (1, 2, 3));
         assert_eq!(
             stage_counts(&[WCAG_2_3_1, TRACE_2024], hdr_format(transfer)),
             (1, 1, 2)
         );
-        assert_eq!(red_stage_counts(&RULE_SETS, hdr_format(transfer)), (2, 4));
+        assert_eq!(
+            red_stage_counts(&WITHOUT_A_TIER, hdr_format(transfer)),
+            (2, 4)
+        );
     }
 }
 
@@ -600,7 +613,7 @@ fn red_transitions_share_their_stages_like_luminance_transitions() {
     // 0.2. The Trace Center 2024 proposal counts 0.2 itself. Red transitions
     // are counted under the merge and admission rules of luminance
     // transitions, so the counting stages split the same way.
-    assert_eq!(red_stage_counts(&RULE_SETS, srgb_format(2, 2)), (2, 4));
+    assert_eq!(red_stage_counts(&WITHOUT_A_TIER, srgb_format(2, 2)), (2, 4));
     assert_eq!(red_stage_counts(&BROADCAST, srgb_format(2, 2)), (1, 2));
     assert_eq!(
         red_stage_counts(&[ITU_R_BT1702_3, WCAG_2_3_1], srgb_format(2, 2)),
@@ -612,7 +625,10 @@ fn red_transitions_share_their_stages_like_luminance_transitions() {
     );
     assert_eq!(red_stage_counts(&[ISO_9241_391], srgb_format(2, 2)), (1, 1));
     // The red share and the chromaticity depend on the assumed display.
-    assert_eq!(red_stage_counts(&RULE_SETS, sdr_video_format()), (3, 5));
+    assert_eq!(
+        red_stage_counts(&WITHOUT_A_TIER, sdr_video_format()),
+        (3, 5)
+    );
     assert_eq!(red_stage_counts(&BROADCAST, sdr_video_format()), (2, 3));
     assert_eq!(
         red_stage_counts(&[OFCOM_ANNEX_1, ISO_9241_391], sdr_video_format()),

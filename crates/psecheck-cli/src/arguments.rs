@@ -10,10 +10,12 @@ use std::fmt::Write as _;
 use std::path::PathBuf;
 
 use clap::{CommandFactory as _, Parser};
-use psecheck_core::rule_set::{RULE_SETS, RuleSet};
+use psecheck_core::rule_set::RuleSet;
 use psecheck_core::viewing_condition::{
     DEFAULT_DISPLAY_HEIGHT, DEFAULT_DISPLAY_WIDTH, ViewingCondition,
 };
+
+use crate::mapping;
 
 /// What the command was asked to do.
 #[derive(Debug)]
@@ -170,27 +172,29 @@ fn refused(message: &str) -> Request {
 }
 
 /// The rule sets the identifiers name, in psecheck's order and each once. No identifier selects
-/// every rule set.
+/// every rule set the command offers.
 fn selected(identifiers: &[String]) -> Result<Vec<RuleSet>, String> {
+    let offered = mapping::offered_rule_sets();
     if identifiers.is_empty() {
-        return Ok(RULE_SETS.to_vec());
+        return Ok(offered);
     }
     for identifier in identifiers {
-        if !RULE_SETS
+        if !offered
             .iter()
             .any(|rule_set| rule_set.id.as_str() == identifier)
         {
-            let known: Vec<&str> = RULE_SETS
+            let known: Vec<&str> = offered
                 .iter()
                 .map(|rule_set| rule_set.id.as_str())
                 .collect();
             return Err(format!(
-                "--standard {identifier}: no rule set has this identifier. The identifiers are: {}",
+                "--standard {identifier}: the command offers no rule set with this identifier. \
+                 The identifiers are: {}",
                 known.join(", ")
             ));
         }
     }
-    Ok(RULE_SETS
+    Ok(offered
         .into_iter()
         .filter(|rule_set| identifiers.iter().any(|id| id == rule_set.id.as_str()))
         .collect())
@@ -217,12 +221,13 @@ fn screen(text: &str) -> Result<(u32, u32), String> {
 /// The usage, with the rule sets the command knows and the FFmpeg it decodes with.
 pub fn help(ffmpeg_version: &str) -> String {
     let mut after = String::from("Rule sets, each checked unless --standard selects some:\n");
-    let width = RULE_SETS
+    let offered = mapping::offered_rule_sets();
+    let width = offered
         .iter()
         .map(|rule_set| rule_set.id.as_str().len())
         .max()
         .unwrap_or(0);
-    for rule_set in &RULE_SETS {
+    for rule_set in &offered {
         let _ = writeln!(
             after,
             "  {:width$}  {}, {}",

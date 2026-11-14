@@ -2,7 +2,7 @@
 //! rendered to frames, the frames go through the `Analyzer`, and the verdict
 //! per rule set is compared with a literal.
 //!
-//! Every limit of the five rule sets has a test on each side of it. Where
+//! Every limit of the six rule sets has a test on each side of it. Where
 //! code values or pixel counts can reach a limit exactly, a test sits on the
 //! limit itself. The luminances, red shares and chromaticity distances named
 //! in the comments come from the formulas of
@@ -17,6 +17,7 @@ mod fine_patterns;
 mod frame_rates;
 mod hdr;
 mod luminance;
+mod nhk_jba;
 mod pacing;
 mod red;
 mod red_video;

@@ -6,10 +6,11 @@ implement the analysis from it, or audit the code against it, with no other sour
 standards themselves.
 
 Status: design, written before the analysis code. `psecheck-core` implements the luminance
-flashes and the red flashes of ITU-R BT.1702-3, Ofcom, ISO 9241-391, WCAG 2.3.1 and the Trace
-Center 2024 proposal on SDR and HDR content, with the viewing condition and the windows. The
-NHK/JBA rule set and warnings are design only. A throwaway prototype tested every choice on
-this page that Trace's test media can test. [Trace test media](../research/trace-test-media.md)
+flashes and the red flashes of ITU-R BT.1702-3, Ofcom, ISO 9241-391, WCAG 2.3.1, the Trace
+Center 2024 proposal and the NHK/JBA guideline on SDR and HDR content, with the viewing condition
+and the windows, and under the NHK/JBA guideline the relaxed tier with its warning and the scene
+changes. The warning for extended flashing is design only. A throwaway prototype tested every
+choice on this page that Trace's test media can test. [Trace test media](../research/trace-test-media.md)
 holds the results. Regular patterns are out of scope here and have their own page, the
 [pattern model](pattern-model.md); the section on the shape of the core says what this design
 leaves ready for them.
@@ -70,8 +71,10 @@ that pass the Trace synchrony gate. Rule sets with equal detector parameters sha
 and its per-pixel state. For sRGB content, ITU-R and Ofcom share one detector. ISO differs by its
 merge interval and WCAG by its fine-pattern test. Both find the same transitions as ITU-R and
 Ofcom, share that step with them, and keep their own counts. NHK/JBA has its own critical
-difference, because its SDR rule names no limit for the darker state, and adds its strength and
-scene-change tests. The Trace proposal has its own critical difference and its synchrony gate.
+difference on SDR content, because its SDR rule names no limit for the darker state, and adds its
+strength and scene-change tests. On PQ and HLG content its critical difference is the one of
+ITU-R, so the two find their transitions in one step there. The Trace proposal has its own
+critical difference and its synchrony gate.
 
 ## Photometric model
 
@@ -620,8 +623,15 @@ The reference is relative luminance 1.0 for sRGB and 200 cd/m2 for video, also f
 
 ### NHK/JBA guideline, revision of 1 April 2020
 
-Decision record: [ADR
-0050](../adr/0050-nhk-jba-limits-in-candela-with-a-relaxed-tier-and-scene-changes.md).
+Decision records: [ADR
+0050](../adr/0050-nhk-jba-limits-in-candela-with-a-relaxed-tier-and-scene-changes.md) for the
+readings, [ADR
+0086](../adr/0086-a-relaxed-tier-measures-strength-and-duration-from-the-run-rings.md) for how the
+relaxed tier is measured, and [ADR
+0087](../adr/0087-a-failure-names-the-limit-it-breaks-and-a-pass-through-a-tier-is-a-warning.md)
+for what a result reports. Both columns are in the code. No published test media exist for this
+guideline, so `crates/psecheck-core/tests/flash/nhk_jba/` holds a test on both sides of every
+limit.
 
 | Item | SDR content | HDR content (PQ, HLG) | Clause |
 | --- | --- | --- | --- |
@@ -658,14 +668,22 @@ Decision record: [ADR
   ```
 
   A run's strength is the largest difference between the luminance before its first member and
-  any member of the run.
+  any member of the run. The luminance before the first member is the earlier sample inside the
+  lookback that the member is measured against. A strong run counts while its first member is
+  inside the second. The first transition of the first second is the oldest run inside it that
+  the rings of the flash area hold, and the first frame of that second where a ring is full of
+  its runs. The latest transition is the latest frame at which a pixel of the flash area started
+  a run (ADR 0086).
 - Rule 2, scene changes. A scene change is a frame where at least 80% of the pixels have a
   transition above the scene-change strength, in either direction. Its direction is the direction
   of the majority. Scene changes are counted like transitions: runs of the same direction count
   once, and more than 3 runs within one second fail. The 80% is Harding FPA's published reading
   (step 1c). Trace's experimental set `scene_30fps_0p1rl` expects the same logic with a 0.1
   threshold: the event model agrees with 12 of 12, the pixel model of rule 1 with 10 of 12, and
-  counting without alternation with 9 of 12.
+  counting without alternation with 9 of 12. A test runs the set with that threshold in place of
+  the guideline's. With the guideline's 40 cd/m2 no video of the set has more than two scene
+  changes, so the set says nothing about that number. The strength of a pixel's transition is
+  its change from the earlier sample inside the lookback that it is measured against.
 
 ### Boundaries as encoded
 
@@ -812,8 +830,15 @@ What the code has of this today, and where it differs:
   verdict.
 - The detector is three kinds of stage: photometry per photometric model, detection per
   photometric model, lookback and critical difference or chromaticity distance, and counting per
-  detection, limit, merge interval and admission rule. Luminance and red each have their
-  detection and counting stages.
+  detection, limit, ring size, merge interval and admission rule. Luminance and red each have
+  their detection and counting stages.
+- The relaxed tier and the scene changes of the NHK/JBA guideline are evaluated per rule set:
+  the scene changes after detection, the tier after counting. The tier reads the eleven-place
+  rings of the guideline's luminance transitions and keeps the strength of each pixel's newest
+  run. Scene changes keep nothing per pixel
+  ([ADR 0086](../adr/0086-a-relaxed-tier-measures-strength-and-duration-from-the-run-rings.md)).
+  Both are measured on the whole frame from every transition, so the analysis refuses a rule set
+  that combines either with a window or an admission rule.
 - Photometry gives luminance and the saturated-red flag. The chromaticity is no plane: the
   analysis keeps the R'G'B' code values of the frames inside the lookback and computes the
   chromaticity of a pixel only when its flag differs from an earlier sample. A pixel without
@@ -832,6 +857,10 @@ What the code has of this today, and where it differs:
 - A result names the photometric model its verdict used, and the analysis the colour description
   it measured, so a report can say which display a verdict assumed. A file with wrong tags is
   measured as its tags say: PQ content without tags is read as SDR video.
+- A failure names the limit it breaks: the flash limit, one of the three limits of the relaxed
+  tier, or the limit on scene changes. A result lists warnings, so far only for a pass through
+  the relaxed tier
+  ([ADR 0087](../adr/0087-a-failure-names-the-limit-it-breaks-and-a-pass-through-a-tier-is-a-warning.md)).
 - A result lists the interpretations it relied on: those of the content's kind, the merge of fast
   flashes only when a run merged, the rule for the frame before only when two frames were
   more than 66 ms apart, the rule for red against black only when a red transition against
@@ -877,9 +906,25 @@ What the code has of this today, and where it differs:
   273.3 ms for noise. 10-bit SDR video took 24.2, 81.7, 222.0 and 288.7 ms in the same run. HDR
   content has one photometry stage where SDR video has two, so it is no slower apart from noise
   under PQ. The peak memory was 672 MB, against 765 MB for SDR video.
+- The NHK/JBA guideline adds 59 bytes per pixel to that, 122 MB for 1920 by 1080: a detection
+  stage of its own with the luminance each transition is measured against (1 and 4), a counting
+  stage with eleven ring places for its luminance transitions (45, and 1 for the admitted
+  transitions), and the strength of each pixel's runs (8). Its red flashes share the stages of
+  ITU-R BT.1702-3, and on PQ and HLG content its luminance transitions share ITU-R's detection
+  stage too, so it adds 58 bytes per pixel there
+  ([ADR 0086](../adr/0086-a-relaxed-tier-measures-strength-and-duration-from-the-run-rings.md)).
+  Measured in turn with the five others, all six hold 745 MB on sRGB content, 905 MB on SDR
+  video and 807 MB on PQ content, against 623, 782 and 687 MB, and take up to 1.35 times as
+  long: 21 ms for a still picture, 106 ms when the whole frame flashes between black and white,
+  216 ms between black and red and 288 ms for noise on sRGB content. The five others take about
+  a tenth to a quarter longer than before the guideline's change on frames in which every pixel
+  flashes, and the record says what was tried against that. A megabyte is a million bytes in
+  these figures. The peaks of the two points before count 1,024,000 bytes as one, because the
+  example prints kibibytes.
 - Shared in one pass: colour conversion once; photometry once per photometric model; detection
   and counting once per detector, where detectors that differ only in merge interval or admission
-  rule share the detection; only the area stage and the events are per rule set.
+  rule share the detection; only the area stage, a relaxed tier, scene changes and the events are
+  per rule set.
 - A new edition of a standard is data plus tests. It adds a `RuleSet` constant with its own id
   and analysis version and threshold tests on both sides of every limit. Code changes only when an
   edition needs a measurement no rule set has yet.
@@ -927,9 +972,9 @@ The test generator needs definitions for each, on both sides of the limit:
 7. PQ and HLG content for every rule set, and 4:2:0 and 4:2:2 files with a colour edge inside a
    pair of pixels, where repeating the chroma sample decides the result.
 8. Other resolutions for the scaled windows: 1280 x 720, 3840 x 2160, a 4:3 and a portrait file.
-9. NHK/JBA: every row of its table, the relaxed tier on both sides of each of its three limits,
-   red without the tier, and scene changes at 79% and 80% of the frame, 3 and 4 in a second, in
-   mixed directions.
+9. NHK/JBA: every row of its table in both columns, the relaxed tier on both sides of each of
+   its three limits, red without the tier, and scene changes at 79% and 80% of the frame, 3 and
+   4 in a second, in mixed directions.
 10. Trace 2024: a small area that sees more than six admitted transitions from two different large
     areas.
 11. WCAG: checkerboards of 1, 2, 3, 4 and 5 pixel squares, bars 2, 3 and 4 pixels wide that
@@ -956,6 +1001,7 @@ The test generator needs definitions for each, on both sides of the limit:
 | Windows scale with the frame and round down; a stated viewing condition gives an equal-area square | owner's decision on the viewing condition; stricter reading; step 1a | [ADR 0049](../adr/0049-flash-area-windows-scale-with-the-frame.md) |
 | A stated viewing condition is a screen in millimetres seen head-on | geometry of a flat screen; the smallest field is the stricter reading | [ADR 0070](../adr/0070-a-stated-viewing-condition-is-a-screen-in-millimetres-seen-head-on.md) |
 | NHK/JBA percentages are 20 and 40 cd/m2; tiers; scene changes at 80% of the frame | the guideline's HDR reading; step 1c | [ADR 0050](../adr/0050-nhk-jba-limits-in-candela-with-a-relaxed-tier-and-scene-changes.md) |
+| The duration of the NHK/JBA relaxed tier starts with the second where a pixel had more runs than its ring keeps | step 2: no verdict of the reference set changes, so the stricter reading | [ADR 0086](../adr/0086-a-relaxed-tier-measures-strength-and-duration-from-the-run-rings.md) |
 | The extended-flashing warning needs 4 runs a second for 80% of five seconds | step 1c (IRIS for the level; Harding FPA and PEAT for the span); step 2 pending | [ADR 0051](../adr/0051-extended-flashing-warning-at-four-runs-for-80-percent-of-five-seconds.md) |
 | The whole frame is analysed | agent choice; no published tool trims a border | [ADR 0036](../adr/0036-analyse-the-whole-frame.md) |
 | The ITU-R boundary for bright images is "more than 1/17", for HDR content only | the text: Guideline 1 over the note in Annex 2 | [ADR 0052](../adr/0052-itu-r-guideline-1-wording-decides-the-hdr-flash-boundary.md) |

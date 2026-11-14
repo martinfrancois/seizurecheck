@@ -25,8 +25,8 @@ use psecheck_core::viewing_condition::ViewingCondition;
 use psecheck_testgen::{ColourEncoding, VideoDefinition};
 
 use crate::support::{
-    ALL_FAIL, ALL_PASS, Fail, Pass, Verdicts, Video, all_fail_for, analyse, analyse_as,
-    analyse_frames, core_frame_as, grey, toggling,
+    ALL_FAIL, ALL_PASS, Fail, Pass, Verdicts, Video, WITHOUT_A_TIER, all_fail_for, analyse,
+    analyse_as, analyse_frames, core_frame_as, grey, toggling,
 };
 
 /// A transition only by a contrast rule for bright states: ITU-R BT.1702-3,
@@ -233,17 +233,20 @@ fn models(analysis: &Analysis) -> Vec<PhotometricModel> {
 
 #[test]
 fn a_result_names_the_photometric_model_of_its_verdict() {
-    let pq = analyse(&video(PQ, 10, grey(64), grey(377)).definition(), &RULE_SETS);
+    let pq = analyse(
+        &video(PQ, 10, grey(64), grey(377)).definition(),
+        &WITHOUT_A_TIER,
+    );
     assert_eq!(models(&pq), [PhotometricModel::Pq; 5]);
     let hlg = analyse(
         &video(HLG, 10, grey(64), grey(362)).definition(),
-        &RULE_SETS,
+        &WITHOUT_A_TIER,
     );
     assert_eq!(models(&hlg), [PhotometricModel::Hlg; 5]);
     let mut sdr = video(PQ, 10, grey(64), grey(377));
     sdr.colour_encoding = ColourEncoding::Bt709Video;
     assert_eq!(
-        models(&analyse(&sdr.definition(), &RULE_SETS)),
+        models(&analyse(&sdr.definition(), &WITHOUT_A_TIER)),
         [
             PhotometricModel::Bt1886,
             PhotometricModel::OfcomTable,
@@ -261,7 +264,7 @@ fn analyse_greys_as_ycbcr(definition: &VideoDefinition, colour: ColourDescriptio
         .frames()
         .expect("a definition that renders")
         .map(|frame| ycbcr_of_greys(frame, colour));
-    analyse_frames(ViewingCondition::Default, frames, &RULE_SETS)
+    analyse_frames(ViewingCondition::Default, frames, &WITHOUT_A_TIER)
 }
 
 /// A frame of greys as Y'CbCr. In narrow range a grey's Y' is its R', and

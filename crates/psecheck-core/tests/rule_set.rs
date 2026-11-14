@@ -8,19 +8,42 @@ use psecheck_core::photometry::{Chromaticity, SdrVideoDisplay};
 use psecheck_core::rule_set::{
     Admission, AreaLimit, AreaTest, BalanceLimit, COUNTING_WINDOW, ChromaticityDistance,
     Comparison, FinePatternTest, ISO_9241_391, ITU_R_BT1702_3, Interval, MichelsonContrast,
-    OFCOM_ANNEX_1, RULE_SETS, Region, RuleSet, RuleSetId, TRACE_2024, TRANSITION_LOOKBACK,
-    VisualAngle, WCAG_2_3_1,
+    NHK_JBA_2020, OFCOM_ANNEX_1, RULE_SETS, Region, RuleSet, RuleSetId, ShareOfTheDarkerState,
+    StrengthLimit, TRACE_2024, TRANSITION_LOOKBACK, VisualAngle, WCAG_2_3_1,
 };
 
-/// The three rule sets that measure the flash area on the whole frame.
+/// The three rule sets with the limits of ITU-R BT.1702 on the whole frame:
+/// 20 cd/m2 or more with the darker state below 160 cd/m2, and nothing
+/// beyond three flashes within one second.
 const BROADCAST: [RuleSet; 3] = [ITU_R_BT1702_3, OFCOM_ANNEX_1, ISO_9241_391];
 
 /// 20 cd/m2 in units of 1/65,536 cd/m2.
 const CD_M2_20: u32 = 1_310_720;
+/// 159 cd/m2 in units of 1/65,536 cd/m2.
+const CD_M2_159: u32 = 10_420_224;
 /// 160 cd/m2 in units of 1/65,536 cd/m2.
 const CD_M2_160: u32 = 10_485_760;
 /// 180 cd/m2 in units of 1/65,536 cd/m2.
 const CD_M2_180: u32 = 11_796_480;
+
+/// 40 cd/m2 in units of 1/65,536 cd/m2.
+const CD_M2_40: u32 = 2_621_440;
+/// 200 cd/m2 in units of 1/65,536 cd/m2.
+const CD_M2_200: u32 = 13_107_200;
+/// 250 cd/m2 in units of 1/65,536 cd/m2.
+const CD_M2_250: u32 = 16_384_000;
+
+/// The NHK/JBA reading for HDR content: more than 40 cd/m2, and from a
+/// darker state of 160 cd/m2 on more than 1/4 of the darker state.
+const NHK_JBA_HDR_STRENGTH: StrengthLimit = StrengthLimit {
+    change_cd_m2: 40,
+    comparison: Comparison::MoreThan,
+    bright_state_share: Some(ShareOfTheDarkerState {
+        darker_state_from_cd_m2: 160,
+        numerator: 1,
+        denominator: 4,
+    }),
+};
 
 #[test]
 fn the_rule_sets_come_in_the_order_of_the_readme() {
@@ -33,6 +56,7 @@ fn the_rule_sets_come_in_the_order_of_the_readme() {
             RuleSetId::Wcag2_3_1,
             RuleSetId::Iso9241_391,
             RuleSetId::Trace2024,
+            RuleSetId::NhkJba,
         ]
     );
     assert_eq!(
@@ -42,7 +66,8 @@ fn the_rule_sets_come_in_the_order_of_the_readme() {
             OFCOM_ANNEX_1,
             WCAG_2_3_1,
             ISO_9241_391,
-            TRACE_2024
+            TRACE_2024,
+            NHK_JBA_2020,
         ]
     );
 }
@@ -61,6 +86,8 @@ fn each_rule_set_names_its_standard_and_edition() {
         ISO_9241_391.edition,
         "provisional, from the 2014 draft ISO/DIS 9241-391"
     );
+    assert_eq!(NHK_JBA_2020.standard, "NHK/JBA guideline");
+    assert_eq!(NHK_JBA_2020.edition, "revision of 1 April 2020");
 }
 
 #[test]
@@ -90,7 +117,7 @@ fn only_iso_9241_391_is_provisional() {
         .iter()
         .map(|rule_set| rule_set.provisional)
         .collect();
-    assert_eq!(provisional, [false, false, false, true, false]);
+    assert_eq!(provisional, [false, false, false, true, false, false]);
 }
 
 /// HDR content gets a verdict where it was refused before, so every rule set
@@ -102,11 +129,13 @@ fn the_broadcast_rule_sets_are_at_analysis_version_3_and_the_others_at_2() {
     }
     assert_eq!(WCAG_2_3_1.analysis_version, 2);
     assert_eq!(TRACE_2024.analysis_version, 2);
+    assert_eq!(NHK_JBA_2020.analysis_version, 1);
 }
 
 #[test]
-fn itu_r_assumes_a_bt1886_display_and_the_others_ofcoms_table() {
+fn itu_r_and_nhk_jba_assume_a_bt1886_display_and_the_others_ofcoms_table() {
     assert_eq!(ITU_R_BT1702_3.sdr_video_display, SdrVideoDisplay::Bt1886);
+    assert_eq!(NHK_JBA_2020.sdr_video_display, SdrVideoDisplay::Bt1886);
     assert_eq!(OFCOM_ANNEX_1.sdr_video_display, SdrVideoDisplay::OfcomTable);
     assert_eq!(ISO_9241_391.sdr_video_display, SdrVideoDisplay::OfcomTable);
 }
@@ -136,6 +165,7 @@ fn a_failure_cites_the_clause_of_the_flash_limits() {
         TRACE_2024.luminance_flash.clause,
         "main provision, luminance transitions"
     );
+    assert_eq!(NHK_JBA_2020.luminance_flash.clause, "rule 1 (2)");
 }
 
 #[test]
@@ -158,7 +188,7 @@ fn a_change_one_unit_below_20_cd_m2_does_not_reach_it() {
 
 #[test]
 fn a_darker_state_one_unit_below_160_cd_m2_can_reach_it() {
-    for rule_set in RULE_SETS {
+    for rule_set in BROADCAST {
         let difference = rule_set.luminance_flash.critical_difference;
         assert!(difference.is_reached(CD_M2_160 - 1, CD_M2_160 - 1 + CD_M2_20));
     }
@@ -214,6 +244,17 @@ fn a_michelson_contrast_is_compared_as_its_text_words_it() {
 }
 
 #[test]
+fn nhk_jba_has_no_condition_on_the_darker_state() {
+    let difference = NHK_JBA_2020.luminance_flash.critical_difference;
+    assert_eq!(difference.least_change_cd_m2, 20);
+    assert_eq!(difference.darker_state_below_cd_m2, None);
+    assert!(difference.is_reached(CD_M2_160, CD_M2_160 + CD_M2_20));
+    assert!(!difference.is_reached(CD_M2_160, CD_M2_160 + CD_M2_20 - 1));
+    assert!(difference.is_reached(u32::MAX - CD_M2_20, u32::MAX));
+    assert!(!difference.is_reached(u32::MAX - CD_M2_20 + 1, u32::MAX));
+}
+
+#[test]
 fn every_rule_set_allows_three_flashes_which_are_six_transitions() {
     for rule_set in RULE_SETS {
         assert_eq!(rule_set.luminance_flash.flash_limit, 3);
@@ -261,7 +302,7 @@ fn the_trace_proposal_measures_a_quarter_or_more_of_a_416_by_416_window_per_tran
 
 #[test]
 fn the_area_limit_is_more_than_a_quarter_of_the_whole_frame() {
-    for rule_set in BROADCAST {
+    for rule_set in BROADCAST.into_iter().chain([NHK_JBA_2020]) {
         assert_eq!(rule_set.luminance_flash.area_test(), AreaTest::FlashArea);
         let area = rule_set.luminance_flash.area;
         assert_eq!(area.region, Region::WholeFrame);
@@ -288,6 +329,7 @@ fn iso_merges_fast_flashes_at_65_per_second_and_the_trace_proposal_within_15_ms(
     assert_eq!(ITU_R_BT1702_3.luminance_flash.merge_interval, None);
     assert_eq!(OFCOM_ANNEX_1.luminance_flash.merge_interval, None);
     assert_eq!(WCAG_2_3_1.luminance_flash.merge_interval, None);
+    assert_eq!(NHK_JBA_2020.luminance_flash.merge_interval, None);
     assert_eq!(
         ISO_9241_391.luminance_flash.merge_interval,
         Some(Interval::fraction(1, 65))
@@ -299,8 +341,8 @@ fn iso_merges_fast_flashes_at_65_per_second_and_the_trace_proposal_within_15_ms(
 }
 
 #[test]
-fn the_broadcast_rule_sets_count_every_transition() {
-    for rule_set in BROADCAST {
+fn the_broadcast_rule_sets_and_nhk_jba_count_every_transition() {
+    for rule_set in BROADCAST.into_iter().chain([NHK_JBA_2020]) {
         assert_eq!(rule_set.luminance_flash.admission, Admission::All);
     }
 }
@@ -378,6 +420,7 @@ fn separates(distance: ChromaticityDistance, one: (u16, u16), other: (u16, u16))
 #[test]
 fn a_red_failure_cites_the_clause_on_red() {
     assert_eq!(ITU_R_BT1702_3.red_flash.clause, "Annex 1, Guideline 1");
+    assert_eq!(NHK_JBA_2020.red_flash.clause, "rule 1 (1)");
     assert_eq!(OFCOM_ANNEX_1.red_flash.clause, "Annex 1, paragraph 3");
     assert_eq!(ISO_9241_391.red_flash.clause, "5.2.3");
     assert_eq!(
@@ -512,7 +555,9 @@ fn every_red_rule_says_that_its_distance_rests_on_thin_evidence() {
 /// contrast rule of "more than 1/17" for bright HDR images (ADR 0052), WCAG's
 /// Understanding page "1/17 or greater", the Trace proposal its own rule with
 /// a reference of 200 cd/m2, and Ofcom and ISO 9241-391 no HDR rule, so their
-/// SDR limits apply to the displayed luminance (ADR 0042).
+/// SDR limits apply to the displayed luminance (ADR 0042). The NHK/JBA
+/// reading for HDR content says "more than 1/8 of the dark part", which is a
+/// contrast of more than 1/17.
 #[test]
 fn each_rule_set_has_an_explicit_rule_for_hdr_content() {
     let more_than = Some(MichelsonContrast {
@@ -532,6 +577,7 @@ fn each_rule_set_has_an_explicit_rule_for_hdr_content() {
             .bright_state_contrast
     };
     assert_eq!(contrast(ITU_R_BT1702_3), more_than);
+    assert_eq!(contrast(NHK_JBA_2020), more_than);
     assert_eq!(contrast(WCAG_2_3_1), or_more);
     assert_eq!(contrast(TRACE_2024), or_more);
     assert_eq!(contrast(OFCOM_ANNEX_1), None);
@@ -539,7 +585,12 @@ fn each_rule_set_has_an_explicit_rule_for_hdr_content() {
     for rule_set in RULE_SETS {
         let hdr = rule_set.luminance_flash.hdr_critical_difference;
         assert_eq!(hdr.least_change_cd_m2, 20, "{}", rule_set.standard);
-        assert_eq!(hdr.darker_state_below_cd_m2, 160, "{}", rule_set.standard);
+        assert_eq!(
+            hdr.darker_state_below_cd_m2,
+            Some(160),
+            "{}",
+            rule_set.standard
+        );
     }
 }
 
@@ -567,13 +618,16 @@ fn the_content_picks_the_critical_difference() {
 }
 
 /// 160 and 180 cd/m2 are exactly 1/17 apart, the one point where ITU-R and
-/// WCAG differ: ITU-R needs more than 1/17, WCAG and the Trace proposal 1/17
-/// or more. One unit below 160 cd/m2 the rule of 20 cd/m2 applies.
+/// WCAG differ: ITU-R and NHK/JBA need more than 1/17, WCAG and the Trace
+/// proposal 1/17 or more. One unit below 160 cd/m2 the rule of 20 cd/m2
+/// applies.
 #[test]
 fn bright_hdr_states_need_a_michelson_contrast_compared_as_each_text_words_it() {
     let hdr = |rule_set: RuleSet| rule_set.luminance_flash.hdr_critical_difference;
-    assert!(!hdr(ITU_R_BT1702_3).is_reached(CD_M2_160, CD_M2_180));
-    assert!(hdr(ITU_R_BT1702_3).is_reached(CD_M2_160, CD_M2_180 + 1));
+    for rule_set in [ITU_R_BT1702_3, NHK_JBA_2020] {
+        assert!(!hdr(rule_set).is_reached(CD_M2_160, CD_M2_180));
+        assert!(hdr(rule_set).is_reached(CD_M2_160, CD_M2_180 + 1));
+    }
     for rule_set in [WCAG_2_3_1, TRACE_2024] {
         assert!(hdr(rule_set).is_reached(CD_M2_160, CD_M2_180));
         assert!(!hdr(rule_set).is_reached(CD_M2_160, CD_M2_180 - 1));
@@ -586,6 +640,17 @@ fn bright_hdr_states_need_a_michelson_contrast_compared_as_each_text_words_it() 
         assert!(hdr(rule_set).is_reached(CD_M2_160 - 1, CD_M2_180 - 1));
         assert!(!hdr(rule_set).is_reached(CD_M2_160 - 1, CD_M2_180 - 2));
     }
+}
+
+/// The NHK/JBA reading for HDR content has the level of 160 cd/m2 too. At
+/// 159 cd/m2 an eighth of the darker state is less than 20 cd/m2, and a
+/// change one unit below 20 cd/m2 is no transition.
+#[test]
+fn the_nhk_jba_reading_for_hdr_content_asks_for_20_cd_m2_up_to_160_cd_m2() {
+    let hdr = NHK_JBA_2020.luminance_flash.hdr_critical_difference;
+    assert!(!hdr.is_reached(CD_M2_159, CD_M2_159 + CD_M2_20 - 1));
+    assert!(hdr.is_reached(CD_M2_159, CD_M2_159 + CD_M2_20));
+    assert_eq!(hdr, ITU_R_BT1702_3.luminance_flash.hdr_critical_difference);
 }
 
 /// 10,000 cd/m2 is 655,360,000 units, and the comparisons hold for it.
@@ -602,6 +667,145 @@ fn the_hdr_critical_differences_hold_at_the_pq_peak() {
 }
 
 #[test]
+fn only_nhk_jba_has_a_relaxed_tier_and_a_rule_for_scene_changes() {
+    let others = RULE_SETS
+        .into_iter()
+        .filter(|rule_set| rule_set.id != RuleSetId::NhkJba);
+    for rule_set in others {
+        assert_eq!(rule_set.relaxed_tier, None, "{}", rule_set.standard);
+        assert_eq!(rule_set.scene_change, None, "{}", rule_set.standard);
+    }
+    assert!(NHK_JBA_2020.relaxed_tier.is_some());
+    assert!(NHK_JBA_2020.scene_change.is_some());
+}
+
+#[test]
+fn the_relaxed_tier_allows_five_flashes_of_40_cd_m2_for_two_seconds() {
+    let tier = NHK_JBA_2020.relaxed_tier.expect("a relaxed tier");
+    assert_eq!(tier.clause, "rule 1 (3)");
+    assert_eq!(tier.flash_limit, 5);
+    assert_eq!(tier.transition_limit(), 10);
+    assert_eq!(
+        tier.strength,
+        StrengthLimit {
+            change_cd_m2: 40,
+            comparison: Comparison::MoreThan,
+            bright_state_share: None,
+        }
+    );
+    assert_eq!(tier.hdr_strength, NHK_JBA_HDR_STRENGTH);
+    assert_eq!(tier.longest, Interval::fraction(2, 1));
+}
+
+#[test]
+fn a_scene_change_is_more_than_40_cd_m2_on_80_percent_of_the_frame() {
+    let rule = NHK_JBA_2020.scene_change.expect("a rule for scene changes");
+    assert_eq!(rule.clause, "rule 2");
+    assert_eq!(
+        rule.strength,
+        StrengthLimit {
+            change_cd_m2: 40,
+            comparison: Comparison::MoreThan,
+            bright_state_share: None,
+        }
+    );
+    assert_eq!(rule.hdr_strength, NHK_JBA_HDR_STRENGTH);
+    assert_eq!(rule.run_limit, 3);
+    assert_eq!(rule.area.region, Region::WholeFrame);
+    assert_eq!(rule.area.comparison, Comparison::OrMore);
+    // 80% of 1920 x 1080 pixels are 1,658,880.
+    assert!(!rule.area.is_exceeded(1_658_879, 2_073_600));
+    assert!(rule.area.is_exceeded(1_658_880, 2_073_600));
+    // 49 pixels have no exact 80%: 39 are below it and 40 above.
+    assert!(!rule.area.is_exceeded(39, 49));
+    assert!(rule.area.is_exceeded(40, 49));
+}
+
+#[test]
+fn a_change_of_exactly_40_cd_m2_stays_within_a_limit_of_more_than_40() {
+    let limit = NHK_JBA_2020.relaxed_tier.expect("a relaxed tier").strength;
+    assert!(!limit.is_exceeded(0, CD_M2_40));
+    assert!(limit.is_exceeded(0, CD_M2_40 + 1));
+    assert!(!limit.is_exceeded(CD_M2_160, CD_M2_160 + CD_M2_40));
+    assert!(limit.is_exceeded(CD_M2_160, CD_M2_160 + CD_M2_40 + 1));
+    assert!(!limit.is_exceeded(CD_M2_40, CD_M2_40));
+    assert!(limit.is_exceeded(0, u32::MAX));
+}
+
+#[test]
+fn a_strength_limit_can_break_at_the_limit_itself() {
+    // No rule set of today reads a strength this way. The comparison exists
+    // for a text that says "or more", such as the threshold of the Trace
+    // Center's set for scene changes.
+    let limit = StrengthLimit {
+        change_cd_m2: 40,
+        comparison: Comparison::OrMore,
+        bright_state_share: None,
+    };
+    assert!(!limit.is_exceeded(0, CD_M2_40 - 1));
+    assert!(limit.is_exceeded(0, CD_M2_40));
+    let with_a_share = StrengthLimit {
+        comparison: Comparison::OrMore,
+        ..NHK_JBA_HDR_STRENGTH
+    };
+    assert!(!with_a_share.is_exceeded(CD_M2_200, CD_M2_250 - 1));
+    assert!(with_a_share.is_exceeded(CD_M2_200, CD_M2_250));
+}
+
+/// The NHK/JBA reading for HDR content: a strong change is more than
+/// 40 cd/m2 with the darker state below 160 cd/m2, and more than 1/4 of the
+/// darker state from 160 cd/m2 on.
+#[test]
+fn on_hdr_content_a_strong_change_is_a_share_of_a_darker_state_from_160_cd_m2_on() {
+    let limit = NHK_JBA_HDR_STRENGTH;
+    // Below 160 cd/m2 the limit is 40 cd/m2, also one unit below the level.
+    assert!(!limit.is_exceeded(0, CD_M2_40));
+    assert!(limit.is_exceeded(0, CD_M2_40 + 1));
+    assert!(!limit.is_exceeded(CD_M2_160 - 1, CD_M2_160 - 1 + CD_M2_40));
+    assert!(limit.is_exceeded(CD_M2_160 - 1, CD_M2_160 + CD_M2_40));
+    // At 159 cd/m2 a quarter of the darker state is less than 40 cd/m2, and
+    // a change of 40 cd/m2 stays within the limit.
+    assert!(!limit.is_exceeded(CD_M2_159, CD_M2_159 + CD_M2_40));
+    // At 160 cd/m2 a quarter of the darker state is 40 cd/m2.
+    assert!(!limit.is_exceeded(CD_M2_160, CD_M2_200));
+    assert!(limit.is_exceeded(CD_M2_160, CD_M2_200 + 1));
+    // Four units above it a quarter is one unit more than 40 cd/m2.
+    assert!(!limit.is_exceeded(CD_M2_160 + 4, CD_M2_200 + 4 + 1));
+    assert!(limit.is_exceeded(CD_M2_160 + 4, CD_M2_200 + 4 + 2));
+    // From 200 cd/m2 a strong change is more than 50 cd/m2.
+    assert!(!limit.is_exceeded(CD_M2_200, CD_M2_250));
+    assert!(limit.is_exceeded(CD_M2_200, CD_M2_250 + 1));
+    // 8,000 and 10,000 cd/m2, the PQ peak, are exactly a quarter apart.
+    assert!(!limit.is_exceeded(524_288_000, 655_360_000));
+    assert!(limit.is_exceeded(524_287_999, 655_360_000));
+    // Nothing overflows at the largest luminances the type holds.
+    assert!(!limit.is_exceeded(u32::MAX, u32::MAX));
+    assert!(limit.is_exceeded(CD_M2_160, u32::MAX));
+}
+
+#[test]
+fn the_content_picks_the_strength_limit() {
+    let tier = NHK_JBA_2020.relaxed_tier.expect("a relaxed tier");
+    let scene_change = NHK_JBA_2020.scene_change.expect("a rule for scene changes");
+    for transfer in [Transfer::Srgb, Transfer::SdrVideo] {
+        assert_eq!(tier.strength_for(transfer), tier.strength, "{transfer}");
+        assert_eq!(
+            scene_change.strength_for(transfer),
+            scene_change.strength,
+            "{transfer}"
+        );
+    }
+    for transfer in [Transfer::Pq, Transfer::Hlg] {
+        assert_eq!(tier.strength_for(transfer), tier.hdr_strength, "{transfer}");
+        assert_eq!(
+            scene_change.strength_for(transfer),
+            scene_change.hdr_strength,
+            "{transfer}"
+        );
+    }
+}
+
+#[test]
 fn each_rule_set_has_a_stable_identifier_for_the_command_line_and_reports() {
     let identifiers: Vec<&str> = RULE_SETS
         .iter()
@@ -615,6 +819,7 @@ fn each_rule_set_has_a_stable_identifier_for_the_command_line_and_reports() {
             "wcag-2-3-1",
             "iso-9241-391",
             "trace-2024",
+            "nhk-jba-2020",
         ]
     );
 }
@@ -625,5 +830,5 @@ fn only_the_trace_rule_set_is_a_proposal() {
         .iter()
         .map(|rule_set| rule_set.id.is_proposal())
         .collect();
-    assert_eq!(proposals, [false, false, false, false, true]);
+    assert_eq!(proposals, [false, false, false, false, true, false]);
 }

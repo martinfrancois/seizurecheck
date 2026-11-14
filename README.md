@@ -18,13 +18,17 @@ Center 2024 proposal and, provisionally, ISO 9241-391, with the kind, the time s
 the place of every failure. WCAG and the proposal limit flashes to a quarter of a 10 degree field
 of view, so their verdicts assume a viewing condition: by default the video fills a display of
 1920 by 1080 CSS pixels, and you can state the screen size and the viewing distance instead.
-Regular patterns are not checked yet, so a pass is not yet a pass against a whole standard. The
-NHK/JBA guideline has no rule set yet.
+Regular patterns are not checked yet, so a pass is not yet a pass against a whole standard.
 
-The analysis lives in the `psecheck-core` library. The `psecheck-testgen` crate renders the Trace
+The analysis lives in the `psecheck-core` library. The library also has a rule set for the
+NHK/JBA guideline, which checks scene changes too and warns where flashing passes only through
+the relaxed tier of rule 1 (3). The command does not offer that rule set yet, because the report
+can't show every limit of the tier. The `psecheck-testgen` crate renders the Trace
 Center's 346 test videos to frames in memory, with the expected verdict of each. Of the 334
-videos for these five rule sets, the analysis gives the listed verdict on 325. The tests name the
-other nine and why: their definitions or lists can't produce their listed verdict.
+videos for the five rule sets of the command, the analysis gives the listed verdict on 325. The
+tests name the other nine and why: their definitions or lists can't produce their listed verdict.
+No published test videos exist for the NHK/JBA guideline, so its limits are held by tests the
+project generates.
 The `psecheck-report` crate writes the JSON report, with a published schema in
 `crates/psecheck-report/schema/report.schema.json`, and the HTML report as one file that never
 animates; `crates/psecheck-report/tests/data/example-report.html` shows one.

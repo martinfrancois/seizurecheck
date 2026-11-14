@@ -11,6 +11,9 @@
 //! system reports it. The figure includes the frame being analysed. Where the
 //! system can't reset that figure between runs, it is the most memory the
 //! process has held up to that line.
+//!
+//! With arguments, only the runs whose rule sets are named by one of them
+//! are measured, for example `-- "NHK/JBA" "all six"`.
 
 use std::time::{Duration, Instant};
 
@@ -18,7 +21,8 @@ use psecheck_core::analysis::{Analyzer, Verdict};
 use psecheck_core::colour::{ColourDescription, Matrix, Primaries, Range, Transfer};
 use psecheck_core::frame::{BitDepth, FieldOrder, Frame, FrameFormat, Pixels, TimeBase, Timestamp};
 use psecheck_core::rule_set::{
-    ISO_9241_391, ITU_R_BT1702_3, OFCOM_ANNEX_1, RULE_SETS, RuleSet, TRACE_2024, WCAG_2_3_1,
+    ISO_9241_391, ITU_R_BT1702_3, NHK_JBA_2020, OFCOM_ANNEX_1, RULE_SETS, RuleSet, TRACE_2024,
+    WCAG_2_3_1,
 };
 use psecheck_core::viewing_condition::ViewingCondition;
 
@@ -34,7 +38,8 @@ enum Picture {
     Still,
     /// Black and white frames in turn: every pixel has a luminance
     /// transition in every frame, the most work the counting of luminance
-    /// transitions can get.
+    /// transitions can get. Every frame is a scene change, and every pixel
+    /// starts a strong run.
     Flashing,
     /// Black and red frames in turn: every pixel has a luminance transition
     /// and a red transition in every frame, the most work both kinds of
@@ -161,7 +166,14 @@ fn main() {
     let pq = format(10, Primaries::Bt2020, Transfer::Pq, Range::Narrow);
     let hlg = format(10, Primaries::Bt2020, Transfer::Hlg, Range::Narrow);
     let broadcast = [ITU_R_BT1702_3, OFCOM_ANNEX_1, ISO_9241_391];
-    let runs: [(&str, FrameFormat, &str, &[RuleSet]); 13] = [
+    let without_nhk_jba = [
+        ITU_R_BT1702_3,
+        OFCOM_ANNEX_1,
+        WCAG_2_3_1,
+        ISO_9241_391,
+        TRACE_2024,
+    ];
+    let runs: [(&str, FrameFormat, &str, &[RuleSet]); 17] = [
         ("sRGB", srgb, "ITU-R", &[ITU_R_BT1702_3]),
         (
             "sRGB",
@@ -170,20 +182,28 @@ fn main() {
             &[ITU_R_BT1702_3, OFCOM_ANNEX_1],
         ),
         ("sRGB", srgb, "ISO", &[ISO_9241_391]),
+        ("sRGB", srgb, "NHK/JBA", &[NHK_JBA_2020]),
         ("sRGB", srgb, "ITU-R, Ofcom and ISO", &broadcast),
         ("sRGB", srgb, "WCAG", &[WCAG_2_3_1]),
         ("sRGB", srgb, "Trace 2024", &[TRACE_2024]),
-        ("sRGB", srgb, "all five", &RULE_SETS),
+        ("sRGB", srgb, "all but NHK/JBA", &without_nhk_jba),
+        ("sRGB", srgb, "all six", &RULE_SETS),
         ("SDR video", video, "ITU-R, Ofcom and ISO", &broadcast),
-        ("SDR video", video, "all five", &RULE_SETS),
-        ("SDR video 10 bit", video_10_bit, "all five", &RULE_SETS),
+        ("SDR video", video, "all but NHK/JBA", &without_nhk_jba),
+        ("SDR video", video, "all six", &RULE_SETS),
+        ("SDR video 10 bit", video_10_bit, "all six", &RULE_SETS),
         ("PQ 10 bit", pq, "ITU-R, Ofcom and ISO", &broadcast),
-        ("PQ 10 bit", pq, "all five", &RULE_SETS),
-        ("HLG 10 bit", hlg, "all five", &RULE_SETS),
+        ("PQ 10 bit", pq, "all but NHK/JBA", &without_nhk_jba),
+        ("PQ 10 bit", pq, "all six", &RULE_SETS),
+        ("HLG 10 bit", hlg, "all six", &RULE_SETS),
     ];
+    let chosen: Vec<String> = std::env::args().skip(1).collect();
     // Smallest first, so that where the peak can't be reset, the peak memory
     // printed on a line belongs to it or to a run that held no more.
     for (content, format, names, rule_sets) in runs {
+        if !chosen.is_empty() && !chosen.iter().any(|name| name == names) {
+            continue;
+        }
         for picture in [
             Picture::Still,
             Picture::Flashing,

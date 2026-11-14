@@ -17,9 +17,10 @@
 //!
 //! The rule sets hold the limits for luminance flashes and red flashes of
 //! ITU-R BT.1702-3, of the Ofcom Guidance Notes, Section 2, Annex 1, of WCAG
-//! Success Criterion 2.3.1, of ISO 9241-391 (provisional) and of the Trace
-//! Center 2024 proposal, which is not a standard, for SDR and HDR content.
-//! Regular patterns and the NHK/JBA guideline are not checked yet, so a pass
+//! Success Criterion 2.3.1, of ISO 9241-391 (provisional), of the Trace
+//! Center 2024 proposal, which is not a standard, and of the NHK/JBA
+//! guideline, with its relaxed tier and its limit on scene changes, for SDR
+//! and HDR content. Regular patterns are not checked yet, so a pass
 //! is not yet a pass against a whole standard.
 //! `docs/architecture/analysis-model.md` in the repository is the design.
 //!

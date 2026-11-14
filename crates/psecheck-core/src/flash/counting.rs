@@ -3,10 +3,10 @@
 //!
 //! A run is one or more consecutive transitions of a pixel in the same
 //! direction. It counts once, at the frame of its first member. Each pixel
-//! keeps its newest runs in a ring with one place more than the rule's
-//! transition limit, newest first: a pixel is in the flash area exactly when
-//! the oldest place of its ring holds a run that started inside the counting
-//! window. The rules are decided in
+//! keeps its newest runs in a ring with one place more than the highest
+//! transition limit a rule asks about, newest first: a pixel has more runs
+//! than a limit exactly when the place of its ring that many runs back holds
+//! a run that started inside the counting window. The rules are decided in
 //! `docs/adr/0044-count-runs-of-transitions-in-a-half-open-second.md` and
 //! `docs/adr/0045-flash-area-is-the-pixels-that-each-exceed-the-limit.md`.
 
@@ -93,43 +93,79 @@ pub(crate) struct FlashArea {
 }
 
 impl FlashArea {
-    fn include(&mut self, column: u32, row: u32) {
+    /// Adds the pixel at `column` and `row`.
+    pub(crate) fn include(&mut self, column: u32, row: u32) {
         let pixel = Bounds::of_pixel(column, row);
         self.pixels += 1;
         self.bounds = Some(self.bounds.map_or(pixel, |bounds| bounds.union(pixel)));
     }
 }
 
-/// The run rings of every pixel for one transition limit and one merge rule.
+/// The frame the flashing of a set of pixels is dated from.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Since {
+    /// The first frame of the oldest run inside the counting window that
+    /// the rings of the pixels hold, or the first frame of the window when
+    /// `ring_was_full`.
+    pub(crate) frame: FrameNumber,
+    /// Whether all the places of some pixel's ring held runs inside the
+    /// window, so that the pixel may have had older ones in it.
+    pub(crate) ring_was_full: bool,
+}
+
+/// The run rings of every pixel for one ring size and one merge rule.
 #[derive(Clone, Debug)]
 pub(crate) struct Counter {
     width: u32,
     /// One plane per ring place: `places[0]` holds each pixel's newest run,
     /// the last plane its oldest, and the places between are in the order of
-    /// the runs' frames. Scanning for the flash area reads the last plane
-    /// only.
+    /// the runs' frames. Scanning for the pixels with a number of runs reads
+    /// one plane only.
     places: Vec<Vec<Run>>,
     /// The direction of each pixel's last transition.
     last: Vec<Option<Direction>>,
     /// Whether any run merged into an earlier one.
     merged: bool,
-    /// The newest frame of any run that ever reached the last place of a
-    /// ring. While it is older than the counting window, no pixel is in the
-    /// flash area.
-    newest_in_last_place: FrameNumber,
+    /// The ring places that answer the limits the rings were made for.
+    asked: Vec<AskedPlace>,
+}
+
+/// A ring place that tells whether a pixel has more runs than one limit.
+#[derive(Clone, Copy, Debug)]
+struct AskedPlace {
+    place: usize,
+    /// The newest frame of any run that ever reached the place. While it is
+    /// older than the counting window, no pixel has that many runs inside
+    /// the window, and no scan is needed to know it.
+    newest: FrameNumber,
 }
 
 impl Counter {
     /// Rings for a frame of `pixels` pixels in rows of `width` that can tell
-    /// when a pixel has more than `transition_limit` runs.
-    pub(crate) fn new(width: u32, pixels: usize, transition_limit: u32) -> Self {
-        let places = usize::try_from(transition_limit).expect("a count fits in usize") + 1;
+    /// when a pixel has more runs than each of `limits`.
+    ///
+    /// # Panics
+    ///
+    /// When `limits` is empty.
+    pub(crate) fn new(width: u32, pixels: usize, limits: &[u32]) -> Self {
+        // A pixel has more runs than a limit when the place that many runs
+        // back holds one, so a limit is also the index of its place.
+        let mut places: Vec<usize> = limits
+            .iter()
+            .map(|&limit| usize::try_from(limit).expect("a count fits in usize"))
+            .collect();
+        places.sort_unstable();
+        places.dedup();
+        let highest = *places.last().expect("at least one limit");
         Self {
             width,
-            places: vec![vec![Run::NONE; pixels]; places],
+            places: vec![vec![Run::NONE; pixels]; highest + 1],
             last: vec![None; pixels],
             merged: false,
-            newest_in_last_place: 0,
+            asked: places
+                .into_iter()
+                .map(|place| AskedPlace { place, newest: 0 })
+                .collect(),
         }
     }
 
@@ -194,43 +230,118 @@ impl Counter {
         for plane in &mut self.places[..=dropped] {
             moving = core::mem::replace(&mut plane[pixel], moving);
         }
-        if dropped == self.places.len() - 1 {
-            let oldest = self.places[dropped][pixel].frame();
-            self.newest_in_last_place = self.newest_in_last_place.max(oldest);
+        for asked in &mut self.asked {
+            if asked.place <= dropped {
+                asked.newest = asked.newest.max(self.places[asked.place][pixel].frame());
+            }
         }
     }
 
-    /// The oldest place of every pixel's ring. The places of a ring are in
-    /// the order of their frames, so when the oldest run is inside the
-    /// counting window, all of them are.
-    fn oldest_runs(&self) -> &[Run] {
-        self.places.last().expect("a ring has at least one place")
+    /// The first frame of the run at `place` of the ring of `pixel`, where
+    /// place 0 holds the newest run, or 0 when the ring has no run there.
+    pub(crate) fn run_frame(&self, pixel: usize, place: usize) -> FrameNumber {
+        self.places[place][pixel].frame()
     }
 
-    /// For every pixel in row order, whether it has more runs than the
-    /// transition limit among the frames from `window_from` on.
-    pub(crate) fn over_the_limit(&self, window_from: FrameNumber) -> impl Iterator<Item = bool> {
-        self.oldest_runs()
+    /// Calls `visit` with the index, the column and the row of every pixel
+    /// that has at least `runs` runs among the frames from `window_from` on,
+    /// the oldest frame inside the counting window, in row order.
+    ///
+    /// # Panics
+    ///
+    /// When `runs` is not one more than a limit the rings were made for.
+    pub(crate) fn for_each_with_runs(
+        &self,
+        runs: usize,
+        window_from: FrameNumber,
+        mut visit: impl FnMut(usize, u32, u32),
+    ) {
+        let asked = self
+            .asked
+            .iter()
+            .find(|asked| asked.place + 1 == runs)
+            .expect("a limit the rings were made for");
+        if asked.newest < window_from {
+            return;
+        }
+        let place = asked.place;
+        let width = usize::try_from(self.width).expect("a width fits in usize");
+        let mut pixel = 0;
+        for (row, runs_of_row) in (0_u32..).zip(self.places[place].chunks_exact(width)) {
+            for (column, run) in (0_u32..).zip(runs_of_row) {
+                // The places of a ring are in the order of their frames, so
+                // when the run at this place is inside the window, all the
+                // newer ones are.
+                if run.frame() >= window_from {
+                    visit(pixel, column, row);
+                }
+                pixel += 1;
+            }
+        }
+    }
+
+    /// For every pixel in row order, whether it has at least `runs` runs
+    /// among the frames from `window_from` on.
+    ///
+    /// # Panics
+    ///
+    /// When `runs` is 0 or more than a ring holds.
+    pub(crate) fn has_runs(
+        &self,
+        runs: usize,
+        window_from: FrameNumber,
+    ) -> impl Iterator<Item = bool> + '_ {
+        let place = runs.checked_sub(1).expect("at least one run");
+        self.places[place]
             .iter()
             .map(move |run| run.frame() >= window_from)
     }
 
-    /// The pixels with more runs than the transition limit among the frames
-    /// from `window_from` on, the oldest frame inside the counting window.
-    pub(crate) fn flash_area(&self, window_from: FrameNumber) -> FlashArea {
+    /// The pixels with at least `runs` runs among the frames from
+    /// `window_from` on: the flash area of a rule that allows one run less.
+    pub(crate) fn flash_area(&self, runs: usize, window_from: FrameNumber) -> FlashArea {
         let mut area = FlashArea::default();
-        if self.newest_in_last_place < window_from {
-            return area;
-        }
-        let oldest = self.oldest_runs();
-        let width = usize::try_from(self.width).expect("a width fits in usize");
-        for (row, runs) in (0_u32..).zip(oldest.chunks_exact(width)) {
-            for (column, run) in (0_u32..).zip(runs) {
-                if run.frame() >= window_from {
-                    area.include(column, row);
-                }
-            }
-        }
+        self.for_each_with_runs(runs, window_from, |_, column, row| {
+            area.include(column, row);
+        });
         area
+    }
+
+    /// The frame the flashing of the pixels with at least `runs` runs from
+    /// `window_from` on is dated from: the first frame of the oldest such
+    /// run of any of them. `None` when there is no such pixel.
+    ///
+    /// A ring keeps no more runs than it has places. A pixel whose places
+    /// all hold runs from `window_from` on may have had older ones inside
+    /// the window, so its flashing is dated from `window_from` itself, which
+    /// is never later than it began.
+    pub(crate) fn flashing_since(&self, runs: usize, window_from: FrameNumber) -> Option<Since> {
+        let mut since: Option<Since> = None;
+        self.for_each_with_runs(runs, window_from, |pixel, _, _| {
+            let oldest = self.oldest_run_from(pixel, runs - 1, window_from);
+            let since = since.get_or_insert(Since {
+                frame: oldest.unwrap_or(window_from),
+                ring_was_full: false,
+            });
+            since.frame = since.frame.min(oldest.unwrap_or(window_from));
+            since.ring_was_full |= oldest.is_none();
+        });
+        since
+    }
+
+    /// The first frame of the oldest run from `window_from` on in the ring
+    /// of `pixel`, whose run at `place` is such a run. `None` when the ring
+    /// is full of them.
+    fn oldest_run_from(
+        &self,
+        pixel: usize,
+        place: usize,
+        window_from: FrameNumber,
+    ) -> Option<FrameNumber> {
+        self.places[place..]
+            .iter()
+            .map(|plane| plane[pixel].frame())
+            .position(|frame| frame < window_from)
+            .map(|older| self.places[place + older - 1][pixel].frame())
     }
 }

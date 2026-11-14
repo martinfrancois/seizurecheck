@@ -12,9 +12,20 @@ use psecheck_testgen::{ColourEncoding, Layer, Mask, Rational, Samples, VideoDefi
 
 pub use psecheck_core::analysis::Verdict::{Fail, Pass};
 
-/// The verdicts of the five rule sets in the order of `RULE_SETS`: ITU-R
-/// BT.1702-3, Ofcom, WCAG 2.3.1, ISO 9241-391 and the Trace Center 2024
-/// proposal.
+/// The five rule sets that fail at their flash limit, in the order of
+/// `RULE_SETS`: ITU-R BT.1702-3, Ofcom, WCAG 2.3.1, ISO 9241-391 and the
+/// Trace Center 2024 proposal. The NHK/JBA guideline is not among them: its
+/// relaxed tier decides in place of the flash limit, and its tests are in
+/// `nhk_jba`.
+pub const WITHOUT_A_TIER: [RuleSet; 5] = [
+    ITU_R_BT1702_3,
+    OFCOM_ANNEX_1,
+    WCAG_2_3_1,
+    ISO_9241_391,
+    TRACE_2024,
+];
+
+/// The verdicts of those five rule sets, in that order.
 pub type Verdicts = [Verdict; 5];
 
 pub const ALL_PASS: Verdicts = [Pass; 5];
@@ -388,8 +399,13 @@ pub fn verdicts_of<const N: usize>(
 }
 
 /// The verdicts of the five rule sets on `definition`.
+///
+/// They are analysed together with the NHK/JBA guideline, which shares work
+/// with them and must change none of their results.
 pub fn verdicts(definition: &VideoDefinition) -> Verdicts {
-    verdicts_of(ViewingCondition::Default, definition, &RULE_SETS)
+    let [itu_r, ofcom, wcag, iso, trace, _nhk_jba] =
+        verdicts_of(ViewingCondition::Default, definition, &RULE_SETS);
+    [itu_r, ofcom, wcag, iso, trace]
 }
 
 /// The verdicts of the three rule sets that measure the whole frame.
@@ -417,7 +433,7 @@ pub fn kinds_under(definition: &VideoDefinition, rule_set: &RuleSet) -> Vec<Flas
 pub fn kinds(definition: &VideoDefinition) -> Kinds {
     // Analysed together and alone, like the verdicts.
     verdicts(definition);
-    let analysis = analyse(definition, &RULE_SETS);
+    let analysis = analyse(definition, &WITHOUT_A_TIER);
     core::array::from_fn(|rule_set| {
         let mut kinds: Vec<FlashKind> = Vec::new();
         for failure in &analysis.results[rule_set].failures {

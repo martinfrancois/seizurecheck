@@ -8,12 +8,12 @@
 //! 43,264 pixels: 104 rows of 416.
 
 use psecheck_core::analysis::{Bounds, Verdict};
-use psecheck_core::rule_set::{RULE_SETS, Region, RuleSetId, TRACE_2024};
+use psecheck_core::rule_set::{Region, RuleSetId, TRACE_2024};
 use psecheck_testgen::VideoDefinition;
 
 use crate::support::{
-    ALL_FAIL, BLACK, BOTH_FAIL, Fail, ONLY_WCAG_FAILS, Pass, Video, WHITE, WindowedVerdicts,
-    analyse, in_block, layered, mask, toggling, verdicts, windowed_verdicts,
+    ALL_FAIL, BLACK, BOTH_FAIL, Fail, ONLY_WCAG_FAILS, Pass, Video, WHITE, WITHOUT_A_TIER,
+    WindowedVerdicts, analyse, in_block, layered, mask, toggling, verdicts, windowed_verdicts,
 };
 
 /// The frames at which the first of two areas changes: seven transitions,
@@ -214,7 +214,7 @@ fn a_seventh_transition_in_the_last_frame_is_still_decided() {
     let ends_on_the_seventh =
         Video::full_frame((30, 1), toggling(BLACK, WHITE, &[1, 2, 3, 4, 5, 6, 7], 8));
     assert_eq!(ends_on_the_seventh.verdicts(), ALL_FAIL);
-    let analysis = analyse(&ends_on_the_seventh.definition(), &RULE_SETS);
+    let analysis = analyse(&ends_on_the_seventh.definition(), &WITHOUT_A_TIER);
     for result in &analysis.results {
         let [failure] = result.failures[..] else {
             panic!("one failure expected, found {:?}", result.failures);

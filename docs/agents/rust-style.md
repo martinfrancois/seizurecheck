@@ -27,10 +27,10 @@ The proof has two parts. The lookup tables are the only values built with floati
 functions, and `crates/psecheck-core/tests/photometry_tables.rs` pins the SHA3-256 digest of each
 one, so a platform that builds a different table fails its tests. The second part is
 `crates/psecheck-core/tests/flash/result_digest.rs`. It pins, per rule set, the SHA3-256 digest
-of every verdict, failure, window and interpretation on the Trace Center's test videos, so a
-platform that computes any of them differently fails its tests. The digest sits next to the rule
-set's analysis version: a change that alters a result raises that version and pins the new digest
-in the same change.
+of every verdict, failure, warning, window and interpretation on the Trace Center's test videos,
+so a platform that computes any of them differently fails its tests. The digest sits next to the
+rule set's analysis version: a change that alters a result raises that version and pins the new
+digest in the same change.
 
 A new lookup table gets its digest in that test file in the same change. Compute the digest
 outside the code base, from the table's formula in decimal arithmetic of at least 50 digits, so

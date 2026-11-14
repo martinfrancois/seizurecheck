@@ -77,6 +77,23 @@ A frame in which at least 80% of the pixels have a transition stronger than the 
 scene changes. Only the NHK/JBA rule set counts scene changes.
 _Avoid_: Shot change
 
+**Relaxed tier**:
+The limits of rule 1 (3) of the NHK/JBA guideline, which take the place of the flash limit for
+luminance flashes. Where more than a quarter of the frame has more than 3 flashes within one
+second, the video still passes while that flashing stays at 5 flashes or fewer within one second,
+at 40 cd/m2 or less, and at 2 seconds or less. On HDR content with a darker state of 160 cd/m2 or
+more, a quarter of the darker state takes the place of the 40 cd/m2. Such a pass draws a warning.
+Red flashes have no relaxed tier.
+_Avoid_: Second tier, soft limit, tolerance
+
+**Strength**:
+How large a luminance change is, in cd/m2. The strength of a transition is the difference between
+the newest luminance and the earlier luminance it is measured against. The strength of a run is
+the largest difference between the luminance before its first member and the luminance at any of
+its members. The relaxed tier and the scene-change rule of the NHK/JBA guideline compare it with
+their own limit, which is higher than the critical difference.
+_Avoid_: Amplitude, magnitude, depth
+
 **Extended flashing**:
 Flashing near a rule set's limits that fills at least 80% of a five-second span. The standards
 speak of flashing that lasts more than five seconds and set no limit. It draws a warning and never
