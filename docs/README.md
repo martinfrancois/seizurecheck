@@ -121,7 +121,8 @@ How flashes are measured, summed up in the [analysis model](architecture/analysi
 - [ADR 0088](adr/0088-the-command-offers-a-rule-set-once-the-report-can-show-its-results.md): the command offers a rule set once the report can show its results, superseded by ADR 0147
 - [ADR 0147](adr/0147-the-command-offers-every-rule-set-and-a-failure-names-its-limit.md): the command offers every rule set, and a failure names its limit
 - [ADR 0089](adr/0089-the-flash-tests-analyse-within-a-memory-limit.md): the flash tests analyse within a memory limit, superseded by ADR 0118
-- [ADR 0118](adr/0118-the-flash-tests-analyse-without-the-pattern-check-within-a-1-8-gb-limit.md): the flash tests analyse without the pattern check within a 1.8 GB limit
+- [ADR 0118](adr/0118-the-flash-tests-analyse-without-the-pattern-check-within-a-1-8-gb-limit.md): the flash tests analyse without the pattern check within a 1.8 GB limit, narrowed by ADR 0187
+- [ADR 0187](adr/0187-the-memory-limit-of-the-test-analyses-can-be-raised-from-the-environment.md): the memory limit of the test analyses can be raised from the environment
 - [ADR 0123](adr/0123-rule-sets-share-a-counting-stage-while-their-runs-are-the-same.md): rule sets share a counting stage while their runs are the same
 - [ADR 0153](adr/0153-a-time-range-is-analysed-with-margins-the-rule-sets-set.md): what a time range's result means, and the margins the rule sets set around it, superseded by ADR 0157
 - [ADR 0173](adr/0173-a-scene-change-failure-in-a-time-range-takes-its-area-from-its-frames-before-the-range-too.md): a scene-change failure in a time range takes its area from its frames before the range too
@@ -195,7 +196,7 @@ The program:
 - [ADR 0128](adr/0128-commands-that-run-side-by-side-share-the-processors-equally.md): commands
   that run side by side share the processors equally
 - [ADR 0129](adr/0129-a-test-analysis-takes-its-memory-s-share-of-the-processors.md): a test
-  analysis takes its memory's share of the processors
+  analysis takes its memory's share of the processors, narrowed by ADR 0187
 
 Platform, language and decoding:
 

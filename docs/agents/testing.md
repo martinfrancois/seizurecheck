@@ -76,6 +76,16 @@ that it holds of its binary's memory limit, at least one thread
 ([ADR 0129](../adr/0129-a-test-analysis-takes-its-memory-s-share-of-the-processors.md)), and the
 thread tests compare 2, 3 and 16 threads against one.
 
+Those memory limits are 1.8 GB unless `PSECHECK_TEST_MEMORY_MB` sets another, both from
+`crates/psecheck-core/tests/memory_limit/mod.rs`. The value is a whole number of megabytes of
+1,000,000 bytes, such as `PSECHECK_TEST_MEMORY_MB=5400 ci/run`; `ci/run` passes it into the
+container. A larger limit lets more analyses run at once, each on fewer threads, and changes no
+result. A value the tests cannot read, such as `5.4` or `5400MB`, fails every test that analyses
+through the limit. Leave it unset on a machine with little memory and on hosted CI.
+[ADR 0187](../adr/0187-the-memory-limit-of-the-test-analyses-can-be-raised-from-the-environment.md)
+has the time and peak memory of both programs at several limits, and the value it chose for a
+machine with 24 processors and 30 GB.
+
 ## The reference set
 
 The reference set has three parts, and each is stored differently.

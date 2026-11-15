@@ -8,6 +8,11 @@ informed: [martinfrancois, Future maintainers and coding agents working on this 
 
 # A test analysis takes its memory's share of the processors
 
+Narrowed by
+[ADR 0187](0187-the-memory-limit-of-the-test-analyses-can-be-raised-from-the-environment.md):
+the share is of the limit the environment sets, so a larger limit runs more analyses at once on
+fewer threads each.
+
 ## Context and Problem Statement
 
 The flash and pattern test binaries of the core run their analyses within a memory limit:

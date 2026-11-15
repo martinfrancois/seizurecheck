@@ -33,12 +33,24 @@ pub const ALL_PASS: Verdicts = [Verdict::Pass; WITH_A_PATTERN_RULE.len()];
 /// [`WITH_A_PATTERN_RULE`].
 pub type Warnings = [Vec<PatternWarningKind>; WITH_A_PATTERN_RULE.len()];
 
+/// The memory that the analyses running at once in this test binary may hold together.
+#[path = "../memory_limit/mod.rs"]
+mod memory_limit;
+
 /// The most pixels per frame, counted once per rule set, that the analyses running at once in
-/// this test binary may hold together: two 1920 x 1080 frames under the four rule sets with a
-/// pattern rule. Such an analysis holds about 650 MB on sRGB content and 880 MB on SDR video,
-/// so two at once stay under 1.8 GB. A larger one runs alone: one of 3840 x 2160 under four
-/// rule sets holds 2.5 GB.
-const PIXELS_AT_ONCE: u64 = 2 * 1920 * 1080 * 4;
+/// this test binary may hold together under the default memory limit of 1.8 GB: two 1920 x 1080
+/// frames under the four rule sets with a pattern rule. Such an analysis holds about 650 MB on
+/// sRGB content and 880 MB on SDR video, so two at once stay under 1.8 GB. A larger one runs
+/// alone: one of 3840 x 2160 under four rule sets holds 2.5 GB.
+const PIXELS_AT_THE_DEFAULT_LIMIT: u64 = 2 * 1920 * 1080 * 4;
+
+/// [`PIXELS_AT_THE_DEFAULT_LIMIT`] in proportion to the memory limit that the environment sets,
+/// and exactly it when the environment sets none.
+fn pixels_at_once() -> u64 {
+    let pixels = u128::from(PIXELS_AT_THE_DEFAULT_LIMIT) * u128::from(memory_limit::bytes())
+        / u128::from(memory_limit::DEFAULT_BYTES);
+    u64::try_from(pixels).expect("fewer pixels than bytes")
+}
 
 static RUNNING: Mutex<u64> = Mutex::new(0);
 static FREED: Condvar = Condvar::new();
@@ -48,8 +60,9 @@ struct Slot(u64);
 
 impl Slot {
     fn take(pixels: u64) -> Self {
+        let limit = pixels_at_once();
         let mut running = RUNNING.lock().expect("no test panicked holding the count");
-        while *running > 0 && *running + pixels > PIXELS_AT_ONCE {
+        while *running > 0 && *running + pixels > limit {
             running = FREED
                 .wait(running)
                 .expect("no test panicked holding the count");
@@ -60,7 +73,7 @@ impl Slot {
 }
 
 impl Slot {
-    /// The same share of the processors as of [`PIXELS_AT_ONCE`], at least one thread, so that
+    /// The same share of the processors as of [`pixels_at_once`], at least one thread, so that
     /// the analyses that hold slots at once start no more threads than there are processors. On
     /// one thread each, the two analyses of 1920 x 1080 frames that fit would leave most
     /// processors idle. The result is the same on any number of threads, as
@@ -68,9 +81,10 @@ impl Slot {
     /// `docs/adr/0129-a-test-analysis-takes-its-memory-s-share-of-the-processors.md`.
     fn threads(&self) -> NonZeroUsize {
         let processors = thread::available_parallelism().unwrap_or(NonZeroUsize::MIN);
+        let limit = pixels_at_once();
         let share = u64::try_from(processors.get()).expect("a count of processors fits in u64")
-            * self.0.min(PIXELS_AT_ONCE)
-            / PIXELS_AT_ONCE;
+            * self.0.min(limit)
+            / limit;
         usize::try_from(share)
             .ok()
             .and_then(NonZeroUsize::new)
@@ -127,7 +141,7 @@ pub fn core_frame(frame: psecheck_testgen::Frame) -> Frame {
 }
 
 /// Analyses `frames` against `rule_sets` under `viewing_condition` on the share of the processors
-/// that its share of [`PIXELS_AT_ONCE`] gives it.
+/// that its share of [`pixels_at_once`] gives it.
 pub fn analyse_frames(
     viewing_condition: ViewingCondition,
     frames: impl Iterator<Item = Frame>,
@@ -190,7 +204,7 @@ pub fn warning_kinds(pattern: Option<&PatternResult>) -> Vec<PatternWarningKind>
 
 /// Runs `check` on every item on four threads, each item on its own, and returns the results
 /// in the order of the items. The threads change no result, only how long the run takes, and
-/// analyses wait for room under [`PIXELS_AT_ONCE`].
+/// analyses wait for room under [`pixels_at_once`].
 pub fn on_four_threads<T: Sync, R: Send>(items: &[T], check: impl Fn(&T) -> R + Sync) -> Vec<R> {
     let next = AtomicUsize::new(0);
     let mut found: Vec<(usize, R)> = thread::scope(|scope| {

@@ -8,6 +8,11 @@ informed: [martinfrancois, Future maintainers and coding agents working on this 
 
 # The flash tests analyse without the pattern check within a 1.8 GB limit
 
+Narrowed by
+[ADR 0187](0187-the-memory-limit-of-the-test-analyses-can-be-raised-from-the-environment.md):
+1.8 GB is the limit when the environment sets none, and `PSECHECK_TEST_MEMORY_MB` sets another for
+the flash and the pattern tests alike.
+
 ## Context and Problem Statement
 
 [ADR 0089](0089-the-flash-tests-analyse-within-a-memory-limit.md) let the analyses of the flash
@@ -74,7 +79,7 @@ because it is the only one measured that shortens the binary and keeps its peak 
 
 ### Confirmation
 
-The comments at `ANALYSIS_BYTES_AT_ONCE` in `crates/psecheck-core/tests/flash/support.rs` and at
+The comments at `mod memory_limit` in `crates/psecheck-core/tests/flash/support.rs` and at
 `MALLOC_MMAP_THRESHOLD_` in `.cargo/config.toml` name this record. The result digest and the
 generated digest pin the whole results and, apart, their flash parts, so a test that lost the
 pattern check where it pins it fails. To measure again, run the flash test binary and sample its

@@ -387,23 +387,25 @@ fn rendered(
 }
 
 /// How many bytes the analyses of this test binary hold at once, by the
-/// estimate of `AnalysisMemory::of`. The test harness runs one test per core
-/// at once, and an analysis of a 1920 by 1080 frame holds hundreds of
+/// estimate of `AnalysisMemory::of`: `memory_limit::bytes()`, 1.8 GB unless
+/// the environment sets another. The test harness runs one test per core at
+/// once, and an analysis of a 1920 by 1080 frame holds hundreds of
 /// megabytes, so without a limit the memory of the binary grows with the
-/// number of cores. Two analyses of a 1920 by 1080 sRGB frame against the
-/// three broadcast rule sets and NHK/JBA with their pattern rules fit, as
-/// the Trace tests run them, at 896 MB each. An analysis that is larger than
-/// the limit runs alone. A test that analyses a large frame must go through
-/// `analyse_frames`, `analyse_frames_with_patterns` or
+/// number of cores. Under 1.8 GB, two analyses of a 1920 by 1080 sRGB frame
+/// against the three broadcast rule sets and NHK/JBA with their pattern
+/// rules fit, as the Trace tests run them, at 896 MB each. An analysis that
+/// is larger than the limit runs alone. A test that analyses a large frame
+/// must go through `analyse_frames`, `analyse_frames_with_patterns` or
 /// `analyse_frames_on_threads`. See
 /// `docs/adr/0118-the-flash-tests-analyse-without-the-pattern-check-within-a-1-8-gb-limit.md`.
-const ANALYSIS_BYTES_AT_ONCE: u64 = 1_800_000_000;
+#[path = "../memory_limit/mod.rs"]
+mod memory_limit;
 
 /// The estimated bytes that the running analyses of this binary hold.
 static ANALYSIS_BYTES_HELD: Mutex<u64> = Mutex::new(0);
 static ANALYSIS_BYTES_RELEASED: Condvar = Condvar::new();
 
-/// A share of `ANALYSIS_BYTES_AT_ONCE`, held while one analysis runs.
+/// A share of `memory_limit::bytes()`, held while one analysis runs.
 struct AnalysisMemory {
     bytes: u64,
 }
@@ -433,7 +435,8 @@ impl AnalysisMemory {
         let mut held = ANALYSIS_BYTES_HELD
             .lock()
             .unwrap_or_else(PoisonError::into_inner);
-        while *held > 0 && *held + bytes > ANALYSIS_BYTES_AT_ONCE {
+        let limit = memory_limit::bytes();
+        while *held > 0 && *held + bytes > limit {
             held = ANALYSIS_BYTES_RELEASED
                 .wait(held)
                 .unwrap_or_else(PoisonError::into_inner);
@@ -468,7 +471,7 @@ fn pattern_detectors(format: &FrameFormat, rule_sets: &[RuleSet]) -> usize {
 }
 
 impl AnalysisMemory {
-    /// The same share of the processors as of `ANALYSIS_BYTES_AT_ONCE`, at
+    /// The same share of the processors as of `memory_limit::bytes()`, at
     /// least one thread, so that the analyses that hold memory at once start
     /// no more threads than there are processors. On one thread each, the two
     /// analyses of 1920 by 1080 frames that fit would leave most processors
@@ -477,9 +480,10 @@ impl AnalysisMemory {
     /// `docs/adr/0129-a-test-analysis-takes-its-memory-s-share-of-the-processors.md`.
     fn threads(&self) -> NonZeroUsize {
         let processors = thread::available_parallelism().unwrap_or(NonZeroUsize::MIN);
+        let limit = memory_limit::bytes();
         let share = u64::try_from(processors.get()).expect("a count of processors fits in u64")
-            * self.bytes.min(ANALYSIS_BYTES_AT_ONCE)
-            / ANALYSIS_BYTES_AT_ONCE;
+            * self.bytes.min(limit)
+            / limit;
         usize::try_from(share)
             .ok()
             .and_then(NonZeroUsize::new)
@@ -523,7 +527,7 @@ fn without_pattern_rule(mut rule_set: RuleSet) -> RuleSet {
 
 /// Analyses `frames` against `rule_sets` under `viewing_condition`, with the
 /// pattern rules of the rule sets, on the share of the processors that its
-/// share of `ANALYSIS_BYTES_AT_ONCE` gives it.
+/// share of `memory_limit::bytes()` gives it.
 pub fn analyse_frames_with_patterns(
     viewing_condition: ViewingCondition,
     frames: impl Iterator<Item = Frame>,

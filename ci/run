@@ -61,6 +61,8 @@ fi
 # libraries were never fetched, says how to fetch them.
 # SOURCE_DATE_EPOCH, when set, is the time `cargo xtask dist` gives every file of a release
 # archive (docs/releasing.md).
+# PSECHECK_TEST_MEMORY_MB, when set, is the memory the flash and pattern tests of the core
+# analyse within, in place of 1.8 GB (docs/agents/testing.md).
 # :z relabels the checkout so a host with SELinux lets the container read it.
 # The expansions of `terminal`, `broadcasts` and `footage` are written for bash 3.2, which
 # macOS ships and which treats an empty array as unset.
@@ -71,4 +73,5 @@ exec "$engine" run --rm ${terminal[@]+"${terminal[@]}"} ${broadcasts[@]+"${broad
   --volume "$target_volume:/var/cache/psecheck/target" \
   --env CARGO_BUILD_JOBS \
   --env SOURCE_DATE_EPOCH \
+  --env PSECHECK_TEST_MEMORY_MB \
   "$image" ci/in-container.sh "$@"

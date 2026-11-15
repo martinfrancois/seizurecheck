@@ -38,7 +38,9 @@ directory once with
 and the FFmpeg libraries in named volumes, so the checkout stays clean, a second run is fast, and
 the FFmpeg libraries are downloaded once per checkout. Set `PSECHECK_CONTAINER_ENGINE` to choose
 between the two engines, and `CARGO_BUILD_JOBS` to limit parallel compiler jobs on a shared
-machine.
+machine. `PSECHECK_TEST_MEMORY_MB` sets the memory the flash and pattern tests of the core
+analyse within, 1.8 GB unless set; [Testing](testing.md#tests-give-the-same-result-everywhere)
+says what it does.
 
 The downloads go to `psecheck-ci-cargo`, which all checkouts share. The build output goes to a
 volume per checkout, `psecheck-ci-target-<checksum of the checkout's path>`, because two checkouts
