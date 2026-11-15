@@ -99,10 +99,10 @@ fn a_time_range_around_a_failure_reports_it_as_the_whole_file_does() {
     assert_eq!(whole["time_range"], Value::Null);
     assert_eq!(range["time_range"]["from"]["seconds"], 2);
     assert_eq!(range["time_range"]["to"]["seconds"], 5);
-    // NHK/JBA looks back furthest: the counting window, its lookback, the 2 s its relaxed tier
-    // allows flashing and one more counting window, 4.066 s. That reaches back past the start
-    // of the file, so reading starts at 0 s. The synchrony gate of the Trace Center proposal
-    // reads 20 ms on.
+    // ISO 9241-391 looks back furthest: the 5 s span of its warning for extended flashing, the
+    // counting window, its lookback and its merge interval, about 6.081 s. That reaches back past
+    // the start of the file, so reading starts at 0 s. The synchrony gate of the Trace Center
+    // proposal reads 20 ms on.
     assert_eq!(range["time_range"]["margin_before"]["seconds"], 2);
     assert_eq!(range["time_range"]["margin_after"]["seconds"], 0.02);
     // Decoding stopped after the margin, so the file's length was not measured.
@@ -237,12 +237,12 @@ fn the_html_report_of_a_time_range_says_so() {
 
     assert_eq!(output.status.code(), Some(1), "{}", stderr(&output));
     let page = std::fs::read_to_string(&html).expect("the report is written");
-    // Reading starts with the frame on screen 4.066 s before 9 s, the margin of NHK/JBA, which
-    // starts at 4.90 s.
+    // Reading starts with the frame on screen about 6.081 s before 9 s, the margin of
+    // ISO 9241-391, which starts at 2.90 s.
     assert!(
         page.contains(
             "Only part of the file was checked: from 0:09.00 to 0:11.00, as if the file began at \
-             0:04.90."
+             0:02.90."
         ),
         "{page}"
     );

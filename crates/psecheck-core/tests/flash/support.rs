@@ -267,6 +267,18 @@ pub fn toggling(
         .collect()
 }
 
+/// An 8 by 8 video at 30 frames per second whose first `area_pixels` pixels
+/// start black and change between black and white at each frame listed in
+/// `changes`, for `frames` frames.
+pub fn small_toggling(area_pixels: usize, changes: &[usize], frames: usize) -> Video {
+    Video {
+        area_pixels,
+        width: 8,
+        height: 8,
+        ..Video::full_frame((30, 1), toggling(BLACK, WHITE, changes, frames))
+    }
+}
+
 /// `pattern` repeated `times` times.
 pub fn repeated(pattern: &[[u16; 3]], times: usize) -> Vec<[u16; 3]> {
     pattern.repeat(times)

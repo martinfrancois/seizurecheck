@@ -212,9 +212,12 @@ impl Margins {
     /// tier allows flashing and one more counting window, which is how long
     /// flashing can take to reach the tier. For a rule set with a pattern
     /// rule, at least the time on screen plus the window the motion of a
-    /// pattern is judged over, which a pattern pixel needs to count. After
-    /// the range: the synchrony interval, the only span an analysis waits for
-    /// before it decides a frame.
+    /// pattern is judged over, which a pattern pixel needs to count. For a
+    /// rule set that names extended flashing, at least the span its warning
+    /// looks back over, plus the window and intervals each frame of that
+    /// span looked back over in turn. After the range: the synchrony
+    /// interval, the only span an analysis waits for before it decides a
+    /// frame.
     ///
     /// # Panics
     ///
@@ -247,6 +250,15 @@ impl Margins {
             before = before.max(needs);
             if let Some(pattern) = rule_set.pattern {
                 before = before.max(sum(&[Some(pattern.time_on_screen), Some(MOTION_WINDOW)]));
+            }
+            if let Some(extended) = rule_set.extended_flashing {
+                before = before.max(sum(&[
+                    Some(extended.span),
+                    Some(COUNTING_WINDOW),
+                    Some(rule.lookback),
+                    rule.merge_interval,
+                    synchrony,
+                ]));
             }
             after = after.max(sum(&[synchrony]));
         }

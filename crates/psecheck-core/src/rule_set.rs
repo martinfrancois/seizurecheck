@@ -686,6 +686,58 @@ pub struct RedFlashRule {
     pub distance_evidence: EvidenceNote,
 }
 
+/// Frames near the limit that fill at least 80% of a five-second span. The text names flashing for
+/// more than five seconds as a possible risk without a limit. It draws a warning and never changes
+/// a verdict, see `docs/adr/0035-extended-flashing-is-a-warning.md`.
+///
+/// Near the limit at a frame means that the pixels with at least `runs` runs of luminance
+/// transitions within [`COUNTING_WINDOW`] are over the rule set's area limit. A warning covers
+/// the frames near the limit in any span of `span` in which they last `near_for` or longer, see
+/// `docs/adr/0051-extended-flashing-warning-at-four-runs-for-80-percent-of-five-seconds.md`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct ExtendedFlashing {
+    /// The clause of the text that names flashing longer than five seconds.
+    pub clause: &'static str,
+    /// The runs within [`COUNTING_WINDOW`] that put a pixel near the limit.
+    pub runs: u32,
+    /// The span the time near the limit is measured in.
+    pub span: Interval,
+    /// The time near the limit within `span` that draws the warning.
+    pub near_for: Interval,
+}
+
+/// Four runs in the last second are two flashes a second, two thirds of the limit of six, see
+/// ADR 0051.
+const EXTENDED_FLASHING_RUNS: u32 = 4;
+/// Flashing for more than five seconds: ITU-R BT.1702-3 Annex 1 Guideline 1, Ofcom Annex 1
+/// paragraph 2 (issue of 18 July 2017) and ISO 9241-391 5.2.4 (2014 draft).
+const EXTENDED_FLASHING_SECONDS: u32 = 5;
+/// The span the time near the limit is measured in.
+const EXTENDED_FLASHING_SPAN: Interval = Interval::fraction(EXTENDED_FLASHING_SECONDS, 1);
+/// 80% of [`EXTENDED_FLASHING_SPAN`], see ADR 0051.
+const EXTENDED_FLASHING_NEAR_FOR: Interval = Interval::fraction(EXTENDED_FLASHING_SECONDS * 4, 5);
+
+impl ExtendedFlashing {
+    /// The warning of ADR 0051 for a text whose clause `clause` names extended flashing. Every
+    /// rule set with the warning has these numbers.
+    #[must_use]
+    pub const fn of_clause(clause: &'static str) -> Self {
+        Self {
+            clause,
+            runs: EXTENDED_FLASHING_RUNS,
+            span: EXTENDED_FLASHING_SPAN,
+            near_for: EXTENDED_FLASHING_NEAR_FOR,
+        }
+    }
+
+    /// The most runs within [`COUNTING_WINDOW`] a pixel may see without being near the limit.
+    #[must_use]
+    pub(crate) const fn near_limit(self) -> u32 {
+        self.runs.saturating_sub(1)
+    }
+}
+
 /// A regular pattern counts once it has been on screen for 0.5 s: ISO 9241-391 5.3.1 states it,
 /// and the other texts get the same time by step 1a of the interpretation procedure, see
 /// `docs/adr/0098-a-pattern-counts-once-it-has-been-on-screen-for-half-a-second.md`.
@@ -758,6 +810,8 @@ pub struct RuleSet {
     pub scene_change: Option<SceneChangeRule>,
     /// The limits for regular patterns, or `None` when the text has no pattern rule.
     pub pattern: Option<PatternRule>,
+    /// The warning for frames near the limit over most of five seconds, when the text names it.
+    pub extended_flashing: Option<ExtendedFlashing>,
     /// The interpretations a verdict under this rule set can rely on.
     pub interpretations: &'static [Interpretation],
 }

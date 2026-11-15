@@ -10,9 +10,9 @@ use super::interpretation::{
     SRGB_CONTENT_ON_A_200_CD_M2_SCREEN, THE_WHOLE_FRAME_IS_ANALYSED, TRANSITION_WITHIN_66_MS,
 };
 use super::{
-    Admission, AreaLimit, ChromaticityDistance, Comparison, CriticalDifference, FlashRule,
-    MichelsonContrast, PATTERN_TIME_ON_SCREEN, PatternRule, RedFlashRule, Region, RuleSet,
-    RuleSetId, TRANSITION_LOOKBACK, iso_9241_391,
+    Admission, AreaLimit, ChromaticityDistance, Comparison, CriticalDifference, ExtendedFlashing,
+    FlashRule, MichelsonContrast, PATTERN_TIME_ON_SCREEN, PatternRule, RedFlashRule, Region,
+    RuleSet, RuleSetId, TRANSITION_LOOKBACK, iso_9241_391,
 };
 use crate::photometry::SdrVideoDisplay;
 
@@ -139,6 +139,7 @@ pub const ITU_R_BT1702_3: RuleSet = RuleSet {
         checkerboards_exempt: true,
         interpretations: PATTERN_INTERPRETATIONS,
     }),
+    extended_flashing: Some(ExtendedFlashing::of_clause("Annex 1, Guideline 1")),
     interpretations: &[
         SRGB_CONTENT_ON_A_200_CD_M2_SCREEN,
         SDR_VIDEO_ON_A_BT1886_DISPLAY,

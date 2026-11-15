@@ -25,9 +25,9 @@ use super::interpretation::{
     THE_WHOLE_FRAME_IS_ANALYSED, TRANSITION_WITHIN_66_MS,
 };
 use super::{
-    Admission, AreaLimit, ChromaticityDistance, Comparison, CriticalDifference, FlashRule,
-    Interval, PATTERN_TIME_ON_SCREEN, PatternRule, RedFlashRule, Region, RuleSet, RuleSetId,
-    TRANSITION_LOOKBACK,
+    Admission, AreaLimit, ChromaticityDistance, Comparison, CriticalDifference, ExtendedFlashing,
+    FlashRule, Interval, PATTERN_TIME_ON_SCREEN, PatternRule, RedFlashRule, Region, RuleSet,
+    RuleSetId, TRANSITION_LOOKBACK,
 };
 use crate::photometry::SdrVideoDisplay;
 
@@ -165,6 +165,7 @@ pub const ISO_9241_391: RuleSet = RuleSet {
             CHANGING_TILES_COUNT_TOWARD_THE_STATIONARY_LIMIT,
         ],
     }),
+    extended_flashing: Some(ExtendedFlashing::of_clause("5.2.4")),
     interpretations: &[
         SRGB_CONTENT_ON_A_200_CD_M2_SCREEN,
         SDR_VIDEO_ON_THE_OFCOM_TABLE,

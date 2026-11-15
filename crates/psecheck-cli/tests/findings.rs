@@ -509,3 +509,65 @@ fn a_pattern_shown_for_less_than_half_a_second_is_a_warning() {
         "{summary}"
     );
 }
+
+#[test]
+fn flashing_near_the_limit_for_long_is_a_warning_of_extended_flashing() {
+    let directory = scratch("flashing_near_the_limit_for_long_is_a_warning_of_extended");
+    // The left half changes every frame at 4 frames per second for 8.25 s: 4 transitions in
+    // each second over half of the frame, under every limit and near the limit of the three
+    // texts that name extended flashing.
+    let video = flashes(
+        &directory,
+        "long.apng",
+        (&whole(BLACK), &left_half(WHITE)),
+        4,
+        33,
+        8,
+    );
+
+    let (code, report, html, summary) = run(&directory, &video, &[]);
+
+    assert_eq!(code, Some(0), "{summary}");
+    let warned: Vec<(&str, &str)> = report["rule_sets"]
+        .as_array()
+        .expect("a list")
+        .iter()
+        .flat_map(|entry| {
+            entry["warnings"]
+                .as_array()
+                .expect("a list")
+                .iter()
+                .filter(|warning| warning["kind"] == "extended_flashing")
+                .map(move |warning| {
+                    (
+                        entry["id"].as_str().expect("an identifier"),
+                        warning["clause"].as_str().expect("a clause"),
+                    )
+                })
+        })
+        .collect();
+    // The loop tail flashes again: 16 frames near the limit, exactly 4 s, in the span that ends
+    // with the last frame. So each of the three texts warns twice.
+    assert_eq!(
+        warned,
+        [
+            ("itu-r-bt1702-3", "Annex 1, Guideline 1"),
+            ("itu-r-bt1702-3", "Annex 1, Guideline 1"),
+            ("ofcom-annex-1", "Annex 1, paragraph 2"),
+            ("ofcom-annex-1", "Annex 1, paragraph 2"),
+            ("iso-9241-391", "5.2.4"),
+            ("iso-9241-391", "5.2.4"),
+        ]
+    );
+    let warning = &rule_set(&report, "itu-r-bt1702-3")["warnings"][0];
+    assert_eq!(warning["area"]["share"], 0.5);
+    assert_eq!(warning["area"]["limit"], 0.25);
+    assert!(html.contains("Extended flashing, 0:0"), "{html}");
+    let under = lines_under(&summary, "ITU-R BT.1702-3");
+    assert!(
+        under.iter().any(|line| line
+            .trim_start()
+            .starts_with("Warning: Extended flashing, 0:0")),
+        "no warning line in:\n{summary}"
+    );
+}

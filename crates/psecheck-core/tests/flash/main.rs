@@ -12,6 +12,7 @@
 mod analyzer;
 mod area;
 mod count;
+mod extended;
 mod fast_flashes;
 mod fine_patterns;
 mod frame_rates;

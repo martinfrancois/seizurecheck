@@ -248,6 +248,8 @@ pub const NHK_JBA_2020: RuleSet = RuleSet {
             CHANGING_TILES_COUNT_TOWARD_THE_STATIONARY_LIMIT,
         ],
     }),
+    // The text does not name flashing that lasts longer than five seconds.
+    extended_flashing: None,
     interpretations: &[
         SRGB_CONTENT_ON_A_200_CD_M2_SCREEN,
         SDR_VIDEO_ON_A_BT1886_DISPLAY,

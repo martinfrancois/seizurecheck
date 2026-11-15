@@ -165,6 +165,7 @@ fn warning_line(warning: &Warning) -> String {
     } = warning;
     let kind = match kind {
         WarningKind::RelaxedTier => "relaxed tier",
+        WarningKind::ExtendedFlashing => "extended flashing",
     };
     format!(
         "  warning: {kind}; {clause}; frames {}..={}; pts {}..={}; \

@@ -25,8 +25,8 @@ use psecheck_core::pattern::{
 };
 use psecheck_core::photometry::{HLG_PEAK_CD_M2, PQ_PEAK_CD_M2, PhotometricModel, SDR_WHITE_CD_M2};
 use psecheck_core::rule_set::{
-    AreaLimit, AreaTest, Comparison, FlashKind, Interval, PatternRule, RULE_SETS, Region,
-    RelaxedTier, RuleSet, SceneChangeRule,
+    AreaLimit, AreaTest, Comparison, ExtendedFlashing, FlashKind, Interval, PatternRule, RULE_SETS,
+    Region, RelaxedTier, RuleSet, SceneChangeRule,
 };
 use psecheck_core::time_range::Seconds;
 use psecheck_core::viewing_condition::{
@@ -648,6 +648,15 @@ impl Mapping<'_> {
         })
     }
 
+    fn extended_flashing(&self) -> Result<ExtendedFlashing, MappingError> {
+        self.rule_set.extended_flashing.ok_or_else(|| {
+            error(format!(
+                "a warning of {} is for extended flashing, which the rule set does not name",
+                self.standard()
+            ))
+        })
+    }
+
     fn scene(&self) -> Result<SceneChangeRule, MappingError> {
         self.rule_set.scene_change.ok_or_else(|| {
             error(format!(
@@ -732,6 +741,17 @@ impl Mapping<'_> {
                 self.tier()?;
                 (
                     report::WarningKind::RelaxedTier,
+                    self.whole_frame_area(
+                        &self.rule_set.luminance_flash.area,
+                        warning.area_pixels,
+                        warning.region_pixels,
+                    )?,
+                )
+            }
+            WarningKind::ExtendedFlashing => {
+                self.extended_flashing()?;
+                (
+                    report::WarningKind::ExtendedFlashing,
                     self.whole_frame_area(
                         &self.rule_set.luminance_flash.area,
                         warning.area_pixels,
@@ -1210,6 +1230,11 @@ mod tests {
             "RuleSet",
             "pattern",
             "whether the text has a pattern rule, and its limits",
+        ),
+        (
+            "RuleSet",
+            "extended_flashing",
+            "whether the text names extended flashing, which its warnings come from",
         ),
         (
             "RuleSet",
@@ -1701,7 +1726,7 @@ mod tests {
                 "SceneChanges",
             ],
         ),
-        ("WarningKind", &["RelaxedTier"]),
+        ("WarningKind", &["RelaxedTier", "ExtendedFlashing"]),
         ("PatternKind", &["Stationary", "Changing"]),
         (
             "PatternWarningKind",

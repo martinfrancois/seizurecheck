@@ -95,10 +95,16 @@ their own limit, which is higher than the critical difference.
 _Avoid_: Amplitude, magnitude, depth
 
 **Extended flashing**:
-Flashing near a rule set's limits that fills at least 80% of a five-second span. The standards
+Frames near the limit that fill at least 80% of a five-second span. The standards
 speak of flashing that lasts more than five seconds and set no limit. It draws a warning and never
 changes a verdict.
 _Avoid_: Prolonged flashing, long flash
+
+**Near the limit**:
+A frame is near the limit of a rule set with extended flashing when its pixels with four or more
+runs in the last second cover more than the rule set's area limit. Four runs are two flashes a
+second. The time near the limit decides the extended-flashing warning.
+_Avoid_: Close to failing, borderline
 
 **Regular pattern**:
 Light and dark stripes that a viewer can clearly tell apart, in any orientation, straight or

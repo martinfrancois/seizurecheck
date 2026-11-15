@@ -29,6 +29,7 @@ use crate::flash::admission::{FinePatternFilter, FrameSize, Scratch, SynchronyGa
 use crate::flash::clock::{Clock, ClockError, Edge, FrameNumber};
 use crate::flash::counting::{Counter, FlashArea};
 use crate::flash::detection::{Direction, detect, detect_with_origins};
+use crate::flash::extended::{ExtendedFlashingState, Near};
 use crate::flash::history::History;
 use crate::flash::red::{self, RedPlanes};
 use crate::flash::scene::SceneChanges;
@@ -40,8 +41,8 @@ use crate::pattern::{
 use crate::photometry::{Photometer, PhotometricModel};
 use crate::rule_set::{
     Admission, AreaLimit, AreaTest, COUNTING_WINDOW, ChromaticityDistance, CriticalDifference,
-    FlashKind, FlashRule, Interpretation, Interval, PatternRule, Region, RelaxedTier, ReliedOn,
-    RuleSet, RuleSetId, SceneChangeRule, StrengthLimit,
+    ExtendedFlashing, FlashKind, FlashRule, Interpretation, Interval, PatternRule, Region,
+    RelaxedTier, ReliedOn, RuleSet, RuleSetId, SceneChangeRule, StrengthLimit,
 };
 use crate::time_range::{Limits, Margins, Place, TimeRange};
 use crate::viewing_condition::ViewingCondition;
@@ -172,6 +173,10 @@ pub enum WarningKind {
     /// Flashing above the flash limit that the rule set does not fail,
     /// because it stayed within every limit of the relaxed tier.
     RelaxedTier,
+    /// Frames near the limit that fill at least 80% of a five-second span.
+    /// The text names flashing for more than five seconds as a possible risk
+    /// without a limit.
+    ExtendedFlashing,
 }
 
 /// One unbroken span of frames with a finding that does not change the
@@ -1101,6 +1106,8 @@ struct RuleState {
     scene: Option<SceneState>,
     /// Its pattern rule with what was found, when the text has one.
     pattern: Option<PatternRuleState>,
+    /// Its warning for extended flashing, when the text names it.
+    extended: Option<ExtendedFlashingState>,
 }
 
 /// A flash area that breaks a rule set's limits at one frame.
@@ -1118,10 +1125,12 @@ impl RuleState {
     }
 
     /// Whether the flash area `area` of a frame breaks the limits, and with
-    /// how many pixels. `counter` holds the counts the area was taken from.
+    /// how many pixels. `area` holds the pixels with at least `runs` runs in
+    /// `counter`.
     fn measure(
         &self,
         area: FlashArea,
+        runs: usize,
         counter: &Counter,
         arrival: &Arrival,
         frame: FrameSize,
@@ -1152,7 +1161,7 @@ impl RuleState {
                 set.fill(
                     frame.width,
                     frame.height,
-                    counter.has_runs(runs_over(flash.transition_limit()), arrival.window_from),
+                    counter.has_runs(runs, arrival.window_from),
                 );
                 let (pixels, place) = set.densest_window(window.width, window.height);
                 flash
@@ -1166,6 +1175,69 @@ impl RuleState {
             }
         }
     }
+}
+
+impl RuleState {
+    /// Takes the newest counted frame of the luminance transitions, whose
+    /// runs `counter` holds, into the warning for extended flashing. `reported`
+    /// says whether the result reports the frame.
+    fn track_extended_flashing(
+        &mut self,
+        counter: &Counter,
+        arrival: &Arrival,
+        frame: FrameSize,
+        scratch: &mut Scratch,
+        bands: &Bands,
+        reported: bool,
+    ) {
+        // The same limit `luminance_limits_asked` gives the counter, so the ring read is the one
+        // asked for.
+        let Some(runs) = self
+            .extended
+            .as_ref()
+            .map(|extended| runs_over(extended.near_limit()))
+        else {
+            return;
+        };
+        let area = counter.flash_area(runs, arrival.window_from, bands);
+        let near = self
+            .measure(area, runs, counter, arrival, frame, scratch)
+            .map(|over| Near {
+                area_pixels: over.area_pixels,
+                bounds: over.bounds,
+            });
+        if let Some(extended) = &mut self.extended {
+            extended.track(arrival.at, near, reported);
+        }
+    }
+}
+
+/// The limits above its flash limit that `rule_set` asks the rings of its
+/// luminance transitions about: the higher limit of a relaxed tier, and the
+/// most runs a pixel may see without being near the limit for extended
+/// flashing.
+/// A limit of 0 asks nothing.
+fn luminance_limits_asked(rule_set: &RuleSet) -> [u32; 2] {
+    let flash_limit = rule_set.luminance_flash.transition_limit();
+    let tier = rule_set
+        .relaxed_tier
+        .map_or(0, |tier| tier.transition_limit());
+    let extended = rule_set
+        .extended_flashing
+        .map_or(0, ExtendedFlashing::near_limit);
+    [flash_limit.max(tier), extended]
+}
+
+/// The warnings of a rule set in the order they begin: `tier_warnings`
+/// and those of `extended`. Where two begin at the same frame, the warning
+/// of the tier comes first.
+fn in_order(
+    mut tier_warnings: Vec<Warning>,
+    extended: Option<ExtendedFlashingState>,
+) -> Vec<Warning> {
+    tier_warnings.extend(extended.into_iter().flat_map(ExtendedFlashingState::finish));
+    tier_warnings.sort_by_key(|warning| warning.start.frame);
+    tier_warnings
 }
 
 /// How many runs within the counting window put a pixel over
@@ -1306,39 +1378,36 @@ impl Analyzer {
                 rule.lookback,
             );
             let admission = AdmissionRule::of(rule, viewing_condition, &format);
-            // A relaxed tier asks the rings of the luminance transitions
-            // about its own, higher limit. Red flashes have no tier.
-            let tier_limit = rule_set
-                .relaxed_tier
-                .map_or(0, |tier| tier.transition_limit());
+            // Red flashes have no tier and no warning for extended flashing.
             let kinds = [
                 (
                     FlashKind::Luminance,
                     rule.clause,
                     Detection::Luminance(detection),
-                    rule.transition_limit().max(tier_limit),
+                    luminance_limits_asked(rule_set),
                 ),
                 (
                     FlashKind::Red,
                     red_rule.clause,
                     Detection::Red(red_detection),
-                    rule.transition_limit(),
+                    [rule.transition_limit(), 0],
                 ),
             ]
-            .map(|(kind, clause, detection, highest_limit)| {
-                let counting =
-                    analyzer.counting_stage(detection, rule, highest_limit, admission, pixels);
+            .map(|(kind, clause, detection, asked)| {
+                let counting = analyzer.counting_stage(detection, rule, asked, admission, pixels);
                 KindState::new(kind, clause, counting)
             });
             let pattern = rule_set.pattern.map(|pattern| {
                 analyzer.pattern_rule(pattern, photometry, critical_difference, band, pixels)
             });
+            let window = window_of(rule.area.region, viewing_condition, &format);
+            let region = window.map_or(frame_pixels(frame), Window::pixels);
             analyzer.rules.push(RuleState {
                 rule_set: *rule_set,
                 photometric_model: model,
                 detection,
                 red_detection,
-                window: window_of(rule.area.region, viewing_condition, &format),
+                window,
                 kinds,
                 tier: rule_set
                     .relaxed_tier
@@ -1349,6 +1418,9 @@ impl Analyzer {
                     spans: Spans::default(),
                 }),
                 pattern,
+                extended: rule_set
+                    .extended_flashing
+                    .map(|rule| ExtendedFlashingState::new(rule, region)),
             });
         }
         analyzer.stand_in_for_merging_stages();
@@ -1489,13 +1561,13 @@ impl Analyzer {
 
     /// The index of the counting stage that counts the transitions of
     /// `detection` within the limits of `rule` and under `admission`, in
-    /// rings that can also tell when a pixel has more than `highest_limit`
-    /// runs, added when no rule set before asked for it.
+    /// rings that can also tell when a pixel has more runs than each limit
+    /// of `asked` above 0, added when no rule set before asked for it.
     fn counting_stage(
         &mut self,
         detection: Detection,
         rule: &FlashRule,
-        highest_limit: u32,
+        asked: [u32; 2],
         admission: AdmissionRule,
         pixels: usize,
     ) -> usize {
@@ -1510,13 +1582,17 @@ impl Analyzer {
             // smaller ring, so one ring serves every limit of every rule set
             // that counts here. The rings are still empty here.
             let stage = &mut self.countings[index];
-            if let Err(at) = stage.limits.binary_search(&highest_limit) {
-                stage.limits.insert(at, highest_limit);
-                stage.counter = Counter::new(self.format.width, pixels, &stage.limits);
+            for limit in asked.into_iter().filter(|&limit| limit > 0) {
+                if let Err(at) = stage.limits.binary_search(&limit) {
+                    stage.limits.insert(at, limit);
+                    stage.counter = Counter::new(self.format.width, pixels, &stage.limits);
+                }
             }
             return index;
         }
-        let mut limits = vec![transition_limit, highest_limit];
+        let mut limits: Vec<u32> = core::iter::once(transition_limit)
+            .chain(asked.into_iter().filter(|&limit| limit > 0))
+            .collect();
         limits.sort_unstable();
         limits.dedup();
         self.countings.push(CountingStage {
@@ -1972,6 +2048,19 @@ impl Analyzer {
             {
                 let Counted { arrival, area, .. } = counted;
                 for rule in &mut self.rules {
+                    let counts_luminance = rule.kinds.iter().any(|state| {
+                        state.kind == FlashKind::Luminance && counting_for[state.counting] == index
+                    });
+                    if counts_luminance {
+                        rule.track_extended_flashing(
+                            &stage.counter,
+                            &arrival,
+                            self.frame,
+                            &mut self.scratch,
+                            &self.bands,
+                            gate.reports(arrival.at),
+                        );
+                    }
                     let flash = &rule.rule_set.luminance_flash;
                     for kind in 0..rule.kinds.len() {
                         let state = &rule.kinds[kind];
@@ -2019,6 +2108,7 @@ impl Analyzer {
                         let failure = rule
                             .measure(
                                 area,
+                                runs_over(flash.transition_limit()),
                                 &stage.counter,
                                 &arrival,
                                 self.frame,
@@ -2132,12 +2222,13 @@ impl Analyzer {
                 if let Some(tier) = &mut tier {
                     tier.close();
                 }
-                let (tier_spans, warnings) = tier.map_or_else(Default::default, |tier| {
+                let (tier_spans, tier_warnings) = tier.map_or_else(Default::default, |tier| {
                     (
                         vec![tier.flashes, tier.strength, tier.duration],
                         tier.warnings,
                     )
                 });
+                let warnings = in_order(tier_warnings, rule.extended);
                 let scene = rule.scene.map(|scene| scene.spans);
                 let mut failures: Vec<Failure> = core::iter::once(luminance)
                     .chain(tier_spans)

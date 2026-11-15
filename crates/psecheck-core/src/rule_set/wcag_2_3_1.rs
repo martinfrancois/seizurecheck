@@ -139,6 +139,8 @@ pub const WCAG_2_3_1: RuleSet = RuleSet {
     scene_change: None,
     // The text has no rule for regular patterns.
     pattern: None,
+    // The text does not name flashing that lasts longer than five seconds.
+    extended_flashing: None,
     interpretations: &[
         SDR_VIDEO_ON_A_BT1886_DISPLAY,
         PQ_AT_ITS_ABSOLUTE_LUMINANCE,

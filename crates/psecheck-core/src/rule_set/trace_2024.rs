@@ -128,6 +128,8 @@ pub const TRACE_2024: RuleSet = RuleSet {
     scene_change: None,
     // The text has no rule for regular patterns.
     pattern: None,
+    // The text does not name flashing that lasts longer than five seconds.
+    extended_flashing: None,
     interpretations: &[
         PQ_AT_ITS_ABSOLUTE_LUMINANCE,
         HLG_ON_A_1000_CD_M2_DISPLAY,

@@ -22,7 +22,7 @@ use core::num::NonZeroU64;
 use std::thread;
 
 use psecheck_core::analysis::{
-    Analysis, AnalysisError, Analyzer, Failure, FrameTime, Limit, Offered, Warning,
+    Analysis, AnalysisError, Analyzer, Failure, FrameTime, Limit, Offered, Warning, WarningKind,
 };
 use psecheck_core::frame::{BitDepth, FieldOrder, Frame, FrameFormat, Pixels, TimeBase, Timestamp};
 use psecheck_core::pattern::{PatternFailure, PatternResult, PatternWarning, PatternWarningKind};
@@ -36,7 +36,8 @@ use psecheck_testgen::{ColourEncoding, VideoDefinition};
 
 use crate::nhk_jba::{GENTLE_BRIGHT, GENTLE_DARK};
 use crate::support::{
-    BLACK, GREY, RED, Video, WHITE, colour_of, core_frame_as, grey, layered, mask, toggling,
+    BLACK, GREY, RED, Video, WHITE, colour_of, core_frame_as, grey, layered, mask, small_toggling,
+    toggling,
 };
 
 /// The frame rates every range is checked at. At 120 frames per second
@@ -642,7 +643,7 @@ fn the_whole_video_fails_where_the_ranges_look() {
 #[test]
 fn a_range_skips_the_frames_before_its_margin_and_ends_after_it() {
     // At 30 frames per second, 8 s to 9 s under ITU-R BT.1702-3 reads from
-    // the frame on screen 1.066 s before 8 s, frame 208 at 6.933 s, to the
+    // the frame on screen 6.066 s before 8 s, frame 58 at 1.933 s, to the
     // frame at 9 s, frame 270, and stops at the frame after it.
     let frames = frames(&bursts((30, 1)));
     let (analysis, offers) = analyse_range(
@@ -652,15 +653,15 @@ fn a_range_skips_the_frames_before_its_margin_and_ends_after_it() {
         Margins::for_rule_sets(&[ITU_R_BT1702_3]),
     );
     assert!(analysis.is_ok());
-    assert_eq!(offers.skipped, 208);
-    assert_eq!(offers.analysed, 63);
+    assert_eq!(offers.skipped, 58);
+    assert_eq!(offers.analysed, 213);
     assert!(offers.ended);
 }
 
 #[test]
 fn a_failure_keeps_its_position_in_the_video() {
     // The first frame of the range at 4 s is frame 120 of the video, though
-    // the analysis skipped the frames before 2.9 s.
+    // the analysis read from the start of the video.
     let frames = frames(&bursts((30, 1)));
     let (analysis, _) = analyse_range(
         &frames,
@@ -680,11 +681,19 @@ fn the_margins_come_from_the_rule_sets() {
         Seconds::new(numerator, NonZeroU64::new(denominator).expect("not 0"))
     };
     // The counting window of 1 s and the lookback of 66 ms.
-    for rule_set in [ITU_R_BT1702_3, OFCOM_ANNEX_1, WCAG_2_3_1] {
+    assert_eq!(
+        Margins::for_rule_sets(&[WCAG_2_3_1]),
+        Margins {
+            before: span(1_066, 1_000),
+            after: span(0, 1),
+        }
+    );
+    // And the 5 s span of the warning for extended flashing.
+    for rule_set in [ITU_R_BT1702_3, OFCOM_ANNEX_1] {
         assert_eq!(
             Margins::for_rule_sets(&[rule_set]),
             Margins {
-                before: span(1_066, 1_000),
+                before: span(6_066, 1_000),
                 after: span(0, 1),
             },
             "{}",
@@ -694,7 +703,7 @@ fn the_margins_come_from_the_rule_sets() {
     // And the merge interval of 1/65 s.
     assert_eq!(
         Margins::for_rule_sets(&[ISO_9241_391]).before,
-        span(1_066 * 65 + 1_000, 65_000)
+        span(6_066 * 65 + 1_000, 65_000)
     );
     // And the merge interval of 15 ms and the synchrony interval of 20 ms,
     // which is also the margin after the range.
@@ -712,9 +721,10 @@ fn the_margins_come_from_the_rule_sets() {
     );
     // A pattern rule needs its time on screen and the 0.5 s over which the
     // motion of a pattern is judged, 1 s, less than the flash rule of the
-    // same rule set needs today. A longer time on screen widens the margin.
-    let mut slow_patterns = ITU_R_BT1702_3;
-    let mut pattern = slow_patterns.pattern.expect("a pattern rule");
+    // same rule set needs today. A longer time on screen widens the margin. WCAG 2.3.1 takes the
+    // pattern rule of ITU-R BT.1702-3 here, since it names no extended flashing.
+    let mut slow_patterns = WCAG_2_3_1;
+    let mut pattern = ITU_R_BT1702_3.pattern.expect("a pattern rule");
     pattern.time_on_screen = Interval::milliseconds(1_500);
     slow_patterns.pattern = Some(pattern);
     assert_eq!(
@@ -725,7 +735,7 @@ fn the_margins_come_from_the_rule_sets() {
     assert_eq!(
         Margins::for_rule_sets(&RULE_SETS),
         Margins {
-            before: span(4_066, 1_000),
+            before: span(6_066 * 65 + 1_000, 65_000),
             after: span(20, 1_000),
         }
     );
@@ -857,13 +867,14 @@ fn stripes((numerator, denominator): (u32, u32)) -> Vec<Frame> {
 
 /// Checks the ranges of the stripes at `frame_rate` under ITU-R BT.1702-3,
 /// which warns about a short pattern, and ISO 9241-391, which states the
-/// time on screen. Both read about a second before a range, so the ranges
-/// from 1.5 s on skip frames. The NHK/JBA guideline reads 4 s before, which
-/// would read most of this video, and Ofcom's pattern rule reads the
-/// stripes as ITU-R does.
+/// time on screen. Without their warning for extended flashing, whose 5 s
+/// span would read most of this video, both read about a second before a
+/// range, so the ranges from 1.5 s on skip frames. The NHK/JBA guideline
+/// reads 4 s before, and Ofcom's pattern rule reads the stripes as ITU-R
+/// does.
 fn check_the_stripes(frame_rate: (u32, u32)) {
     let frames = stripes(frame_rate);
-    for rule_set in [ITU_R_BT1702_3, ISO_9241_391] {
+    for rule_set in [ITU_R_BT1702_3, ISO_9241_391].map(without_extended_flashing) {
         let whole = analyse_whole(&frames, &[rule_set]);
         let pattern = whole.results[0].pattern.as_ref().expect("a pattern rule");
         // The stripes count from the frame that ends 0.5 s after they appear
@@ -889,7 +900,7 @@ fn check_the_stripes(frame_rate: (u32, u32)) {
                 warns(PatternWarningKind::ShortPattern),
                 warns(PatternWarningKind::UncountedPattern)
             ),
-            (rule_set == ITU_R_BT1702_3, true),
+            (rule_set.id == ITU_R_BT1702_3.id, true),
             "{frame_rate:?}, {}: {pattern:#?}",
             rule_set.standard
         );
@@ -906,6 +917,12 @@ fn check_the_stripes(frame_rate: (u32, u32)) {
             }
         }
     }
+}
+
+/// `rule_set` without its warning for extended flashing.
+fn without_extended_flashing(mut rule_set: RuleSet) -> RuleSet {
+    rule_set.extended_flashing = None;
+    rule_set
 }
 
 #[test]
@@ -952,4 +969,40 @@ fn a_range_counts_a_run_that_the_whole_video_continues() {
     let limited = limited.expect("frames in the range");
     assert_eq!(limited.results[0].failures.len(), 1);
     assert_eq!(limited.results[0].failures[0].start.frame, 288);
+}
+
+/// The extended-flashing warnings of ITU-R BT.1702-3 on 17 of 64 pixels that change every 7
+/// frames at 30 frames per second up to frame 322 of 14 s, in the range from `from`
+/// milliseconds on: frames 28 to 330 are near the limit.
+fn extended_flashing_from(from: u64) -> Vec<Warning> {
+    let changes: Vec<usize> = (7..=322).step_by(7).collect();
+    let video = small_toggling(17, &changes, 14 * 30);
+    let (analysis, _) = analyse_range(
+        &frames(&video.definition()),
+        &[ITU_R_BT1702_3],
+        range(from, None),
+        Margins::for_rule_sets(&[ITU_R_BT1702_3]),
+    );
+    analysis.expect("frames in the range").results[0]
+        .warnings
+        .iter()
+        .filter(|warning| warning.kind == WarningKind::ExtendedFlashing)
+        .copied()
+        .collect()
+}
+
+#[test]
+fn a_range_warns_of_extended_flashing_that_began_before_it() {
+    // The margin reads the 5 s before 9 s, so the span that ends at the first frame of the
+    // range, frame 270, is near the limit throughout.
+    let warnings = extended_flashing_from(9_000);
+    let [warning] = warnings.as_slice() else {
+        panic!("one warning: {warnings:?}");
+    };
+    assert_eq!((warning.start.frame, warning.end.frame), (270, 330));
+}
+
+#[test]
+fn a_range_after_extended_flashing_draws_no_warning() {
+    assert_eq!(extended_flashing_from(12_000), []);
 }

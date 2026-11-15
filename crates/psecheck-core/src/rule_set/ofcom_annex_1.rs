@@ -11,8 +11,8 @@ use super::interpretation::{
     SRGB_CONTENT_ON_A_200_CD_M2_SCREEN, THE_WHOLE_FRAME_IS_ANALYSED, TRANSITION_WITHIN_66_MS,
 };
 use super::{
-    Admission, AreaLimit, ChromaticityDistance, Comparison, CriticalDifference, FlashRule,
-    PATTERN_TIME_ON_SCREEN, PatternRule, RedFlashRule, Region, RuleSet, RuleSetId,
+    Admission, AreaLimit, ChromaticityDistance, Comparison, CriticalDifference, ExtendedFlashing,
+    FlashRule, PATTERN_TIME_ON_SCREEN, PatternRule, RedFlashRule, Region, RuleSet, RuleSetId,
     TRANSITION_LOOKBACK, iso_9241_391,
 };
 use crate::photometry::SdrVideoDisplay;
@@ -126,6 +126,7 @@ pub const OFCOM_ANNEX_1: RuleSet = RuleSet {
         checkerboards_exempt: true,
         interpretations: PATTERN_INTERPRETATIONS,
     }),
+    extended_flashing: Some(ExtendedFlashing::of_clause("Annex 1, paragraph 2")),
     interpretations: &[
         SRGB_CONTENT_ON_A_200_CD_M2_SCREEN,
         SDR_VIDEO_ON_THE_OFCOM_TABLE,

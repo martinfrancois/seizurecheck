@@ -242,13 +242,16 @@ After the pattern check merged, the ranges' reports were made again: their failu
 did not change, and none holds a pattern failure or warning. DOD and Lightningstorm, analysed whole
 again, hold none either and give the same differences.
 
-Once the command offered the NHK/JBA guideline, a run of all six rule sets reads 4.066 s before
-each range, the margin of its relaxed tier, instead of 1.101 s. DOD 3:04 to 3:11 then starts at
-2:59.91, and WCAG passes there as it does on the whole file; WCAG alone still reads from 3:02.91
-and fails. The table above comes from the shorter margin. The NHK/JBA verdict of each range is the
-ITU-R BT.1702-3 verdict, except Lightningstorm 2:00 to 2:10: NHK/JBA fails it on scene changes from
-2:04.98 to 2:05.75 over 96.2% of the frame, a limit ITU-R BT.1702-3 doesn't have, and the whole
-file fails NHK/JBA in the same span.
+Once the command offered the NHK/JBA guideline, a run of all six rule sets read 4.066 s before
+each range, the margin of its relaxed tier, instead of 1.101 s. With the extended-flashing warning
+it reads about 6.081 s, the margin ISO 9241-391 needs for the five seconds of the warning's span
+([ADR 0149](../adr/0149-extended-flashing-is-timed-on-whole-frames.md)), and no verdict of a range
+or a whole file moved with it. DOD 3:04 to 3:11 then starts at 2:57.91, and WCAG passes there as it
+does on the whole file; WCAG alone still reads from 3:02.91 and fails. The table above comes from
+the 1.101 s margin. The NHK/JBA verdict of each range is the ITU-R BT.1702-3 verdict, except
+Lightningstorm 2:00 to 2:10: NHK/JBA fails it on scene changes from 2:04.98 to 2:05.75 over 96.2%
+of the frame, a limit ITU-R BT.1702-3 doesn't have, and the whole file fails NHK/JBA in the same
+span.
 
 ### Time and peak memory
 

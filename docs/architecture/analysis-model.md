@@ -5,15 +5,15 @@ verdict. This page is the design the analysis code in `psecheck-core` implements
 implement the analysis from it, or audit the code against it, with no other source than the
 standards themselves.
 
-Status: design, written before the analysis code. `psecheck-core` implements the luminance
-flashes and the red flashes of ITU-R BT.1702-3, Ofcom, ISO 9241-391, WCAG 2.3.1, the Trace
-Center 2024 proposal and the NHK/JBA guideline on SDR and HDR content, with the viewing condition
-and the windows, and under the NHK/JBA guideline the relaxed tier with its warning and the scene
-changes. The warning for extended flashing is design only. A throwaway prototype tested every
-choice on this page that Trace's test media can test. [Trace test media](../research/trace-test-media.md)
-holds the results. Regular patterns are out of scope here and have their own page, the
-[pattern model](pattern-model.md); the section on the shape of the core says what this design
-leaves ready for them.
+Status: design, written before the analysis code. `psecheck-core` implements the luminance flashes
+and the red flashes of ITU-R BT.1702-3, Ofcom, ISO 9241-391, WCAG 2.3.1, the Trace Center 2024
+proposal and the NHK/JBA guideline on SDR and HDR content, with the viewing condition and the
+windows, under the NHK/JBA guideline the relaxed tier with its warning and the scene changes, and
+under ITU-R, Ofcom and ISO the warning for extended flashing. A throwaway prototype tested every
+choice on this page that Trace's test media can test.
+[Trace test media](../research/trace-test-media.md) holds the results. Regular patterns are out of
+scope here and have their own page, the [pattern model](pattern-model.md); the section on the shape
+of the core says what this design leaves ready for them.
 
 What each standard says, clause by clause, is in the digests under [standards](../standards/).
 The published sources for each gap are in
@@ -716,7 +716,8 @@ the squared chromaticity distance in units of 1/65,536.
 
 Decision records: [ADR 0035](../adr/0035-extended-flashing-is-a-warning.md) for the warning,
 [ADR 0051](../adr/0051-extended-flashing-warning-at-four-runs-for-80-percent-of-five-seconds.md)
-for the measure.
+for the measure, and
+[ADR 0149](../adr/0149-extended-flashing-is-timed-on-whole-frames.md) for its timing.
 
 ITU-R, Ofcom and ISO 5.2.4 say that flashing for more than five seconds may be a risk even when it
 meets the limits, and give no rule. psecheck reports it as a warning under those three rule sets.
@@ -727,6 +728,14 @@ Only IRIS publishes a level in transitions: 4 to 6 in the last second (step 1c).
 largest `n` such that the pixels with `n` or more runs in the last second exceed the rule set's
 area limit at frame `f`, psecheck warns when `W >= 4` holds for at least 80% of the time of any
 five-second span. Four runs are two flashes in a second, two thirds of the limit.
+
+A frame near the limit lasts until the next frame begins, and the last frame as long as the time
+between the last two. A span is the five seconds that end where a frame begins or the last frame
+ends, and a video shorter than five seconds has none. Spans whose frames near the limit overlap or
+touch make one warning, from its first such frame to its last, with the largest flash area among
+them. A time range reads the span before it, so that every span that ends in the range is judged. A
+span that ends after the range is not, so a range that ends inside such flashing can miss its
+warning.
 
 ## Fine balanced patterns under WCAG
 
