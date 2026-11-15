@@ -8,6 +8,9 @@
 //! flash rate and a duration, and [`broadcasts`] reads the list of those broadcasts from
 //! `docs/reference-set/broadcasts.toml`.
 //!
+//! [`frame_rates`] holds the frame rates the threshold tests run their timed and counted limits
+//! at, with the number of frames each time of the rule sets takes at each rate.
+//!
 //! The [`pattern`] module reads the synthetic set of regular-pattern tests from
 //! `docs/research/data/pattern-synthetic-set.json` and draws each test's frames from its
 //! definition, with the expected verdict per rule set. `tests/pattern_frames.rs` checks the frames
@@ -24,6 +27,7 @@ pub mod broadcasts;
 pub mod definition;
 pub mod documented;
 pub mod frame;
+pub mod frame_rates;
 pub mod pattern;
 pub mod render;
 pub mod trace;
@@ -31,5 +35,8 @@ pub mod workload;
 
 pub use definition::{ColourEncoding, DefinitionError, Layer, Mask, Rational, VideoDefinition};
 pub use frame::{Frame, Samples};
+pub use frame_rates::{
+    FIFTY, FILM, FRAME_RATES, FrameRate, NTSC, NTSC_FILM, PAL, SIXTY, THIRTY, variable_frame_times,
+};
 pub use render::Frames;
 pub use trace::TraceMedia;
