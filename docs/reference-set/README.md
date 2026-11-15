@@ -29,10 +29,15 @@ Each entry has a precision mark for how well the finding's numbers predict a ver
 - **B**: it states durations or counts but no rate. The failure is certain under the rule set the
   regulator applied, but the stimulus can't be rebuilt and the verdict under other rule sets is
   not yet predictable.
-- **C**: it says only that the clip failed or passed, or no primary text was found.
+- **C**: it says only that the clip failed or passed, or no primary text was read.
 
 The field `checked` says whether the entry was read in the finding itself, rests on secondary
-sources only, or still comes from the research summary.
+sources only, or still comes from the research summary. No entry comes from the summary any more.
+Among the entries on secondary sources, Kaun Banega Crorepati (Sony TV, 2024) is the one where a
+regulator did publish a finding, according to a press report, but Ofcom's text could not be
+fetched. Its `kind` is empty, as is that of Girls & Boys (BBC Two, 2005), whose finding says
+"flashing images" and no more: the test checks those two entries' verdict and not the kind of
+their failures.
 
 Left out: films, games and online clips with a flashing warning but no test result (Twilight:
 Breaking Dawn Part 1, Incredibles 2, Star Wars: The Rise of Skywalker, Cyberpunk 2077 and others),

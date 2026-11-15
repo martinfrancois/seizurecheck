@@ -45,7 +45,7 @@ pub enum Kind {
 pub enum Checked {
     /// Read in the finding itself.
     Finding,
-    /// No primary text was found; the entry rests on the secondary sources it names.
+    /// No primary text was read; the entry rests on the secondary sources it names.
     Secondary,
     /// Taken from the research summary; the finding itself has not been read yet.
     Report,

@@ -29,7 +29,7 @@
 #     outcome    the decision, in the finding's terms
 #     states     what the finding says failed, restated, with short quotes from freely published
 #                texts
-#     checked    "finding": read in the finding itself; "secondary": no primary text was found,
+#     checked    "finding": read in the finding itself; "secondary": no primary text was read,
 #                the entry rests on the sources named in `states`; "report": taken from the
 #                research summary and not yet read in the finding
 
@@ -87,7 +87,7 @@ shown = "2005-11-13 21:00"
 precision = "C"
 pass = false
 time_range = "Not published"
-kind = "luminance"
+kind = ""
 expected = { ofcom = "fail" }
 rebuilds = []
 obtain = ""
@@ -95,12 +95,12 @@ sha3_256 = ""
 
 [broadcast.finding]
 by = "Ofcom"
-reference = "Broadcast Bulletin 54, pages 21 and 22"
+reference = "Broadcast Bulletin 54, page 21"
 date = "2006-02-20"
 url = "https://www.ofcom.org.uk/__data/assets/pdf_file/0022/45355/issue54.pdf"
 outcome = "Resolved"
-states = "Several sequences did not comply with the guidance. The BBC's automated checker passed the programme before broadcast; a second machine failed it."
-checked = "report"
+states = "A technical assessment by Ofcom staff \"concluded that several sequences in the programme did not comply with the Guidance Note on Flashing Images\". The finding gives no number of flashes or sequences, no rate, no duration and no kind of flash. The BBC had passed the programme with automated equipment that, it said, had developed a fault. A second machine found the material non-compliant when the BBC checked again after the complaint."
+checked = "finding"
 
 [[broadcast]]
 id = "ofcom-obb-092-bbc-news-london-2012-logo"
@@ -478,7 +478,7 @@ shown = "2024-11-26"
 precision = "C"
 pass = false
 time_range = "An effect of just under one second"
-kind = "luminance"
+kind = ""
 expected = { ofcom = "fail" }
 rebuilds = []
 obtain = ""
@@ -486,11 +486,11 @@ sha3_256 = ""
 
 [broadcast.finding]
 by = "Ofcom"
-reference = "Finding not found; a press report of 6 May 2025 describes it"
+reference = "Finding not read; a press report of 6 May 2025 describes it"
 date = "2025-05-06"
 url = "https://www.bizasialive.com/sony-tvs-kaun-banega-crorepati-in-breach-with-ofcom-over-flashing-lights/"
 outcome = "In breach of Rule 2.12, according to the press report"
-states = "A flash effect of \"just under one second\" that \"significantly exceeded\" the limits, according to the press report."
+states = "A flash effect of \"just under one second\" during an interview with a police officer, added at final mastering, that \"significantly exceeded\" the limits, according to the press report. Ofcom's own text could not be read: ofcom.org.uk refused automated requests in November 2026, and none of the bulletin files of 2025 that the web archive holds is this finding. The press report names no kind of flash."
 checked = "secondary"
 
 [[broadcast]]
