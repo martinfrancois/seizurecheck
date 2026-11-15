@@ -10,8 +10,9 @@ use psecheck_core::frame::FrameError;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Position {
     /// How many frames of the file were decoded before decoding stopped, which is also the
-    /// number of the frame that was not decoded, counted from 0. In a repeated pass over a
-    /// looping animated image the count starts again, so it is always a frame of the file.
+    /// number of the frame that was not decoded, counted from 0. A message counts from 1: it
+    /// names the first frame "frame 1". In a repeated pass over a looping animated image the
+    /// count starts again, so it is always a frame of the file.
     pub frame: u64,
     /// The byte offset of the last packet read from the file when decoding stopped, when the
     /// container knows it. A decoder works on several frames at once, so the damage is in this
@@ -20,8 +21,9 @@ pub struct Position {
 }
 
 impl fmt::Display for Position {
+    /// Writes the frame counted from 1, as a reader counts: the first frame is frame 1.
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(formatter, "at frame {}", self.frame)?;
+        write!(formatter, "at frame {}", self.frame + 1)?;
         match self.byte {
             Some(byte) => write!(
                 formatter,
@@ -182,6 +184,14 @@ pub enum DecodeError {
         /// What FFmpeg reported.
         message: String,
     },
+    /// The video is written in a layout this crate does not read, so nothing shows that FFmpeg
+    /// decodes it to the pictures another decoder shows. The file need not be damaged.
+    NotRead {
+        /// Where reading stopped.
+        position: Position,
+        /// What the video has that is not read.
+        reason: String,
+    },
     /// A property that must hold for the whole video changed between two frames.
     Changed {
         /// Where the change is.
@@ -212,9 +222,8 @@ pub enum DecodeError {
 impl fmt::Display for DecodeError {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::Open { path, message } => {
-                write!(formatter, "cannot open {}: {message}", path.display())
-            }
+            // Who prints the error names the file, so the path is not written a second time.
+            Self::Open { message, .. } => write!(formatter, "cannot open the file: {message}"),
             Self::NoVideoStream { reason } => write!(formatter, "no video to analyse: {reason}"),
             Self::UnsupportedCodec { codec } => {
                 write!(formatter, "no decoder for the codec {codec}")
@@ -231,6 +240,10 @@ impl fmt::Display for DecodeError {
             Self::Damaged { position, message } => {
                 write!(formatter, "the file is damaged {position}: {message}")
             }
+            Self::NotRead { position, reason } => write!(
+                formatter,
+                "psecheck does not read the layout of the video {position}: {reason}"
+            ),
             Self::Changed {
                 position,
                 property,

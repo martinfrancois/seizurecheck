@@ -24,9 +24,16 @@ _Avoid_: Safe, unsafe, risk score, certified
 
 **No verdict**:
 The outcome of a run that could not analyse every frame of the file or could not finish what was
-asked, such as for a damaged file, a still image or a report that can't be written. The command
-exits with code 2 and leaves no report.
+asked, such as for a damaged file, a video whose layout is not read, a still image or a report
+that can't be written. The command exits with code 2 and leaves no report.
 _Avoid_: Unknown verdict, inconclusive, error verdict
+
+**Not read**:
+Said of a video written in a layout psecheck does not read, such as an MPEG-2 stream with field
+pictures. The file may be well formed, but nothing shows that the decoder gives the pictures
+another decoder shows, so there is no verdict. For MPEG-1 and MPEG-2 video the layouts that are
+read form a stated set.
+_Avoid_: Damaged or corrupt, for a file that may be well formed
 
 **Provisional verdict**:
 A verdict against a standard whose published text the project has not read, built from secondary

@@ -871,9 +871,10 @@ joined_with "$tools" "$sequence_error_code$end_code" "$mpeg1_last" \
   unproven-sequence-end-code-after-a-sequence-error-code.m2v
 joined_with "$tools" "" "$mpeg1_last" unproven-mpeg-1-sequence-after-mpeg-2-without-an-end-code.m2v
 joined_with "$mpeg2" "" "$scratch/low-delay.m2v" unproven-low-delay-sequence-without-an-end-code.m2v
-# At the end of the stream nothing follows the code, and the pictures are those without it.
+# At the end of the stream nothing follows the code, but the syntax has no user data after the
+# last slice of a picture.
 joined_with "$mpeg2" "$user_data$end_code" /dev/null \
-  mpeg2-ending-with-user-data-and-a-sequence-end-code.m2v
+  unproven-user-data-and-a-sequence-end-code-at-the-end.m2v
 # A repeated sequence header may load other quantiser matrices, and FFmpeg loads them anew.
 encode "$scratch/flat-matrix.m2v" yuv420p 64x32 3 "${joined_mpeg2[@]}" -timecode 00:00:00:06 \
   -intra_matrix "$(printf '16,%.0s' {1..63})16"
@@ -1005,6 +1006,168 @@ first_group=$(bytes_before "$mpeg1" 0 000001b8)
   head -c 20 /dev/zero
   tail -c "+$((first_group + 1))" "$mpeg1"
 } >"$media/unproven-encoder-mark-in-user-data.m1v"
+
+# --- MPEG-1 and MPEG-2 video outside the set psecheck reads -----------------------------------
+# docs/adr/0186-mpeg-video-gets-a-verdict-only-inside-a-set-psecheck-reads-itself.md has the set.
+# FFmpeg decodes each of the unproven- files here without an error, but for the field picture
+# and the stream that starts inside a sequence.
+three_rows_stream="$scratch/three-rows.m2v"
+# Copies a file without some of its bytes. Arguments: the source, the offset and the size of the
+# bytes to leave out, and the name of the copy.
+without() {
+  log "$4"
+  {
+    head -c "$2" "$1"
+    tail -c "+$(($2 + $3 + 1))" "$1"
+  } >"$media/$4"
+}
+# Copies a file with bytes of a file put in at an offset. Arguments: the source, the
+# offset, the file the bytes come from, their offset and size there, and the name of the copy.
+spliced() {
+  log "$6"
+  {
+    head -c "$2" "$1"
+    tail -c "+$(($4 + 1))" "$3" | head -c "$5"
+    tail -c "+$(($2 + 1))" "$1"
+  } >"$media/$6"
+}
+# Copies a file with bits of one byte cleared and set. Arguments: the source, the offset of the
+# byte, the bits to keep and the bits to set as numbers, and the name of the copy.
+rewritten() {
+  log "$5"
+  cp "$1" "$media/$5"
+  local byte
+  byte=$(od -An -tu1 -j"$2" -N1 "$1")
+  # shellcheck disable=SC2059 # the format string is the octal escape of the new byte
+  printf "\\$(printf '%o' $(((byte & $3) | $4)))" |
+    dd of="$media/$5" bs=1 seek="$2" conv=notrunc status=none
+}
+# Copies a file up to an offset, then bytes of a file and two zero bytes. Without the zero
+# bytes FFmpeg reads beyond the end of the last slice and reports that; two are too few to be
+# left out as stuffing. Arguments: the source, the offset, the file the bytes after it come
+# from, their offset and size there, and the name of the copy.
+ending_with() {
+  log "$6"
+  {
+    head -c "$2" "$1"
+    tail -c "+$(($4 + 1))" "$3" | head -c "$5"
+    head -c 2 /dev/zero
+  } >"$media/$6"
+}
+# The last picture of a stream of three macroblock rows without the slice of its last row.
+# FFmpeg's error concealment lets the last row of an MPEG-2 picture with an odd number of rows
+# go missing without an error.
+last_row=$(bytes_before "$three_rows_stream" 5 00000103)
+second_row=$(bytes_before "$three_rows_stream" 5 00000102)
+packet "$three_rows_stream" 5
+ending_with "$three_rows_stream" "$((offset + last_row))" /dev/null 0 0 \
+  damaged-last-row-missing.m2v
+# The same picture with the slice of its second row written twice in place of the third: FFmpeg
+# counts the macroblocks its slices decode, and the second copy makes up for the missing row.
+ending_with "$three_rows_stream" "$((offset + last_row))" "$three_rows_stream" \
+  "$((offset + second_row))" "$((last_row - second_row))" unproven-slice-written-twice.m2v
+# mpeg2.m2v cut in the first slice of its last picture, as a recording that stops in the middle
+# of a picture is, and mpeg1.m1v without the last slice of its last picture. An MPEG-1 slice may
+# go on into the next row, so psecheck leaves that one for FFmpeg to find.
+first_slice=$(bytes_before "$mpeg2" 8 00000101)
+last_slice=$(bytes_before "$mpeg2" 8 00000102)
+packet "$mpeg2" 8
+truncated "$mpeg2" "$((offset + (first_slice + last_slice) / 2))" \
+  damaged-cut-in-the-last-picture.m2v
+last_slice=$(bytes_before "$mpeg1" 8 00000102)
+packet "$mpeg1" 8
+ending_with "$mpeg1" "$((offset + last_slice))" /dev/null 0 0 damaged-last-slice-missing.m1v
+# mpeg2.m2v from its second picture on, a P picture, as a recording that starts in the middle
+# of a sequence is: its first sequence header comes three pictures later. FFmpeg's demuxer hands
+# that header on as the decoder configuration, so the decoder refuses the P picture.
+packet "$mpeg2" 1
+without "$mpeg2" 0 "$offset" unproven-stream-starting-inside-a-sequence.m2v
+# The second group of mpeg2-joined.m2v without its I picture: the group header is followed by a
+# P picture, which FFmpeg predicts from the last picture of the group before.
+joined_stream="$media/mpeg2-joined.m2v"
+before_picture=$(bytes_before "$joined_stream" 3 00000100)
+packet "$joined_stream" 3
+without "$joined_stream" "$((offset + before_picture))" "$((size - before_picture))" \
+  unproven-group-that-starts-with-a-p-picture.m2v
+# The sequence extension of mpeg2.m2v a second time after the second group header, where FFmpeg
+# applies it and the syntax has none: 4 bytes of start code and 6 of fields.
+extension=$(bytes_before "$mpeg2" 3 000001b5)
+before_picture=$(bytes_before "$mpeg2" 3 00000100)
+packet "$mpeg2" 3
+spliced "$mpeg2" "$((offset + before_picture))" "$mpeg2" "$((offset + extension))" 10 \
+  unproven-sequence-extension-after-a-group-header.m2v
+# The picture coding extension of the second picture of mpeg2.m2v, 4 bytes of start code and 5
+# of fields, after the header of the second picture of mpeg1.m1v: MPEG-1 reserves the extension
+# start code, and FFmpeg applies the extension.
+coding=$(bytes_before "$mpeg2" 1 000001b5)
+packet "$mpeg2" 1
+coding=$((offset + coding))
+first_slice=$(bytes_before "$mpeg1" 1 00000101)
+packet "$mpeg1" 1
+spliced "$mpeg1" "$((offset + first_slice))" "$mpeg2" "$coding" 9 \
+  unproven-extension-start-code-in-mpeg-1.m1v
+# The second picture of mpeg2.m2v marked as a top field: picture_structure is the last 2 bits of
+# the third byte after the start code of the picture coding extension, 3 for a frame and 1 for a
+# top field. FFmpeg's encoder writes no field pictures.
+rewritten "$mpeg2" "$((coding + 6))" 252 1 unproven-field-picture.m2v
+# A reserved start code with one byte before the fifth picture of mpeg2.m2v. FFmpeg skips it.
+inserted "$mpeg2" 4 '\000\000\001\260\125' unproven-reserved-start-code.m2v
+# Zero bytes before the first start code of a stream are stuffing: the pictures of mpeg2.m2v.
+log mpeg2-zero-bytes-before-the-first-start-code.m2v
+{
+  head -c 3 /dev/zero
+  cat "$mpeg2"
+} >"$media/mpeg2-zero-bytes-before-the-first-start-code.m2v"
+# Four zero bytes before the first group header of mpeg2.m2v, which is stuffing too. FFmpeg's
+# demuxer hands on the sequence header, the sequence extension and these zeros as the decoder
+# configuration, and the decoder logs the last four bytes of it as a start code with the number
+# 0. The pictures of mpeg2.m2v.
+log mpeg2-zero-bytes-before-the-first-group-header.m2v
+group_header=$(bytes_before "$mpeg2" 0 000001b8)
+{
+  head -c "$group_header" "$mpeg2"
+  head -c 4 /dev/zero
+  tail -c "+$((group_header + 1))" "$mpeg2"
+} >"$media/mpeg2-zero-bytes-before-the-first-group-header.m2v"
+# mpeg2.m2v from its second group on, which is open and stores the pictures I1 B0 P3 B2: FFmpeg
+# leaves out the B picture before the second reference picture of a stream. The second copy sets
+# closed_gop in the group header, the second bit of the fourth byte after its start code, and
+# FFmpeg decodes that B picture without the picture it predicts from. The encoder coded it in an
+# open group, so the flag is not true here: the file pins that the decoder counts such a picture,
+# not what it shows.
+packet "$mpeg2" 3
+without "$mpeg2" 0 "$offset" mpeg2-starting-with-an-open-group.m2v
+group_header=$(bytes_before "$media/mpeg2-starting-with-an-open-group.m2v" 0 000001b8)
+rewritten "$media/mpeg2-starting-with-an-open-group.m2v" "$((group_header + 7))" 255 64 \
+  mpeg2-b-picture-first-in-a-group-marked-closed.m2v
+# mpeg2.m2v in an AVI file under the code VCR2, for which FFmpeg swaps the two chroma planes of
+# every picture.
+log unproven-codec-tag-vcr2.avi
+ff -i "$mpeg2" -c copy -tag:v VCR2 -map_metadata -1 -fflags +bitexact \
+  "$media/unproven-codec-tag-vcr2.avi"
+# Two pictures of two macroblocks. The slice of the first, an I picture, is written by hand. The
+# first block of its first macroblock holds a coefficient escape with the run 0 and the level 0,
+# which M2 7.2.2.3 forbids, and then a second escape. The zero bits of the first and the 1 that
+# starts the second are the bytes 00 00 01, and the byte 01 after them makes a slice start code.
+# Read as a slice header, the bits that follow give the quantiser scale 2 and the second
+# macroblock of the row. FFmpeg reads all of it as coefficients of the first slice and decodes
+# both macroblocks from there.
+# In bits: the quantiser scale code 00010 and extra_bit_slice 0; the address increment 1, the
+# macroblock type 1 (intra), the DC size 110 and difference 1000, the DC size 110 of the block
+# after; the escape 000001 with run 000000 and level 000000000000; the escape 000001 with run
+# 000000 and level 010001000110; the end of block 10; the other five blocks and the second
+# macroblock.
+# The second picture follows as the encoder wrote it, so that the file shows which packet a
+# refusal names.
+encode "$scratch/two-macroblocks.m2v" yuv420p 64x32 2 -c:v mpeg2video -q:v 2 -vf crop=32:16:0:0 \
+  -f mpeg2video
+log unproven-start-code-in-the-data-of-a-slice.m2v
+packet "$scratch/two-macroblocks.m2v" 1
+{
+  head -c "$(bytes_before "$scratch/two-macroblocks.m2v" 0 00000101)" "$scratch/two-macroblocks.m2v"
+  printf '\000\000\001\001\023\321\201\000\000\001\001\021\251\112\104\134\245\051\021\000'
+  tail -c "+$((offset + 1))" "$scratch/two-macroblocks.m2v"
+} >"$media/unproven-start-code-in-the-data-of-a-slice.m2v"
 
 # --- Damage that leaves no sign ---------------------------------------------------------------
 # A bare stream has no index and states no length. Cut right before its last packet, it is a

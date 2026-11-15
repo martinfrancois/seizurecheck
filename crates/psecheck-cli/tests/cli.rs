@@ -538,7 +538,18 @@ fn a_file_that_is_not_a_video_gets_no_verdict() {
     let text = directory.join("notes.txt");
     std::fs::write(&text, "not a video\n").expect("the text file is written");
 
-    assert_no_verdict(&psecheck([text.as_os_str()]));
+    let output = psecheck([text.as_os_str()]);
+
+    assert_no_verdict(&output);
+    // The path stands once, before the reason.
+    assert_eq!(
+        stderr(&output),
+        format!(
+            "psecheck: {}: cannot open the file: Invalid data found when processing input. \
+             There is no verdict.\n",
+            text.display()
+        )
+    );
 }
 
 #[test]
@@ -554,9 +565,40 @@ fn a_frame_time_that_steps_back_with_no_other_time_gets_no_verdict() {
 
     assert_no_verdict(&output);
     assert!(
-        stderr(&output).contains("when the frame is shown is unclear at frame 9"),
+        // The tenth frame: a message counts frames from 1.
+        stderr(&output).contains("when the frame is shown is unclear at frame 10"),
         "stderr was: {}",
         stderr(&output)
+    );
+}
+
+#[test]
+fn a_damaged_first_frame_is_frame_1() {
+    let output = psecheck([fixture("damaged-truncated-in-first-frame.mp4").as_os_str()]);
+
+    assert_no_verdict(&output);
+    assert!(
+        stderr(&output).contains("the file is damaged at frame 1"),
+        "stderr was: {}",
+        stderr(&output)
+    );
+}
+
+#[test]
+fn a_layout_psecheck_does_not_read_is_not_called_damage() {
+    let file = fixture("unproven-field-picture.m2v");
+
+    let output = psecheck([file.as_os_str()]);
+
+    assert_no_verdict(&output);
+    assert_eq!(
+        stderr(&output),
+        format!(
+            "psecheck: {}: psecheck does not read the layout of the video at frame 1, at or \
+             shortly before the packet at byte 290: a picture coded as one field of a frame (a \
+             field picture). There is no verdict.\n",
+            file.display()
+        )
     );
 }
 

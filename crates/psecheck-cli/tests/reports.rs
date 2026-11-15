@@ -546,6 +546,37 @@ fn every_verdict_lists_zero_stuffing_that_was_left_out() {
 }
 
 #[test]
+fn every_verdict_lists_b_pictures_decoded_on_the_word_of_a_closed_group() {
+    let output = psecheck([
+        "--json".as_ref(),
+        "-".as_ref(),
+        fixture("mpeg2-b-picture-first-in-a-group-marked-closed.m2v").as_os_str(),
+    ]);
+
+    assert!(
+        matches!(output.status.code(), Some(0 | 1)),
+        "{}",
+        stderr(&output)
+    );
+    for entry in json(&output)["rule_sets"].as_array().expect("a list") {
+        let closed = entry["interpretations"]
+            .as_array()
+            .expect("a list of interpretations")
+            .iter()
+            .find(|interpretation| interpretation["id"] == "closed-gop-flag-taken-at-its-word")
+            .unwrap_or_else(|| panic!("{} lacks closed-gop-flag-taken-at-its-word", entry["id"]));
+        // The other reading leaves the picture out, which psecheck does not evaluate.
+        assert_eq!(closed["lenient_reading"], "not_evaluated");
+        assert_eq!(
+            closed["title"],
+            "1 B picture at the start of the MPEG video was decoded without the picture before \
+             it, because its group of pictures is marked closed. psecheck does not read how \
+             the picture is coded, so it did not check that mark."
+        );
+    }
+}
+
+#[test]
 fn a_second_video_stream_has_no_lenient_reading() {
     // Another stream is another video, not another reading of this one.
     let output = psecheck([

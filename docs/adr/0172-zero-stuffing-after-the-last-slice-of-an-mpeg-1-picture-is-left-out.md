@@ -8,6 +8,12 @@ informed: [martinfrancois, Future maintainers and coding agents working on this 
 
 # Zero stuffing after the last slice of an MPEG-1 picture is left out
 
+Narrowed by
+[ADR 0186](0186-mpeg-video-gets-a-verdict-only-inside-a-set-psecheck-reads-itself.md),
+under which psecheck itself refuses a packet whose zero bytes this rule does not show to be
+stuffing, where this record sent it to FFmpeg whole, and says that it does not read the layout,
+not that the file is damaged.
+
 ## Context and Problem Statement
 
 The decoder runs FFmpeg's decoders with the error detection `bitstream` and takes every error in

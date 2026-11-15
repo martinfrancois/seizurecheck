@@ -3,11 +3,11 @@
 //! pictures, or nothing follows, the code is left out and the file decodes to the pictures it
 //! has without the code. Every other file with the code is refused.
 //!
-//! A code FFmpeg reads past, where the stream goes on after it, a sequence header that changes
-//! more than its quantiser matrices, with or without a code before it or in the decoder
+//! A code that does not end a packet right after a slice, a sequence header that changes more
+//! than its quantiser matrices, with or without a code before it or in the decoder
 //! configuration, a picture or a start code cut between two Matroska packets, a packet with more
 //! than one frame, and user data that turns on FFmpeg's workaround for the `TMPGEnc` encoder
-//! refuse the file too.
+//! refuse the file too. A refusal calls the file damaged only where it is.
 //!
 //! Most fixtures are copies of `mpeg1.m1v` and `mpeg2.m2v`, which have the same groups of
 //! pictures, and of the joins `mpeg1-joined.m1v` and `mpeg2-joined.m2v`; others join an MPEG-2
@@ -15,16 +15,8 @@
 //! chroma format, colour description or quantiser matrices. `tests/fixtures/generate.sh` says
 //! how each is made.
 
-use crate::{error_of, fixture, frames, once};
-use psecheck_decode::{DecodeError, VideoFile};
-
-/// The message of the damage that ends the decoding of a fixture.
-fn damage(name: &str) -> String {
-    match error_of(name).1 {
-        DecodeError::Damaged { message, .. } => message,
-        other => panic!("{name} gives {other:?}"),
-    }
-}
+use crate::{damage, fixture, frames, not_read, once};
+use psecheck_decode::VideoFile;
 
 #[test]
 fn a_sequence_end_code_at_the_end_or_between_joined_sequences_changes_no_picture() {
@@ -64,7 +56,7 @@ fn a_sequence_end_code_before_a_sequence_with_other_parameters_is_refused() {
         "unproven-sequence-end-code-before-interlaced-frames.m2v",
         "unproven-sequence-end-code-before-an-mpeg-1-sequence.m2v",
     ] {
-        let message = damage(name);
+        let message = not_read(name);
         assert!(
             message.contains("has other parameters"),
             "{name}: {message}"
@@ -96,7 +88,7 @@ fn a_sequence_end_code_before_an_open_group_is_refused() {
         "unproven-sequence-end-code-before-an-open-group.m1v",
         "unproven-sequence-end-code-before-an-open-group.m2v",
     ] {
-        let message = damage(name);
+        let message = not_read(name);
         assert!(
             message.contains("the first I picture of the sequence after it is a B picture"),
             "{name}: {message}"
@@ -121,17 +113,12 @@ fn damage_around_a_sequence_end_code_is_refused() {
         // code would end the slice before cleanly, and FFmpeg would not report the missing row.
         (
             "damaged-last-row-missing-before-a-sequence-end-code.m2v",
-            "does not start with a sequence header",
+            "the last macroblock row of a picture has no slice",
         ),
-        // The rest of a slice follows the code, not a new sequence.
-        (
-            "damaged-sequence-end-code-in-a-slice.m1v",
-            "does not start with a sequence header",
-        ),
-        (
-            "damaged-sequence-end-code-in-a-slice.m2v",
-            "does not start with a sequence header",
-        ),
+        // The rest of a slice follows the code, not a new sequence. With the code left out,
+        // FFmpeg reads the slice before it to an end it does not have.
+        ("damaged-sequence-end-code-in-a-slice.m1v", "ac-tex damaged"),
+        ("damaged-sequence-end-code-in-a-slice.m2v", "ac-tex damaged"),
         // With the code left out, the slice ends before the picture does, and FFmpeg reads
         // zeros where its data should go on.
         (
@@ -149,18 +136,15 @@ fn damage_around_a_sequence_end_code_is_refused() {
 }
 
 #[test]
-fn a_sequence_end_code_ffmpeg_reads_past_is_refused_when_the_stream_goes_on() {
-    // The code stands after user data, after a sequence error code, at the start of a Matroska
-    // packet or alone in one, and an MPEG-1 sequence follows an MPEG-2 sequence with other
-    // coefficient coding. FFmpeg reads past such a code and decodes the MPEG-1 pictures with
-    // the coding of the MPEG-2 ones.
+fn a_sequence_end_code_that_does_not_end_a_packet_after_a_slice_is_refused() {
+    // The code stands at the start of a Matroska packet or alone in one, and an MPEG-1 sequence
+    // follows an MPEG-2 sequence with other coefficient coding. FFmpeg reads past such a code
+    // and decodes the MPEG-1 pictures with the coding of the MPEG-2 ones.
     for name in [
-        "unproven-sequence-end-code-after-user-data.m2v",
-        "unproven-sequence-end-code-after-a-sequence-error-code.m2v",
         "unproven-sequence-end-code-at-the-start-of-a-packet.mkv",
         "unproven-sequence-end-code-alone-in-a-packet.mkv",
     ] {
-        let message = damage(name);
+        let message = not_read(name);
         assert!(
             message.contains("FFmpeg reads past such a code"),
             "{name}: {message}"
@@ -169,17 +153,31 @@ fn a_sequence_end_code_ffmpeg_reads_past_is_refused_when_the_stream_goes_on() {
 }
 
 #[test]
-fn a_sequence_end_code_ffmpeg_reads_past_at_the_end_of_the_stream_changes_no_picture() {
-    let plain = frames("mpeg2.m2v", &once());
-    let coded = frames(
-        "mpeg2-ending-with-user-data-and-a-sequence-end-code.m2v",
-        &once(),
-    );
-    assert_eq!(coded.len(), plain.len());
-    for (coded, plain) in coded.iter().zip(&plain) {
-        assert_eq!(coded.pixels(), plain.pixels());
-        assert_eq!(coded.timestamp(), plain.timestamp());
+fn user_data_before_a_sequence_end_code_is_refused() {
+    // The syntax has no user data after the last slice of a picture, whether the stream goes
+    // on after the code or ends with it.
+    for name in [
+        "unproven-sequence-end-code-after-user-data.m2v",
+        "unproven-user-data-and-a-sequence-end-code-at-the-end.m2v",
+    ] {
+        let message = not_read(name);
+        assert_eq!(
+            message,
+            "user data follows the start of a packet, where the syntax of MPEG-1 and MPEG-2 \
+             video has none",
+            "{name}"
+        );
     }
+}
+
+#[test]
+fn a_sequence_error_code_is_damage() {
+    // A transport writes the code where it lost data.
+    let message = damage("unproven-sequence-end-code-after-a-sequence-error-code.m2v");
+    assert_eq!(
+        message,
+        "a sequence error code, which marks data lost on the way"
+    );
 }
 
 #[test]
@@ -196,7 +194,7 @@ fn a_sequence_header_with_other_values_is_refused() {
         "pixel-format-changes.m2v",
         "colour-changes.m2v",
     ] {
-        let message = damage(name);
+        let message = not_read(name);
         assert!(
             message.contains("FFmpeg reads it as a repeat"),
             "{name}: {message}"
@@ -212,7 +210,7 @@ fn a_picture_or_a_start_code_cut_between_two_packets_is_refused() {
         "unproven-start-code-cut-between-two-packets.mkv",
         "unproven-picture-cut-before-its-first-slice.mkv",
     ] {
-        let message = damage(name);
+        let message = not_read(name);
         assert!(
             message.contains("FFmpeg reads each packet on its own"),
             "{name}: {message}"
@@ -224,17 +222,14 @@ fn a_picture_or_a_start_code_cut_between_two_packets_is_refused() {
 fn a_packet_with_more_than_one_frame_is_refused() {
     // FFmpeg decodes the first picture of a Matroska packet and may drop a second with no more
     // than a warning.
-    let message = damage("unproven-two-frames-in-one-packet.mkv");
-    assert!(
-        message.contains("holds more than one picture, and they are not a top and a bottom field"),
-        "{message}"
-    );
+    let message = not_read("unproven-two-frames-in-one-packet.mkv");
+    assert!(message.contains("holds more than one picture"), "{message}");
 }
 
 #[test]
 fn user_data_that_turns_on_an_encoder_workaround_in_ffmpeg_is_refused() {
     // FFmpeg decodes every picture after the mark with another DC precision and intra matrix.
-    let message = damage("unproven-encoder-mark-in-user-data.m1v");
+    let message = not_read("unproven-encoder-mark-in-user-data.m1v");
     assert!(message.contains("names the TMPGEnc encoder"), "{message}");
 }
 

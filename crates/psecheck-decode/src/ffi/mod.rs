@@ -15,7 +15,7 @@
 
 mod log;
 
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::ffi::{CStr, c_int};
 use std::path::Path;
 use std::slice;
@@ -32,6 +32,8 @@ use psecheck_core::frame::FieldOrder;
 use crate::colour::{Tag, Tags};
 use crate::h264::FrameNumbers;
 use crate::info::{LeftOutStuffing, Rational};
+use crate::mpeg_start_codes::{self, NotFound, Sent};
+use crate::mpeg_video::{Outside, tag_decoded_another_way};
 use crate::stuffing::HeldPackets;
 use log::Sink;
 
@@ -73,16 +75,29 @@ pub(crate) const CONTAINERS: [&str; 23] = [
     "jpeg_pipe",
 ];
 
-/// Decoder options that make every platform produce the same samples from the same file, and
-/// that make a decoder check what its format lets it check. `explode` is left out: it turns only
+/// Decoder options that make every platform produce the same samples from the same file. Why:
+/// `docs/adr/0083-decoders-run-bit-exact-with-frame-threads.md`.
+const DECODER_OPTIONS: [(&str, &str); 2] = [("idct", "simple"), ("flags", "+bitexact")];
+
+/// The option that says what a decoder checks, and fails on, while it decodes.
+const ERROR_DETECTION_OPTION: &str = "err_detect";
+
+/// The error detection of every decoder: what its format lets a decoder check. `explode` is
+/// left out, but for MPEG-1 and MPEG-2 video ([`MPEG_VIDEO_ERROR_DETECTION`]): it turns only
 /// some findings into errors, and the log messages cover those and the rest. Why:
-/// `docs/adr/0083-decoders-run-bit-exact-with-frame-threads.md` and
 /// `docs/adr/0080-an-error-in-ffmpegs-log-ends-the-decoding.md`.
-const DECODER_OPTIONS: [(&str, &str); 3] = [
-    ("idct", "simple"),
-    ("flags", "+bitexact"),
-    ("err_detect", "+crccheck+bitstream+buffer"),
-];
+const ERROR_DETECTION: &str = "+crccheck+bitstream+buffer";
+
+/// What the MPEG-1 and MPEG-2 video decoder checks on top of [`ERROR_DETECTION`]. With
+/// `explode` the decoder fails a packet whose picture has a macroblock that no
+/// slice decoded (`decode_chunks` in `libavcodec/mpeg12dec.c`). Without it the decoder fills
+/// such macroblocks in, and it does so without an error in its log where the last macroblock
+/// row of an MPEG-2 picture with an odd number of rows is missing, in a field picture, and
+/// where a slice written twice hides a missing one from its count (`ff_er_frame_end` and
+/// `ff_er_add_slice` in `libavcodec/error_resilience.c`). psecheck refuses these layouts before
+/// FFmpeg reads them, so the switch is a second check behind its own. Why:
+/// `docs/adr/0186-mpeg-video-gets-a-verdict-only-inside-a-set-psecheck-reads-itself.md`.
+const MPEG_VIDEO_ERROR_DETECTION: &str = "+explode";
 
 /// Bits of [`Layout::flags`], as FFmpeg defines them.
 pub(crate) mod flag {
@@ -281,6 +296,13 @@ fn extradata(parameters: &codec::Parameters) -> Vec<u8> {
     }
 }
 
+/// The codec tag the container gives a stream, which a decoder gets with the stream's other
+/// parameters. 0 when the container gives none.
+fn codec_tag(parameters: &codec::Parameters) -> u32 {
+    // SAFETY: the parameters are valid while `parameters` lives.
+    unsafe { (*parameters.as_ptr()).codec_tag }
+}
+
 /// The decoder configuration a packet brings along to replace the one of its stream. FLV and
 /// MP4 files do that when the parameter sets of an H.264 stream change.
 fn new_extradata(packet: &Packet) -> Option<&[u8]> {
@@ -310,10 +332,12 @@ fn tag<T: Copy>(stored: c_int, enumerators: &[T], number: impl Fn(T) -> c_int) -
 /// What stopped FFmpeg.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Fault {
-    /// What FFmpeg reported.
+    /// What FFmpeg reported, or what psecheck read.
     pub(crate) message: String,
     /// The byte offset of the last packet read, when the container knows it.
     pub(crate) byte: Option<u64>,
+    /// Whether the file is written in a layout psecheck does not read, rather than damaged.
+    pub(crate) not_read: bool,
 }
 
 /// Why a file did not open.
@@ -325,8 +349,8 @@ pub(crate) enum OpenFault {
     NoVideo(String),
     /// The build has no decoder for the codec with this name.
     NoDecoder(String),
-    /// The file opened and is damaged.
-    Damaged(Fault),
+    /// The file opened, and it is damaged or written in a layout psecheck does not read.
+    Stopped(Fault),
 }
 
 fn initialise() {
@@ -351,6 +375,9 @@ pub(crate) struct Source {
     layout: Option<(format::Pixel, Arc<Layout>)>,
     /// How many stray log messages there were at the last check.
     strays: Cell<u64>,
+    /// The start codes of the packets sent to the MPEG-1 and MPEG-2 video decoder, until FFmpeg
+    /// has logged that it found the same. `None` for any other codec.
+    start_codes: RefCell<Option<Sent>>,
     end_sent: bool,
     byte: Option<u64>,
     packets_without_data: u64,
@@ -361,6 +388,9 @@ pub(crate) struct Source {
     held: HeldPackets<Held>,
     /// The pictures read without the zero stuffing after their last slice.
     left_out_stuffing: Option<LeftOutStuffing>,
+    /// The B pictures sent that FFmpeg decodes without their forward reference because their
+    /// group is marked `closed_gop`.
+    closed_gop_pictures: u64,
 }
 
 /// How the packets of one codec are read beyond FFmpeg's own checks.
@@ -388,12 +418,13 @@ impl Source {
             let stream = pick_stream(&input, wanted)?;
             let facts = stream_facts(&input, &stream);
             if let Some((start, size)) = packet_beyond(&stream, length) {
-                return Err(OpenFault::Damaged(Fault {
+                return Err(OpenFault::Stopped(Fault {
                     message: format!(
                         "the index places a frame of {size} bytes at byte {start}, and the file \
                          ends at byte {length}"
                     ),
                     byte: Some(start),
+                    not_read: false,
                 }));
             }
             // SAFETY: the sink is in a box that `Source` keeps, and `Source` drops the decoder
@@ -402,16 +433,20 @@ impl Source {
             (input, decoder, facts)
         };
         let codec = decoder.id();
-        let configuration = input
+        let mpeg_video = is_mpeg_video(codec);
+        let (configuration, tag) = input
             .stream(facts.stream)
-            .map(|stream| extradata(&stream.parameters()))
+            .map(|stream| {
+                let parameters = stream.parameters();
+                (extradata(&parameters), codec_tag(&parameters))
+            })
             .unwrap_or_default();
         let packet_rule = match codec {
             codec::Id::THEORA => PacketRule::Theora,
             codec::Id::H264 => PacketRule::H264(FrameNumbers::new(&configuration)),
             _ => PacketRule::Plain,
         };
-        let source = Self {
+        let mut source = Self {
             decoder,
             input,
             sink,
@@ -419,19 +454,40 @@ impl Source {
             facts,
             layout: None,
             strays: Cell::new(strays),
+            start_codes: RefCell::new(mpeg_video.then(|| Sent::opened_with(&configuration))),
             end_sent: false,
             byte: None,
             packets_without_data: 0,
             packet_rule,
             left_out_stuffing: None,
-            held: match codec {
-                codec::Id::MPEG1VIDEO => HeldPackets::mpeg1(&configuration),
-                codec::Id::MPEG2VIDEO => HeldPackets::mpeg2(&configuration),
-                _ => HeldPackets::passing(),
+            closed_gop_pictures: 0,
+            held: if mpeg_video {
+                HeldPackets::mpeg(&configuration)
+            } else {
+                HeldPackets::passing()
             },
         };
-        source.check().map_err(OpenFault::Damaged)?;
+        if mpeg_video && let Some(outside) = tag_decoded_another_way(tag) {
+            return Err(OpenFault::Stopped(source.outside(outside)));
+        }
+        source.check_the_opening().map_err(OpenFault::Stopped)?;
         Ok(source)
+    }
+
+    /// Fails when FFmpeg logged an error while it opened the file. FFmpeg decodes the first
+    /// pictures of a stream to learn its size, and logs errors where an MPEG-1 or MPEG-2 stream
+    /// starts inside a sequence, as a recording cut out of a longer stream does. psecheck then
+    /// reads the first packet itself and gives its own reason when it has one, which says what
+    /// it does not read and does not call the file damaged.
+    fn check_the_opening(&mut self) -> Result<(), Fault> {
+        let Err(logged) = self.check() else {
+            return Ok(());
+        };
+        // The file is refused either way, so an error of this read changes nothing.
+        let _read = self.hold_next();
+        self.sink.take();
+        let outside = self.held.first_outside();
+        Err(outside.map_or(logged, |outside| self.outside(outside)))
     }
 
     /// What FFmpeg says about the container and the stream.
@@ -454,14 +510,30 @@ impl Source {
         self.left_out_stuffing
     }
 
+    /// The B pictures read so far that rest on the `closed_gop` flag of their group.
+    pub(crate) fn closed_gop_pictures(&self) -> u64 {
+        self.closed_gop_pictures
+    }
+
     fn fault(&self, message: String) -> Fault {
         Fault {
             message,
             byte: self.byte,
+            not_read: false,
         }
     }
 
-    /// Fails when FFmpeg has logged an error for this file since the last check.
+    /// Why an MPEG-1 or MPEG-2 video stream is outside the set psecheck gives a verdict for.
+    fn outside(&self, outside: Outside) -> Fault {
+        Fault {
+            message: outside.to_string(),
+            byte: self.byte,
+            not_read: !outside.damaged(),
+        }
+    }
+
+    /// Fails when FFmpeg has logged an error for this file since the last check, or has not
+    /// found the start codes psecheck read in every packet of MPEG video sent.
     fn check(&self) -> Result<(), Fault> {
         if let Some(message) = self.sink.take() {
             return Err(self.fault(message));
@@ -472,7 +544,26 @@ impl Source {
                 log::last_stray()
             )));
         }
-        Ok(())
+        self.check_start_codes()
+    }
+
+    /// Fails when FFmpeg did not log, for each packet of MPEG video sent, the start codes
+    /// psecheck read in it. FFmpeg's decoder reads a packet to its end before it returns a
+    /// picture or asks for the next packet, so the check covers every packet sent.
+    fn check_start_codes(&self) -> Result<(), Fault> {
+        let mut start_codes = self.start_codes.borrow_mut();
+        let Some(sent) = start_codes.as_mut() else {
+            return Ok(());
+        };
+        self.sink
+            .take_start_codes()
+            .iter()
+            .try_for_each(|logged| sent.found(logged))
+            .and_then(|()| sent.all_found())
+            .map_err(|NotFound(byte)| Fault {
+                byte,
+                ..self.outside(Outside::StartCodeReadAsData)
+            })
     }
 
     /// A failed call, in the words of the log when it has some.
@@ -508,27 +599,59 @@ impl Source {
 
     /// Gives the decoder the stream's next packet, or tells it that the file has ended.
     fn feed(&mut self) -> Result<(), Fault> {
-        let _entered = self.sink.enter();
         loop {
             if let Some((mut held, sending)) = self.held.release() {
+                let _entered = self.sink.enter();
                 self.byte = held.byte;
-                let shortened = sending.map_err(|kept| self.fault(kept.to_string()))?;
-                if let Some(shortened) = shortened {
-                    shorten(&mut held.packet, shortened.length)
-                        .map_err(|error| self.failed(error))?;
-                    if shortened.stuffing {
-                        let left_out = self.left_out_stuffing.get_or_insert(LeftOutStuffing {
-                            pictures: 0,
-                            first_byte: held.byte,
-                        });
-                        left_out.pictures += 1;
-                    }
+                let sending = sending.map_err(|outside| self.outside(outside))?;
+                if let Some(length) = sending.length {
+                    shorten(&mut held.packet, length).map_err(|error| self.failed(error))?;
+                }
+                if sending.stuffing {
+                    let left_out = self.left_out_stuffing.get_or_insert(LeftOutStuffing {
+                        pictures: 0,
+                        first_byte: held.byte,
+                    });
+                    left_out.pictures += 1;
+                }
+                self.closed_gop_pictures += u64::from(sending.rests_on_closed_gop);
+                if let Some(start_codes) = self.start_codes.get_mut() {
+                    start_codes.send(held.as_ref(), held.byte);
                 }
                 let sent = self.decoder.send_packet(&held.packet);
                 return sent
                     .map_err(|error| self.failed(error))
                     .and_then(|()| self.check());
             }
+            if self.hold_next()? {
+                continue;
+            }
+            if let Some(code) = self.read_error() {
+                return Err(self.fault(format!(
+                    "reading the file failed: {}",
+                    ffmpeg::Error::from(code)
+                )));
+            }
+            if !self.held.is_empty() {
+                self.held.end();
+                continue;
+            }
+            if self.end_sent {
+                return Ok(());
+            }
+            self.end_sent = true;
+            let _entered = self.sink.enter();
+            let sent = self.decoder.send_eof();
+            return sent
+                .map_err(|error| self.failed(error))
+                .and_then(|()| self.check());
+        }
+    }
+
+    /// Reads the next packet of the video stream and holds it. `false` is the end of the file.
+    fn hold_next(&mut self) -> Result<bool, Fault> {
+        let _entered = self.sink.enter();
+        loop {
             let mut packet = Packet::empty();
             match packet.read(&mut self.input) {
                 Ok(()) => {
@@ -569,27 +692,11 @@ impl Source {
                         packet,
                         byte: self.byte,
                     });
+                    return Ok(true);
                 }
                 Err(ffmpeg::Error::Eof) => {
                     self.check()?;
-                    if let Some(code) = self.read_error() {
-                        return Err(self.fault(format!(
-                            "reading the file failed: {}",
-                            ffmpeg::Error::from(code)
-                        )));
-                    }
-                    if !self.held.is_empty() {
-                        self.held.end();
-                        continue;
-                    }
-                    if self.end_sent {
-                        return Ok(());
-                    }
-                    self.end_sent = true;
-                    let sent = self.decoder.send_eof();
-                    return sent
-                        .map_err(|error| self.failed(error))
-                        .and_then(|()| self.check());
+                    return Ok(false);
                 }
                 Err(error) => return Err(self.failed(error)),
             }
@@ -801,10 +908,23 @@ unsafe fn open_decoder(
     for (name, value) in DECODER_OPTIONS {
         options.set(name, value);
     }
+    let mut error_detection = ERROR_DETECTION.to_owned();
+    if is_mpeg_video(codec_id) {
+        error_detection.push_str(MPEG_VIDEO_ERROR_DETECTION);
+        let (debug, start_codes) = mpeg_start_codes::DEBUG_OPTION;
+        options.set(debug, start_codes);
+    }
+    options.set(ERROR_DETECTION_OPTION, &error_detection);
     context
         .open_as_with(codec, options)
         .and_then(decoder::Opened::video)
         .map_err(unreadable)
+}
+
+/// Whether the codec is MPEG-1 or MPEG-2 video. FFmpeg decodes both with one decoder, which
+/// follows the stream's sequence headers and not the codec the container names.
+fn is_mpeg_video(codec: codec::Id) -> bool {
+    matches!(codec, codec::Id::MPEG1VIDEO | codec::Id::MPEG2VIDEO)
 }
 
 /// A packet read from the file and not yet sent to the decoder.

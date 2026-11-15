@@ -26,6 +26,8 @@ mod error;
 mod ffi;
 mod h264;
 mod info;
+mod mpeg_start_codes;
+mod mpeg_video;
 mod picture;
 mod stuffing;
 mod timing;

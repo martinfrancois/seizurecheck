@@ -1,22 +1,19 @@
 //! Zero bytes after the last slice of an MPEG-1 picture: stuffing that the groups of pictures
-//! show to be stuffing decodes, and FFmpeg reads every other file with zeros there whole and
-//! refuses it.
+//! show to be stuffing decodes, and every other file with zeros there is refused: psecheck
+//! cannot tell them from a picture overwritten with zeros.
 //!
 //! The fixtures are copies of `mpeg1.m1v`: three groups of pictures at time codes 00:00:00:00,
 //! 00:00:00:03 and 00:00:00:07. In the order the stream stores them, its nine packets hold
 //! these pictures, by temporal reference and type: 0 I, 2 P, 1 B; 1 I, 0 B, 3 P, 2 B; 1 I, 0 B.
 //! Each picture has two slices. `tests/fixtures/generate.sh` says what each copy changes.
 
-use crate::{error_of, fixture, frames, once};
-use psecheck_decode::{DecodeError, LeftOutStuffing, VideoFile};
+use crate::{damage, fixture, frames, not_read, once};
+use psecheck_decode::{LeftOutStuffing, VideoFile};
 
-/// The message of the damage that ends the decoding of a fixture.
-fn damage(name: &str) -> String {
-    match error_of(name).1 {
-        DecodeError::Damaged { message, .. } => message,
-        other => panic!("{name} gives {other:?}"),
-    }
-}
+/// What psecheck says of zero bytes that the stream does not show to be stuffing.
+const UNPROVEN: &str = "zero bytes follow the last slice of a picture, and the stream does not \
+                        show that they are stuffing: a picture overwritten with zeros looks the \
+                        same";
 
 #[test]
 fn zero_stuffing_that_the_next_group_confirms_is_no_damage() {
@@ -40,13 +37,12 @@ fn zero_stuffing_that_the_next_group_confirms_is_no_damage() {
 
 #[test]
 fn zero_stuffing_that_nothing_confirms_is_refused() {
-    // Nothing after the last group counts its pictures, so FFmpeg gets the zero bytes.
+    // Nothing after the last group counts its pictures.
     for name in [
         "unproven-zero-stuffing-in-the-last-group.m1v",
         "unproven-zero-stuffing-after-the-last-picture.m1v",
     ] {
-        let message = damage(name);
-        assert!(message.contains("end mismatch left="), "{name}: {message}");
+        assert_eq!(not_read(name), UNPROVEN, "{name}");
     }
 }
 
@@ -114,9 +110,9 @@ fn bits_after_the_last_slice_of_an_mpeg1_picture_that_are_not_all_zero_are_damag
 }
 
 #[test]
-fn a_picture_overwritten_with_zeros_is_damage() {
+fn a_picture_overwritten_with_zeros_is_refused() {
     // The zeros follow the last slice of the picture before, and its group does not count its
-    // pictures, so FFmpeg gets them and finds more bits than a picture can end in.
+    // pictures.
     for name in [
         "damaged-zeros-for-a-picture-in-the-middle-of-a-group.m1v",
         "damaged-zeros-for-the-first-picture-of-a-group.m1v",
@@ -128,37 +124,31 @@ fn a_picture_overwritten_with_zeros_is_damage() {
         // before the I picture that its temporal reference puts first.
         "damaged-zeros-and-a-matching-time-code-before-a-b-picture.m1v",
     ] {
-        let message = damage(name);
-        assert!(message.contains("end mismatch left="), "{name}: {message}");
+        assert_eq!(not_read(name), UNPROVEN, "{name}");
     }
 }
 
 #[test]
-fn a_sequence_header_overwritten_with_zeros_is_damage() {
+fn a_sequence_header_overwritten_with_zeros_is_refused() {
     // The zeros follow the last picture of the first group, and the groups count every picture,
     // but a group header follows them: a sequence header with other quantiser matrices may
-    // have been there. FFmpeg gets them.
-    let message = damage("damaged-zeros-for-a-sequence-header.m1v");
-    assert!(message.contains("end mismatch left="), "{message}");
+    // have been there.
+    assert_eq!(
+        not_read("damaged-zeros-for-a-sequence-header.m1v"),
+        UNPROVEN
+    );
 }
 
 #[test]
-fn a_slice_overwritten_with_zeros_is_damage() {
-    // Zeros in place of the first slice leave the picture's first row without data, which
-    // FFmpeg's error concealment reports. Zeros in place of the second follow the first slice,
-    // and the groups still count every picture, so they are left out; FFmpeg then reads the
-    // first slice past its end.
-    for (name, expected) in [
-        (
-            "damaged-zeros-for-the-first-slice-of-a-picture.m1v",
-            "Warning MVs not available",
-        ),
-        (
-            "damaged-zeros-for-the-last-slice-of-a-picture.m1v",
-            "overread",
-        ),
-    ] {
-        let message = damage(name);
-        assert!(message.contains(expected), "{name}: {message}");
-    }
+fn a_slice_overwritten_with_zeros_is_refused() {
+    // Zeros in place of the first slice leave a picture whose first slice starts at its second
+    // row. Zeros in place of the second follow the first slice, and the groups still count
+    // every picture, so they are left out; FFmpeg then reads the first slice past its end.
+    let message = damage("damaged-zeros-for-the-first-slice-of-a-picture.m1v");
+    assert!(
+        message.contains("first slice does not start at its first macroblock"),
+        "{message}"
+    );
+    let message = damage("damaged-zeros-for-the-last-slice-of-a-picture.m1v");
+    assert!(message.contains("overread"), "{message}");
 }

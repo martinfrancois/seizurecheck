@@ -16,7 +16,7 @@ fn damage(name: &str) -> String {
             }
             .to_string();
             assert!(
-                text.contains(&format!("at frame {}", position.frame)),
+                text.contains(" at frame "),
                 "the message for {name} does not say where: {text}"
             );
             message

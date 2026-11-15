@@ -124,4 +124,10 @@ pub struct Notes {
     pub rounded_frame_delays: u64,
     /// The zero stuffing left out, when there was any.
     pub left_out_stuffing: Option<LeftOutStuffing>,
+    /// B pictures of an MPEG-1 or MPEG-2 stream that stand before its second reference picture
+    /// in a group of pictures marked `closed_gop`. FFmpeg decodes them without the forward
+    /// reference the stream does not hold, which gives the right pictures when the flag is
+    /// true, and psecheck does not read the macroblocks that would show whether it is. Why:
+    /// `docs/adr/0186-mpeg-video-gets-a-verdict-only-inside-a-set-psecheck-reads-itself.md`.
+    pub closed_gop_pictures: u64,
 }

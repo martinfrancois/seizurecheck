@@ -1,4 +1,4 @@
-//! Catches what FFmpeg logs as an error.
+//! Catches what FFmpeg logs as an error, and the start codes its MPEG video decoder logs.
 //!
 //! Several kinds of damage reach a caller of FFmpeg only as a log line: a slice whose checksum
 //! is wrong, a file that ends inside a frame, compressed data that stops making sense. The
@@ -12,6 +12,10 @@
 //! to the sink the calling thread has entered, which covers the demuxer, because it runs on the
 //! thread that calls it. A message that neither way places is counted as a stray, and every open
 //! file treats a new stray as its own damage: refusing an undamaged file is the smaller harm.
+//!
+//! The MPEG-1 and MPEG-2 video decoder logs each start code it finds, at the debug level, when
+//! psecheck asks it to. Those lines go to the sink too, apart from the errors. Why:
+//! `crate::mpeg_start_codes`.
 
 use std::cell::Cell;
 use std::ffi::{CStr, c_char, c_int, c_void};
@@ -22,10 +26,13 @@ use std::sync::{Mutex, Once, PoisonError};
 
 use ffmpeg_sys_next as sys;
 
-/// The error messages of one file.
+use crate::mpeg_start_codes::{LOG_FORMAT, Logged, StartCode};
+
+/// The error messages of one file, and the start codes its MPEG video decoder logged.
 #[derive(Debug, Default)]
 pub(crate) struct Sink {
     messages: Mutex<Vec<String>>,
+    start_codes: Mutex<Logged>,
 }
 
 thread_local! {
@@ -78,6 +85,29 @@ impl Sink {
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .push(message);
+    }
+
+    /// Removes and returns the start codes the decoder logged, packet by packet.
+    pub(crate) fn take_start_codes(&self) -> Vec<Vec<StartCode>> {
+        self.start_codes
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .take()
+    }
+
+    /// Takes in a line the decoder logged for a start code. A line that names none is an
+    /// error: the check that rests on these lines must not pass without them.
+    fn log_start_code(&self, line: &str) {
+        match StartCode::logged(line) {
+            Some(start_code) => self
+                .start_codes
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .log(start_code),
+            None => self.push(format!(
+                "FFmpeg logged a start code in words psecheck does not read: {line}"
+            )),
+        }
     }
 }
 
@@ -139,7 +169,11 @@ unsafe extern "C" fn callback<V>(
     arguments: V,
 ) {
     // The bits above the low byte choose a colour for a terminal.
-    if level < 0 || (level & 0xff) > sys::AV_LOG_ERROR {
+    let is_error = level >= 0 && (level & 0xff) <= sys::AV_LOG_ERROR;
+    // SAFETY: `format` is a C string, see the function's contract.
+    let is_start_code =
+        (level & 0xff) == sys::AV_LOG_DEBUG && unsafe { CStr::from_ptr(format) } == LOG_FORMAT;
+    if !is_error && !is_start_code {
         return;
     }
     // SAFETY: `av_log_format_line2` takes these parameters, with the same C `va_list` in the
@@ -166,6 +200,15 @@ unsafe extern "C" fn callback<V>(
     };
     let text = text.trim();
     if text.is_empty() {
+        return;
+    }
+    if is_start_code {
+        // SAFETY: `context` is what FFmpeg passed, and a pointer from a decoder context
+        // outlives the context, as below. Only a decoder that psecheck opened logs these
+        // lines, because only it has the option that asks for them.
+        if let Some(sink) = unsafe { sink_of(context).as_ref() } {
+            sink.log_start_code(text);
+        }
         return;
     }
     // SAFETY: `context` is what FFmpeg passed, see the function's contract.

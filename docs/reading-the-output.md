@@ -12,12 +12,12 @@ What `psecheck <file>` tells you, and what it does not.
 
 Code 2 covers every case without a verdict: a file that does not exist or can't be read, a file
 that is not a video, a file damaged at any frame, a codec, pixel format or colour description
-psecheck has no reading for, a still image or a file with fewer than two frames, a report that
-can't be written, a file that changed while psecheck read it, a mistake in the arguments, a time
-range the file does not have, and an internal error of the program. Standard error says what was
-wrong. Standard output is empty, and no report of that run is left on disk. A report an earlier
-run wrote to the same path stays, so read the exit code rather than checking whether the report
-file exists.
+psecheck has no reading for, an MPEG-1 or MPEG-2 video written in a layout psecheck does not read,
+a still image or a file with fewer than two frames, a report that can't be written, a file that
+changed while psecheck read it, a mistake in the arguments, a time range the file does not have,
+and an internal error of the program. Standard error says what was wrong. Standard output is
+empty, and no report of that run is left on disk. A report an earlier run wrote to the same path
+stays, so read the exit code rather than checking whether the report file exists.
 
 A rule set you did not select with `--standard` never changes the exit code.
 

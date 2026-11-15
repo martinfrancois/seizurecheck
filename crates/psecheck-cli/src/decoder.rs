@@ -44,28 +44,8 @@ pub fn interpretations(
             "docs/adr/0170-animated-png-delays-reach-the-analysis-at-their-stored-fraction.md",
         ));
     }
-    if let Some(left_out) = notes.left_out_stuffing {
-        let which = if left_out.pictures == 1 {
-            "in"
-        } else {
-            "the first in"
-        };
-        let place = left_out
-            .first_byte
-            .map(|byte| format!(", {which} the packet that starts at byte {byte}"))
-            .unwrap_or_default();
-        found.push(interpretation(
-            "zero-stuffing-left-out",
-            "zero bytes after the last slice of an MPEG-1 picture left out as stuffing",
-            format!(
-                "The zero bytes after the last slice of {} of the MPEG-1 stream were read as \
-                 stuffing and left out{place}, because the groups of pictures around them count \
-                 every picture.",
-                count(left_out.pictures, "picture", "pictures"),
-            ),
-            "docs/adr/0172-zero-stuffing-after-the-last-slice-of-an-mpeg-1-picture-is-left-out.md",
-        ));
-    }
+    found.extend(left_out_stuffing(notes));
+    found.extend(decoded_on_the_word_of_a_closed_group(notes));
     if notes.transparent_frames > 0 {
         found.push(interpretation(
             "transparent-pixels-on-a-white-backdrop",
@@ -232,6 +212,61 @@ fn several_streams(info: &VideoInfo) -> String {
     )
 }
 
+/// The zero bytes the decoder left out as stuffing, with how many pictures had them and where
+/// the first is.
+fn left_out_stuffing(notes: &Notes) -> Option<Interpretation> {
+    let left_out = notes.left_out_stuffing?;
+    let which = if left_out.pictures == 1 {
+        "in"
+    } else {
+        "the first in"
+    };
+    let place = left_out
+        .first_byte
+        .map(|byte| format!(", {which} the packet that starts at byte {byte}"))
+        .unwrap_or_default();
+    Some(interpretation(
+        "zero-stuffing-left-out",
+        "zero bytes after the last slice of an MPEG-1 picture left out as stuffing",
+        format!(
+            "The zero bytes after the last slice of {} of the MPEG-1 stream were read as \
+             stuffing and left out{place}, because the groups of pictures around them count \
+             every picture.",
+            count(left_out.pictures, "picture", "pictures"),
+        ),
+        "docs/adr/0172-zero-stuffing-after-the-last-slice-of-an-mpeg-1-picture-is-left-out.md",
+    ))
+}
+
+/// The B pictures at the start of an MPEG video that were decoded because their group of
+/// pictures is marked closed.
+fn decoded_on_the_word_of_a_closed_group(notes: &Notes) -> Option<Interpretation> {
+    (notes.closed_gop_pictures > 0).then(|| {
+        interpretation(
+            "closed-gop-flag-taken-at-its-word",
+            "B pictures at the start of the MPEG video decoded as their closed group says",
+            closed_gop_title(notes.closed_gop_pictures),
+            "docs/adr/0186-mpeg-video-gets-a-verdict-only-inside-a-set-psecheck-reads-itself.md",
+        )
+    })
+}
+
+/// What the report says of B pictures decoded on the word of `closed_gop`.
+fn closed_gop_title(pictures: u64) -> String {
+    let (them, their, they_are) = if pictures == 1 {
+        ("it", "its", "the picture is")
+    } else {
+        ("them", "their", "the pictures are")
+    };
+    format!(
+        "{} at the start of the MPEG video {} decoded without the picture before {them}, \
+         because {their} group of pictures is marked closed. psecheck does not read how \
+         {they_are} coded, so it did not check that mark.",
+        count(pictures, "B picture", "B pictures"),
+        were(pictures),
+    )
+}
+
 /// An interpretation of the decoder, with the reading it applies in the few words that the
 /// sentences of a report name it by. It decides which pictures the analysis reads, so its
 /// lenient reading needs the file decoded again, which psecheck does not do, see
@@ -287,7 +322,7 @@ mod tests {
     use psecheck_decode::{LeftOutStuffing, Notes, Options, PlacedFrames, VideoFile, VideoInfo};
     use psecheck_report::Interpretation;
 
-    use super::{has_interlaced_frames, interpretations};
+    use super::{closed_gop_title, has_interlaced_frames, interpretations};
     use crate::mapping::Clock;
 
     /// Ticks of 1/90,000 s from the first frame, as the MP4 files made from HLS segments have.
@@ -342,6 +377,7 @@ mod tests {
                 pictures: 7,
                 first_byte: Some(8),
             }),
+            closed_gop_pictures: 9,
         };
         assert_eq!(
             ids(&notes),
@@ -351,6 +387,7 @@ mod tests {
                 "frame-times-from-the-decoding-times",
                 "frame-delays-rounded",
                 "zero-stuffing-left-out",
+                "closed-gop-flag-taken-at-its-word",
                 "transparent-pixels-on-a-white-backdrop",
                 "animated-image-repeated-as-a-loop",
                 "frames-in-another-field-order",
@@ -437,6 +474,22 @@ mod tests {
             "6 frames had a stored time that was not after the time of the frame before, and the \
              decoder placed them one frame after the frame before by the decoding times the file \
              gives, between 0:00.24 and 0:25.64."
+        );
+    }
+
+    #[test]
+    fn the_b_pictures_that_rest_on_a_closed_group_are_counted() {
+        assert_eq!(
+            closed_gop_title(1),
+            "1 B picture at the start of the MPEG video was decoded without the picture before \
+             it, because its group of pictures is marked closed. psecheck does not read how \
+             the picture is coded, so it did not check that mark."
+        );
+        assert_eq!(
+            closed_gop_title(2),
+            "2 B pictures at the start of the MPEG video were decoded without the picture \
+             before them, because their group of pictures is marked closed. psecheck does not \
+             read how the pictures are coded, so it did not check that mark."
         );
     }
 

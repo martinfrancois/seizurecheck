@@ -8,6 +8,13 @@ informed: [martinfrancois, Future maintainers and coding agents working on this 
 
 # Every MPEG sequence end code is checked, and a sequence header keeps its values
 
+Narrowed by
+[ADR 0186](0186-mpeg-video-gets-a-verdict-only-inside-a-set-psecheck-reads-itself.md),
+which replaces the refusals of this record with a set of streams psecheck reads itself, in
+`Syntax` in `crates/psecheck-decode/src/mpeg_video.rs`, where a code FFmpeg reads past is refused
+at the end of the stream too, a repeated sequence header keeps its display extension, every
+packet holds one whole picture, and the decoder configuration holds one sequence header.
+
 ## Context and Problem Statement
 
 [ADR 0174](0174-a-sequence-end-code-after-the-last-slice-of-a-picture-is-left-out.md) checks a

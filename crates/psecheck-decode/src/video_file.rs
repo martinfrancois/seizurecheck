@@ -111,13 +111,21 @@ fn field_order(facts: &FrameFacts) -> FieldOrder {
     }
 }
 
-fn damaged(frame: u64, fault: Fault) -> DecodeError {
-    DecodeError::Damaged {
-        position: Position {
-            frame,
-            byte: fault.byte,
-        },
-        message: fault.message,
+fn stopped(frame: u64, fault: Fault) -> DecodeError {
+    let position = Position {
+        frame,
+        byte: fault.byte,
+    };
+    if fault.not_read {
+        DecodeError::NotRead {
+            position,
+            reason: fault.message,
+        }
+    } else {
+        DecodeError::Damaged {
+            position,
+            message: fault.message,
+        }
     }
 }
 
@@ -129,7 +137,7 @@ fn open_source(path: &Path, stream: Option<usize>) -> Result<Source, DecodeError
         },
         OpenFault::NoVideo(reason) => DecodeError::NoVideoStream { reason },
         OpenFault::NoDecoder(codec) => DecodeError::UnsupportedCodec { codec },
-        OpenFault::Damaged(fault) => damaged(0, fault),
+        OpenFault::Stopped(fault) => stopped(0, fault),
     })
 }
 
@@ -183,7 +191,7 @@ impl VideoFile {
         let (clock, timing) = clock_of(&path, &facts, start)?;
         let picture = source
             .next_picture()
-            .map_err(|fault| damaged(0, fault))?
+            .map_err(|fault| stopped(0, fault))?
             .ok_or_else(|| DecodeError::NoVideoStream {
                 reason: "its video stream holds no frame".to_owned(),
             })?;
@@ -455,10 +463,13 @@ impl VideoFile {
             let without_data = source.packets_without_data();
             let picture = source.next_picture();
             self.notes.packets_without_data += source.packets_without_data() - without_data;
-            // An MPEG-1 stream is read in one pass, so its source holds the whole count.
+            // An MPEG stream is read in one pass, so its source holds the whole count.
             self.notes.left_out_stuffing =
                 source.left_out_stuffing().or(self.notes.left_out_stuffing);
-            match picture.map_err(|fault| damaged(frames, fault))? {
+            self.notes.closed_gop_pictures = source
+                .closed_gop_pictures()
+                .max(self.notes.closed_gop_pictures);
+            match picture.map_err(|fault| stopped(frames, fault))? {
                 Some(picture) => return self.frame(&picture),
                 None if self.repeat()? => {}
                 None => return Ok(None),

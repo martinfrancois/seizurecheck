@@ -14,6 +14,7 @@ mod end_codes;
 mod facts;
 mod images;
 mod lossless;
+mod mpeg_set;
 mod refusals;
 mod stuffing;
 mod times;
@@ -49,6 +50,23 @@ fn frames(name: &str, options: &Options) -> Vec<Frame> {
     open(name, options)
         .collect::<Result<_, _>>()
         .unwrap_or_else(|error| panic!("{name} does not decode: {error}"))
+}
+
+/// The message of the damage that ends the decoding of a fixture.
+fn damage(name: &str) -> String {
+    match error_of(name).1 {
+        DecodeError::Damaged { message, .. } => message,
+        other => panic!("{name} gives {other:?}"),
+    }
+}
+
+/// What a fixture has that psecheck does not read, which ends its decoding. The file is not
+/// called damaged.
+fn not_read(name: &str) -> String {
+    match error_of(name).1 {
+        DecodeError::NotRead { reason, .. } => reason,
+        other => panic!("{name} gives {other:?}"),
+    }
 }
 
 /// The error that ends the decoding of a fixture, and how many frames came before it.

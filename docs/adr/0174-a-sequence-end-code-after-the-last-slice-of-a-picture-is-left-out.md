@@ -11,7 +11,10 @@ informed: [martinfrancois, Future maintainers and coding agents working on this 
 Narrowed by
 [ADR 0185](0185-every-mpeg-sequence-end-code-is-checked-and-a-sequence-header-keeps-its-values.md),
 which refuses a file where the stream goes on after a code this record leaves to FFmpeg, or where
-a sequence header changes its values without a code.
+a sequence header changes its values without a code, and by
+[ADR 0186](0186-mpeg-video-gets-a-verdict-only-inside-a-set-psecheck-reads-itself.md),
+which refuses every field picture and says of a layout this record refuses that psecheck does
+not read it, not that the file is damaged.
 
 ## Context and Problem Statement
 

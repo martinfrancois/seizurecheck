@@ -136,6 +136,20 @@ error.
 
 - **WHEN** a user checks a text file
 - **THEN** the exit code is 2
+- **AND** standard error names the file once, before "cannot open the file"
+
+#### Scenario: A video whose layout psecheck does not read
+
+- **WHEN** a user checks an MPEG-2 stream with a field picture
+- **THEN** the exit code is 2
+- **AND** standard error says that psecheck does not read the layout of the video, where, and
+  that the stream has a field picture, and does not say that the file is damaged
+
+#### Scenario: A file damaged in its first frame
+
+- **WHEN** a user checks a file whose first frame cannot be decoded
+- **THEN** the exit code is 2
+- **AND** standard error says the file is damaged at frame 1
 
 #### Scenario: A file damaged near its end
 
@@ -363,9 +377,22 @@ not applied.
 
 #### Scenario: A frame time that steps back with no other time
 
-- **WHEN** a user checks a Matroska file whose time steps back at frame 9
+- **WHEN** a user checks a Matroska file whose time steps back at its tenth frame
 - **THEN** the command exits with code 2 and says on standard error that when the frame is shown
-  is unclear at frame 9
+  is unclear at frame 10
+
+### Requirement: B pictures decoded on the word of a closed group are listed
+
+When the decoder yields B pictures that stand before the second I or P picture of an MPEG-1 or
+MPEG-2 stream because their group of pictures is marked closed, each verdict SHALL list that as
+an interpretation, with the number of pictures.
+
+#### Scenario: One B picture at the start of a closed group
+
+- **WHEN** a user checks an MPEG-2 stream that starts with an I picture and one B picture before
+  its second I or P picture, in a group of pictures marked closed
+- **THEN** every verdict lists the interpretation that 1 B picture at the start of the MPEG video
+  was decoded without the picture before it, and that psecheck did not check the mark
 
 ### Requirement: Rounded animated image delays are listed
 

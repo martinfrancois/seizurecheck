@@ -1,0 +1,4233 @@
+//! Reads every start code, every header and the start of every slice of an MPEG-1 or MPEG-2 video
+//! stream, and says whether each is inside the set of streams psecheck gives a verdict for.
+//!
+//! FFmpeg's decoder accepts many streams the standards do not allow and decodes some of them,
+//! without an error, to pictures no decoder that follows the standards shows. So psecheck does
+//! not list the streams to refuse. It reads the stream itself, and a stream gets a verdict only
+//! when all of it is inside a stated set: the start codes of a video stream in the order the
+//! standards give, header values FFmpeg decodes as the standards say, one whole frame picture in
+//! each packet, and slices that start in raster order and leave no macroblock row out. The
+//! macroblocks themselves stay FFmpeg's to read. The set, element by element, with the reason for
+//! each: `docs/adr/0186-mpeg-video-gets-a-verdict-only-inside-a-set-psecheck-reads-itself.md`.
+//!
+//! "M2" below is ISO/IEC 13818-2, cited by the clauses that decoders give for its syntax tables,
+//! and "M1" is the Draft International Standard of ISO/IEC 11172-2. No edition of either text is
+//! part of this repository.
+
+use std::fmt;
+use std::ops::RangeInclusive;
+
+/// The prefix every start code begins with, M2 6.2.1.
+pub(crate) const START_CODE_PREFIX: [u8; 3] = [0, 0, 1];
+
+/// The start code values of a video stream, M2 table 6-1.
+mod code {
+    use std::ops::RangeInclusive;
+
+    pub(super) const PICTURE: u8 = 0x00;
+    pub(super) const SLICES: RangeInclusive<u8> = 0x01..=0xAF;
+    pub(super) const USER_DATA: u8 = 0xB2;
+    pub(super) const SEQUENCE_HEADER: u8 = 0xB3;
+    pub(super) const SEQUENCE_ERROR: u8 = 0xB4;
+    pub(super) const EXTENSION: u8 = 0xB5;
+    pub(super) const SEQUENCE_END: u8 = 0xB7;
+    pub(super) const GROUP: u8 = 0xB8;
+}
+
+/// The identifiers of the extensions, M2 table 6-2.
+mod extension {
+    pub(super) const SEQUENCE: u8 = 1;
+    pub(super) const SEQUENCE_DISPLAY: u8 = 2;
+    pub(super) const QUANT_MATRIX: u8 = 3;
+    pub(super) const COPYRIGHT: u8 = 4;
+    pub(super) const SEQUENCE_SCALABLE: u8 = 5;
+    pub(super) const PICTURE_DISPLAY: u8 = 7;
+    pub(super) const PICTURE_CODING: u8 = 8;
+    pub(super) const PICTURE_SPATIAL_SCALABLE: u8 = 9;
+    pub(super) const PICTURE_TEMPORAL_SCALABLE: u8 = 10;
+}
+
+/// The sequence end code, which ends a video sequence, M2 6.2.2.
+pub(crate) const SEQUENCE_END_CODE: [u8; 4] = [0, 0, 1, code::SEQUENCE_END];
+
+/// The most macroblock rows a picture inside the set has: the slice start codes 01 to AF name
+/// 175 rows. A taller MPEG-2 picture carries `slice_vertical_position_extension` in every slice,
+/// M2 6.2.4, which psecheck does not read, and an MPEG-1 picture cannot name a lower row at all.
+/// The standard asks for the extension above 2,800 lines and FFmpeg reads it above 175 rows
+/// (`mpeg_decode_slice` in `libavcodec/mpeg12dec.c`), which differ for an interlaced sequence of
+/// 2,785 to 2,800 lines; 175 rows is inside both.
+const MOST_ROWS: u8 = *code::SLICES.end();
+
+/// The width and height of a macroblock in luma samples, M2 6.1.1.1.
+const MACROBLOCK: u32 = 16;
+
+/// The `frame_rate_code` values that M2 table 6-4 and M1 2.4.3.2 give a rate.
+pub(crate) const FRAME_RATE_CODES: RangeInclusive<u8> = 1..=8;
+
+/// The most zero bits a macroblock can end in: motion code 12 of M1 table 2-B.4, `0000010000`,
+/// then its sign bit 0 and the longest residual, all zero.
+const MACROBLOCK_ZERO_BITS: usize = 11;
+/// The most bits FFmpeg's decoder accepts after the last macroblock of a picture with the error
+/// detection `bitstream` (`mpeg_decode_slice` in `libavcodec/mpeg12dec.c`).
+const FFMPEG_LEFT_BITS: usize = 8;
+/// The fewest zero bytes after the last slice of a picture that count as stuffing to leave out:
+/// with that many, the zero bits after the last set bit are more than a macroblock and FFmpeg's
+/// allowance together, so FFmpeg refuses the packet as it is, whatever its last macroblock. A
+/// packet with fewer may decode as it is, and it stays as it is.
+const FEWEST_STUFFING_BYTES: usize = (MACROBLOCK_ZERO_BITS + FFMPEG_LEFT_BITS) / 8 + 1;
+
+/// The codec tags for which FFmpeg's decoder leaves the standards (`libavcodec/mpeg12dec.c`), in
+/// capital letters. For `VCR2` it swaps the two chroma planes, and for `VCR2` and `BW10` it
+/// returns the pictures in the order they are coded. For `SLIF` it reads the first slices of a
+/// picture another way. It compares some of them whatever their case, and psecheck does so for
+/// all. The fourth tag the decoder knows, `AVmp`, only makes it pass over a picture start code
+/// in the decoder configuration, and a configuration with a picture is outside the set.
+const TAGS_DECODED_ANOTHER_WAY: [[u8; 4]; 3] = [*b"VCR2", *b"BW10", *b"SLIF"];
+
+/// Why a stream with the codec tag `tag` is outside the set, when it is. `tag` is what the
+/// container gives the stream, the four characters of an AVI file for example, as FFmpeg
+/// numbers them: the first character in the lowest byte.
+pub(crate) fn tag_decoded_another_way(tag: u32) -> Option<Outside> {
+    let tag = tag.to_le_bytes();
+    TAGS_DECODED_ANOTHER_WAY
+        .contains(&tag.map(|byte| byte.to_ascii_uppercase()))
+        .then_some(Outside::CodecTag(tag))
+}
+
+/// How many positions from the start of user data FFmpeg looks for the mark of the `TMPGEnc`
+/// encoder at (`mpeg_decode_user_data` in `libavcodec/mpeg12dec.c`).
+const MARK_POSITIONS: usize = 20;
+/// The mark of the `TMPGEnc` encoder in user data.
+const TMPGENC_MARK: &[u8] = b"\0TMPGEXS\0";
+
+/// An element of the video syntax, as a refusal names it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Element {
+    /// Where a packet starts.
+    PacketStart,
+    /// Where the decoder configuration of the container starts.
+    ConfigurationStart,
+    /// `sequence_header()`, M2 6.2.2.1.
+    SequenceHeader,
+    /// `sequence_extension()`, M2 6.2.2.3.
+    SequenceExtension,
+    /// `sequence_display_extension()`, M2 6.2.2.4.
+    SequenceDisplayExtension,
+    /// `user_data()`, M2 6.2.2.2.1.
+    UserData,
+    /// `group_of_pictures_header()`, M2 6.2.2.6.
+    GroupHeader,
+    /// `picture_header()`, M2 6.2.3.
+    PictureHeader,
+    /// `picture_coding_extension()`, M2 6.2.3.1.
+    PictureCodingExtension,
+    /// `quant_matrix_extension()`, M2 6.2.3.2.
+    QuantMatrixExtension,
+    /// `copyright_extension()`, M2 6.2.3.6.
+    CopyrightExtension,
+    /// `picture_display_extension()`, M2 6.2.3.3.
+    PictureDisplayExtension,
+    /// An extension with another identifier.
+    Extension(u8),
+    /// `slice()`, M2 6.2.4.
+    Slice,
+    /// `sequence_end_code`, M2 6.2.2.
+    SequenceEndCode,
+}
+
+impl fmt::Display for Element {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::PacketStart => formatter.write_str("the start of a packet"),
+            Self::ConfigurationStart => {
+                formatter.write_str("the start of the decoder configuration")
+            }
+            Self::SequenceHeader => formatter.write_str("a sequence header"),
+            Self::SequenceExtension => formatter.write_str("a sequence extension"),
+            Self::SequenceDisplayExtension => formatter.write_str("a sequence display extension"),
+            Self::UserData => formatter.write_str("user data"),
+            Self::GroupHeader => formatter.write_str("a group of pictures header"),
+            Self::PictureHeader => formatter.write_str("a picture header"),
+            Self::PictureCodingExtension => formatter.write_str("a picture coding extension"),
+            Self::QuantMatrixExtension => formatter.write_str("a quant matrix extension"),
+            Self::CopyrightExtension => formatter.write_str("a copyright extension"),
+            Self::PictureDisplayExtension => formatter.write_str("a picture display extension"),
+            Self::Extension(identifier) => {
+                write!(formatter, "an extension with the identifier {identifier}")
+            }
+            Self::Slice => formatter.write_str("a slice"),
+            Self::SequenceEndCode => formatter.write_str("a sequence end code"),
+        }
+    }
+}
+
+/// Why an MPEG-1 or MPEG-2 video stream is outside the set psecheck gives a verdict for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Outside {
+    /// A start code that is reserved or belongs to the system layer, M2 table 6-1. FFmpeg skips
+    /// it without a word.
+    StartCode(u8),
+    /// `sequence_error_code`, which a transport puts where it lost data, M2 6.3.1.
+    SequenceError,
+    /// A start code prefix at the end of a packet, whose code would be in the next packet.
+    StartCodeCut,
+    /// A packet after the first that does not start with a start code. FFmpeg reads each packet
+    /// on its own and skips what stands before the first start code.
+    NoStartCode,
+    /// The stream's first packet does not start with a start code: the stream starts inside a
+    /// picture or a header.
+    StartsInsideAPicture,
+    /// Zero bytes before the first start code of a packet after the first. They follow the last
+    /// slice of the picture before, where only zero bytes shown to be stuffing may stand, and
+    /// psecheck does not follow them across packets.
+    ZerosBeforeAPacket,
+    /// The stream's first packet has no sequence header, and neither has the decoder
+    /// configuration: the stream starts inside a sequence.
+    NoSequenceHeaderFirst,
+    /// An element where the syntax of the standards has none: `found` follows `after`.
+    Order {
+        /// The element that is out of order.
+        found: Element,
+        /// The element it follows.
+        after: Element,
+    },
+    /// A packet ends after `after` and holds no picture.
+    NoPicture {
+        /// The last element of the packet.
+        after: Element,
+    },
+    /// A packet holds a second picture header. FFmpeg decodes the first picture and may drop the
+    /// rest with no more than a warning.
+    MoreThanOnePicture,
+    /// The packet after a sequence end code does not start with a sequence header, M2 6.2.2.
+    NoSequenceHeaderAfterAnEndCode,
+    /// Bytes follow a sequence end code in its packet, or the code does not follow a slice.
+    /// FFmpeg reads past such a code and keeps settings of the sequence before it.
+    EndCodeNotAtTheEnd,
+    /// An element ends before its last field.
+    CutShort(Element),
+    /// Set bits follow the last field of an element, before the next start code.
+    BitsAfter(Element),
+    /// A marker bit of an element is 0.
+    Marker(Element),
+    /// An extension start code in an MPEG-1 stream, which M1 2.4.2.1 reserves. FFmpeg decodes
+    /// what follows a sequence extension as MPEG-2 wherever it stands.
+    ExtensionInMpeg1,
+    /// A sequence header of an MPEG-2 stream without a sequence extension after it.
+    NoSequenceExtension,
+    /// A picture header of an MPEG-2 stream without a picture coding extension after it.
+    NoPictureCodingExtension,
+    /// A sequence scalable, picture spatial scalable or picture temporal scalable extension:
+    /// the stream has a second layer.
+    Scalable,
+    /// A second extension of one kind after one header, M2 6.2.2.2.
+    ExtensionTwice(Element),
+    /// The horizontal or the vertical size of a sequence header is 0.
+    NoSize,
+    /// More macroblock rows than [`MOST_ROWS`].
+    TooManyRows,
+    /// `aspect_ratio_information` is forbidden or reserved.
+    AspectRatio(u8),
+    /// `frame_rate_code` is forbidden or reserved. FFmpeg decodes most such codes at 24,000/1,001
+    /// frames per second with no more than a warning.
+    FrameRateCode(u8),
+    /// A quantiser matrix holds the value 0, which M2 6.3.11 forbids.
+    ZeroInAMatrix,
+    /// `chroma_format` is reserved (0) or 4:4:4.
+    ChromaFormat(u8),
+    /// The sequence extension gives the size more than 12 bits.
+    SizeExtension,
+    /// The sequence extension scales the frame rate.
+    FrameRateExtension,
+    /// A sequence header, a sequence extension or a sequence display extension differs from the
+    /// stream's first in more than the quantiser matrices, or the display extension is there in
+    /// one and missing in the other. The standards let a sequence repeat its header only with
+    /// the same values, M2 6.1.1.6, and FFmpeg decodes on with part of the first.
+    SequenceChanges(Element),
+    /// The sequence header after a sequence end code is not the one before the code, byte for
+    /// byte. FFmpeg reads it as a repeat and keeps settings of the sequence before.
+    NewSequenceDiffers,
+    /// A picture in an MPEG-1 stream before the first group header after a sequence header, M1
+    /// 2.4.2.2.
+    PictureOutsideAGroup,
+    /// `picture_coding_type` is forbidden or reserved.
+    CodingType(u8),
+    /// A D picture of MPEG-1, which FFmpeg does not decode.
+    DPicture,
+    /// `full_pel_forward_vector` or `full_pel_backward_vector` is 1.
+    FullPelVectors,
+    /// An `f_code` is 0 or reserved, or 15 for vectors the picture uses, or the codes of an
+    /// MPEG-2 picture header are not 7. FFmpeg reads 0 as 1.
+    FCode,
+    /// `extra_bit_picture` is 1, which M2 6.3.9 reserves.
+    ExtraPictureInformation,
+    /// A stream, or a sequence after a sequence end code, does not start with an I picture.
+    NoIPictureFirst,
+    /// The first picture after a group header is not an I picture, M2 6.1.1.7. FFmpeg predicts
+    /// it from whatever picture it holds.
+    GroupWithoutAnIPictureFirst,
+    /// A B picture right after a sequence header, M2 6.1.1.6.
+    BPictureAfterASequenceHeader,
+    /// A B picture in a sequence that sets `low_delay`, M2 6.3.5.
+    BPictureInALowDelaySequence,
+    /// A B picture follows the first I picture of a sequence after a sequence end code. It may
+    /// predict from a picture before the code, which FFmpeg still holds and a decoder that
+    /// starts the sequence afresh does not.
+    BPictureAfterANewSequence,
+    /// B pictures follow the I picture of a group that sets `broken_link`, M2 6.3.8: the
+    /// picture they predict from is gone. FFmpeg decodes and shows them.
+    BrokenLink,
+    /// `intra_dc_precision` is 3, 11 bits.
+    DcPrecision,
+    /// `picture_structure` is reserved (0).
+    PictureStructure,
+    /// A picture coded as one field of a frame.
+    FieldPicture,
+    /// A combination of `progressive_sequence`, `progressive_frame`, `frame_pred_frame_dct`,
+    /// `top_field_first` and `repeat_first_field` that M2 6.3.10 forbids.
+    FrameFlags,
+    /// A matrix for chroma in a stream with 4:2:0 chroma, M2 6.3.11. FFmpeg would use it.
+    ChromaMatrix,
+    /// The quantiser scale code of a slice is 0, M2 6.3.16.
+    QuantiserScale,
+    /// No `macroblock_address_increment` of M2 table B.1 at the start of a slice.
+    AddressIncrement,
+    /// Macroblock stuffing in an MPEG-2 slice, which only MPEG-1 has.
+    MacroblockStuffing,
+    /// A slice starts outside the picture.
+    SliceOutsideThePicture,
+    /// The first slice of a picture does not start at its first macroblock, M2 6.1.2.
+    FirstSliceNotAtTheStart,
+    /// A slice does not start after the start of the slice before, in raster order. A slice
+    /// written twice hides a missing one from FFmpeg's count of decoded macroblocks.
+    SliceOrder,
+    /// A macroblock row of an MPEG-2 picture has no slice, or its first slice does not start at
+    /// its first macroblock, M2 6.1.2.
+    RowWithoutASlice,
+    /// The last macroblock row of an MPEG-2 picture has no slice: the picture is cut short.
+    LastRowWithoutASlice,
+    /// Zero bytes after the last slice of a picture that the stream does not show to be
+    /// stuffing. A picture overwritten with zeros looks the same.
+    UnprovenStuffing,
+    /// User data that names the `TMPGEnc` encoder. FFmpeg then decodes every picture with a
+    /// workaround for that encoder, which another decoder does not apply.
+    EncoderWorkaround,
+    /// The decoder configuration holds more than one sequence header with its extensions and a
+    /// group header.
+    Configuration,
+    /// The decoder configuration ends in a group header, and the first packet starts with a
+    /// sequence header and no group header. FFmpeg keeps `closed_gop` of the configuration's
+    /// group for the first pictures, and the standards put no sequence header between a group
+    /// header and its first picture, M2 6.2.2.
+    ConfigurationGroupNotRepeated,
+    /// The container gives the stream one of the codec tags in [`TAGS_DECODED_ANOTHER_WAY`],
+    /// in capital or small letters. Holds the tag as the container gives it.
+    CodecTag([u8; 4]),
+    /// FFmpeg did not find the start codes psecheck read in a packet. Its slice decoder read
+    /// one as data, and so decodes another picture than a decoder that follows the standards.
+    /// Found by `crate::mpeg_start_codes`, not by [`Syntax`].
+    StartCodeReadAsData,
+}
+
+impl Outside {
+    /// Whether the stream is damaged or cut short, rather than written in a layout psecheck does
+    /// not read. A part of a picture that no slice codes counts as damage: the profiles of
+    /// MPEG-2 have a slice for every macroblock (the restricted slice structure, M2 6.1.2.2),
+    /// and so has MPEG-1 (M1 2.4.1).
+    pub(crate) fn damaged(self) -> bool {
+        matches!(
+            self,
+            Self::SequenceError
+                | Self::CutShort(_)
+                | Self::FirstSliceNotAtTheStart
+                | Self::RowWithoutASlice
+                | Self::LastRowWithoutASlice
+        )
+    }
+}
+
+impl fmt::Display for Outside {
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one sentence for each kind of refusal, kept in one place"
+    )]
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::StartCode(code) => write!(
+                formatter,
+                "the start code 000001{code:02X}, which is reserved or belongs to the system \
+                 layer and has no place in a video stream"
+            ),
+            Self::SequenceError => {
+                formatter.write_str("a sequence error code, which marks data lost on the way")
+            }
+            Self::StartCodeCut => formatter.write_str(
+                "a packet of the video stream ends inside a start code. FFmpeg reads each packet \
+                 on its own and misses what is cut",
+            ),
+            Self::NoStartCode => formatter.write_str(
+                "a packet of the video stream does not start with a start code: it starts inside \
+                 a picture or a header. FFmpeg reads each packet on its own and misses what is \
+                 cut",
+            ),
+            Self::StartsInsideAPicture => formatter.write_str(
+                "the video stream starts in the middle of a picture or a header, as a recording \
+                 cut out of a longer stream does. psecheck reads a stream from a sequence header \
+                 on",
+            ),
+            Self::ZerosBeforeAPacket => formatter.write_str(
+                "zero bytes stand before the first start code of a packet, where psecheck cannot \
+                 tell stuffing from a picture overwritten with zeros",
+            ),
+            Self::NoSequenceHeaderFirst => formatter.write_str(
+                "the video stream starts before its first sequence header, as a recording cut \
+                 out of a longer stream does. psecheck reads a stream from a sequence header on",
+            ),
+            Self::Order { found, after } => write!(
+                formatter,
+                "{found} follows {after}, where the syntax of MPEG-1 and MPEG-2 video has none"
+            ),
+            Self::NoPicture { after } => write!(
+                formatter,
+                "a packet of the video stream ends after {after} and holds no whole picture. \
+                 FFmpeg reads each packet on its own and misses what is cut"
+            ),
+            Self::MoreThanOnePicture => formatter.write_str(
+                "a packet of the video stream holds more than one picture. FFmpeg decodes the \
+                 first and may drop the rest with no more than a warning",
+            ),
+            Self::NoSequenceHeaderAfterAnEndCode => formatter.write_str(
+                "the packet after a sequence end code does not start with a sequence header",
+            ),
+            Self::EndCodeNotAtTheEnd => formatter.write_str(
+                "a sequence end code does not end a packet right after the last slice of a \
+                 picture. FFmpeg reads past such a code and keeps settings of the sequence \
+                 before it",
+            ),
+            Self::CutShort(element) => write!(formatter, "{element} ends before its last field"),
+            Self::BitsAfter(element) => write!(
+                formatter,
+                "bits follow the last field of {element} that are not the zero bits of stuffing"
+            ),
+            Self::Marker(element) => write!(formatter, "a marker bit of {element} is 0"),
+            Self::ExtensionInMpeg1 => formatter.write_str(
+                "an extension start code in an MPEG-1 stream. FFmpeg decodes what follows a \
+                 sequence extension as MPEG-2 wherever it stands",
+            ),
+            Self::NoSequenceExtension => formatter.write_str(
+                "a sequence header of an MPEG-2 stream without a sequence extension after it",
+            ),
+            Self::NoPictureCodingExtension => formatter.write_str(
+                "a picture header of an MPEG-2 stream without a picture coding extension after \
+                 it",
+            ),
+            Self::Scalable => formatter
+                .write_str("an extension of a scalable stream, whose pictures need a second layer"),
+            Self::ExtensionTwice(element) => {
+                write!(formatter, "{element} stands twice after one header")
+            }
+            Self::NoSize => formatter.write_str("a sequence header with a width or height of 0"),
+            Self::TooManyRows => write!(
+                formatter,
+                "pictures of more than {MOST_ROWS} macroblock rows, whose slices name their row \
+                 with an extension"
+            ),
+            Self::AspectRatio(code) => write!(
+                formatter,
+                "the aspect ratio code {code}, which is forbidden or reserved"
+            ),
+            Self::FrameRateCode(code) => write!(
+                formatter,
+                "the frame rate code {code}, which is forbidden or reserved, so the stream \
+                 states no frame rate"
+            ),
+            Self::ZeroInAMatrix => formatter.write_str("a quantiser matrix with the value 0"),
+            Self::ChromaFormat(0) => {
+                formatter.write_str("the chroma format code 0, which is reserved")
+            }
+            Self::ChromaFormat(_) => formatter.write_str("4:4:4 chroma"),
+            Self::SizeExtension => {
+                formatter.write_str("a width or height of more than 4,095 pixels")
+            }
+            Self::FrameRateExtension => formatter.write_str(
+                "a frame rate scaled by the frame rate extension of the sequence extension",
+            ),
+            Self::SequenceChanges(element) => write!(
+                formatter,
+                "{element} differs from the stream's first in more than the quantiser matrices, \
+                 or is missing where the first sequence header had one. The first may be in the \
+                 decoder configuration the container stores. FFmpeg reads it as a repeat and \
+                 keeps settings of the first"
+            ),
+            Self::NewSequenceDiffers => formatter.write_str(
+                "the sequence after a sequence end code has other parameters than the one \
+                 before, some of which FFmpeg would keep from before the code",
+            ),
+            Self::PictureOutsideAGroup => formatter.write_str(
+                "a picture of an MPEG-1 stream follows a sequence header without a group of \
+                 pictures header between them",
+            ),
+            Self::CodingType(code) => write!(
+                formatter,
+                "the picture coding type {code}, which is forbidden or reserved"
+            ),
+            Self::DPicture => formatter.write_str("a D picture, which FFmpeg does not decode"),
+            Self::FullPelVectors => formatter.write_str("motion vectors in whole pixels"),
+            Self::FCode => formatter.write_str(
+                "a motion vector range code (f_code) that is forbidden or reserved, or missing \
+                 for vectors the picture uses",
+            ),
+            Self::ExtraPictureInformation => {
+                formatter.write_str("extra information in a picture header, which is reserved")
+            }
+            Self::NoIPictureFirst => formatter.write_str(
+                "the video stream, or a sequence after a sequence end code, starts with a picture \
+                 that is not an I picture, as a recording cut out of a longer stream does. Such \
+                 a picture predicts from pictures the file does not hold",
+            ),
+            Self::GroupWithoutAnIPictureFirst => formatter.write_str(
+                "a group of pictures that does not start with an I picture. FFmpeg predicts its \
+                 first picture from whatever picture it holds",
+            ),
+            Self::BPictureAfterASequenceHeader => {
+                formatter.write_str("a B picture right after a sequence header")
+            }
+            Self::BPictureInALowDelaySequence => {
+                formatter.write_str("a B picture in a sequence that sets low_delay")
+            }
+            Self::BPictureAfterANewSequence => formatter.write_str(
+                "a sequence end code ends a picture, and the picture after the first I picture \
+                 of the sequence after it is a B picture, which may predict from a picture \
+                 before the code",
+            ),
+            Self::BrokenLink => formatter.write_str(
+                "B pictures follow the I picture of a group of pictures that sets broken_link, \
+                 so the picture they predict from is gone. FFmpeg decodes and shows them",
+            ),
+            Self::DcPrecision => formatter.write_str("an intra DC precision of 11 bits"),
+            Self::PictureStructure => {
+                formatter.write_str("the picture structure code 0, which is reserved")
+            }
+            Self::FieldPicture => {
+                formatter.write_str("a picture coded as one field of a frame (a field picture)")
+            }
+            Self::FrameFlags => formatter.write_str(
+                "a picture coding extension whose flags for progressive and repeated fields \
+                 contradict each other or the sequence",
+            ),
+            Self::ChromaMatrix => formatter.write_str(
+                "a quantiser matrix for chroma in a stream with 4:2:0 chroma. FFmpeg would use \
+                 it",
+            ),
+            Self::QuantiserScale => formatter.write_str("a slice with the quantiser scale code 0"),
+            Self::AddressIncrement => formatter
+                .write_str("a slice that does not start with the address of its first macroblock"),
+            Self::MacroblockStuffing => {
+                formatter.write_str("macroblock stuffing in a slice of an MPEG-2 stream")
+            }
+            Self::SliceOutsideThePicture => {
+                formatter.write_str("a slice that starts outside the picture")
+            }
+            Self::FirstSliceNotAtTheStart => formatter.write_str(
+                "a picture whose first slice does not start at its first macroblock, so part of \
+                 the picture is not coded",
+            ),
+            Self::SliceOrder => formatter.write_str(
+                "a slice that does not start after the slice before it. A slice written twice \
+                 hides a missing one from FFmpeg",
+            ),
+            Self::RowWithoutASlice => formatter.write_str(
+                "a macroblock row of a picture has no slice that starts at its first macroblock, \
+                 so part of the picture is not coded",
+            ),
+            Self::LastRowWithoutASlice => formatter.write_str(
+                "the last macroblock row of a picture has no slice: the picture is cut short",
+            ),
+            Self::UnprovenStuffing => formatter.write_str(
+                "zero bytes follow the last slice of a picture, and the stream does not show \
+                 that they are stuffing: a picture overwritten with zeros looks the same",
+            ),
+            Self::EncoderWorkaround => formatter.write_str(
+                "user data names the TMPGEnc encoder. FFmpeg then decodes every picture with a \
+                 workaround for that encoder, which another decoder does not apply",
+            ),
+            Self::Configuration => formatter.write_str(
+                "the decoder configuration the container stores holds more than a sequence \
+                 header, its extensions and a group of pictures header. FFmpeg decodes it \
+                 before the first packet",
+            ),
+            Self::ConfigurationGroupNotRepeated => formatter.write_str(
+                "the decoder configuration the container stores ends in a group of pictures \
+                 header, and the first packet starts with a sequence header and no such \
+                 header. FFmpeg keeps a part of the configuration's for the first pictures",
+            ),
+            Self::CodecTag(tag) => write!(
+                formatter,
+                "the container marks the video with the code {}, and FFmpeg decodes video with \
+                 that mark in another way than the standards say",
+                tag.escape_ascii()
+            ),
+            Self::StartCodeReadAsData => formatter.write_str(
+                "FFmpeg did not find the start codes psecheck read in a packet. It read one as \
+                 the data of a slice, where the standards allow none, and so decodes another \
+                 picture than a decoder that follows them",
+            ),
+        }
+    }
+}
+
+/// `picture_coding_type`, M2 6.3.9.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum CodingType {
+    /// An I picture, coded without reference to another picture.
+    Intra,
+    /// A P picture, predicted from the I or P picture before it.
+    Predicted,
+    /// A B picture, predicted from the I or P pictures on both sides of it. The decoder shows a
+    /// B picture as soon as it decodes it, and any other picture only once it decodes the next
+    /// one that is not a B picture, or the group ends, because B pictures in between are shown
+    /// before it.
+    Bidirectional,
+}
+
+/// What a group of pictures header says, M2 6.2.2.6.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct GroupHeader {
+    /// `drop_frame_flag`: the time code leaves out picture numbers.
+    pub(crate) drop_frame: bool,
+    /// The hours of the time code.
+    pub(crate) hours: u8,
+    /// Its minutes.
+    pub(crate) minutes: u8,
+    /// Its seconds.
+    pub(crate) seconds: u8,
+    /// Its pictures.
+    pub(crate) pictures: u8,
+    /// `closed_gop`: the B pictures right after the group's I picture predict from that picture
+    /// alone.
+    pub(crate) closed: bool,
+    /// `broken_link`: the group may follow an edit.
+    pub(crate) broken_link: bool,
+}
+
+/// What psecheck read in one packet of a stream inside the set.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct PacketFacts {
+    /// Whether the stream is MPEG-2: its sequence headers have a sequence extension.
+    pub(crate) mpeg2: bool,
+    /// `frame_rate_code` of the sequence header the packet starts with, when it has one.
+    pub(crate) rate: Option<u8>,
+    /// The group of pictures header before the picture, when the packet has one.
+    pub(crate) group: Option<GroupHeader>,
+    /// `temporal_reference` of the picture: where it is shown in its group, modulo 1,024.
+    pub(crate) reference: u16,
+    /// How the picture is coded.
+    pub(crate) coding_type: CodingType,
+    /// The length of the packet without the zero bytes after its last slice, when they are
+    /// enough to be left out as stuffing, and without the sequence end code after them.
+    pub(crate) without_stuffing: Option<usize>,
+    /// Whether the packet ends in a sequence end code.
+    pub(crate) end_code: bool,
+    /// Whether the picture is a B picture between the first two reference pictures of the
+    /// stream in a group marked `closed_gop`. FFmpeg decodes it with a grey frame in place of
+    /// the missing forward reference, which shows the right picture only if the flag is true.
+    pub(crate) rests_on_closed_gop: bool,
+}
+
+/// A reader of the bits of one element, most significant bit first.
+struct Bits<'a> {
+    data: &'a [u8],
+    /// The bits read so far.
+    at: usize,
+    /// The element read, for a refusal.
+    element: Element,
+}
+
+impl<'a> Bits<'a> {
+    fn new(data: &'a [u8], element: Element) -> Self {
+        Self {
+            data,
+            at: 0,
+            element,
+        }
+    }
+
+    /// The next `count` bits, at most 32, as a number.
+    fn take(&mut self, count: usize) -> Result<u32, Outside> {
+        if self.left() < count {
+            return Err(Outside::CutShort(self.element));
+        }
+        let value = self.show(count);
+        self.at += count;
+        Ok(value)
+    }
+
+    /// How many bits are left to read.
+    fn left(&self) -> usize {
+        self.data.len() * 8 - self.at
+    }
+
+    /// The next `count` bits without reading on, with zero bits past the end of the data.
+    fn show(&self, count: usize) -> u32 {
+        (self.at..self.at + count).fold(0, |value, at| {
+            let byte = self.data.get(at / 8).copied().unwrap_or(0);
+            (value << 1) | u32::from((byte >> (7 - at % 8)) & 1)
+        })
+    }
+
+    fn flag(&mut self) -> Result<bool, Outside> {
+        Ok(self.take(1)? == 1)
+    }
+
+    /// A marker bit, which is 1.
+    fn marker(&mut self) -> Result<(), Outside> {
+        if self.flag()? {
+            Ok(())
+        } else {
+            Err(Outside::Marker(self.element))
+        }
+    }
+
+    /// Ends the element: only zero bits, which are stuffing before the next start code, may
+    /// follow, M2 5.2.3. Gives the bytes the element took.
+    fn end(self) -> Result<usize, Outside> {
+        let bytes = self.at.div_ceil(8);
+        let last_bits = self
+            .data
+            .get(self.at / 8)
+            .map_or(0, |byte| byte & (0xFF >> (self.at % 8)));
+        let whole_bytes = self.data.get(bytes..).unwrap_or_default();
+        if (!self.at.is_multiple_of(8) && last_bits != 0)
+            || whole_bytes.iter().any(|&byte| byte != 0)
+        {
+            return Err(Outside::BitsAfter(self.element));
+        }
+        Ok(bytes)
+    }
+}
+
+/// One start code of a packet with the bytes after it.
+#[derive(Clone, Copy)]
+struct Unit<'a> {
+    code: u8,
+    /// The bytes after the code up to the next start code prefix or the end of the packet.
+    body: &'a [u8],
+    /// The bytes after the code up to the end of the packet.
+    rest: &'a [u8],
+}
+
+impl Unit<'_> {
+    /// The identifier of an extension, in the first four bits after its start code.
+    fn extension_identifier(&self) -> Option<u8> {
+        (self.code == code::EXTENSION)
+            .then(|| self.body.first().map(|byte| byte >> 4))
+            .flatten()
+    }
+
+    /// The element the start code begins.
+    fn element(&self) -> Element {
+        match self.code {
+            code::PICTURE => Element::PictureHeader,
+            code::USER_DATA => Element::UserData,
+            code::SEQUENCE_HEADER => Element::SequenceHeader,
+            code::SEQUENCE_END => Element::SequenceEndCode,
+            code::GROUP => Element::GroupHeader,
+            code::EXTENSION => match self.extension_identifier() {
+                Some(extension::SEQUENCE) => Element::SequenceExtension,
+                Some(extension::SEQUENCE_DISPLAY) => Element::SequenceDisplayExtension,
+                Some(extension::QUANT_MATRIX) => Element::QuantMatrixExtension,
+                Some(extension::COPYRIGHT) => Element::CopyrightExtension,
+                Some(extension::PICTURE_DISPLAY) => Element::PictureDisplayExtension,
+                Some(extension::PICTURE_CODING) => Element::PictureCodingExtension,
+                Some(identifier) => Element::Extension(identifier),
+                None => Element::Extension(0),
+            },
+            _ => Element::Slice,
+        }
+    }
+}
+
+/// The start codes of a packet, one after the other. A code outside a video stream ends them
+/// with the reason.
+struct Units<'a> {
+    data: &'a [u8],
+    /// Where the next start code prefix begins.
+    next: Option<usize>,
+    /// The next unit, when it was looked at and not taken.
+    looked_at: Option<Result<Option<Unit<'a>>, Outside>>,
+    /// Whether the stream is MPEG-1, where an extension start code is reserved.
+    mpeg1: bool,
+}
+
+impl<'a> Units<'a> {
+    /// The units of `data`, which has its first start code prefix at `first`.
+    fn new(data: &'a [u8], first: usize, mpeg1: bool) -> Self {
+        Self {
+            data,
+            next: Some(first),
+            looked_at: None,
+            mpeg1,
+        }
+    }
+
+    /// The next unit without taking it: `None` at the end of the packet.
+    fn peek(&mut self) -> Result<Option<Unit<'a>>, Outside> {
+        if let Some(next) = self.looked_at {
+            return next;
+        }
+        let next = self.read().transpose();
+        self.looked_at = Some(next);
+        next
+    }
+
+    /// Takes the next unit: `None` at the end of the packet.
+    fn take(&mut self) -> Result<Option<Unit<'a>>, Outside> {
+        let next = self.peek();
+        self.looked_at = None;
+        next
+    }
+
+    /// Reads the unit at the next start code prefix.
+    fn read(&mut self) -> Option<Result<Unit<'a>, Outside>> {
+        let prefix = self.next?;
+        let after_prefix = &self.data[prefix + START_CODE_PREFIX.len()..];
+        let Some((&code, rest)) = after_prefix.split_first() else {
+            self.next = None;
+            return Some(Err(Outside::StartCodeCut));
+        };
+        let length = find_start_code(rest);
+        self.next = length.map(|length| self.data.len() - rest.len() + length);
+        let unit = Unit {
+            code,
+            body: &rest[..length.unwrap_or(rest.len())],
+            rest,
+        };
+        Some(match code {
+            code::SEQUENCE_ERROR => Err(Outside::SequenceError),
+            code::EXTENSION if self.mpeg1 => Err(Outside::ExtensionInMpeg1),
+            code::PICTURE
+            | code::USER_DATA
+            | code::SEQUENCE_HEADER
+            | code::EXTENSION
+            | code::SEQUENCE_END
+            | code::GROUP => Ok(unit),
+            code if code::SLICES.contains(&code) => Ok(unit),
+            code => Err(Outside::StartCode(code)),
+        })
+    }
+
+    /// What `unit` is refused as where the syntax has no such element after `after`.
+    fn out_of_order(unit: Unit<'_>, after: Element) -> Outside {
+        match (unit.code, after) {
+            (code::SEQUENCE_END, _) => Outside::EndCodeNotAtTheEnd,
+            (code::PICTURE, Element::Slice) => Outside::MoreThanOnePicture,
+            _ => Outside::Order {
+                found: unit.element(),
+                after,
+            },
+        }
+    }
+}
+
+/// Where the first start code prefix in `data` begins.
+pub(crate) fn find_start_code(data: &[u8]) -> Option<usize> {
+    let mut from = 2;
+    loop {
+        let one = from + data.get(from..)?.iter().position(|&byte| byte == 1)?;
+        if data[one - 1] == 0 && data[one - 2] == 0 {
+            return Some(one - 2);
+        }
+        from = one + 1;
+    }
+}
+
+/// What a sequence header and the extensions after it set, M2 6.2.2.1 to 6.2.2.4.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct Block {
+    /// The header's values that a repeat keeps: all its bits before the two flags that load
+    /// quantiser matrices.
+    values: [u8; HEADER_VALUES],
+    /// The header with its matrices, as its bytes.
+    whole: Vec<u8>,
+    /// `frame_rate_code`.
+    rate: u8,
+    /// `aspect_ratio_information`.
+    aspect: u8,
+    /// The width in macroblocks.
+    columns: u32,
+    /// The height in pixels.
+    height: u32,
+    /// The bytes of the sequence extension, which an MPEG-2 stream has and an MPEG-1 stream has
+    /// not.
+    extension: Option<[u8; SEQUENCE_EXTENSION_BYTES]>,
+    /// The bytes of the sequence display extension.
+    display: Option<Vec<u8>>,
+    /// `progressive_sequence`, true for MPEG-1.
+    progressive: bool,
+    /// Whether chroma is 4:2:0.
+    chroma_420: bool,
+    /// `low_delay`.
+    low_delay: bool,
+}
+
+impl Block {
+    fn mpeg2(&self) -> bool {
+        self.extension.is_some()
+    }
+
+    /// The macroblock rows of a frame picture: M2 6.3.3 counts an interlaced sequence in rows of
+    /// two fields.
+    fn rows(&self) -> u32 {
+        if self.progressive {
+            self.height.div_ceil(MACROBLOCK)
+        } else {
+            2 * self.height.div_ceil(2 * MACROBLOCK)
+        }
+    }
+
+    fn shape(&self) -> Shape {
+        Shape {
+            mpeg2: self.mpeg2(),
+            columns: self.columns,
+            rows: self.rows(),
+            progressive: self.progressive,
+            chroma_420: self.chroma_420,
+            low_delay: self.low_delay,
+        }
+    }
+}
+
+/// What the pictures of a sequence take from its header and extensions.
+#[derive(Clone, Copy, Debug)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "each flag is one bit of the sequence, and no two exclude each other"
+)]
+struct Shape {
+    /// Whether the sequence has a sequence extension, which makes it MPEG-2.
+    mpeg2: bool,
+    /// The width in macroblocks.
+    columns: u32,
+    /// The macroblock rows of a frame picture.
+    rows: u32,
+    /// `progressive_sequence`, true for MPEG-1.
+    progressive: bool,
+    /// Whether chroma is 4:2:0.
+    chroma_420: bool,
+    /// `low_delay`.
+    low_delay: bool,
+}
+
+/// The bytes of a sequence header after its start code, without quantiser matrices.
+const HEADER_VALUES: usize = 8;
+/// `load_intra_quantiser_matrix` and, when no intra matrix follows,
+/// `load_non_intra_quantiser_matrix`: the last two bits of the header's values.
+const LOAD_QUANTISER_MATRICES: u8 = 0b11;
+/// The bytes of a sequence extension after its start code.
+const SEQUENCE_EXTENSION_BYTES: usize = 6;
+
+/// The group of pictures the stream is in.
+#[derive(Clone, Copy, Debug)]
+struct Group {
+    broken_link: bool,
+    /// How many I and P pictures it has had.
+    references: u64,
+}
+
+/// What a picture coding extension says that the extensions and slices after it need.
+#[derive(Clone, Copy, Debug)]
+struct Coding {
+    top_field_first: bool,
+    repeat_first_field: bool,
+}
+
+/// The MPEG-1 or MPEG-2 video stream of a file, packet after packet.
+#[derive(Debug, Default)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "each flag is one fact about the stream so far, and no two exclude each other"
+)]
+pub(crate) struct Syntax {
+    /// Why the decoder configuration puts the stream outside the set, until the first packet
+    /// says so.
+    configuration: Option<Outside>,
+    /// The stream's first sequence header with its extensions, from the decoder configuration
+    /// or the first packet.
+    first: Option<Block>,
+    /// Whether `first` is the decoder configuration's and no packet has had a sequence header.
+    first_is_the_configuration: bool,
+    /// Whether the decoder configuration ends in a group header and no packet has been read.
+    configuration_ends_in_a_group: bool,
+    /// The last sequence header with its extensions.
+    last: Option<Block>,
+    /// Whether a packet has been read.
+    started: bool,
+    /// Whether the last packet ended in a sequence end code.
+    after_an_end_code: bool,
+    /// How many sequence end codes the stream has had.
+    end_codes: u64,
+    /// `closed_gop` of the last group header, which FFmpeg keeps until the next one.
+    closed: bool,
+    /// The group since the last sequence header.
+    group: Option<Group>,
+    /// How many I and P pictures the sequence has had, since the stream started or since the
+    /// last sequence end code.
+    references: u64,
+}
+
+impl Syntax {
+    /// The stream of a decoder that is opened with `configuration`, the decoder configuration
+    /// the container stores. FFmpeg decodes it before the first packet, so its sequence header
+    /// is the stream's first.
+    pub(crate) fn opened_with(configuration: &[u8]) -> Self {
+        let mut syntax = Self::default();
+        if !configuration.is_empty() {
+            syntax.configuration = syntax.read_configuration(configuration).err();
+        }
+        syntax
+    }
+
+    /// Reads a decoder configuration: one sequence header with its extensions, and a group
+    /// header after them or none.
+    fn read_configuration(&mut self, data: &[u8]) -> Result<(), Outside> {
+        // Zero bytes before the first start code are stuffing, as in the stream's first packet.
+        let Some(first) =
+            find_start_code(data).filter(|&first| data[..first].iter().all(|&byte| byte == 0))
+        else {
+            return Err(Outside::Configuration);
+        };
+        if data.ends_with(&START_CODE_PREFIX) {
+            return Err(Outside::StartCodeCut);
+        }
+        let mut units = Units::new(data, first, false);
+        let mut after = Element::ConfigurationStart;
+        if units.peek()?.map(|unit| unit.code) != Some(code::SEQUENCE_HEADER) {
+            return Err(Outside::Configuration);
+        }
+        let block = read_block(&mut units, &mut after)?;
+        self.first = Some(block.clone());
+        self.last = Some(block);
+        self.first_is_the_configuration = true;
+        self.configuration_ends_in_a_group = self.read_group_header(&mut units)?.is_some();
+        match units.take()? {
+            None => Ok(()),
+            Some(_) => Err(Outside::Configuration),
+        }
+    }
+
+    /// Reads a group header when the next unit is one, and starts its group.
+    fn read_group_header(&mut self, units: &mut Units<'_>) -> Result<Option<GroupHeader>, Outside> {
+        let Some(unit) = units.peek()?.filter(|unit| unit.code == code::GROUP) else {
+            return Ok(None);
+        };
+        units.take()?;
+        let header = group_header(unit.body)?;
+        self.closed = header.closed;
+        self.group = Some(Group {
+            broken_link: header.broken_link,
+            references: 0,
+        });
+        Ok(Some(header))
+    }
+
+    /// Reads the next packet of the stream. Gives what the stuffing and the report need from
+    /// it, or why the stream is outside the set.
+    ///
+    /// A packet holds, in this order: a sequence header with its extensions or none, a group
+    /// header or none, one whole picture, and after its last slice zero bytes, a sequence end
+    /// code, both or neither. FFmpeg keeps its place in the syntax for one packet only
+    /// (`decode_chunks` in `libavcodec/mpeg12dec.c`), so a picture in two packets or two pictures
+    /// in one decode differently than the stream read whole.
+    pub(crate) fn packet(&mut self, data: &[u8]) -> Result<PacketFacts, Outside> {
+        if let Some(outside) = self.configuration {
+            return Err(outside);
+        }
+        let first = self.first_start_code(data)?;
+        self.started = true;
+        let mpeg1 = self.first.as_ref().is_some_and(|block| !block.mpeg2());
+        let mut units = Units::new(data, first, mpeg1);
+        let mut after = Element::PacketStart;
+
+        let starts_a_sequence = units.peek()?.map(|unit| unit.code) == Some(code::SEQUENCE_HEADER);
+        let mut rate = None;
+        if starts_a_sequence {
+            let block = read_block(&mut units, &mut after)?;
+            rate = Some(block.rate);
+            self.take_block(block)?;
+        } else if self.after_an_end_code {
+            return Err(Outside::NoSequenceHeaderAfterAnEndCode);
+        }
+        self.after_an_end_code = false;
+        let shape = self
+            .last
+            .as_ref()
+            .map(Block::shape)
+            .ok_or(Outside::NoSequenceHeaderFirst)?;
+
+        let group = self.read_group_header(&mut units)?;
+        let configuration_ended_in_a_group =
+            std::mem::take(&mut self.configuration_ends_in_a_group);
+        if configuration_ended_in_a_group && starts_a_sequence && group.is_none() {
+            return Err(Outside::ConfigurationGroupNotRepeated);
+        }
+        if group.is_some() {
+            after = Element::GroupHeader;
+            skip_user_data(&mut units, &mut after)?;
+        }
+        if !shape.mpeg2 && self.group.is_none() {
+            return Err(Outside::PictureOutsideAGroup);
+        }
+
+        let unit = units.take()?.ok_or(Outside::NoPicture { after })?;
+        if unit.code != code::PICTURE {
+            return Err(Units::out_of_order(unit, after));
+        }
+        let (reference, coding_type) = picture_header(unit.body, shape.mpeg2)?;
+        after = Element::PictureHeader;
+        let rests_on_closed_gop =
+            self.take_picture(coding_type, group.is_some(), starts_a_sequence, shape)?;
+        if shape.mpeg2 {
+            let unit = units.take()?.ok_or(Outside::NoPicture { after })?;
+            if unit.extension_identifier() != Some(extension::PICTURE_CODING) {
+                return Err(Outside::NoPictureCodingExtension);
+            }
+            let coding = picture_coding_extension(unit.body, coding_type, shape)?;
+            after = Element::PictureCodingExtension;
+            picture_extensions(&mut units, &mut after, coding, shape)?;
+        } else {
+            skip_user_data(&mut units, &mut after)?;
+        }
+
+        slices(&mut units, after, shape)?;
+        let end_code = match units.take()? {
+            None => false,
+            Some(unit) if unit.code == code::SEQUENCE_END && unit.rest.is_empty() => true,
+            Some(unit) => return Err(Units::out_of_order(unit, Element::Slice)),
+        };
+        if end_code {
+            self.after_an_end_code = true;
+            self.end_codes += 1;
+            self.references = 0;
+        }
+        let picture_end = data.len() - if end_code { SEQUENCE_END_CODE.len() } else { 0 };
+        Ok(PacketFacts {
+            mpeg2: shape.mpeg2,
+            rate,
+            group,
+            reference,
+            coding_type,
+            without_stuffing: length_without_stuffing(&data[..picture_end]),
+            end_code,
+            rests_on_closed_gop,
+        })
+    }
+
+    /// Where the first start code of a packet begins. Zero bytes may stand before it in the
+    /// stream's first packet, where nothing comes before them.
+    fn first_start_code(&self, data: &[u8]) -> Result<usize, Outside> {
+        if data.ends_with(&START_CODE_PREFIX) {
+            return Err(Outside::StartCodeCut);
+        }
+        let no_start_code = if self.started {
+            Outside::NoStartCode
+        } else {
+            Outside::StartsInsideAPicture
+        };
+        let first = find_start_code(data).ok_or(no_start_code)?;
+        if data[..first].iter().any(|&byte| byte != 0) {
+            Err(no_start_code)
+        } else if first > 0 && self.started {
+            Err(Outside::ZerosBeforeAPacket)
+        } else {
+            Ok(first)
+        }
+    }
+
+    /// Takes in the sequence header a packet starts with, with its extensions: it must keep the
+    /// values of the stream's first, and after a sequence end code be the one before the code.
+    fn take_block(&mut self, block: Block) -> Result<(), Outside> {
+        if self.after_an_end_code && self.last.as_ref().is_some_and(|last| *last != block) {
+            return Err(Outside::NewSequenceDiffers);
+        }
+        if let Some(first) = &self.first {
+            if block.values != first.values {
+                return Err(Outside::SequenceChanges(Element::SequenceHeader));
+            }
+            if block.extension != first.extension {
+                return Err(Outside::SequenceChanges(Element::SequenceExtension));
+            }
+            // FFmpeg takes the configuration of an elementary, program or transport stream from
+            // the stream's first sequence header and cuts it at the first user data, so a
+            // display extension after user data is missing there.
+            let missing_in_the_configuration =
+                self.first_is_the_configuration && first.display.is_none();
+            if block.display != first.display && !missing_in_the_configuration {
+                return Err(Outside::SequenceChanges(Element::SequenceDisplayExtension));
+            }
+        }
+        if self.first.is_none() || std::mem::take(&mut self.first_is_the_configuration) {
+            self.first = Some(block.clone());
+        }
+        // A sequence header starts no group of its own: an MPEG-1 picture needs a group header
+        // after it.
+        self.group = None;
+        self.last = Some(block);
+        Ok(())
+    }
+
+    /// Takes in a picture header: where the picture stands in its sequence and its group
+    /// decides whether every decoder shows the same picture. Gives whether the picture rests on
+    /// `closed_gop`.
+    fn take_picture(
+        &mut self,
+        coding_type: CodingType,
+        after_a_group_header: bool,
+        after_a_sequence_header: bool,
+        shape: Shape,
+    ) -> Result<bool, Outside> {
+        let bidirectional = coding_type == CodingType::Bidirectional;
+        if self.references == 0 && coding_type != CodingType::Intra {
+            return Err(Outside::NoIPictureFirst);
+        }
+        if after_a_group_header && coding_type != CodingType::Intra {
+            return Err(Outside::GroupWithoutAnIPictureFirst);
+        }
+        if after_a_sequence_header && bidirectional {
+            return Err(Outside::BPictureAfterASequenceHeader);
+        }
+        if bidirectional && shape.low_delay {
+            return Err(Outside::BPictureInALowDelaySequence);
+        }
+        if !bidirectional {
+            self.references += 1;
+            if let Some(group) = &mut self.group {
+                group.references += 1;
+            }
+            return Ok(false);
+        }
+        // FFmpeg holds one reference picture until it has decoded the second of the stream. A B
+        // picture before that is left out when the last group header did not set `closed_gop`,
+        // and decoded with a grey frame as its forward reference when it did.
+        let before_the_second_reference = self.references == 1;
+        if before_the_second_reference && self.end_codes > 0 {
+            return Err(Outside::BPictureAfterANewSequence);
+        }
+        let left_out_by_ffmpeg = before_the_second_reference && !self.closed;
+        if self
+            .group
+            .is_some_and(|group| group.broken_link && group.references == 1)
+            && !left_out_by_ffmpeg
+        {
+            return Err(Outside::BrokenLink);
+        }
+        Ok(before_the_second_reference && self.closed)
+    }
+}
+
+/// Reads past user data, M2 6.2.2.2.1, and refuses the mark of the `TMPGEnc` encoder in it.
+fn skip_user_data(units: &mut Units<'_>, after: &mut Element) -> Result<(), Outside> {
+    while let Some(unit) = units.peek()?.filter(|unit| unit.code == code::USER_DATA) {
+        units.take()?;
+        user_data(unit)?;
+        *after = Element::UserData;
+    }
+    Ok(())
+}
+
+/// Refuses user data in which FFmpeg finds the mark of the `TMPGEnc` encoder. FFmpeg reads user
+/// data on to the end of the packet, start codes included, and looks for the mark at its first
+/// [`MARK_POSITIONS`] positions where more than 29 bytes follow the start code. psecheck looks at
+/// those positions however many bytes follow.
+fn user_data(unit: Unit<'_>) -> Result<(), Outside> {
+    let looked_at = &unit.rest[..unit.rest.len().min(MARK_POSITIONS + TMPGENC_MARK.len() - 1)];
+    if looked_at
+        .windows(TMPGENC_MARK.len())
+        .any(|window| window == TMPGENC_MARK)
+    {
+        Err(Outside::EncoderWorkaround)
+    } else {
+        Ok(())
+    }
+}
+
+/// Reads a sequence header and what may follow it before a group header or a picture header: in
+/// an MPEG-2 stream the sequence extension, then a sequence display extension and user data, M2
+/// 6.2.2.2; in an MPEG-1 stream user data, M1 2.4.2.3. A header without a sequence extension is
+/// an MPEG-1 header, and the comparison with the stream's first header refuses it in an MPEG-2
+/// stream.
+fn read_block(units: &mut Units<'_>, after: &mut Element) -> Result<Block, Outside> {
+    let header = units.take()?.ok_or(Outside::NoPicture { after: *after })?;
+    let mut block = sequence_header(header.body)?;
+    *after = Element::SequenceHeader;
+    let aspect = block.aspect;
+    if units.peek()?.map(|unit| unit.code) == Some(code::EXTENSION) {
+        let unit = units.take()?.expect("the unit that was looked at");
+        if unit.extension_identifier() != Some(extension::SEQUENCE) {
+            return Err(Outside::NoSequenceExtension);
+        }
+        sequence_extension(unit.body, &mut block)?;
+        *after = Element::SequenceExtension;
+        // M2 table 6-3 reserves 5 to 15.
+        if aspect > 4 {
+            return Err(Outside::AspectRatio(aspect));
+        }
+        sequence_extensions(units, after, &mut block)?;
+    } else {
+        // M1 2.4.3.2 reserves 15.
+        if aspect == 15 {
+            return Err(Outside::AspectRatio(aspect));
+        }
+        units.mpeg1 = true;
+        skip_user_data(units, after)?;
+    }
+    if block.rows() > u32::from(MOST_ROWS) {
+        return Err(Outside::TooManyRows);
+    }
+    Ok(block)
+}
+
+/// Reads what may follow a sequence extension: a sequence display extension, at most once, and
+/// user data, M2 6.2.2.2.
+fn sequence_extensions(
+    units: &mut Units<'_>,
+    after: &mut Element,
+    block: &mut Block,
+) -> Result<(), Outside> {
+    while let Some(unit) = units.peek()? {
+        match (unit.code, unit.extension_identifier()) {
+            (code::USER_DATA, _) => user_data(unit)?,
+            (_, Some(extension::SEQUENCE_DISPLAY)) => {
+                if block.display.is_some() {
+                    return Err(Outside::ExtensionTwice(Element::SequenceDisplayExtension));
+                }
+                block.display = Some(sequence_display_extension(unit.body)?);
+            }
+            (_, Some(extension::SEQUENCE_SCALABLE)) => return Err(Outside::Scalable),
+            (code::EXTENSION, _) => return Err(Units::out_of_order(unit, *after)),
+            _ => break,
+        }
+        *after = unit.element();
+        units.take()?;
+    }
+    Ok(())
+}
+
+/// Reads a sequence header, M2 6.2.2.1.
+fn sequence_header(body: &[u8]) -> Result<Block, Outside> {
+    let mut bits = Bits::new(body, Element::SequenceHeader);
+    let width = bits.take(12)?;
+    let height = bits.take(12)?;
+    let aspect = bits.take(4)?;
+    let rate = bits.take(4)?;
+    // `bit_rate_value`.
+    bits.take(18)?;
+    bits.marker()?;
+    // `vbv_buffer_size_value` and `constrained_parameters_flag`.
+    bits.take(11)?;
+    // The intra and the non-intra matrix.
+    for _ in 0..2 {
+        if bits.flag()? {
+            matrix(&mut bits)?;
+        }
+    }
+    let length = bits.end()?;
+    if width == 0 || height == 0 {
+        return Err(Outside::NoSize);
+    }
+    // M2 table 6-3 and M1 2.4.3.2 forbid 0.
+    if aspect == 0 {
+        return Err(Outside::AspectRatio(0));
+    }
+    let rate = low_byte(rate);
+    if !FRAME_RATE_CODES.contains(&rate) {
+        return Err(Outside::FrameRateCode(rate));
+    }
+    let mut values = [0; HEADER_VALUES];
+    values.copy_from_slice(&body[..HEADER_VALUES]);
+    values[HEADER_VALUES - 1] &= !LOAD_QUANTISER_MATRICES;
+    Ok(Block {
+        values,
+        whole: body[..length].to_vec(),
+        rate,
+        aspect: low_byte(aspect),
+        columns: width.div_ceil(MACROBLOCK),
+        height,
+        extension: None,
+        display: None,
+        progressive: true,
+        chroma_420: true,
+        low_delay: false,
+    })
+}
+
+/// The low 8 bits of a field of at most 8 bits.
+fn low_byte(field: u32) -> u8 {
+    u8::try_from(field & 0xFF).expect("8 bits fit a byte")
+}
+
+/// Reads a quantiser matrix of 64 values, none of which may be 0, M2 6.3.11.
+fn matrix(bits: &mut Bits<'_>) -> Result<(), Outside> {
+    for _ in 0..64 {
+        if bits.take(8)? == 0 {
+            return Err(Outside::ZeroInAMatrix);
+        }
+    }
+    Ok(())
+}
+
+/// Reads a sequence extension into the block of its sequence header, M2 6.2.2.3.
+fn sequence_extension(body: &[u8], block: &mut Block) -> Result<(), Outside> {
+    let mut bits = Bits::new(body, Element::SequenceExtension);
+    // The identifier and `profile_and_level_indication`.
+    bits.take(12)?;
+    block.progressive = bits.flag()?;
+    let chroma_format = bits.take(2)?;
+    let size_extension = bits.take(4)?;
+    // `bit_rate_extension`.
+    bits.take(12)?;
+    bits.marker()?;
+    // `vbv_buffer_size_extension`.
+    bits.take(8)?;
+    block.low_delay = bits.flag()?;
+    let frame_rate_extension = bits.take(7)?;
+    bits.end()?;
+    // M2 table 6-5: 1 is 4:2:0 and 2 is 4:2:2.
+    if !(1..=2).contains(&chroma_format) {
+        return Err(Outside::ChromaFormat(low_byte(chroma_format)));
+    }
+    if size_extension != 0 {
+        return Err(Outside::SizeExtension);
+    }
+    if frame_rate_extension != 0 {
+        return Err(Outside::FrameRateExtension);
+    }
+    block.chroma_420 = chroma_format == 1;
+    let mut bytes = [0; SEQUENCE_EXTENSION_BYTES];
+    bytes.copy_from_slice(&body[..SEQUENCE_EXTENSION_BYTES]);
+    block.extension = Some(bytes);
+    Ok(())
+}
+
+/// Reads a sequence display extension, M2 6.2.2.4, which carries no picture data. Gives its
+/// bytes.
+fn sequence_display_extension(body: &[u8]) -> Result<Vec<u8>, Outside> {
+    let mut bits = Bits::new(body, Element::SequenceDisplayExtension);
+    // The identifier and `video_format`.
+    bits.take(7)?;
+    if bits.flag()? {
+        // `colour_primaries`, `transfer_characteristics` and `matrix_coefficients`.
+        bits.take(24)?;
+    }
+    // `display_horizontal_size` and `display_vertical_size`.
+    bits.take(14)?;
+    bits.marker()?;
+    bits.take(14)?;
+    let length = bits.end()?;
+    Ok(body[..length].to_vec())
+}
+
+/// Reads a group of pictures header, M2 6.2.2.6.
+fn group_header(body: &[u8]) -> Result<GroupHeader, Outside> {
+    let mut bits = Bits::new(body, Element::GroupHeader);
+    let drop_frame = bits.flag()?;
+    let hours = bits.take(5)?;
+    let minutes = bits.take(6)?;
+    bits.marker()?;
+    let seconds = bits.take(6)?;
+    let pictures = bits.take(6)?;
+    let closed = bits.flag()?;
+    let broken_link = bits.flag()?;
+    bits.end()?;
+    Ok(GroupHeader {
+        drop_frame,
+        hours: low_byte(hours),
+        minutes: low_byte(minutes),
+        seconds: low_byte(seconds),
+        pictures: low_byte(pictures),
+        closed,
+        broken_link,
+    })
+}
+
+/// Reads a picture header, M2 6.2.3 and M1 2.4.2.5. Gives `temporal_reference` and the coding
+/// type.
+fn picture_header(body: &[u8], mpeg2: bool) -> Result<(u16, CodingType), Outside> {
+    let mut bits = Bits::new(body, Element::PictureHeader);
+    let reference = bits.take(10)?;
+    let coding_type = match bits.take(3)? {
+        1 => CodingType::Intra,
+        2 => CodingType::Predicted,
+        3 => CodingType::Bidirectional,
+        4 => return Err(Outside::DPicture),
+        other => return Err(Outside::CodingType(low_byte(other))),
+    };
+    // `vbv_delay`.
+    bits.take(16)?;
+    let vectors = match coding_type {
+        CodingType::Intra => 0,
+        CodingType::Predicted => 1,
+        CodingType::Bidirectional => 2,
+    };
+    for _ in 0..vectors {
+        if bits.flag()? {
+            return Err(Outside::FullPelVectors);
+        }
+        let f_code = bits.take(3)?;
+        // M2 6.3.9 fixes the code of an MPEG-2 picture header at 7; M1 2.4.3.4 forbids 0.
+        if (mpeg2 && f_code != 7) || f_code == 0 {
+            return Err(Outside::FCode);
+        }
+    }
+    if bits.flag()? {
+        return Err(Outside::ExtraPictureInformation);
+    }
+    bits.end()?;
+    Ok((
+        u16::try_from(reference).expect("10 bits fit 16"),
+        coding_type,
+    ))
+}
+
+/// Reads a picture coding extension, M2 6.2.3.1.
+fn picture_coding_extension(
+    body: &[u8],
+    coding_type: CodingType,
+    shape: Shape,
+) -> Result<Coding, Outside> {
+    let mut bits = Bits::new(body, Element::PictureCodingExtension);
+    bits.take(4)?;
+    let mut f_codes = [0; 4];
+    for f_code in &mut f_codes {
+        *f_code = bits.take(4)?;
+    }
+    let dc_precision = bits.take(2)?;
+    let structure = bits.take(2)?;
+    let top_field_first = bits.flag()?;
+    let frame_pred_frame_dct = bits.flag()?;
+    let concealment_motion_vectors = bits.flag()?;
+    // `q_scale_type`, `intra_vlc_format` and `alternate_scan`.
+    bits.take(3)?;
+    let repeat_first_field = bits.flag()?;
+    // `chroma_420_type`.
+    bits.take(1)?;
+    let progressive_frame = bits.flag()?;
+    if bits.flag()? {
+        // `composite_display_flag`: the 20 bits of the composite signal's fields follow.
+        bits.take(20)?;
+    }
+    bits.end()?;
+    // M2 6.3.10: forward vectors in a P picture and in an I picture with concealment motion
+    // vectors, forward and backward vectors in a B picture.
+    let used = match coding_type {
+        CodingType::Intra if !concealment_motion_vectors => 0,
+        CodingType::Intra | CodingType::Predicted => 2,
+        CodingType::Bidirectional => 4,
+    };
+    // M2 table 7-8 gives the codes 1 to 9 a range; 15 stands for vectors that are not used.
+    let in_the_table = |f_code: &u32| (1..=9).contains(f_code);
+    if !f_codes[..used].iter().all(in_the_table)
+        || !f_codes[used..]
+            .iter()
+            .all(|f_code| in_the_table(f_code) || *f_code == 15)
+    {
+        return Err(Outside::FCode);
+    }
+    // M2 table 6-12: 3 is 11 bits.
+    if dc_precision == 3 {
+        return Err(Outside::DcPrecision);
+    }
+    // M2 table 6-14: 3 is a frame picture, 1 and 2 are the fields.
+    match structure {
+        0 => return Err(Outside::PictureStructure),
+        3 => {}
+        _ => return Err(Outside::FieldPicture),
+    }
+    let interlaced_frame = !progressive_frame;
+    // M2 6.3.10: an interlaced frame is not in a progressive sequence and repeats no field, a
+    // progressive frame predicts by frame, and a progressive sequence states a field order
+    // only together with a repeated frame.
+    if (interlaced_frame && (shape.progressive || repeat_first_field))
+        || (progressive_frame && !frame_pred_frame_dct)
+        || (top_field_first && shape.progressive && !repeat_first_field)
+    {
+        return Err(Outside::FrameFlags);
+    }
+    Ok(Coding {
+        top_field_first,
+        repeat_first_field,
+    })
+}
+
+/// Reads what may follow a picture coding extension before the first slice: a quant matrix
+/// extension, a copyright extension and a picture display extension, each at most once, and
+/// user data, M2 6.2.2.2.
+fn picture_extensions(
+    units: &mut Units<'_>,
+    after: &mut Element,
+    coding: Coding,
+    shape: Shape,
+) -> Result<(), Outside> {
+    // A bit for each identifier that was read.
+    let mut read = 0_u16;
+    while let Some(unit) = units.peek()? {
+        match (unit.code, unit.extension_identifier()) {
+            (code::USER_DATA, _) => user_data(unit)?,
+            (_, Some(extension::QUANT_MATRIX)) => quant_matrix_extension(unit.body, shape)?,
+            (_, Some(extension::COPYRIGHT)) => copyright_extension(unit.body)?,
+            (_, Some(extension::PICTURE_DISPLAY)) => {
+                picture_display_extension(unit.body, coding, shape)?;
+            }
+            (
+                _,
+                Some(extension::PICTURE_SPATIAL_SCALABLE | extension::PICTURE_TEMPORAL_SCALABLE),
+            ) => return Err(Outside::Scalable),
+            (code::EXTENSION, _) => return Err(Units::out_of_order(unit, *after)),
+            _ => break,
+        }
+        if let Some(identifier) = unit.extension_identifier() {
+            if read & (1 << identifier) != 0 {
+                return Err(Outside::ExtensionTwice(unit.element()));
+            }
+            read |= 1 << identifier;
+        }
+        *after = unit.element();
+        units.take()?;
+    }
+    Ok(())
+}
+
+/// Reads a quant matrix extension, M2 6.2.3.2.
+fn quant_matrix_extension(body: &[u8], shape: Shape) -> Result<(), Outside> {
+    let mut bits = Bits::new(body, Element::QuantMatrixExtension);
+    bits.take(4)?;
+    // The intra and the non-intra matrix, then the two for chroma.
+    for for_chroma in [false, false, true, true] {
+        if bits.flag()? {
+            if for_chroma && shape.chroma_420 {
+                return Err(Outside::ChromaMatrix);
+            }
+            matrix(&mut bits)?;
+        }
+    }
+    bits.end().map(|_| ())
+}
+
+/// Reads a copyright extension, M2 6.2.3.6, which carries no picture data.
+fn copyright_extension(body: &[u8]) -> Result<(), Outside> {
+    let mut bits = Bits::new(body, Element::CopyrightExtension);
+    // The identifier, `copyright_flag`, `copyright_identifier`, `original_or_copy` and 7
+    // reserved bits, then the copyright number in three parts with a marker bit before each.
+    bits.take(21)?;
+    for part in [20, 22, 22] {
+        bits.marker()?;
+        bits.take(part)?;
+    }
+    bits.end().map(|_| ())
+}
+
+/// Reads a picture display extension, M2 6.2.3.3, which carries no picture data.
+fn picture_display_extension(body: &[u8], coding: Coding, shape: Shape) -> Result<(), Outside> {
+    let mut bits = Bits::new(body, Element::PictureDisplayExtension);
+    bits.take(4)?;
+    // M2 6.3.12: one frame centre offset for each field or frame the picture is shown as.
+    let offsets = match (
+        shape.progressive,
+        coding.repeat_first_field,
+        coding.top_field_first,
+    ) {
+        (true, true, true) | (false, true, _) => 3,
+        (true, true, false) | (false, false, _) => 2,
+        (true, false, _) => 1,
+    };
+    // The horizontal and the vertical offset, each with a marker bit after it.
+    for _ in 0..offsets * 2 {
+        bits.take(16)?;
+        bits.marker()?;
+    }
+    bits.end().map(|_| ())
+}
+
+/// `macroblock_address_increment`, M2 table B.1: the code of each increment from 1 to 33, as its
+/// bits and its length.
+const ADDRESS_INCREMENTS: [(u32, usize); 33] = [
+    (0x01, 1),
+    (0x03, 3),
+    (0x02, 3),
+    (0x03, 4),
+    (0x02, 4),
+    (0x03, 5),
+    (0x02, 5),
+    (0x07, 7),
+    (0x06, 7),
+    (0x0B, 8),
+    (0x0A, 8),
+    (0x09, 8),
+    (0x08, 8),
+    (0x07, 8),
+    (0x06, 8),
+    (0x17, 10),
+    (0x16, 10),
+    (0x15, 10),
+    (0x14, 10),
+    (0x13, 10),
+    (0x12, 10),
+    (0x23, 11),
+    (0x22, 11),
+    (0x21, 11),
+    (0x20, 11),
+    (0x1F, 11),
+    (0x1E, 11),
+    (0x1D, 11),
+    (0x1C, 11),
+    (0x1B, 11),
+    (0x1A, 11),
+    (0x19, 11),
+    (0x18, 11),
+];
+/// `macroblock_escape`, `0000 0001 000`, which adds 33 to the increment after it.
+const ADDRESS_ESCAPE: u32 = 0x08;
+/// `macroblock_stuffing` of MPEG-1, `0000 0001 111`, M1 2.4.2.7.
+const MACROBLOCK_STUFFING: u32 = 0x0F;
+/// The length of the longest code of the table, and of the escape and the stuffing.
+const LONGEST_INCREMENT: usize = 11;
+/// What an escape adds to the increment.
+const ESCAPE_INCREMENT: u32 = 33;
+
+/// The column of the first macroblock of a slice in a picture of `columns` columns: reads the
+/// quantiser scale code, the extra information and the first `macroblock_address_increment`, M2
+/// 6.2.4 and 6.2.5.
+fn first_column(body: &[u8], shape: Shape) -> Result<u32, Outside> {
+    let mut bits = Bits::new(body, Element::Slice);
+    if bits.take(5)? == 0 {
+        return Err(Outside::QuantiserScale);
+    }
+    // `intra_slice_flag` with its 8 bits, then `extra_bit_slice` with a byte each.
+    while bits.flag()? {
+        bits.take(8)?;
+    }
+    let mut column = 0;
+    while column < shape.columns {
+        let next = bits.show(LONGEST_INCREMENT);
+        if next == ADDRESS_ESCAPE {
+            column += ESCAPE_INCREMENT;
+            bits.take(LONGEST_INCREMENT)?;
+        } else if next == MACROBLOCK_STUFFING {
+            if shape.mpeg2 {
+                return Err(Outside::MacroblockStuffing);
+            }
+            bits.take(LONGEST_INCREMENT)?;
+        } else {
+            let (increment, length) = (1..)
+                .zip(ADDRESS_INCREMENTS)
+                .find(|(_, (code, length))| next >> (LONGEST_INCREMENT - length) == *code)
+                .map(|(increment, (_, length))| (increment, length))
+                .ok_or(if bits.left() < LONGEST_INCREMENT {
+                    Outside::CutShort(Element::Slice)
+                } else {
+                    Outside::AddressIncrement
+                })?;
+            bits.take(length)?;
+            column += increment - 1;
+            break;
+        }
+    }
+    if column < shape.columns {
+        Ok(column)
+    } else {
+        Err(Outside::SliceOutsideThePicture)
+    }
+}
+
+/// Reads the slices of a picture, M2 6.2.4: at least one, and their starts in raster order from
+/// the first macroblock on. In an MPEG-2 picture every row has a slice at its first macroblock
+/// and a slice stays in its row, M2 6.1.2; an MPEG-1 slice may go on into the next rows, M1
+/// 2.4.1.
+fn slices(units: &mut Units<'_>, after: Element, shape: Shape) -> Result<(), Outside> {
+    // The row and the macroblock number of the slice before.
+    let mut before: Option<(u32, u32)> = None;
+    while let Some(unit) = units
+        .peek()?
+        .filter(|unit| code::SLICES.contains(&unit.code))
+    {
+        units.take()?;
+        let row = u32::from(unit.code) - 1;
+        if row >= shape.rows {
+            return Err(Outside::SliceOutsideThePicture);
+        }
+        let column = first_column(unit.body, shape)?;
+        let start = row * shape.columns + column;
+        match before {
+            None if start != 0 => return Err(Outside::FirstSliceNotAtTheStart),
+            Some((_, start_before)) if start <= start_before => return Err(Outside::SliceOrder),
+            Some((row_before, _))
+                if shape.mpeg2 && (row > row_before + 1 || (row > row_before && column != 0)) =>
+            {
+                return Err(Outside::RowWithoutASlice);
+            }
+            _ => {}
+        }
+        before = Some((row, start));
+    }
+    // What stands where the syntax has no more than a sequence end code is named before a row
+    // without a slice: the picture is not cut short there.
+    let after = before.map_or(after, |_| Element::Slice);
+    match (before, units.peek()?) {
+        (_, Some(unit)) if unit.code != code::SEQUENCE_END => Err(Units::out_of_order(unit, after)),
+        (None, Some(unit)) => Err(Units::out_of_order(unit, after)),
+        (None, None) => Err(Outside::NoPicture { after }),
+        (Some((row, _)), _) if shape.mpeg2 && row + 1 != shape.rows => {
+            Err(Outside::LastRowWithoutASlice)
+        }
+        (Some(_), _) => Ok(()),
+    }
+}
+
+/// The length of the bytes of a packet up to the end of its picture without the stuffing at
+/// their end, when they end in at least [`FEWEST_STUFFING_BYTES`] zero bytes. `None` when the
+/// packet has no stuffing to leave out. A set bit of the last slice stands before the zero
+/// bytes, in its quantiser scale code at the latest.
+///
+/// The byte that holds the first zero bit after the last set bit stays: the end-of-block code
+/// `10` that ends most macroblocks can put the last bit of the slice there. A zero byte that was
+/// part of the slice after all makes FFmpeg read beyond the end and report it, so a cut that is
+/// too short refuses the file and never hides damage.
+fn length_without_stuffing(data: &[u8]) -> Option<usize> {
+    let zero_bytes = data.iter().rev().take_while(|&&byte| byte == 0).count();
+    let set = data.len() - zero_bytes;
+    if zero_bytes < FEWEST_STUFFING_BYTES {
+        return None;
+    }
+    let ends_in_a_set_bit = data[set - 1] & 1 == 1;
+    Some(set + usize::from(ends_in_a_set_bit))
+}
+
+/// Writes the elements of a video stream for the tests of this crate.
+#[cfg(test)]
+pub(crate) mod testing {
+    use super::{START_CODE_PREFIX, code, extension};
+
+    /// `picture_coding_type` codes, M2 table 6-12.
+    pub(crate) const I: u32 = 1;
+    pub(crate) const P: u32 = 2;
+    pub(crate) const B: u32 = 3;
+
+    /// `frame_rate_code` codes, M2 table 6-4.
+    pub(crate) const RATE_24: u32 = 2;
+    pub(crate) const RATE_25: u32 = 3;
+
+    /// Bits written most significant bit first.
+    #[derive(Default)]
+    pub(crate) struct Writer {
+        bytes: Vec<u8>,
+        bits: usize,
+    }
+
+    impl Writer {
+        /// A start code, ready for the bits of its element.
+        pub(crate) fn after(code: u8) -> Self {
+            Self {
+                bytes: [&START_CODE_PREFIX[..], &[code]].concat(),
+                bits: 0,
+            }
+        }
+
+        /// Writes the low `count` bits of `value`.
+        pub(crate) fn put(mut self, value: u32, count: usize) -> Self {
+            for bit in (0..count).rev() {
+                if self.bits.is_multiple_of(8) {
+                    self.bytes.push(0);
+                }
+                let last = self.bytes.last_mut().expect("a byte was pushed");
+                *last |= u8::from((value >> bit) & 1 == 1) << (7 - self.bits % 8);
+                self.bits += 1;
+            }
+            self
+        }
+
+        pub(crate) fn flag(self, flag: bool) -> Self {
+            self.put(u32::from(flag), 1)
+        }
+
+        /// A matrix of 64 times `value`.
+        pub(crate) fn matrix(self, value: u32) -> Self {
+            (0..64).fold(self, |writer, _| writer.put(value, 8))
+        }
+
+        /// The bytes, with zero bits up to the next byte.
+        pub(crate) fn bytes(self) -> Vec<u8> {
+            self.bytes
+        }
+    }
+
+    /// A sequence header, M2 6.2.2.1. The default is 64 by 32 pixels at 25 frames per second.
+    #[derive(Clone, Copy)]
+    pub(crate) struct Sequence {
+        pub(crate) width: u32,
+        pub(crate) height: u32,
+        pub(crate) aspect: u32,
+        pub(crate) rate: u32,
+        pub(crate) marker: bool,
+        /// The value every entry of the intra matrix has, when the header loads one.
+        pub(crate) intra_matrix: Option<u32>,
+        /// The same for the non-intra matrix.
+        pub(crate) non_intra_matrix: Option<u32>,
+    }
+
+    impl Default for Sequence {
+        fn default() -> Self {
+            Self {
+                width: 64,
+                height: 32,
+                aspect: 1,
+                rate: RATE_25,
+                marker: true,
+                intra_matrix: None,
+                non_intra_matrix: None,
+            }
+        }
+    }
+
+    impl Sequence {
+        pub(crate) fn bytes(self) -> Vec<u8> {
+            let mut writer = Writer::after(code::SEQUENCE_HEADER)
+                .put(self.width, 12)
+                .put(self.height, 12)
+                .put(self.aspect, 4)
+                .put(self.rate, 4)
+                .put(0x3FFFF, 18)
+                .flag(self.marker)
+                .put(0, 11);
+            for matrix in [self.intra_matrix, self.non_intra_matrix] {
+                writer = writer.flag(matrix.is_some());
+                if let Some(value) = matrix {
+                    writer = writer.matrix(value);
+                }
+            }
+            writer.bytes()
+        }
+    }
+
+    /// A sequence extension, M2 6.2.2.3. The default is a progressive sequence with 4:2:0
+    /// chroma.
+    #[derive(Clone, Copy)]
+    pub(crate) struct SequenceExtension {
+        pub(crate) progressive: bool,
+        pub(crate) chroma_format: u32,
+        pub(crate) size_extension: u32,
+        pub(crate) marker: bool,
+        pub(crate) low_delay: bool,
+        pub(crate) frame_rate_extension: u32,
+    }
+
+    impl Default for SequenceExtension {
+        fn default() -> Self {
+            Self {
+                progressive: true,
+                chroma_format: 1,
+                size_extension: 0,
+                marker: true,
+                low_delay: false,
+                frame_rate_extension: 0,
+            }
+        }
+    }
+
+    impl SequenceExtension {
+        pub(crate) fn bytes(self) -> Vec<u8> {
+            Writer::after(code::EXTENSION)
+                .put(u32::from(extension::SEQUENCE), 4)
+                // Main profile at main level.
+                .put(0x48, 8)
+                .flag(self.progressive)
+                .put(self.chroma_format, 2)
+                .put(self.size_extension, 4)
+                .put(0, 12)
+                .flag(self.marker)
+                .put(0, 8)
+                .flag(self.low_delay)
+                .put(self.frame_rate_extension, 7)
+                .bytes()
+        }
+    }
+
+    /// A sequence display extension, M2 6.2.2.4, with a colour description of three times
+    /// `colour` or without one.
+    pub(crate) fn sequence_display_extension(colour: Option<u32>) -> Vec<u8> {
+        let mut writer = Writer::after(code::EXTENSION)
+            .put(u32::from(extension::SEQUENCE_DISPLAY), 4)
+            .put(0, 3)
+            .flag(colour.is_some());
+        if let Some(colour) = colour {
+            writer = writer.put(colour, 8).put(colour, 8).put(colour, 8);
+        }
+        writer.put(64, 14).flag(true).put(32, 14).bytes()
+    }
+
+    /// A group of pictures header, M2 6.2.2.6. The default is an open group at 00:00:00:00.
+    #[derive(Clone, Copy)]
+    #[expect(
+        clippy::struct_excessive_bools,
+        reason = "each flag is one bit of the header, and no two exclude each other"
+    )]
+    pub(crate) struct Group {
+        pub(crate) drop_frame: bool,
+        pub(crate) hours: u32,
+        pub(crate) minutes: u32,
+        pub(crate) seconds: u32,
+        pub(crate) pictures: u32,
+        pub(crate) marker: bool,
+        pub(crate) closed: bool,
+        pub(crate) broken_link: bool,
+    }
+
+    impl Default for Group {
+        fn default() -> Self {
+            Self {
+                drop_frame: false,
+                hours: 0,
+                minutes: 0,
+                seconds: 0,
+                pictures: 0,
+                marker: true,
+                closed: false,
+                broken_link: false,
+            }
+        }
+    }
+
+    impl Group {
+        /// A group that starts `pictures` pictures after the second `seconds`.
+        pub(crate) fn at(seconds: u32, pictures: u32) -> Self {
+            Self {
+                seconds,
+                pictures,
+                ..Self::default()
+            }
+        }
+
+        pub(crate) fn bytes(self) -> Vec<u8> {
+            Writer::after(code::GROUP)
+                .flag(self.drop_frame)
+                .put(self.hours, 5)
+                .put(self.minutes, 6)
+                .flag(self.marker)
+                .put(self.seconds, 6)
+                .put(self.pictures, 6)
+                .flag(self.closed)
+                .flag(self.broken_link)
+                .bytes()
+        }
+    }
+
+    /// A picture header, M2 6.2.3, with the vector range code `f_code` for the vectors its
+    /// coding type has: 7 in an MPEG-2 stream.
+    pub(crate) fn picture_header(reference: u32, coding_type: u32, f_code: u32) -> Vec<u8> {
+        let vectors = match coding_type {
+            P => 1,
+            B => 2,
+            _ => 0,
+        };
+        let writer = Writer::after(code::PICTURE)
+            .put(reference, 10)
+            .put(coding_type, 3)
+            .put(0xFFFF, 16);
+        (0..vectors)
+            .fold(writer, |writer, _| writer.flag(false).put(f_code, 3))
+            .flag(false)
+            .bytes()
+    }
+
+    /// A picture coding extension, M2 6.2.3.1. The default is a progressive frame picture.
+    #[derive(Clone, Copy)]
+    #[expect(
+        clippy::struct_excessive_bools,
+        reason = "each flag is one bit of the extension, and no two exclude each other"
+    )]
+    pub(crate) struct Coding {
+        pub(crate) f_codes: [u32; 4],
+        pub(crate) dc_precision: u32,
+        pub(crate) structure: u32,
+        pub(crate) top_field_first: bool,
+        pub(crate) frame_pred_frame_dct: bool,
+        pub(crate) concealment_motion_vectors: bool,
+        pub(crate) repeat_first_field: bool,
+        pub(crate) progressive_frame: bool,
+        pub(crate) composite_display: bool,
+    }
+
+    impl Coding {
+        /// The extension of a picture of `coding_type`, with the code 15 for the vectors it does
+        /// not use.
+        pub(crate) fn of(coding_type: u32) -> Self {
+            Self {
+                f_codes: match coding_type {
+                    P => [2, 2, 15, 15],
+                    B => [2, 2, 2, 2],
+                    _ => [15; 4],
+                },
+                dc_precision: 0,
+                structure: 3,
+                top_field_first: false,
+                frame_pred_frame_dct: true,
+                concealment_motion_vectors: false,
+                repeat_first_field: false,
+                progressive_frame: true,
+                composite_display: false,
+            }
+        }
+
+        pub(crate) fn bytes(self) -> Vec<u8> {
+            let writer =
+                Writer::after(code::EXTENSION).put(u32::from(extension::PICTURE_CODING), 4);
+            let writer = self
+                .f_codes
+                .into_iter()
+                .fold(writer, |writer, f_code| writer.put(f_code, 4))
+                .put(self.dc_precision, 2)
+                .put(self.structure, 2)
+                .flag(self.top_field_first)
+                .flag(self.frame_pred_frame_dct)
+                .flag(self.concealment_motion_vectors)
+                .put(0, 3)
+                .flag(self.repeat_first_field)
+                .flag(true)
+                .flag(self.progressive_frame)
+                .flag(self.composite_display);
+            if self.composite_display {
+                writer.put(0xABCDE, 20).bytes()
+            } else {
+                writer.bytes()
+            }
+        }
+    }
+
+    /// A slice on the macroblock row `row`, from 1, whose first macroblock is in the column
+    /// `column`, from 0: the quantiser scale code 2, no extra information, the address of the
+    /// macroblock and a byte of macroblock data that ends in a set bit.
+    pub(crate) fn slice(row: u8, column: u32) -> Vec<u8> {
+        let writer = Writer::after(row).put(2, 5).flag(false);
+        let writer = (0..column / 33).fold(writer, |writer, _| writer.put(0x08, 11));
+        let (code, length) = super::ADDRESS_INCREMENTS[usize::try_from(column % 33).expect("fits")];
+        let mut bytes = writer.put(code, length).bytes();
+        bytes.push(0xA5);
+        bytes
+    }
+
+    /// User data with one byte, M2 6.2.2.2.1.
+    pub(crate) fn user_data() -> Vec<u8> {
+        vec![0, 0, 1, code::USER_DATA, 0x55]
+    }
+
+    /// The sequence header of an MPEG-1 stream at `rate` and a group header after it.
+    pub(crate) fn mpeg1_headers(rate: u32, group: Group) -> Vec<u8> {
+        let sequence = Sequence {
+            rate,
+            ..Sequence::default()
+        };
+        [sequence.bytes(), group.bytes()].concat()
+    }
+
+    /// A picture of an MPEG-1 stream of 64 by 32 pixels: its header and a slice for each of its
+    /// two macroblock rows.
+    pub(crate) fn mpeg1_picture(reference: u32, coding_type: u32) -> Vec<u8> {
+        [
+            picture_header(reference, coding_type, 1),
+            slice(1, 0),
+            slice(2, 0),
+        ]
+        .concat()
+    }
+
+    /// The sequence header and the sequence extension of an MPEG-2 stream.
+    pub(crate) fn mpeg2_headers() -> Vec<u8> {
+        [
+            Sequence::default().bytes(),
+            SequenceExtension::default().bytes(),
+        ]
+        .concat()
+    }
+
+    /// A picture of an MPEG-2 stream of 64 by 32 pixels: its header, its coding extension and a
+    /// slice for each of its two macroblock rows.
+    pub(crate) fn mpeg2_picture(reference: u32, coding_type: u32) -> Vec<u8> {
+        [
+            picture_header(reference, coding_type, 7),
+            Coding::of(coding_type).bytes(),
+            slice(1, 0),
+            slice(2, 0),
+        ]
+        .concat()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::testing::{
+        B, Coding, Group, I, P, RATE_24, Sequence, SequenceExtension, Writer, mpeg1_headers,
+        mpeg1_picture, mpeg2_headers, mpeg2_picture, picture_header, sequence_display_extension,
+        slice, user_data,
+    };
+    use super::*;
+
+    /// What each packet of a stream reads as, in a file whose container stores `configuration`.
+    fn read_with(configuration: &[u8], packets: &[Vec<u8>]) -> Vec<Result<PacketFacts, Outside>> {
+        let mut syntax = Syntax::opened_with(configuration);
+        packets.iter().map(|packet| syntax.packet(packet)).collect()
+    }
+
+    /// What each packet of a stream without a decoder configuration reads as.
+    fn read(packets: &[Vec<u8>]) -> Vec<Result<PacketFacts, Outside>> {
+        read_with(&[], packets)
+    }
+
+    /// Why the last packet puts the stream outside the set. Every packet before it is inside.
+    fn refused(packets: &[Vec<u8>]) -> Outside {
+        let mut results = read(packets);
+        let last = results.pop().expect("a packet");
+        for (number, result) in results.iter().enumerate() {
+            assert!(result.is_ok(), "packet {number}: {result:?}");
+        }
+        last.expect_err("the last packet is outside the set")
+    }
+
+    /// What the packets of a stream inside the set read as.
+    fn inside(packets: &[Vec<u8>]) -> Vec<PacketFacts> {
+        read(packets)
+            .into_iter()
+            .enumerate()
+            .map(|(number, result)| {
+                result.unwrap_or_else(|outside| panic!("packet {number}: {outside:?}"))
+            })
+            .collect()
+    }
+
+    /// The first packet of an MPEG-2 stream of 64 by 32 pixels: its headers, an open group and
+    /// an I picture.
+    fn first() -> Vec<u8> {
+        [
+            mpeg2_headers(),
+            Group::default().bytes(),
+            mpeg2_picture(0, I),
+        ]
+        .concat()
+    }
+
+    /// The same for an MPEG-1 stream.
+    fn first_mpeg1() -> Vec<u8> {
+        [
+            mpeg1_headers(testing::RATE_25, Group::default()),
+            mpeg1_picture(0, I),
+        ]
+        .concat()
+    }
+
+    /// A first packet of an MPEG-2 stream with `between` after the picture coding extension of
+    /// its I picture.
+    fn first_with_after_coding(between: &[u8]) -> Vec<u8> {
+        [
+            mpeg2_headers(),
+            Group::default().bytes(),
+            picture_header(0, I, 7),
+            Coding::of(I).bytes(),
+            between.to_vec(),
+            slice(1, 0),
+            slice(2, 0),
+        ]
+        .concat()
+    }
+
+    /// A first packet of an MPEG-2 stream whose I picture has the coding extension `coding`, in
+    /// a sequence with the extension `extension`.
+    fn first_coded(extension: SequenceExtension, coding: Coding) -> Vec<u8> {
+        [
+            Sequence::default().bytes(),
+            extension.bytes(),
+            Group::default().bytes(),
+            picture_header(0, I, 7),
+            coding.bytes(),
+            slice(1, 0),
+            slice(2, 0),
+        ]
+        .concat()
+    }
+
+    /// A first packet with the sequence header `sequence`, a sequence extension when the stream
+    /// is MPEG-2, and an I picture of `rows` macroblock rows.
+    fn first_sized(sequence: Sequence, extension: Option<SequenceExtension>, rows: u8) -> Vec<u8> {
+        let mpeg2 = extension.is_some();
+        let mut packet = sequence.bytes();
+        packet.extend(extension.map(SequenceExtension::bytes).unwrap_or_default());
+        packet.extend(Group::default().bytes());
+        packet.extend(picture_header(0, I, if mpeg2 { 7 } else { 1 }));
+        if mpeg2 {
+            packet.extend(Coding::of(I).bytes());
+        }
+        packet.extend((1..=rows).flat_map(|row| slice(row, 0)));
+        packet
+    }
+
+    /// An MPEG-2 packet with a P picture whose slices are `slices`.
+    fn p_picture_of(slices: &[Vec<u8>]) -> Vec<u8> {
+        [
+            picture_header(1, P, 7),
+            Coding::of(P).bytes(),
+            slices.concat(),
+        ]
+        .concat()
+    }
+
+    #[test]
+    fn the_increment_table_is_table_b_1() {
+        // The codes of ISO/IEC 13818-2 table B.1 for the increments 1 to 33, as the standard
+        // prints them.
+        let printed = [
+            "1",
+            "011",
+            "010",
+            "0011",
+            "0010",
+            "00011",
+            "00010",
+            "0000111",
+            "0000110",
+            "00001011",
+            "00001010",
+            "00001001",
+            "00001000",
+            "00000111",
+            "00000110",
+            "0000010111",
+            "0000010110",
+            "0000010101",
+            "0000010100",
+            "0000010011",
+            "0000010010",
+            "00000100011",
+            "00000100010",
+            "00000100001",
+            "00000100000",
+            "00000011111",
+            "00000011110",
+            "00000011101",
+            "00000011100",
+            "00000011011",
+            "00000011010",
+            "00000011001",
+            "00000011000",
+        ];
+        for (printed, (code, length)) in printed.iter().zip(ADDRESS_INCREMENTS) {
+            assert_eq!(format!("{code:0length$b}"), *printed);
+        }
+        assert_eq!(format!("{ADDRESS_ESCAPE:011b}"), "00000001000");
+        assert_eq!(format!("{MACROBLOCK_STUFFING:011b}"), "00000001111");
+    }
+
+    #[test]
+    fn a_stream_of_i_p_and_b_pictures_is_inside_the_set() {
+        let open_group = GroupHeader {
+            drop_frame: false,
+            hours: 0,
+            minutes: 0,
+            seconds: 0,
+            pictures: 0,
+            closed: false,
+            broken_link: false,
+        };
+        for (mpeg2, packets) in [
+            (
+                true,
+                [
+                    first(),
+                    mpeg2_picture(3, P),
+                    mpeg2_picture(1, B),
+                    mpeg2_picture(2, B),
+                ],
+            ),
+            (
+                false,
+                [
+                    first_mpeg1(),
+                    mpeg1_picture(3, P),
+                    mpeg1_picture(1, B),
+                    mpeg1_picture(2, B),
+                ],
+            ),
+        ] {
+            let picture = |reference, coding_type| PacketFacts {
+                mpeg2,
+                rate: None,
+                group: None,
+                reference,
+                coding_type,
+                without_stuffing: None,
+                end_code: false,
+                rests_on_closed_gop: false,
+            };
+            assert_eq!(
+                inside(&packets),
+                [
+                    PacketFacts {
+                        rate: Some(3),
+                        group: Some(open_group),
+                        ..picture(0, CodingType::Intra)
+                    },
+                    picture(3, CodingType::Predicted),
+                    picture(1, CodingType::Bidirectional),
+                    picture(2, CodingType::Bidirectional),
+                ]
+            );
+        }
+    }
+
+    #[test]
+    fn a_start_code_outside_a_video_stream_is_refused() {
+        // Reserved codes and the first and last code of the system layer.
+        for code in [0xB0, 0xB1, 0xB6, 0xB9, 0xFF] {
+            assert_eq!(
+                refused(&[first_with_after_coding(&[0, 0, 1, code])]),
+                Outside::StartCode(code)
+            );
+            assert_eq!(
+                refused(&[[&[0, 0, 1, code][..], &first()].concat()]),
+                Outside::StartCode(code)
+            );
+        }
+        let error_code = refused(&[first_with_after_coding(&[0, 0, 1, 0xB4])]);
+        assert_eq!(error_code, Outside::SequenceError);
+        assert!(error_code.damaged());
+    }
+
+    #[test]
+    fn a_stream_starts_with_a_sequence_header() {
+        assert_eq!(
+            refused(&[mpeg2_picture(0, I)]),
+            Outside::NoSequenceHeaderFirst
+        );
+        assert_eq!(
+            refused(&[[Group::default().bytes(), mpeg1_picture(0, I)].concat()]),
+            Outside::NoSequenceHeaderFirst
+        );
+    }
+
+    #[test]
+    fn an_element_out_of_the_order_of_the_syntax_is_refused() {
+        let order = |found, after| Outside::Order { found, after };
+        let group = Group::default().bytes();
+        for (packet, expected) in [
+            // An extension after a group header, where FFmpeg applies it.
+            (
+                [
+                    mpeg2_headers(),
+                    group.clone(),
+                    SequenceExtension::default().bytes(),
+                    mpeg2_picture(0, I),
+                ]
+                .concat(),
+                order(Element::SequenceExtension, Element::GroupHeader),
+            ),
+            (
+                [
+                    mpeg2_headers(),
+                    group.clone(),
+                    sequence_display_extension(None),
+                    mpeg2_picture(0, I),
+                ]
+                .concat(),
+                order(Element::SequenceDisplayExtension, Element::GroupHeader),
+            ),
+            (
+                [first(), user_data()].concat(),
+                order(Element::UserData, Element::Slice),
+            ),
+            (
+                [first(), group.clone()].concat(),
+                order(Element::GroupHeader, Element::Slice),
+            ),
+            // User data between the slices of a picture.
+            (
+                [
+                    mpeg2_headers(),
+                    group.clone(),
+                    picture_header(0, I, 7),
+                    Coding::of(I).bytes(),
+                    slice(1, 0),
+                    user_data(),
+                    slice(2, 0),
+                ]
+                .concat(),
+                order(Element::UserData, Element::Slice),
+            ),
+            (
+                [
+                    mpeg2_headers(),
+                    group.clone(),
+                    group.clone(),
+                    mpeg2_picture(0, I),
+                ]
+                .concat(),
+                order(Element::GroupHeader, Element::GroupHeader),
+            ),
+            (
+                [mpeg2_headers(), mpeg2_headers(), mpeg2_picture(0, I)].concat(),
+                order(Element::SequenceHeader, Element::SequenceExtension),
+            ),
+            // A quant matrix extension where only a sequence display extension may stand.
+            (
+                [
+                    mpeg2_headers(),
+                    Writer::after(code::EXTENSION).put(3, 4).put(0, 4).bytes(),
+                    mpeg2_picture(0, I),
+                ]
+                .concat(),
+                order(Element::QuantMatrixExtension, Element::SequenceExtension),
+            ),
+            // The reserved identifiers 0, 6 and 11.
+            (
+                first_with_after_coding(&Writer::after(code::EXTENSION).put(0, 8).bytes()),
+                order(Element::Extension(0), Element::PictureCodingExtension),
+            ),
+            (
+                first_with_after_coding(
+                    &Writer::after(code::EXTENSION).put(6, 4).put(1, 4).bytes(),
+                ),
+                order(Element::Extension(6), Element::PictureCodingExtension),
+            ),
+            (
+                first_with_after_coding(
+                    &Writer::after(code::EXTENSION).put(11, 4).put(1, 4).bytes(),
+                ),
+                order(Element::Extension(11), Element::PictureCodingExtension),
+            ),
+        ] {
+            assert_eq!(refused(&[packet]), expected);
+        }
+        assert_eq!(
+            refused(&[first(), [slice(1, 0), slice(2, 0)].concat()]),
+            order(Element::Slice, Element::PacketStart)
+        );
+        assert_eq!(
+            refused(&[first(), user_data()]),
+            order(Element::UserData, Element::PacketStart)
+        );
+    }
+
+    #[test]
+    fn user_data_stands_where_the_syntax_has_it() {
+        inside(&[[
+            mpeg2_headers(),
+            user_data(),
+            sequence_display_extension(None),
+            user_data(),
+            Group::default().bytes(),
+            user_data(),
+            user_data(),
+            picture_header(0, I, 7),
+            Coding::of(I).bytes(),
+            user_data(),
+            slice(1, 0),
+            slice(2, 0),
+        ]
+        .concat()]);
+        inside(&[[
+            Sequence::default().bytes(),
+            user_data(),
+            Group::default().bytes(),
+            user_data(),
+            picture_header(0, I, 1),
+            user_data(),
+            slice(1, 0),
+        ]
+        .concat()]);
+        // Between a picture header and its coding extension an MPEG-2 stream has none.
+        assert_eq!(
+            refused(&[[
+                mpeg2_headers(),
+                picture_header(0, I, 7),
+                user_data(),
+                Coding::of(I).bytes(),
+                slice(1, 0),
+                slice(2, 0),
+            ]
+            .concat()]),
+            Outside::NoPictureCodingExtension
+        );
+    }
+
+    #[test]
+    fn an_extension_start_code_in_an_mpeg_1_stream_is_refused() {
+        // FFmpeg would decode the rest of the stream as MPEG-2 after a sequence extension, and
+        // apply a picture coding extension to an MPEG-1 picture.
+        assert_eq!(
+            refused(&[[
+                mpeg1_headers(testing::RATE_25, Group::default()),
+                picture_header(0, I, 1),
+                Coding::of(I).bytes(),
+                slice(1, 0),
+            ]
+            .concat()]),
+            Outside::ExtensionInMpeg1
+        );
+        assert_eq!(
+            refused(&[
+                first_mpeg1(),
+                [
+                    picture_header(1, P, 1),
+                    SequenceExtension::default().bytes(),
+                    slice(1, 0)
+                ]
+                .concat()
+            ]),
+            Outside::ExtensionInMpeg1
+        );
+        assert_eq!(
+            refused(&[[
+                Sequence::default().bytes(),
+                user_data(),
+                SequenceExtension::default().bytes(),
+                Group::default().bytes(),
+                mpeg1_picture(0, I),
+            ]
+            .concat()]),
+            Outside::ExtensionInMpeg1
+        );
+    }
+
+    #[test]
+    fn an_mpeg_1_picture_stands_in_a_group_and_an_mpeg_2_picture_need_not() {
+        assert_eq!(
+            refused(&[[Sequence::default().bytes(), mpeg1_picture(0, I)].concat()]),
+            Outside::PictureOutsideAGroup
+        );
+        assert_eq!(
+            refused(&[
+                first_mpeg1(),
+                [Sequence::default().bytes(), mpeg1_picture(1, P)].concat()
+            ]),
+            Outside::PictureOutsideAGroup
+        );
+        inside(&[
+            [mpeg2_headers(), mpeg2_picture(0, I)].concat(),
+            [mpeg2_headers(), mpeg2_picture(1, P)].concat(),
+        ]);
+    }
+
+    #[test]
+    fn a_packet_holds_one_whole_picture() {
+        let no_picture = |after| Outside::NoPicture { after };
+        for (packet, expected) in [
+            (mpeg2_headers(), no_picture(Element::SequenceExtension)),
+            (
+                [mpeg2_headers(), Group::default().bytes()].concat(),
+                no_picture(Element::GroupHeader),
+            ),
+            (
+                [mpeg2_headers(), picture_header(0, I, 7)].concat(),
+                no_picture(Element::PictureHeader),
+            ),
+            (
+                [
+                    mpeg2_headers(),
+                    picture_header(0, I, 7),
+                    Coding::of(I).bytes(),
+                ]
+                .concat(),
+                no_picture(Element::PictureCodingExtension),
+            ),
+            (
+                [first(), mpeg2_picture(1, P)].concat(),
+                Outside::MoreThanOnePicture,
+            ),
+            ([first(), vec![0, 0, 1]].concat(), Outside::StartCodeCut),
+            // The end of a slice before the first start code of the stream.
+            (
+                [vec![0x12], first()].concat(),
+                Outside::StartsInsideAPicture,
+            ),
+            (vec![0xA5; 8], Outside::StartsInsideAPicture),
+        ] {
+            assert_eq!(refused(&[packet]), expected);
+        }
+        assert_eq!(
+            refused(&[first(), [vec![0xA5, 0xA5], mpeg2_picture(1, P)].concat()]),
+            Outside::NoStartCode
+        );
+        assert_eq!(refused(&[first(), vec![0xA5; 8]]), Outside::NoStartCode);
+        // The header of a P picture is 9 bytes long.
+        assert_eq!(
+            refused(&[first(), mpeg2_picture(1, P)[..9].to_vec()]),
+            no_picture(Element::PictureHeader)
+        );
+        assert_eq!(
+            refused(&[first(), mpeg2_picture(1, P)[..8].to_vec()]),
+            Outside::CutShort(Element::PictureHeader)
+        );
+    }
+
+    #[test]
+    fn zero_bytes_before_the_first_start_code_stand_only_in_the_first_packet() {
+        inside(&[[vec![0, 0], first()].concat(), mpeg2_picture(1, P)]);
+        assert_eq!(
+            refused(&[first(), [vec![0], mpeg2_picture(1, P)].concat()]),
+            Outside::ZerosBeforeAPacket
+        );
+    }
+
+    #[test]
+    fn a_sequence_header_has_values_inside_the_tables() {
+        let mpeg1 = |sequence| first_sized(sequence, None, 1);
+        let mpeg2 = |sequence| first_sized(sequence, Some(SequenceExtension::default()), 2);
+        let default = Sequence::default();
+        for sequence in [
+            Sequence {
+                width: 0,
+                ..default
+            },
+            Sequence {
+                height: 0,
+                ..default
+            },
+        ] {
+            assert_eq!(refused(&[mpeg1(sequence)]), Outside::NoSize);
+            assert_eq!(refused(&[mpeg2(sequence)]), Outside::NoSize);
+        }
+        // The forbidden aspect ratio code 0, and the last code with a ratio and the first
+        // reserved one of each standard.
+        let aspect = |aspect| Sequence { aspect, ..default };
+        assert_eq!(refused(&[mpeg1(aspect(0))]), Outside::AspectRatio(0));
+        assert_eq!(refused(&[mpeg2(aspect(0))]), Outside::AspectRatio(0));
+        inside(&[mpeg1(aspect(14))]);
+        assert_eq!(refused(&[mpeg1(aspect(15))]), Outside::AspectRatio(15));
+        inside(&[mpeg2(aspect(4))]);
+        assert_eq!(refused(&[mpeg2(aspect(5))]), Outside::AspectRatio(5));
+        let rate = |rate| Sequence { rate, ..default };
+        assert_eq!(refused(&[mpeg2(rate(0))]), Outside::FrameRateCode(0));
+        assert_eq!(inside(&[mpeg2(rate(1))])[0].rate, Some(1));
+        assert_eq!(inside(&[mpeg1(rate(8))])[0].rate, Some(8));
+        assert_eq!(refused(&[mpeg2(rate(9))]), Outside::FrameRateCode(9));
+        assert_eq!(refused(&[mpeg1(rate(15))]), Outside::FrameRateCode(15));
+        assert_eq!(
+            refused(&[mpeg2(Sequence {
+                marker: false,
+                ..default
+            })]),
+            Outside::Marker(Element::SequenceHeader)
+        );
+    }
+
+    #[test]
+    fn a_quantiser_matrix_has_no_zero() {
+        let default = Sequence::default();
+        let with = |intra_matrix, non_intra_matrix| {
+            first_sized(
+                Sequence {
+                    intra_matrix,
+                    non_intra_matrix,
+                    ..default
+                },
+                Some(SequenceExtension::default()),
+                2,
+            )
+        };
+        // A first value other than 8 is inside the set: no decoder uses it for the DC
+        // coefficient.
+        inside(&[with(Some(16), None)]);
+        inside(&[with(None, Some(1))]);
+        inside(&[with(Some(255), Some(16))]);
+        assert_eq!(refused(&[with(Some(0), None)]), Outside::ZeroInAMatrix);
+        assert_eq!(refused(&[with(None, Some(0))]), Outside::ZeroInAMatrix);
+        assert_eq!(refused(&[with(Some(16), Some(0))]), Outside::ZeroInAMatrix);
+    }
+
+    #[test]
+    fn a_header_ends_where_its_fields_end() {
+        let rest = [
+            SequenceExtension::default().bytes(),
+            Group::default().bytes(),
+            mpeg2_picture(0, I),
+        ]
+        .concat();
+        let header = Sequence::default().bytes();
+        // Zero bytes before the next start code are stuffing.
+        inside(&[[header.clone(), vec![0, 0, 0], rest.clone()].concat()]);
+        assert_eq!(
+            refused(&[[header.clone(), vec![0x80], rest.clone()].concat()]),
+            Outside::BitsAfter(Element::SequenceHeader)
+        );
+        let cut = refused(&[[header[..11].to_vec(), rest].concat()]);
+        assert_eq!(cut, Outside::CutShort(Element::SequenceHeader));
+        assert!(cut.damaged());
+        // The two bits after the 30 of an I picture's header.
+        let mut picture = picture_header(0, I, 7);
+        *picture.last_mut().expect("a header") |= 1;
+        assert_eq!(
+            refused(&[[
+                mpeg2_headers(),
+                picture,
+                Coding::of(I).bytes(),
+                slice(1, 0),
+                slice(2, 0)
+            ]
+            .concat()]),
+            Outside::BitsAfter(Element::PictureHeader)
+        );
+        assert_eq!(
+            refused(&[[
+                mpeg2_headers(),
+                picture_header(0, I, 7),
+                Coding::of(I).bytes(),
+                vec![0x10],
+                slice(1, 0),
+                slice(2, 0)
+            ]
+            .concat()]),
+            Outside::BitsAfter(Element::PictureCodingExtension)
+        );
+        assert_eq!(
+            refused(&[[
+                mpeg2_headers(),
+                Group::default().bytes(),
+                vec![0x10],
+                mpeg2_picture(0, I)
+            ]
+            .concat()]),
+            Outside::BitsAfter(Element::GroupHeader)
+        );
+    }
+
+    #[test]
+    fn a_picture_has_at_most_175_macroblock_rows() {
+        let tall = |height: u32, progressive: bool| {
+            let extension = SequenceExtension {
+                progressive,
+                ..SequenceExtension::default()
+            };
+            let mut coding = Coding::of(I);
+            coding.progressive_frame = progressive;
+            let rows = if progressive {
+                height.div_ceil(16)
+            } else {
+                2 * height.div_ceil(32)
+            };
+            [
+                Sequence {
+                    width: 16,
+                    height,
+                    ..Sequence::default()
+                }
+                .bytes(),
+                extension.bytes(),
+                picture_header(0, I, 7),
+                coding.bytes(),
+                (1..=u8::try_from(rows.min(175)).expect("fits"))
+                    .flat_map(|row| slice(row, 0))
+                    .collect(),
+            ]
+            .concat()
+        };
+        // 2,800 lines are 175 rows of a progressive sequence; an interlaced sequence counts
+        // its rows in pairs, 174 for 2,784 lines and 176 from 2,785 lines on.
+        inside(&[tall(2800, true)]);
+        assert_eq!(refused(&[tall(2801, true)]), Outside::TooManyRows);
+        inside(&[tall(2784, false)]);
+        assert_eq!(refused(&[tall(2785, false)]), Outside::TooManyRows);
+        let mpeg1 = |height| {
+            first_sized(
+                Sequence {
+                    width: 16,
+                    height,
+                    ..Sequence::default()
+                },
+                None,
+                1,
+            )
+        };
+        inside(&[mpeg1(2800)]);
+        assert_eq!(refused(&[mpeg1(2801)]), Outside::TooManyRows);
+    }
+
+    #[test]
+    fn a_sequence_extension_has_values_inside_the_set() {
+        let default = SequenceExtension::default();
+        let with = |extension| first_coded(extension, Coding::of(I));
+        for (extension, expected) in [
+            (
+                SequenceExtension {
+                    chroma_format: 0,
+                    ..default
+                },
+                Outside::ChromaFormat(0),
+            ),
+            (
+                SequenceExtension {
+                    chroma_format: 3,
+                    ..default
+                },
+                Outside::ChromaFormat(3),
+            ),
+            (
+                SequenceExtension {
+                    size_extension: 1,
+                    ..default
+                },
+                Outside::SizeExtension,
+            ),
+            (
+                SequenceExtension {
+                    size_extension: 4,
+                    ..default
+                },
+                Outside::SizeExtension,
+            ),
+            (
+                SequenceExtension {
+                    frame_rate_extension: 1,
+                    ..default
+                },
+                Outside::FrameRateExtension,
+            ),
+            (
+                SequenceExtension {
+                    frame_rate_extension: 0x20,
+                    ..default
+                },
+                Outside::FrameRateExtension,
+            ),
+            (
+                SequenceExtension {
+                    marker: false,
+                    ..default
+                },
+                Outside::Marker(Element::SequenceExtension),
+            ),
+        ] {
+            assert_eq!(refused(&[with(extension)]), expected);
+        }
+        // 4:2:2 chroma.
+        inside(&[with(SequenceExtension {
+            chroma_format: 2,
+            ..default
+        })]);
+        let after_the_sequence_header = |extension: Vec<u8>| {
+            [
+                Sequence::default().bytes(),
+                extension,
+                Group::default().bytes(),
+                mpeg2_picture(0, I),
+            ]
+            .concat()
+        };
+        assert_eq!(
+            refused(&[after_the_sequence_header(sequence_display_extension(None))]),
+            Outside::NoSequenceExtension
+        );
+        // A sequence scalable extension.
+        assert_eq!(
+            refused(&[after_the_sequence_header(
+                [
+                    SequenceExtension::default().bytes(),
+                    Writer::after(code::EXTENSION).put(5, 4).put(0, 4).bytes()
+                ]
+                .concat()
+            )]),
+            Outside::Scalable
+        );
+        assert_eq!(
+            refused(&[after_the_sequence_header(
+                [
+                    SequenceExtension::default().bytes(),
+                    sequence_display_extension(None),
+                    sequence_display_extension(None)
+                ]
+                .concat()
+            )]),
+            Outside::ExtensionTwice(Element::SequenceDisplayExtension)
+        );
+    }
+
+    /// A packet that repeats a sequence header and its extensions before a P picture.
+    fn repeat(sequence: Sequence, extensions: &[Vec<u8>]) -> Vec<u8> {
+        [sequence.bytes(), extensions.concat(), mpeg2_picture(1, P)].concat()
+    }
+
+    #[test]
+    fn a_repeated_sequence_header_keeps_all_but_its_matrices() {
+        let default = Sequence::default();
+        let extension = SequenceExtension::default().bytes();
+        let changes =
+            |sequence, extensions: &[Vec<u8>]| refused(&[first(), repeat(sequence, extensions)]);
+        inside(&[first(), repeat(default, std::slice::from_ref(&extension))]);
+        inside(&[
+            first(),
+            repeat(
+                Sequence {
+                    intra_matrix: Some(16),
+                    non_intra_matrix: Some(17),
+                    ..default
+                },
+                std::slice::from_ref(&extension),
+            ),
+            repeat(default, std::slice::from_ref(&extension)),
+        ]);
+        for sequence in [
+            Sequence {
+                rate: RATE_24,
+                ..default
+            },
+            Sequence {
+                width: 48,
+                ..default
+            },
+            Sequence {
+                height: 16,
+                ..default
+            },
+            Sequence {
+                aspect: 2,
+                ..default
+            },
+        ] {
+            assert_eq!(
+                changes(sequence, std::slice::from_ref(&extension)),
+                Outside::SequenceChanges(Element::SequenceHeader)
+            );
+        }
+        for extensions in [
+            vec![],
+            vec![
+                SequenceExtension {
+                    low_delay: true,
+                    ..SequenceExtension::default()
+                }
+                .bytes(),
+            ],
+            vec![
+                SequenceExtension {
+                    chroma_format: 2,
+                    ..SequenceExtension::default()
+                }
+                .bytes(),
+            ],
+        ] {
+            assert_eq!(
+                changes(default, &extensions),
+                Outside::SequenceChanges(Element::SequenceExtension)
+            );
+        }
+    }
+
+    #[test]
+    fn a_sequence_display_extension_stands_in_every_repeat_or_in_none() {
+        let extension = SequenceExtension::default().bytes();
+        let with_display = |colour| {
+            [
+                mpeg2_headers(),
+                sequence_display_extension(colour),
+                Group::default().bytes(),
+                mpeg2_picture(0, I),
+            ]
+            .concat()
+        };
+        let display_changes = Outside::SequenceChanges(Element::SequenceDisplayExtension);
+        inside(&[
+            with_display(Some(1)),
+            repeat(
+                Sequence::default(),
+                &[extension.clone(), sequence_display_extension(Some(1))],
+            ),
+        ]);
+        assert_eq!(
+            refused(&[
+                with_display(Some(1)),
+                repeat(Sequence::default(), std::slice::from_ref(&extension))
+            ]),
+            display_changes
+        );
+        assert_eq!(
+            refused(&[
+                with_display(Some(1)),
+                repeat(
+                    Sequence::default(),
+                    &[extension.clone(), sequence_display_extension(Some(5))]
+                )
+            ]),
+            display_changes
+        );
+        assert_eq!(
+            refused(&[
+                with_display(None),
+                repeat(
+                    Sequence::default(),
+                    &[extension.clone(), sequence_display_extension(Some(1))]
+                )
+            ]),
+            display_changes
+        );
+        assert_eq!(
+            refused(&[
+                first(),
+                repeat(
+                    Sequence::default(),
+                    &[extension, sequence_display_extension(None)]
+                )
+            ]),
+            display_changes
+        );
+    }
+
+    #[test]
+    fn a_group_starts_with_an_i_picture() {
+        assert_eq!(
+            refused(&[
+                first(),
+                [Group::at(0, 1).bytes(), mpeg2_picture(0, P)].concat()
+            ]),
+            Outside::GroupWithoutAnIPictureFirst
+        );
+        assert_eq!(
+            refused(&[
+                first_mpeg1(),
+                [Group::at(0, 1).bytes(), mpeg1_picture(0, B)].concat()
+            ]),
+            Outside::GroupWithoutAnIPictureFirst
+        );
+        inside(&[
+            first(),
+            [Group::at(0, 1).bytes(), mpeg2_picture(0, I)].concat(),
+        ]);
+        assert_eq!(
+            refused(&[[
+                mpeg2_headers(),
+                Group {
+                    marker: false,
+                    ..Group::default()
+                }
+                .bytes(),
+                mpeg2_picture(0, I)
+            ]
+            .concat()]),
+            Outside::Marker(Element::GroupHeader)
+        );
+    }
+
+    #[test]
+    fn a_sequence_starts_with_an_i_picture_and_no_b_picture_follows_a_sequence_header() {
+        for coding_type in [P, B] {
+            assert_eq!(
+                refused(&[[
+                    mpeg2_headers(),
+                    Group::default().bytes(),
+                    mpeg2_picture(0, coding_type)
+                ]
+                .concat()]),
+                Outside::NoIPictureFirst
+            );
+            assert_eq!(
+                refused(&[[mpeg2_headers(), mpeg2_picture(0, coding_type)].concat()]),
+                Outside::NoIPictureFirst
+            );
+        }
+        assert_eq!(
+            refused(&[
+                first(),
+                mpeg2_picture(2, P),
+                [mpeg2_headers(), mpeg2_picture(1, B)].concat()
+            ]),
+            Outside::BPictureAfterASequenceHeader
+        );
+    }
+
+    #[test]
+    fn a_b_picture_in_a_low_delay_sequence_is_refused() {
+        let low_delay = SequenceExtension {
+            low_delay: true,
+            ..SequenceExtension::default()
+        };
+        let first = first_coded(low_delay, Coding::of(I));
+        inside(&[first.clone(), mpeg2_picture(1, P), mpeg2_picture(2, P)]);
+        assert_eq!(
+            refused(&[first, mpeg2_picture(2, P), mpeg2_picture(1, B)]),
+            Outside::BPictureInALowDelaySequence
+        );
+    }
+
+    /// The first packet of an MPEG-2 stream whose group header is `group`.
+    fn first_in(group: Group) -> Vec<u8> {
+        [mpeg2_headers(), group.bytes(), mpeg2_picture(0, I)].concat()
+    }
+
+    #[test]
+    fn b_pictures_before_the_second_reference_picture_rest_on_closed_gop() {
+        let closed = Group {
+            closed: true,
+            ..Group::default()
+        };
+        let rests = |packets: &[Vec<u8>]| -> Vec<bool> {
+            inside(packets)
+                .iter()
+                .map(|facts| facts.rests_on_closed_gop)
+                .collect()
+        };
+        // FFmpeg decodes the two B pictures after the first I picture of a closed group, and
+        // leaves them out in an open group. After the second reference picture a B picture has
+        // both its references.
+        let pictures = [
+            mpeg2_picture(1, B),
+            mpeg2_picture(2, B),
+            mpeg2_picture(5, P),
+            mpeg2_picture(3, B),
+        ];
+        assert_eq!(
+            rests(&[&[first_in(closed)][..], &pictures].concat()),
+            [false, true, true, false, false]
+        );
+        assert_eq!(
+            rests(&[&[first_in(Group::default())][..], &pictures].concat()),
+            [false; 5]
+        );
+        // A later closed group: FFmpeg holds two reference pictures.
+        assert_eq!(
+            rests(&[
+                first(),
+                mpeg2_picture(1, P),
+                [closed.bytes(), mpeg2_picture(0, I)].concat(),
+                mpeg2_picture(1, B),
+            ]),
+            [false; 4]
+        );
+    }
+
+    #[test]
+    fn b_pictures_after_the_i_picture_of_a_group_with_a_broken_link_are_refused() {
+        let broken = Group {
+            broken_link: true,
+            ..Group::at(0, 2)
+        };
+        let group = |group: Group| [group.bytes(), mpeg2_picture(0, I)].concat();
+        assert_eq!(
+            refused(&[
+                first(),
+                mpeg2_picture(1, P),
+                group(broken),
+                mpeg2_picture(1, B)
+            ]),
+            Outside::BrokenLink
+        );
+        // After the group's second reference picture a B picture predicts inside the group.
+        inside(&[
+            first(),
+            mpeg2_picture(1, P),
+            group(broken),
+            mpeg2_picture(2, P),
+            mpeg2_picture(1, B),
+        ]);
+        // At the start of the stream FFmpeg leaves the B pictures of an open group out, as the
+        // flag asks, and decodes those of a group marked closed.
+        inside(&[
+            first_in(Group {
+                broken_link: true,
+                ..Group::default()
+            }),
+            mpeg2_picture(1, B),
+        ]);
+        assert_eq!(
+            refused(&[
+                first_in(Group {
+                    broken_link: true,
+                    closed: true,
+                    ..Group::default()
+                }),
+                mpeg2_picture(1, B)
+            ]),
+            Outside::BrokenLink
+        );
+    }
+
+    #[test]
+    fn a_picture_header_has_values_inside_the_set() {
+        let header = |writer: Writer| {
+            [
+                mpeg2_headers(),
+                writer.bytes(),
+                Coding::of(I).bytes(),
+                slice(1, 0),
+                slice(2, 0),
+            ]
+            .concat()
+        };
+        let typed = |coding_type| Writer::after(code::PICTURE).put(0, 10).put(coding_type, 3);
+        assert_eq!(
+            refused(&[header(typed(4).put(0xFFFF, 16).flag(false))]),
+            Outside::DPicture
+        );
+        for coding_type in [0, 5, 7] {
+            assert_eq!(
+                refused(&[header(typed(coding_type).put(0xFFFF, 16).flag(false))]),
+                Outside::CodingType(u8::try_from(coding_type).expect("fits"))
+            );
+        }
+        assert_eq!(
+            refused(&[header(
+                typed(I).put(0xFFFF, 16).flag(true).put(0xAB, 8).flag(false)
+            )]),
+            Outside::ExtraPictureInformation
+        );
+        let vectors = |full_pel, f_code| {
+            [
+                picture_header(0, P, 7)[..7].to_vec(),
+                Writer::default()
+                    .put(0x1F, 5)
+                    .flag(full_pel)
+                    .put(f_code, 3)
+                    .flag(false)
+                    .bytes(),
+                Coding::of(P).bytes(),
+                slice(1, 0),
+                slice(2, 0),
+            ]
+            .concat()
+        };
+        inside(&[first(), vectors(false, 7)]);
+        assert_eq!(
+            refused(&[first(), vectors(true, 7)]),
+            Outside::FullPelVectors
+        );
+        // An MPEG-2 picture header has the code 7.
+        assert_eq!(refused(&[first(), vectors(false, 6)]), Outside::FCode);
+        assert_eq!(refused(&[first(), vectors(false, 0)]), Outside::FCode);
+    }
+
+    #[test]
+    fn an_mpeg_1_picture_header_has_a_vector_range_code_from_1_to_7() {
+        let p_picture = |f_code| [picture_header(1, P, f_code), slice(1, 0)].concat();
+        inside(&[first_mpeg1(), p_picture(1)]);
+        inside(&[first_mpeg1(), p_picture(7)]);
+        assert_eq!(refused(&[first_mpeg1(), p_picture(0)]), Outside::FCode);
+        let b_picture = |f_code| [picture_header(1, B, f_code), slice(1, 0)].concat();
+        inside(&[first_mpeg1(), p_picture(1), b_picture(1)]);
+        assert_eq!(
+            refused(&[first_mpeg1(), p_picture(1), b_picture(0)]),
+            Outside::FCode
+        );
+    }
+
+    /// An MPEG-2 packet with a picture of `coding_type` whose coding extension is `coding`.
+    fn coded(coding_type: u32, coding: Coding) -> Vec<u8> {
+        [
+            picture_header(1, coding_type, 7),
+            coding.bytes(),
+            slice(1, 0),
+            slice(2, 0),
+        ]
+        .concat()
+    }
+
+    #[test]
+    fn a_vector_range_code_is_in_the_table_or_15_for_vectors_not_used() {
+        let with = |coding_type, f_codes| {
+            coded(
+                coding_type,
+                Coding {
+                    f_codes,
+                    ..Coding::of(coding_type)
+                },
+            )
+        };
+        inside(&[first(), with(P, [1, 9, 15, 15])]);
+        inside(&[first(), with(P, [9, 1, 3, 3])]);
+        inside(&[first(), with(P, [1, 1, 15, 15]), with(B, [1, 9, 9, 1])]);
+        inside(&[first(), with(I, [3, 3, 3, 3])]);
+        for f_codes in [
+            [0, 2, 15, 15],
+            [2, 0, 15, 15],
+            [10, 2, 15, 15],
+            [2, 14, 15, 15],
+            [15, 2, 15, 15],
+            [2, 15, 15, 15],
+            [2, 2, 0, 15],
+            [2, 2, 15, 10],
+        ] {
+            assert_eq!(refused(&[first(), with(P, f_codes)]), Outside::FCode);
+        }
+        assert_eq!(
+            refused(&[first(), with(P, [1, 1, 15, 15]), with(B, [2, 2, 15, 2])]),
+            Outside::FCode
+        );
+        // Concealment motion vectors are forward vectors of an I picture.
+        let concealing = |f_codes| {
+            first_coded(
+                SequenceExtension::default(),
+                Coding {
+                    f_codes,
+                    concealment_motion_vectors: true,
+                    ..Coding::of(I)
+                },
+            )
+        };
+        inside(&[concealing([2, 2, 15, 15])]);
+        assert_eq!(refused(&[concealing([15; 4])]), Outside::FCode);
+    }
+
+    #[test]
+    fn a_picture_is_a_frame_picture_with_at_most_10_bits_of_dc() {
+        let default = Coding::of(I);
+        let with = |coding| first_coded(SequenceExtension::default(), coding);
+        inside(&[with(Coding {
+            dc_precision: 2,
+            ..default
+        })]);
+        assert_eq!(
+            refused(&[with(Coding {
+                dc_precision: 3,
+                ..default
+            })]),
+            Outside::DcPrecision
+        );
+        assert_eq!(
+            refused(&[with(Coding {
+                structure: 0,
+                ..default
+            })]),
+            Outside::PictureStructure
+        );
+        for structure in [1, 2] {
+            assert_eq!(
+                refused(&[with(Coding {
+                    structure,
+                    ..default
+                })]),
+                Outside::FieldPicture
+            );
+        }
+        inside(&[with(Coding {
+            composite_display: true,
+            ..default
+        })]);
+    }
+
+    #[test]
+    fn the_flags_of_a_frame_agree_with_each_other_and_the_sequence() {
+        let default = Coding::of(I);
+        let interlaced_frame = Coding {
+            progressive_frame: false,
+            frame_pred_frame_dct: false,
+            ..default
+        };
+        let progressive = SequenceExtension::default();
+        let interlaced = SequenceExtension {
+            progressive: false,
+            ..progressive
+        };
+        for (extension, coding) in [
+            (interlaced, interlaced_frame),
+            (interlaced, default),
+            (
+                interlaced,
+                Coding {
+                    top_field_first: true,
+                    ..interlaced_frame
+                },
+            ),
+            (
+                interlaced,
+                Coding {
+                    repeat_first_field: true,
+                    top_field_first: true,
+                    ..default
+                },
+            ),
+            (
+                progressive,
+                Coding {
+                    repeat_first_field: true,
+                    ..default
+                },
+            ),
+            (
+                progressive,
+                Coding {
+                    repeat_first_field: true,
+                    top_field_first: true,
+                    ..default
+                },
+            ),
+        ] {
+            inside(&[first_coded(extension, coding)]);
+        }
+        for (extension, coding) in [
+            (progressive, interlaced_frame),
+            (
+                progressive,
+                Coding {
+                    frame_pred_frame_dct: false,
+                    ..default
+                },
+            ),
+            (
+                interlaced,
+                Coding {
+                    frame_pred_frame_dct: false,
+                    ..default
+                },
+            ),
+            (
+                interlaced,
+                Coding {
+                    repeat_first_field: true,
+                    ..interlaced_frame
+                },
+            ),
+            (
+                progressive,
+                Coding {
+                    top_field_first: true,
+                    ..default
+                },
+            ),
+        ] {
+            assert_eq!(
+                refused(&[first_coded(extension, coding)]),
+                Outside::FrameFlags
+            );
+        }
+    }
+
+    /// A quant matrix extension that loads the matrices `loaded`, in the order intra,
+    /// non-intra, chroma intra and chroma non-intra, each 64 times `value`.
+    fn quant_matrix_extension(loaded: [bool; 4], value: u32) -> Vec<u8> {
+        loaded
+            .into_iter()
+            .fold(
+                Writer::after(code::EXTENSION).put(3, 4),
+                |writer, loaded| {
+                    let writer = writer.flag(loaded);
+                    if loaded { writer.matrix(value) } else { writer }
+                },
+            )
+            .bytes()
+    }
+
+    #[test]
+    fn a_quant_matrix_extension_has_no_zero_and_no_chroma_matrix_for_4_2_0() {
+        let with = |chroma_format, matrices: Vec<u8>| {
+            [
+                Sequence::default().bytes(),
+                SequenceExtension {
+                    chroma_format,
+                    ..SequenceExtension::default()
+                }
+                .bytes(),
+                picture_header(0, I, 7),
+                Coding::of(I).bytes(),
+                matrices,
+                slice(1, 0),
+                slice(2, 0),
+            ]
+            .concat()
+        };
+        inside(&[with(
+            1,
+            quant_matrix_extension([true, true, false, false], 16),
+        )]);
+        inside(&[with(1, quant_matrix_extension([false; 4], 16))]);
+        inside(&[with(2, quant_matrix_extension([true; 4], 16))]);
+        assert_eq!(
+            refused(&[with(
+                1,
+                quant_matrix_extension([false, true, false, false], 0)
+            )]),
+            Outside::ZeroInAMatrix
+        );
+        for loaded in [[false, false, true, false], [true, true, false, true]] {
+            assert_eq!(
+                refused(&[with(1, quant_matrix_extension(loaded, 16))]),
+                Outside::ChromaMatrix
+            );
+        }
+        let twice = [
+            quant_matrix_extension([true, false, false, false], 16),
+            quant_matrix_extension([true, false, false, false], 16),
+        ]
+        .concat();
+        assert_eq!(
+            refused(&[with(1, twice)]),
+            Outside::ExtensionTwice(Element::QuantMatrixExtension)
+        );
+    }
+
+    /// A picture display extension with `offsets` frame centre offsets.
+    fn picture_display_extension(offsets: usize) -> Vec<u8> {
+        (0..offsets * 2)
+            .fold(Writer::after(code::EXTENSION).put(7, 4), |writer, _| {
+                writer.put(0x1234, 16).flag(true)
+            })
+            .bytes()
+    }
+
+    #[test]
+    fn extensions_without_picture_data_are_read_to_their_end() {
+        let copyright = |marker| {
+            Writer::after(code::EXTENSION)
+                .put(4, 4)
+                .put(0x1_5555, 17)
+                .flag(true)
+                .put(1, 20)
+                .flag(marker)
+                .put(2, 22)
+                .flag(true)
+                .put(3, 22)
+                .bytes()
+        };
+        inside(&[first_with_after_coding(&copyright(true))]);
+        assert_eq!(
+            refused(&[first_with_after_coding(&copyright(false))]),
+            Outside::Marker(Element::CopyrightExtension)
+        );
+        inside(&[first_with_after_coding(
+            &[
+                copyright(true),
+                user_data(),
+                picture_display_extension(1),
+                quant_matrix_extension([true, false, false, false], 16),
+            ]
+            .concat(),
+        )]);
+        // A progressive sequence shows a frame once, twice or three times, and an interlaced
+        // sequence shows a frame as two or three fields: one offset for each.
+        let progressive = SequenceExtension::default();
+        let interlaced = SequenceExtension {
+            progressive: false,
+            ..progressive
+        };
+        let default = Coding::of(I);
+        let repeating = Coding {
+            repeat_first_field: true,
+            ..default
+        };
+        let with = |extension, coding: Coding, offsets| {
+            [
+                Sequence::default().bytes(),
+                SequenceExtension::bytes(extension),
+                picture_header(0, I, 7),
+                coding.bytes(),
+                picture_display_extension(offsets),
+                slice(1, 0),
+                slice(2, 0),
+            ]
+            .concat()
+        };
+        let display = Element::PictureDisplayExtension;
+        for (extension, coding, offsets) in [
+            (progressive, default, 1),
+            (progressive, repeating, 2),
+            (
+                progressive,
+                Coding {
+                    top_field_first: true,
+                    ..repeating
+                },
+                3,
+            ),
+            (interlaced, default, 2),
+            (interlaced, repeating, 3),
+        ] {
+            inside(&[with(extension, coding, offsets)]);
+            assert_eq!(
+                refused(&[with(extension, coding, offsets + 1)]),
+                Outside::BitsAfter(display)
+            );
+            assert_eq!(
+                refused(&[with(extension, coding, offsets - 1)]),
+                Outside::CutShort(display)
+            );
+        }
+        // The picture spatial scalable and the picture temporal scalable extension.
+        for identifier in [9, 10] {
+            assert_eq!(
+                refused(&[first_with_after_coding(
+                    &Writer::after(code::EXTENSION)
+                        .put(identifier, 4)
+                        .put(1, 4)
+                        .bytes()
+                )]),
+                Outside::Scalable
+            );
+        }
+    }
+
+    /// A slice on `row` with the bits `after_the_code` after its start code.
+    fn slice_of(row: u8, after_the_code: Writer) -> Vec<u8> {
+        [vec![0, 0, 1, row], after_the_code.bytes()].concat()
+    }
+
+    #[test]
+    fn a_slice_starts_with_a_quantiser_scale_and_the_address_of_its_macroblock() {
+        let lone = |slice: Vec<u8>| p_picture_of(&[slice, self::slice(2, 0)]);
+        // Extra information: `intra_slice_flag` with 8 bits, and an `extra_bit_slice` with a
+        // byte.
+        inside(&[
+            first(),
+            lone(slice_of(
+                1,
+                Writer::default()
+                    .put(31, 5)
+                    .flag(true)
+                    .put(0x80, 8)
+                    .flag(true)
+                    .put(0xAB, 8)
+                    .flag(false)
+                    .put(1, 1)
+                    .put(0xA5, 8),
+            )),
+        ]);
+        for (slice, expected) in [
+            (
+                slice_of(1, Writer::default().put(0, 5).flag(false).put(1, 1)),
+                Outside::QuantiserScale,
+            ),
+            (
+                slice_of(
+                    1,
+                    Writer::default()
+                        .put(2, 5)
+                        .flag(false)
+                        .put(0, 11)
+                        .put(0xFF, 8),
+                ),
+                Outside::AddressIncrement,
+            ),
+            (
+                slice_of(
+                    1,
+                    Writer::default()
+                        .put(2, 5)
+                        .flag(false)
+                        .put(0x0F, 11)
+                        .put(1, 1),
+                ),
+                Outside::MacroblockStuffing,
+            ),
+            (vec![0, 0, 1, 1], Outside::CutShort(Element::Slice)),
+            (
+                slice_of(1, Writer::default().put(2, 5).flag(true).put(0xFF, 3)),
+                Outside::CutShort(Element::Slice),
+            ),
+        ] {
+            assert_eq!(refused(&[first(), lone(slice)]), expected);
+        }
+        // Macroblock stuffing before the address is MPEG-1's.
+        inside(&[
+            first_mpeg1(),
+            [
+                picture_header(1, P, 1),
+                slice_of(
+                    1,
+                    Writer::default()
+                        .put(2, 5)
+                        .flag(false)
+                        .put(0x0F, 11)
+                        .put(0x0F, 11)
+                        .put(1, 1)
+                        .put(0xA5, 8),
+                ),
+            ]
+            .concat(),
+        ]);
+    }
+
+    /// The first packet of an MPEG-2 stream of 640 by 48 pixels, 40 by 3 macroblocks, or of an
+    /// MPEG-1 stream of that size, with the slices `slices`.
+    fn wide(mpeg2: bool, slices: &[(u8, u32)]) -> Vec<u8> {
+        let sequence = Sequence {
+            width: 640,
+            height: 48,
+            ..Sequence::default()
+        };
+        let mut packet = sequence.bytes();
+        if mpeg2 {
+            packet.extend(SequenceExtension::default().bytes());
+        }
+        packet.extend(Group::default().bytes());
+        packet.extend(picture_header(0, I, if mpeg2 { 7 } else { 1 }));
+        if mpeg2 {
+            packet.extend(Coding::of(I).bytes());
+        }
+        packet.extend(slices.iter().flat_map(|&(row, column)| slice(row, column)));
+        packet
+    }
+
+    #[test]
+    fn slices_start_in_raster_order_from_the_first_macroblock() {
+        for mpeg2 in [true, false] {
+            // One slice a row, several in a row, and a start in each column an escape reaches.
+            inside(&[wide(mpeg2, &[(1, 0), (2, 0), (3, 0)])]);
+            inside(&[wide(
+                mpeg2,
+                &[
+                    (1, 0),
+                    (1, 1),
+                    (1, 32),
+                    (1, 33),
+                    (1, 34),
+                    (1, 39),
+                    (2, 0),
+                    (3, 0),
+                    (3, 39),
+                ],
+            )]);
+            for (slices, expected) in [
+                (
+                    vec![(1, 1), (2, 0), (3, 0)],
+                    Outside::FirstSliceNotAtTheStart,
+                ),
+                (vec![(2, 0), (3, 0)], Outside::FirstSliceNotAtTheStart),
+                // A slice written twice, which hides a missing one from FFmpeg's count.
+                (vec![(1, 0), (1, 0), (2, 0), (3, 0)], Outside::SliceOrder),
+                (
+                    vec![(1, 0), (1, 5), (1, 4), (2, 0), (3, 0)],
+                    Outside::SliceOrder,
+                ),
+                (vec![(1, 0), (2, 0), (1, 5), (3, 0)], Outside::SliceOrder),
+                (vec![(1, 0), (2, 0), (3, 0), (3, 0)], Outside::SliceOrder),
+                (
+                    vec![(1, 0), (1, 40), (2, 0), (3, 0)],
+                    Outside::SliceOutsideThePicture,
+                ),
+                (
+                    vec![(1, 0), (2, 0), (3, 0), (4, 0)],
+                    Outside::SliceOutsideThePicture,
+                ),
+                (
+                    vec![(1, 0), (2, 0), (3, 0), (0xAF, 0)],
+                    Outside::SliceOutsideThePicture,
+                ),
+            ] {
+                assert_eq!(refused(&[wide(mpeg2, &slices)]), expected, "{slices:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn every_row_of_an_mpeg_2_picture_has_a_slice_at_its_first_macroblock() {
+        for (slices, expected) in [
+            (vec![(1, 0), (3, 0)], Outside::RowWithoutASlice),
+            (vec![(1, 0), (2, 1), (3, 0)], Outside::RowWithoutASlice),
+            (
+                vec![(1, 0), (1, 20), (2, 39), (3, 0)],
+                Outside::RowWithoutASlice,
+            ),
+            (vec![(1, 0)], Outside::LastRowWithoutASlice),
+            (vec![(1, 0), (2, 0)], Outside::LastRowWithoutASlice),
+            (vec![(1, 0), (2, 0), (2, 39)], Outside::LastRowWithoutASlice),
+        ] {
+            let outside = refused(&[wide(true, &slices)]);
+            assert_eq!(outside, expected, "{slices:?}");
+            assert!(outside.damaged(), "{slices:?}");
+        }
+        // An MPEG-1 slice may go on into the next rows.
+        for slices in [
+            vec![(1, 0)],
+            vec![(1, 0), (3, 0)],
+            vec![(1, 0), (2, 20)],
+            vec![(1, 0), (2, 0)],
+        ] {
+            inside(&[wide(false, &slices)]);
+        }
+    }
+
+    #[test]
+    fn zero_bytes_after_the_last_slice_are_stuffing_from_three_on() {
+        // The first packet is 59 bytes long: a sequence header of 12, a sequence extension of
+        // 10, a group header of 8, a picture header of 8, a picture coding extension of 9 and
+        // two slices of 6. Its last byte is A5, whose last bit is set, so the byte after it
+        // stays.
+        let stuffed = |zeros: usize| [first(), vec![0; zeros]].concat();
+        let without = |packet: Vec<u8>| inside(&[packet])[0].without_stuffing;
+        assert_eq!(first().len(), 59);
+        assert_eq!(without(first()), None);
+        assert_eq!(without(stuffed(1)), None);
+        assert_eq!(without(stuffed(2)), None);
+        assert_eq!(without(stuffed(3)), Some(60));
+        assert_eq!(without(stuffed(1000)), Some(60));
+        // A last byte that ends in a zero bit.
+        let mut even = first();
+        *even.last_mut().expect("a packet") = 0xA4;
+        assert_eq!(without([even.clone(), vec![0; 3]].concat()), Some(59));
+        assert_eq!(without([even, vec![0; 2]].concat()), None);
+    }
+
+    #[test]
+    fn a_sequence_end_code_ends_a_packet_after_the_last_slice() {
+        let end = SEQUENCE_END_CODE.to_vec();
+        let facts = inside(&[[first(), end.clone()].concat()])[0];
+        assert!(facts.end_code);
+        assert_eq!(facts.without_stuffing, None);
+        // Stuffing before the code.
+        let facts = inside(&[[first(), vec![0; 5], end.clone()].concat()])[0];
+        assert!(facts.end_code);
+        assert_eq!(facts.without_stuffing, Some(60));
+        for packet in [
+            [first(), end.clone(), vec![0]].concat(),
+            [first(), end.clone(), end.clone()].concat(),
+            [first(), end.clone(), mpeg2_headers()].concat(),
+            [mpeg2_headers(), end.clone(), mpeg2_picture(0, I)].concat(),
+            [first()[..47].to_vec(), end.clone()].concat(),
+        ] {
+            assert_eq!(refused(&[packet]), Outside::EndCodeNotAtTheEnd);
+        }
+        assert_eq!(
+            refused(&[first(), end.clone()]),
+            Outside::EndCodeNotAtTheEnd
+        );
+        assert_eq!(
+            refused(&[first(), [user_data(), end].concat()]),
+            Outside::Order {
+                found: Element::UserData,
+                after: Element::PacketStart
+            }
+        );
+    }
+
+    #[test]
+    fn a_new_sequence_after_an_end_code_repeats_the_one_before_and_starts_afresh() {
+        let end = SEQUENCE_END_CODE.to_vec();
+        let ended = [first(), end.clone()].concat();
+        inside(&[
+            ended.clone(),
+            first(),
+            mpeg2_picture(1, P),
+            mpeg2_picture(2, P),
+        ]);
+        // Two codes in a row of sequences.
+        inside(&[ended.clone(), ended.clone(), first()]);
+        assert_eq!(
+            refused(&[ended.clone(), mpeg2_picture(1, P)]),
+            Outside::NoSequenceHeaderAfterAnEndCode
+        );
+        assert_eq!(
+            refused(&[
+                ended.clone(),
+                [Group::default().bytes(), mpeg2_picture(0, I)].concat()
+            ]),
+            Outside::NoSequenceHeaderAfterAnEndCode
+        );
+        assert_eq!(
+            refused(&[
+                ended.clone(),
+                [mpeg2_headers(), mpeg2_picture(0, P)].concat()
+            ]),
+            Outside::NoIPictureFirst
+        );
+        // A B picture after the first I picture may predict from before the code, in an open
+        // group and in one marked closed.
+        for closed in [false, true] {
+            let group = Group {
+                closed,
+                ..Group::default()
+            };
+            assert_eq!(
+                refused(&[ended.clone(), first_in(group), mpeg2_picture(1, B)]),
+                Outside::BPictureAfterANewSequence
+            );
+        }
+        inside(&[
+            ended.clone(),
+            first(),
+            mpeg2_picture(2, P),
+            mpeg2_picture(1, B),
+        ]);
+        // Other quantiser matrices than before the code.
+        let with_matrix = |value| {
+            [
+                Sequence {
+                    intra_matrix: Some(value),
+                    ..Sequence::default()
+                }
+                .bytes(),
+                SequenceExtension::default().bytes(),
+                mpeg2_picture(0, I),
+            ]
+            .concat()
+        };
+        assert_eq!(
+            refused(&[ended, with_matrix(16)]),
+            Outside::NewSequenceDiffers
+        );
+        inside(&[[with_matrix(16), end.clone()].concat(), with_matrix(16)]);
+        assert_eq!(
+            refused(&[[with_matrix(16), end].concat(), with_matrix(17)]),
+            Outside::NewSequenceDiffers
+        );
+    }
+
+    #[test]
+    fn user_data_with_the_mark_of_the_tmpgenc_encoder_is_refused() {
+        let marked = |before: usize| {
+            [
+                mpeg2_headers(),
+                vec![0, 0, 1, code::USER_DATA],
+                vec![0x55; before],
+                TMPGENC_MARK.to_vec(),
+                vec![0x55],
+                mpeg2_picture(0, I),
+            ]
+            .concat()
+        };
+        // FFmpeg looks at the first 20 positions.
+        assert_eq!(refused(&[marked(0)]), Outside::EncoderWorkaround);
+        assert_eq!(refused(&[marked(19)]), Outside::EncoderWorkaround);
+        inside(&[marked(20)]);
+        // The mark ends in the first byte of the next start code, which FFmpeg reads on into.
+        let mark = &TMPGENC_MARK[..TMPGENC_MARK.len() - 1];
+        assert_eq!(
+            refused(&[[
+                mpeg2_headers(),
+                vec![0, 0, 1, code::USER_DATA, 0x55],
+                mark.to_vec(),
+                mpeg2_picture(0, I),
+            ]
+            .concat()]),
+            Outside::EncoderWorkaround
+        );
+        assert_eq!(
+            refused(&[[
+                mpeg1_headers(testing::RATE_25, Group::default()),
+                vec![0, 0, 1, code::USER_DATA],
+                TMPGENC_MARK.to_vec(),
+                mpeg1_picture(0, I),
+            ]
+            .concat()]),
+            Outside::EncoderWorkaround
+        );
+    }
+
+    /// What the last packet of a stream reads as with a decoder configuration.
+    fn configured(configuration: &[u8], packets: &[Vec<u8>]) -> Result<PacketFacts, Outside> {
+        read_with(configuration, packets).pop().expect("a packet")
+    }
+
+    #[test]
+    fn the_decoder_configuration_holds_the_first_sequence_header() {
+        let group_and_picture = [Group::default().bytes(), mpeg2_picture(0, I)].concat();
+        // The stream's packets need no sequence header of their own.
+        let facts =
+            configured(&mpeg2_headers(), std::slice::from_ref(&group_and_picture)).expect("inside");
+        assert!(facts.mpeg2);
+        assert_eq!(facts.rate, None);
+        assert_eq!(configured(&mpeg2_headers(), &[first()]).map(|_| ()), Ok(()));
+        // Zero bytes before its first start code are stuffing.
+        assert_eq!(
+            configured(&[vec![0; 3], mpeg2_headers()].concat(), &[first()]).map(|_| ()),
+            Ok(())
+        );
+        let mpeg1 = Sequence::default().bytes();
+        assert_eq!(
+            configured(
+                &mpeg1,
+                &[[Group::default().bytes(), mpeg1_picture(0, I)].concat()]
+            )
+            .map(|facts| facts.mpeg2),
+            Ok(false)
+        );
+        // An MPEG-2 configuration for an MPEG-1 stream, and another frame rate.
+        assert_eq!(
+            configured(&mpeg2_headers(), &[first_mpeg1()]),
+            Err(Outside::SequenceChanges(Element::SequenceExtension))
+        );
+        let other_rate = [
+            Sequence {
+                rate: RATE_24,
+                ..Sequence::default()
+            }
+            .bytes(),
+            SequenceExtension::default().bytes(),
+        ]
+        .concat();
+        assert_eq!(
+            configured(&other_rate, &[first()]),
+            Err(Outside::SequenceChanges(Element::SequenceHeader))
+        );
+    }
+
+    #[test]
+    fn a_decoder_configuration_with_more_than_sequence_data_is_refused() {
+        for configuration in [
+            [mpeg2_headers(), mpeg2_picture(0, I)].concat(),
+            [mpeg2_headers(), Group::default().bytes(), user_data()].concat(),
+            [
+                mpeg2_headers(),
+                Group::default().bytes(),
+                Group::default().bytes(),
+            ]
+            .concat(),
+            [mpeg2_headers(), mpeg2_headers()].concat(),
+            Group::default().bytes(),
+            user_data(),
+            vec![0x47, 0, 0, 1],
+        ] {
+            assert_eq!(
+                configured(&configuration, &[first()]),
+                Err(Outside::Configuration),
+                "{configuration:?}"
+            );
+        }
+        // What a sequence header may not hold in the stream, it may not hold here.
+        assert_eq!(
+            configured(
+                &[
+                    mpeg2_headers(),
+                    vec![0, 0, 1, code::USER_DATA],
+                    TMPGENC_MARK.to_vec()
+                ]
+                .concat(),
+                &[first()]
+            ),
+            Err(Outside::EncoderWorkaround)
+        );
+        assert_eq!(
+            configured(&[mpeg2_headers(), vec![0, 0, 1]].concat(), &[first()]),
+            Err(Outside::StartCodeCut)
+        );
+    }
+
+    #[test]
+    fn a_sequence_display_extension_may_be_missing_in_the_configuration_alone() {
+        let with_display = [
+            mpeg2_headers(),
+            user_data(),
+            sequence_display_extension(Some(1)),
+        ]
+        .concat();
+        let stream_first = [with_display.clone(), mpeg2_picture(0, I)].concat();
+        // FFmpeg cuts the configuration it takes from a stream at the first user data.
+        assert_eq!(
+            configured(&mpeg2_headers(), std::slice::from_ref(&stream_first)).map(|_| ()),
+            Ok(())
+        );
+        // From then on the stream's first header counts.
+        assert_eq!(
+            configured(
+                &mpeg2_headers(),
+                &[
+                    stream_first,
+                    [mpeg2_headers(), mpeg2_picture(1, P)].concat()
+                ]
+            ),
+            Err(Outside::SequenceChanges(Element::SequenceDisplayExtension))
+        );
+        assert_eq!(
+            configured(&with_display, &[first()]),
+            Err(Outside::SequenceChanges(Element::SequenceDisplayExtension))
+        );
+    }
+
+    #[test]
+    fn a_group_header_in_the_configuration_sets_closed_gop_as_ffmpeg_reads_it() {
+        let closed = Group {
+            closed: true,
+            ..Group::default()
+        };
+        let configuration = [mpeg2_headers(), closed.bytes()].concat();
+        // The first packet has no headers of its own: the configuration's group is its group.
+        assert_eq!(
+            configured(&configuration, &[mpeg2_picture(0, I), mpeg2_picture(1, B)])
+                .map(|facts| facts.rests_on_closed_gop),
+            Ok(true)
+        );
+        // The stream's own group header replaces it.
+        assert_eq!(
+            configured(&configuration, &[first(), mpeg2_picture(1, B)])
+                .map(|facts| facts.rests_on_closed_gop),
+            Ok(false)
+        );
+    }
+
+    #[test]
+    fn a_group_header_in_the_configuration_keeps_its_broken_link() {
+        let broken = Group {
+            closed: true,
+            broken_link: true,
+            ..Group::default()
+        };
+        let configuration = [mpeg2_headers(), broken.bytes()].concat();
+        assert_eq!(
+            configured(&configuration, &[mpeg2_picture(0, I), mpeg2_picture(1, B)]),
+            Err(Outside::BrokenLink)
+        );
+    }
+
+    #[test]
+    fn a_sequence_header_between_the_configurations_group_header_and_its_picture_is_refused() {
+        // FFmpeg keeps `closed_gop` of the configuration's group header, and the sequence header
+        // of the packet stands where the syntax has none.
+        let configuration = [mpeg2_headers(), Group::default().bytes()].concat();
+        let without_group = [mpeg2_headers(), mpeg2_picture(0, I)].concat();
+        assert_eq!(
+            configured(&configuration, std::slice::from_ref(&without_group)),
+            Err(Outside::ConfigurationGroupNotRepeated)
+        );
+        // Without a group header in the configuration, the packet is a sequence without one.
+        assert_eq!(
+            configured(&mpeg2_headers(), &[without_group]).map(|_| ()),
+            Ok(())
+        );
+    }
+
+    #[test]
+    fn a_codec_tag_that_ffmpeg_decodes_another_way_is_refused() {
+        let read = |tag: &[u8; 4]| tag_decoded_another_way(u32::from_le_bytes(*tag));
+        for tag in [b"VCR2", b"vcr2", b"BW10", b"bw10", b"SLIF", b"Slif"] {
+            assert_eq!(read(tag), Some(Outside::CodecTag(*tag)), "{tag:?}");
+        }
+        // What AVI and QuickTime files call MPEG-2 video, a stream type of a transport stream,
+        // and the tag that only makes FFmpeg pass over a picture in the configuration.
+        for tag in [b"mpg2", b"m2v1", b"xd5c", b"\x02\0\0\0", b"AVmp"] {
+            assert_eq!(read(tag), None, "{tag:?}");
+        }
+        assert_eq!(
+            Outside::CodecTag(*b"VCR2").to_string(),
+            "the container marks the video with the code VCR2, and FFmpeg decodes video with \
+             that mark in another way than the standards say"
+        );
+    }
+
+    #[test]
+    fn a_refusal_says_what_psecheck_does_not_read_and_names_damage_only_where_it_is() {
+        assert_eq!(
+            Outside::FieldPicture.to_string(),
+            "a picture coded as one field of a frame (a field picture)"
+        );
+        assert!(!Outside::FieldPicture.damaged());
+        assert_eq!(
+            Outside::Order {
+                found: Element::UserData,
+                after: Element::Slice
+            }
+            .to_string(),
+            "user data follows a slice, where the syntax of MPEG-1 and MPEG-2 video has none"
+        );
+        assert_eq!(
+            Outside::LastRowWithoutASlice.to_string(),
+            "the last macroblock row of a picture has no slice: the picture is cut short"
+        );
+        // A part of a picture that no slice codes is damage wherever it lies.
+        for damage in [
+            Outside::FirstSliceNotAtTheStart,
+            Outside::RowWithoutASlice,
+            Outside::LastRowWithoutASlice,
+        ] {
+            assert!(damage.damaged(), "{damage:?}");
+        }
+        for layout in [
+            Outside::NoSequenceHeaderFirst,
+            Outside::UnprovenStuffing,
+            Outside::SliceOrder,
+            Outside::StartCode(0xB9),
+            Outside::EncoderWorkaround,
+            Outside::CodecTag(*b"VCR2"),
+            Outside::StartCodeReadAsData,
+            Outside::ConfigurationGroupNotRepeated,
+        ] {
+            assert!(!layout.damaged(), "{layout:?}");
+        }
+    }
+}

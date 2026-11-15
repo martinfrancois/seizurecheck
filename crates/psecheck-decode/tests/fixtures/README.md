@@ -77,9 +77,11 @@ names the image by its digest and the version of the FFmpeg package. It works in
    `mpeg1-joined.m1v`. The two Matroska files among them are written by `generate.sh` itself,
    one simple block per packet, as FFmpeg's muxers cannot store the code that way. The
    `-without-an-end-code` files join the same MPEG-2 and MPEG-1 parts, and `mpeg2.m2v` and a
-   sequence with `low_delay`, with no code. `mpeg2-ending-with-user-data-and-a-sequence-end-code`
-   pins the digest of `mpeg2.m2v`, and `mpeg2-joined-with-other-quantiser-matrices` joins two
-   sequences whose second header loads a flat intra matrix, as a repeated header may.
+   sequence with `low_delay`, with no code.
+   `unproven-user-data-and-a-sequence-end-code-at-the-end` is `mpeg2.m2v` with user data and the
+   code after its last slice, where the syntax has no user data, and
+   `mpeg2-joined-with-other-quantiser-matrices` joins two sequences whose second header loads a
+   flat intra matrix, as a repeated header may.
    `size-changes`, `pixel-format-changes` and `colour-changes` exist as MPEG-2 joins, which the
    decoder refuses at the second sequence header, and as H.264 joins, whose frames show the
    change. Four more Matroska files come from `generate.sh`. Two cut what FFmpeg reads one
@@ -93,6 +95,38 @@ names the image by its digest and the version of the FFmpeg package. It works in
    packet. `generate.sh` also writes `unproven-encoder-mark-in-user-data.m1v`, a bare stream:
    `mpeg1.m1v` with user data that holds the mark of the TMPGEnc encoder after its first sequence
    header.
+   The `unproven-` and `damaged-` files of the section "MPEG-1 and MPEG-2 video outside the set
+   psecheck reads" each have one thing the decoder refuses: by its own reading of the stream,
+   but for the two at the end, which it refuses for the container's code and for what FFmpeg
+   logs.
+   FFmpeg decodes each of the `unproven-` ones without an error, but for the field picture and
+   the stream that starts inside a sequence. `generate.sh` makes most of them from `mpeg2.m2v`,
+   `mpeg1.m1v`, `mpeg2-joined.m2v` and a stream of three macroblock rows by moving bytes.
+   `damaged-last-row-missing.m2v` lacks the slice of the last row of its last picture, and
+   `unproven-slice-written-twice.m2v` has the slice of the second row in its place.
+   `damaged-cut-in-the-last-picture.m2v` stops inside a slice, and
+   `damaged-last-slice-missing.m1v` lacks the last slice of an MPEG-1 picture, which FFmpeg
+   finds. `unproven-stream-starting-inside-a-sequence.m2v` starts at the second picture of
+   `mpeg2.m2v`, a P picture, three pictures before the next sequence header. FFmpeg's demuxer
+   hands that header on as the decoder configuration, so the decoder refuses the P picture.
+   `unproven-group-that-starts-with-a-p-picture.m2v` is a
+   group without its I picture. `unproven-sequence-extension-after-a-group-header.m2v`,
+   `unproven-extension-start-code-in-mpeg-1.m1v` and `unproven-reserved-start-code.m2v` put a
+   start code where the syntax has none, and `unproven-field-picture.m2v` marks a picture as a
+   top field. `unproven-codec-tag-vcr2.avi` is `mpeg2.m2v` in an AVI file under the code `VCR2`,
+   for which FFmpeg swaps the chroma planes. `unproven-start-code-in-the-data-of-a-slice.m2v`
+   is two pictures, and the slice of the first is written by hand: a coefficient escape with
+   the level 0 forms a slice start code that FFmpeg reads as coefficients. The four `mpeg2-`
+   files of the section decode.
+   `mpeg2-zero-bytes-before-the-first-start-code.m2v` and
+   `mpeg2-zero-bytes-before-the-first-group-header.m2v` pin the digest of `mpeg2.m2v`. The
+   second has four zero bytes at the end of the decoder configuration FFmpeg hands on, which
+   FFmpeg logs as a start code with the number 0.
+   `mpeg2-starting-with-an-open-group.m2v` starts at the second group of `mpeg2.m2v`, and FFmpeg
+   leaves out the B picture that predicts from the group before.
+   `mpeg2-b-picture-first-in-a-group-marked-closed.m2v` is that file with `closed_gop` set by
+   hand, so FFmpeg decodes the B picture. The flag is not true there, and the file pins that the
+   decoder counts such a picture, not what the picture shows.
 
 ## What the tests do with them
 
