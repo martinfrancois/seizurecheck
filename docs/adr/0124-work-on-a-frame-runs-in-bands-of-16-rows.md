@@ -10,7 +10,9 @@ informed: [martinfrancois, Future maintainers and coding agents working on this 
 
 Narrowed by [ADR 0181](0181-sums-over-the-whole-frame-are-counted-on-the-bands-and-carried-down.md):
 the integral images of admission and of the area stage's windows are counted on the bands and
-carried down from band to band, so they no longer stay on one thread.
+carried down from band to band, so they no longer stay on one thread. Narrowed by
+[ADR 0182](0182-the-pattern-detectors-per-pixel-steps-run-on-the-bands.md): the pattern
+detector's per-pixel steps after its frame map run on the bands too.
 
 ## Context and Problem Statement
 

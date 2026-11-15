@@ -855,6 +855,9 @@ A verdict must be identical on x86-64 and ARM64 and on Linux, macOS and Windows.
   0, and then carried down by what the bands above hold; the WCAG fine pattern test also tests its
   pixels on the bands
   ([ADR 0181](../adr/0181-sums-over-the-whole-frame-are-counted-on-the-bands-and-carried-down.md)).
+  The pattern detector's per-pixel steps after its frame map count each band's tiles and
+  add them up in band order
+  ([ADR 0182](../adr/0182-the-pattern-detectors-per-pixel-steps-run-on-the-bands.md)).
   The rest of admission, the densest window and scene changes run on one thread.
   [Performance](../performance.md) holds the measured speed.
 

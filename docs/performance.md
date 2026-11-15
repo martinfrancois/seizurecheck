@@ -647,3 +647,56 @@ change, within the spread between rounds. Peak memory is 1,127 to 1,130 MiB on `
 each, too few to show a gain, the analysis thread took 90.7 s on `main` (load 37) and 78.8 s with
 the change (load 22), and peak memory was 4,930 and 4,929 MiB. Every report is the same as on
 `main`.
+
+### The pattern detector's passes over every pixel on bands
+
+[ADR 0182](adr/0182-the-pattern-detectors-per-pixel-steps-run-on-the-bands.md) moves three of the
+pattern detector's passes over every pixel onto the bands: the first and last frame of each
+pattern pixel and the pattern area's tile sums (first commit), and the counts of the pattern's
+motion (second commit). All runs are of the `psecheck` command with all six rule sets, built in the
+CI image from `main` at 28eee44 and from each commit, and run in turn. Rounds 1 to 3 and the runs
+on 16 and 8 threads are of the commits before the review, which then gathered the three steps'
+counts per band into one type; round 4 and the longer clips are of the commits after it. The CPU
+time of the analysis thread is read from `/proc` while the command runs. The load is at the start
+of each run.
+
+The fast cuts clip of Big Buck Bunny (242 frames of 1920 by 1080), `--threads 24`:
+
+| Round | `main` | first commit | both commits |
+| --- | --- | --- | --- |
+| 1 | 14.01 s (27) | 10.59 s (33) | 7.22 s (49) |
+| 2 | 18.04 s (57) | 13.15 s (51) | 7.70 s (50) |
+| 3 | 17.19 s (46) | 11.03 s (39) | 6.81 s (37) |
+| 4 | 10.06 s (12) | 6.41 s (15) | 6.68 s (15) |
+
+The same clip on fewer threads, `main` against both commits:
+
+| Threads | Round | `main` | both commits |
+| --- | --- | --- | --- |
+| 16 | 1 | 13.82 s (38) | 5.08 s (33) |
+| 16 | 2 | 12.64 s (29) | 8.41 s (30) |
+| 16 | 3 | 19.29 s (45) | 7.48 s (51) |
+| 8 | 1 | 13.56 s (53) | 5.23 s (42) |
+| 8 | 2 | 12.22 s (36) | 4.83 s (29) |
+| 8 | 3 | 10.48 s (26) | 4.57 s (23) |
+
+On every thread count the analysis thread takes about half as long or less. Wall time follows it
+where the load lets it show: on 8 threads 41.8, 30.7 and 25.0 s on `main` against 24.8, 21.8 and
+20.5 s, at the loads in the table. On 24 threads the wall times spread from 15.9 to 102.2 s with
+the load, wider than any change between builds. The user CPU time of all threads stays within the
+spread between rounds: 142.1 to 160.1 s on `main` against 152.1 to 165.5 s with both commits on 24
+threads in rounds 1 to 3, and 99.8 to 118.0 s against 102.9 to 113.4 s on 8 threads.
+
+One run each on 24 threads of two longer clips, `main` against both commits:
+
+| Clip | Analysis thread | Wall time | Peak memory |
+| --- | --- | --- | --- |
+| meadow, 1920 by 1080 | 30.51 s (21) against 15.19 s (47) | 113.6 s against 171.9 s | 1,301 against 1,306 MiB |
+| forest, 3840 by 2160 | 90.74 s (37) against 28.93 s (32) | 285.1 s against 214.1 s | 4,930 against 4,931 MiB |
+
+On the forest clip, at a load of 37 against 32, the wall time is 25% shorter. On the meadow clip the
+load more than doubled between the runs and the wall time is longer. A run of the commits before the
+review at a load of 30 took 106.0 s, and 15.03 s on the analysis thread. Peak memory on the fast
+cuts clip is 1,124 to 1,130 MiB on both. The user CPU time on the forest clip was 1,066.6 s on
+`main`, and 1,022.6 s with both commits (1,069.7 s before the review). Every report is the same as
+on `main`.

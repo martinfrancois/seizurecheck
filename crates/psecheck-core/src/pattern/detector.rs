@@ -173,6 +173,7 @@ impl PatternDetector {
             &self.returned,
             self.width,
             window_from,
+            bands,
         );
         self.motion.classes(&mut self.classes);
         self.pending = Some(Pending { number, dropped });

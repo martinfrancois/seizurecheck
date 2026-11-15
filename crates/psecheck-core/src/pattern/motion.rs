@@ -7,8 +7,9 @@
 
 use std::collections::VecDeque;
 
-use super::frame_map::{MapPixel, Tiles};
+use super::frame_map::{BandTiles, MapPixel, Tiles};
 use super::scan::DIRECTIONS;
+use crate::bands::Bands;
 use crate::rule_set::Interval;
 
 /// The flips of a tile are summed over the frames that started less than this before the
@@ -155,6 +156,78 @@ fn stripe_move(
     done
 }
 
+/// Counts the pixels of the band that starts at row `first_row`, whose stripe moves so far are
+/// `pending`, as [`MotionWindow::push`] does for the frame: the counters and the pattern pixels
+/// of the tiles the band reaches.
+fn count_band(
+    before: Option<&[MapPixel]>,
+    now: &[MapPixel],
+    returned: &[bool],
+    width: usize,
+    first_row: usize,
+    pending: &mut [Pending],
+    tiles: Tiles,
+) -> (BandTiles<Counters>, BandTiles<u32>) {
+    let height = now.len() / width;
+    let rows = pending.len() / width;
+    let mut counters: BandTiles<Counters> = BandTiles::new(tiles, first_row, rows);
+    let mut present = BandTiles::new(tiles, first_row, rows);
+    for (pixel, pending) in (first_row * width..).zip(pending.iter_mut()) {
+        let map = now[pixel];
+        let kept = before
+            .map(|before| before[pixel])
+            .filter(|&before| comparable(before, map) && before.light() == map.light());
+        if kept.is_none() {
+            *pending = [0; 2];
+        }
+        if map.pairs == 0 {
+            continue;
+        }
+        let (column, row) = (pixel % width, pixel / width);
+        *present.of(column, row) += 1;
+        let tile = counters.of(column, row);
+        if returned[pixel] {
+            tile[RETURNED] += 1;
+        }
+        if let Some(before) = kept {
+            let direction = map.primary();
+            let along = DIRECTIONS[direction].along();
+            let outside = |steps: isize| {
+                sample(column, row, along, steps, width, height)
+                    .is_none_or(|other| now[other].pairs == 0)
+            };
+            let side = |back: bool| direction + if back { MOVED_BACK } else { MOVED_FORWARD };
+            match stripe_move(before, map, pending, outside) {
+                Some(StripeMove::BothEnds { back }) => {
+                    tile[side(back)] += 1;
+                    tile[BOTH_ENDS] += 1;
+                }
+                Some(StripeMove::OneEnd { back }) => tile[side(back)] += 1,
+                Some(StripeMove::Resized) => tile[RESIZED] += 1,
+                None => {}
+            }
+            continue;
+        }
+        let Some((direction, back, forward, deep)) =
+            before.and_then(|before| flip(before[pixel], map))
+        else {
+            continue;
+        };
+        tile[FLIP] += 1;
+        tile[DEEP] += u32::from(deep);
+        tile[BACK + direction] += u32::from(back);
+        tile[FORWARD + direction] += u32::from(forward);
+    }
+    (counters, present)
+}
+
+/// Adds the counters of `new` to `sum`.
+fn add_counters(sum: &mut Counters, new: &Counters) {
+    for (sum, new) in sum.iter_mut().zip(new) {
+        *sum += new;
+    }
+}
+
 /// The counters of the frames of the last 0.5 s and their sums, per tile.
 #[derive(Debug)]
 pub(crate) struct MotionWindow {
@@ -184,6 +257,12 @@ impl MotionWindow {
 
     /// Counts the flips of frame `number` against the frame before, `returned` being the pixels
     /// that came back after an absence, and drops the frames older than `oldest` from the window.
+    /// The pixels are counted on the threads of `bands`, and the counts of the bands add up in
+    /// the order of the bands, so the result is the same on any number of threads.
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "one step of the detector with its inputs; a struct would serve this call alone"
+    )]
     pub(crate) fn push(
         &mut self,
         number: u32,
@@ -192,6 +271,7 @@ impl MotionWindow {
         returned: &[bool],
         width: usize,
         oldest: u32,
+        bands: &Bands,
     ) {
         while let Some(&(front, _)) = self.frames.front()
             && front < oldest
@@ -208,58 +288,18 @@ impl MotionWindow {
         counters.clear();
         counters.resize(self.tiles.count(), [0; COUNTERS]);
         self.present.fill(0);
-        let height = now.len() / width;
-        for (pixel, &map) in now.iter().enumerate() {
-            let pending = &mut self.pending[pixel];
-            let kept = before
-                .map(|before| before[pixel])
-                .filter(|&before| comparable(before, map) && before.light() == map.light());
-            if kept.is_none() {
-                *pending = [0; 2];
-            }
-            if map.pairs == 0 {
-                continue;
-            }
-            let (column, row) = (pixel % width, pixel / width);
-            let tile = self.tiles.of(column, row);
-            self.present[tile] += 1;
-            let tile = &mut counters[tile];
-            if returned[pixel] {
-                tile[RETURNED] += 1;
-            }
-            if let Some(before) = kept {
-                let direction = map.primary();
-                let along = DIRECTIONS[direction].along();
-                let outside = |steps: isize| {
-                    sample(column, row, along, steps, width, height)
-                        .is_none_or(|other| now[other].pairs == 0)
-                };
-                let side = |back: bool| direction + if back { MOVED_BACK } else { MOVED_FORWARD };
-                match stripe_move(before, map, pending, outside) {
-                    Some(StripeMove::BothEnds { back }) => {
-                        tile[side(back)] += 1;
-                        tile[BOTH_ENDS] += 1;
-                    }
-                    Some(StripeMove::OneEnd { back }) => tile[side(back)] += 1,
-                    Some(StripeMove::Resized) => tile[RESIZED] += 1,
-                    None => {}
-                }
-                continue;
-            }
-            let Some((direction, back, forward, deep)) =
-                before.and_then(|before| flip(before[pixel], map))
-            else {
-                continue;
-            };
-            tile[FLIP] += 1;
-            tile[DEEP] += u32::from(deep);
-            tile[BACK + direction] += u32::from(back);
-            tile[FORWARD + direction] += u32::from(forward);
+        let tiles = self.tiles;
+        let jobs = bands.of_mut(&mut self.pending).enumerate().collect();
+        let of_bands = bands.run(jobs, |(band, pending)| {
+            let first_row = Bands::first_row(band);
+            count_band(before, now, returned, width, first_row, pending, tiles)
+        });
+        for (of_band_counters, of_band_present) in &of_bands {
+            of_band_counters.add_into(&mut counters, add_counters);
+            of_band_present.add_into(&mut self.present, |sum, new| *sum += new);
         }
         for (sum, new) in self.sums.iter_mut().zip(&counters) {
-            for (sum, new) in sum.iter_mut().zip(new) {
-                *sum += new;
-            }
+            add_counters(sum, new);
         }
         self.frames.push_back((number, counters));
     }
@@ -417,11 +457,91 @@ fn classify(sums: &Counters, present: u32) -> Class {
 
 #[cfg(test)]
 mod tests {
+    use core::num::NonZeroUsize;
+
     use super::{
         BACK, BOTH_ENDS, Class, Counters, DEEP, FLIP, FORWARD, MOVED_BACK, MOVED_FORWARD,
         MotionWindow, RESIZED, RETURNED, StripeMove, classify, flip, stripe_move,
     };
+    use crate::bands::Bands;
     use crate::pattern::frame_map::{MapPixel, Tiles};
+
+    #[test]
+    fn the_window_is_the_same_on_any_number_of_threads() {
+        // 40 rows make two whole bands and one of 8 rows. Tiles of 3 pixels cross the edges of
+        // the bands, and tiles of 20 pixels are taller than a band.
+        let (width, height) = (24, 40);
+        let pixels = width * height;
+        let frame = |at: usize| -> Vec<MapPixel> {
+            (0..pixels)
+                .map(|pixel| {
+                    if (pixel + at).is_multiple_of(13) {
+                        return MapPixel::with_pairs(0);
+                    }
+                    let light = (pixel / 5 + at / 2).is_multiple_of(3);
+                    let to_start = u8::try_from((pixel + at) % 5).expect("below 5");
+                    let to_end = u8::try_from((pixel * 3 + 2 * at) % 5).expect("below 5");
+                    MapPixel::on_stripe(light, to_start, to_end)
+                })
+                .collect()
+        };
+        let frames: Vec<Vec<MapPixel>> = (0..4).map(frame).collect();
+        let returned: Vec<bool> = (0..pixels).map(|pixel| pixel.is_multiple_of(11)).collect();
+        // Per tile of the newest frame: its pattern pixels and the returned ones among them,
+        // worked out from the frames above apart from the code. For tiles of 3, two tiles of rows
+        // 15 to 17, across the edge of the first two bands, and one of the last row.
+        let newest = [
+            (3, vec![(40, 8, 1), (47, 9, 2), (104, 3, 0)]),
+            (20, vec![(0, 370, 33), (1, 73, 8), (2, 369, 32), (3, 74, 8)]),
+        ];
+        for (side, newest) in newest {
+            let tiles = Tiles::new(side, width, height);
+            let pushed = |threads: usize| {
+                let threads = NonZeroUsize::new(threads).expect("at least one thread");
+                let bands = Bands::with_threads(width, threads).expect("threads");
+                let mut window = MotionWindow::new(tiles, pixels);
+                let mut before = None;
+                for (number, now) in (1..).zip(&frames) {
+                    window.push(number, before, now, &returned, width, 0, &bands);
+                    before = Some(now.as_slice());
+                }
+                window
+            };
+            let on_one = pushed(1);
+            assert!(
+                on_one
+                    .sums
+                    .iter()
+                    .any(|sums| sums[FLIP] > 0 && sums[MOVED_BACK] > 0)
+            );
+            let (_, counted) = on_one.frames.back().expect("the newest frame");
+            for (tile, present, returned) in newest {
+                assert_eq!(
+                    on_one.present[tile], present,
+                    "tiles of {side}, tile {tile}"
+                );
+                assert_eq!(
+                    counted[tile][RETURNED], returned,
+                    "tiles of {side}, tile {tile}"
+                );
+            }
+            for threads in [2, 3, 16] {
+                let on_more = pushed(threads);
+                assert_eq!(
+                    on_more.sums, on_one.sums,
+                    "tiles of {side}, {threads} threads"
+                );
+                assert_eq!(
+                    on_more.present, on_one.present,
+                    "tiles of {side}, {threads} threads"
+                );
+                assert_eq!(
+                    on_more.pending, on_one.pending,
+                    "tiles of {side}, {threads} threads"
+                );
+            }
+        }
+    }
 
     fn sums(flips: u32, back: u32, forward: u32, deep: u32, returned: u32) -> Counters {
         let mut sums = Counters::default();
