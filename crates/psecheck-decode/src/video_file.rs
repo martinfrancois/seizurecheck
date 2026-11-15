@@ -7,13 +7,11 @@ use std::time::Duration;
 use psecheck_core::frame::{FieldOrder, Frame, FrameError, FrameFormat, Timestamp};
 
 use crate::apng::{self, Delays, Timing};
-use crate::colour::{self, Components, Tags};
+use crate::colour::{self, Tags};
 use crate::error::{DecodeError, Position, TimestampProblem};
-use crate::ffi::{
-    Fault, FrameFacts, Layout, OpenFault, Picture, Source, StatedFieldOrder, StreamFacts,
-};
-use crate::info::{Notes, PlacedFrames, Rational, VideoInfo};
-use crate::picture::{Backdrop, BackdropLevels, Plan};
+use crate::ffi::{Fault, FrameFacts, Layout, OpenFault, Picture, Source, StreamFacts};
+use crate::info::{Notes, PlacedFrames, VideoInfo};
+use crate::picture::{Backdrop, BackdropLevels, Plan, Reading};
 use crate::timing::{Clock, StoredTime};
 
 /// How long the frames of a looping animated image are repeated after its first pass, unless
@@ -59,9 +57,7 @@ struct Fixed {
     layout: Arc<Layout>,
     plan: Plan,
     tags: Tags,
-    grey_is_rgb: bool,
-    backdrop: BackdropLevels,
-    size: (usize, usize),
+    reading: Reading,
 }
 
 /// The loop of an animated image, in ticks of the time base of the yielded frames.
@@ -159,15 +155,6 @@ fn clock_of(
     Ok((clock, timing))
 }
 
-/// A duration in ticks of a time base, rounded up.
-fn ticks(duration: Duration, clock: &Clock) -> Option<i64> {
-    const NANOSECONDS_PER_SECOND: u128 = 1_000_000_000;
-    let time_base = clock.time_base();
-    let divisor = u128::from(time_base.numerator()) * NANOSECONDS_PER_SECOND;
-    let ticks = (duration.as_nanos() * u128::from(time_base.denominator())).div_ceil(divisor);
-    i64::try_from(ticks).ok()
-}
-
 impl VideoFile {
     /// Opens a file with the default [`Options`].
     ///
@@ -237,7 +224,7 @@ impl VideoFile {
             format,
             tagged,
             time_base: clock.time_base(),
-            frame_rate: Rational::new(facts.frame_rate),
+            frame_rate: facts.frame_rate,
             duration: facts
                 .duration
                 .and_then(|microseconds| u64::try_from(microseconds).ok())
@@ -245,13 +232,8 @@ impl VideoFile {
             frame_count: u64::try_from(facts.frames)
                 .ok()
                 .filter(|&frames| frames > 0),
-            stated_field_order: match facts.field_order {
-                StatedFieldOrder::Unknown => None,
-                StatedFieldOrder::Progressive => Some(FieldOrder::Progressive),
-                StatedFieldOrder::TopFieldFirst => Some(FieldOrder::TopFieldFirst),
-                StatedFieldOrder::BottomFieldFirst => Some(FieldOrder::BottomFieldFirst),
-            },
-            sample_aspect_ratio: Rational::new(first.sample_aspect_ratio),
+            stated_field_order: facts.field_order,
+            sample_aspect_ratio: first.sample_aspect_ratio,
             rotation: facts.rotation,
         };
         let packets_without_data = source.packets_without_data();
@@ -259,13 +241,14 @@ impl VideoFile {
             path,
             options: options.clone(),
             fixed: Fixed {
-                grey_is_rgb: plan.components() == Components::Grey
-                    && colour.matrix == psecheck_core::colour::Matrix::Identity,
-                backdrop: BackdropLevels::new(options.backdrop, colour.range, plan.bit_depth()),
+                reading: Reading {
+                    size,
+                    grey_is_rgb: colour::grey_is_rgb(plan.components(), colour),
+                    backdrop: BackdropLevels::new(options.backdrop, colour.range, plan.bit_depth()),
+                },
                 layout,
                 plan,
                 tags: first.tags,
-                size,
             },
             info,
             clock,
@@ -408,12 +391,7 @@ impl VideoFile {
             return Ok(None);
         }
         self.clock = clock;
-        let read = self.fixed.plan.read(
-            picture,
-            self.fixed.size,
-            self.fixed.grey_is_rgb,
-            self.fixed.backdrop,
-        )?;
+        let read = self.fixed.plan.read(picture, self.fixed.reading)?;
         let timestamp = Timestamp {
             pts,
             time_base: self.clock.time_base(),
@@ -446,7 +424,9 @@ impl VideoFile {
         };
         let looping = match self.looping {
             Some(looping) => looping,
-            None => ticks(self.options.loop_tail, &self.clock)
+            None => self
+                .clock
+                .ticks(self.options.loop_tail)
                 .and_then(|tail| {
                     Some(Loop {
                         length: end.checked_sub(start)?,

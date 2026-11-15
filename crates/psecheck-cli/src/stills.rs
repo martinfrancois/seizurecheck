@@ -11,9 +11,9 @@ use std::num::NonZeroU32;
 use std::path::Path;
 
 use psecheck_core::analysis::{Bounds, FrameTime};
-use psecheck_core::colour::{NARROW_RANGE_BLACK_8_BIT, NARROW_RANGE_LUMA_SPAN_8_BIT, Range};
+use psecheck_core::colour::Range;
 use psecheck_core::conversion::rgb_row;
-use psecheck_core::frame::Frame;
+use psecheck_core::frame::{BitDepth, Frame};
 use psecheck_decode::{Options, VideoFile};
 use psecheck_report::{Still, StillImage, Time, Window};
 
@@ -100,7 +100,7 @@ fn scaled(frame: &Frame) -> Scaled {
     let rows = usize::try_from(height).expect("a still fits in memory");
     let mut sums = vec![[0u32; 3]; columns * rows];
     let mut counts = vec![0u32; columns * rows];
-    let to_eight_bits = EightBits::new(format.colour.range, format.bit_depth.max_code());
+    let to_eight_bits = EightBits::new(format.colour.range, format.bit_depth);
     let block = usize::try_from(factor).expect("a small factor");
     let mut row = Vec::new();
     for y in 0..usize::try_from(format.height).expect("a frame fits in memory") {
@@ -141,20 +141,11 @@ struct EightBits {
 }
 
 impl EightBits {
-    fn new(range: Range, max_code: u16) -> Self {
-        match range {
-            Range::Full => Self {
-                black: 0,
-                span: u32::from(max_code),
-            },
-            // Black and white of 8 bits, scaled to the depth.
-            Range::Narrow => {
-                let scale = (u32::from(max_code) + 1) / 256;
-                Self {
-                    black: NARROW_RANGE_BLACK_8_BIT * scale,
-                    span: NARROW_RANGE_LUMA_SPAN_8_BIT * scale,
-                }
-            }
+    fn new(range: Range, bit_depth: BitDepth) -> Self {
+        let black = range.black(bit_depth);
+        Self {
+            black: u32::from(black),
+            span: u32::from(range.white(bit_depth) - black),
         }
     }
 
@@ -187,24 +178,29 @@ fn outline(bounds: Bounds, scaled: &Scaled) -> Option<Window> {
 mod tests {
     use super::EightBits;
     use psecheck_core::colour::Range;
+    use psecheck_core::frame::BitDepth;
+
+    fn depth(bits: u8) -> BitDepth {
+        BitDepth::new(bits).expect("a depth from 8 to 16 bits")
+    }
 
     #[test]
     fn narrow_range_black_and_white_become_0_and_255() {
-        let eight = EightBits::new(Range::Narrow, 255);
+        let eight = EightBits::new(Range::Narrow, depth(8));
         assert_eq!(eight.convert(16), 0);
         assert_eq!(eight.convert(235), 255);
         assert_eq!(eight.convert(0), 0);
         assert_eq!(eight.convert(255), 255);
-        let ten = EightBits::new(Range::Narrow, 1023);
+        let ten = EightBits::new(Range::Narrow, depth(10));
         assert_eq!(ten.convert(64), 0);
         assert_eq!(ten.convert(940), 255);
     }
 
     #[test]
     fn full_range_keeps_8_bits_and_scales_deeper_samples() {
-        let eight = EightBits::new(Range::Full, 255);
+        let eight = EightBits::new(Range::Full, depth(8));
         assert_eq!(eight.convert(128), 128);
-        let sixteen = EightBits::new(Range::Full, 65535);
+        let sixteen = EightBits::new(Range::Full, depth(16));
         assert_eq!(sixteen.convert(65535), 255);
         assert_eq!(sixteen.convert(32896), 128);
     }

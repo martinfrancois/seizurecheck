@@ -32,6 +32,30 @@ impl fmt::Display for Position {
     }
 }
 
+/// A colour property of a file, which says how its stored values relate to light.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ColourProperty {
+    /// The red, green and blue the content is mastered in.
+    Primaries,
+    /// The curve between signal level and light.
+    TransferFunction,
+    /// How R'G'B' is stored.
+    Matrix,
+    /// Which code values stand for black and white.
+    Range,
+}
+
+impl fmt::Display for ColourProperty {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str(match self {
+            Self::Primaries => "primaries",
+            Self::TransferFunction => "transfer function",
+            Self::Matrix => "matrix",
+            Self::Range => "range",
+        })
+    }
+}
+
 /// Why a timestamp could not be given to a frame.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TimestampProblem {
@@ -146,8 +170,8 @@ pub enum DecodeError {
     },
     /// The file states a colour property the analysis core has no description for.
     UnsupportedColour {
-        /// Which property: the primaries, the transfer function, the matrix or the range.
-        property: &'static str,
+        /// Which property.
+        property: ColourProperty,
         /// FFmpeg's name for the stated value.
         tag: String,
     },

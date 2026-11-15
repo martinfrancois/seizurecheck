@@ -117,7 +117,7 @@ encode h264-444-8.mkv yuv444p 16x8 3 -vf "$bt709" "${x264[@]}"
 encode h264-420-10.mkv yuv420p10le 16x8 3 -vf "$bt709" "${x264[@]}"
 encode hevc-420-10-bt2020-pq.mkv yuv420p10le 64x32 3 \
   -vf "$(tags tv bt2020 smpte2084 bt2020nc)" \
-  -c:v libx265 -preset medium -x265-params lossless=1:log-level=error
+  -c:v libx265 -preset medium -x265-params lossless=1:log-level=error:info=0
 encode vp9-420-8.webm yuv420p 16x8 3 -vf "$bt709" -c:v libvpx-vp9 -lossless 1
 encode vp9-444-10.webm yuv444p10le 16x8 3 -vf "$bt709" -c:v libvpx-vp9 -lossless 1
 av1=(-c:v libaom-av1 -cpu-used 8 -aom-params lossless=1)
@@ -165,7 +165,7 @@ encode vp8.webm yuv420p 64x32 3 -c:v libvpx -crf 10 -b:v 400k
 encode mpeg2-program-stream.mpg yuv420p 64x32 9 -c:v mpeg2video -q:v 2 -f vob  # mpeg
 encode mpeg4-bare.m4v yuv420p 64x32 3 -c:v mpeg4 -q:v 4 -f m4v                 # m4v
 encode hevc-bare.hevc yuv420p 64x32 3 \
-  -c:v libx265 -preset medium -x265-params lossless=1:log-level=error -f hevc  # hevc
+  -c:v libx265 -preset medium -x265-params lossless=1:log-level=error:info=0 -f hevc  # hevc
 encode av1-bare.obu yuv420p 64x32 3 "${av1[@]}" -f obu                         # obu
 encode av1.ivf yuv420p 64x32 3 "${av1[@]}" -f ivf                              # ivf
 encode h264.flv yuv420p 16x8 3 "${x264[@]}" -f flv                             # flv

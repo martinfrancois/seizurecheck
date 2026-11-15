@@ -11,6 +11,7 @@ use std::io::{self, BufReader, Read};
 use std::path::Path;
 
 use crate::error::TimestampProblem;
+use crate::info::Rational;
 
 /// The ticks per second FFmpeg reads an animated PNG in.
 const FFMPEG_TICKS_PER_SECOND: i64 = 100_000;
@@ -52,11 +53,11 @@ impl Timing {
     /// grid: each frame gets the time the file states.
     pub(crate) fn clock_base(
         &self,
-        time_base: (i32, i32),
-        frame_rate: (i32, i32),
-    ) -> ((i32, i32), (i32, i32)) {
+        time_base: Option<Rational>,
+        frame_rate: Option<Rational>,
+    ) -> (Option<Rational>, Option<Rational>) {
         match self {
-            Self::Exact(delays) => ((1, delays.ticks_per_second), (0, 0)),
+            Self::Exact(delays) => (Rational::new((1, delays.ticks_per_second)), None),
             Self::AsRead | Self::Rounded(_) => (time_base, frame_rate),
         }
     }

@@ -74,12 +74,7 @@ impl Pin {
     /// Reads the text of a pin file.
     pub fn parse(text: &str) -> Result<Self, String> {
         let pin: Self = toml::from_str(text).map_err(|error| error.to_string())?;
-        if !is_name(&pin.release) {
-            return Err(format!(
-                "the release {:?} has a character outside A-Z, a-z, 0-9, '.', '_' and '-'",
-                pin.release
-            ));
-        }
+        check_name("release", &pin.release)?;
         if !pin.url.starts_with("https://") {
             return Err(format!(
                 "the address {:?} does not start with https://",
@@ -93,11 +88,7 @@ impl Pin {
             ));
         }
         for (target, digest) in &pin.digests {
-            if !is_name(target) {
-                return Err(format!(
-                    "the target {target:?} has a character outside A-Z, a-z, 0-9, '.', '_' and '-'"
-                ));
-            }
+            check_name("target", target)?;
             if !is_digest(digest) {
                 return Err(format!(
                     "the digest of {target} is not {DIGEST_HEX_DIGITS} lower-case hexadecimal digits"
@@ -138,6 +129,17 @@ impl Archive {
 pub(crate) fn is_name(text: &str) -> bool {
     text.chars()
         .all(|character| character.is_ascii_alphanumeric() || "._-".contains(character))
+}
+
+/// Refuses a name that [`is_name`] does not allow, saying what it names.
+fn check_name(what: &str, name: &str) -> Result<(), String> {
+    if is_name(name) {
+        Ok(())
+    } else {
+        Err(format!(
+            "the {what} {name:?} has a character outside A-Z, a-z, 0-9, '.', '_' and '-'"
+        ))
+    }
 }
 
 pub(crate) fn is_digest(text: &str) -> bool {

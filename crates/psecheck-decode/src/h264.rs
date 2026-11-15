@@ -55,6 +55,13 @@ mod unit_type {
 
 /// The low five bits of a unit's header byte are its type.
 const TYPE_BITS: u8 = 0b1_1111;
+
+/// The two kinds of parameter set a configuration record of MP4 counts, in its order, each with
+/// the bits of its count.
+const COUNTED_SETS: [(u8, u8); 2] = [
+    (0b1_1111, unit_type::SEQUENCE_PARAMETER_SET),
+    (0xff, unit_type::PICTURE_PARAMETER_SET),
+];
 /// The highest number of a picture parameter set, `pic_parameter_set_id` in the words of
 /// H.264. FFmpeg refuses a higher one (`MAX_PPS_COUNT` in `libavcodec/h264_ps.h`).
 const MAX_PICTURE_SET_NUMBER: u32 = 255;
@@ -115,7 +122,7 @@ impl FrameNumbers {
     /// record, in which case FFmpeg does not take the size of the lengths from the record.
     fn read_record(&mut self, sets: &[u8]) -> Option<()> {
         let mut rest = sets;
-        for count_bits in [0b1_1111, 0xff] {
+        for (count_bits, _) in COUNTED_SETS {
             // FFmpeg reads a count that is missing at the end as 0.
             let Some((&count, after)) = rest.split_first() else {
                 break;
@@ -323,23 +330,24 @@ fn split_at_start_codes(data: &[u8]) -> Option<(&[u8], &[u8])> {
 /// and one picture parameter set. FFmpeg takes such a packet of a stream with lengths as a new
 /// configuration, by this test (`h264_decode_frame` and `is_avcc_extradata` in
 /// `libavcodec/h264dec.c`).
+///
+/// FFmpeg also tests that the packet has at least 9 bytes. A packet that passes the test below
+/// has at least 13: 5 before the counts, the two counts, and for each kind of set a length of
+/// two bytes and a header byte. A sequence set of length 0 lends the header byte it is tested
+/// by to what follows. The last one lends it to the picture set count, and as a sequence set's
+/// header it counts at least 7 picture sets; an earlier one makes the next length at least
+/// 0x0700 bytes.
 fn is_configuration_record(data: &[u8]) -> bool {
-    /// FFmpeg tests no shorter packet.
-    const SHORTEST: usize = 9;
     /// A unit's header byte without the two bits that say whether others depend on it.
     const WITHOUT_REFERENCE_BITS: u8 = 0b1001_1111;
     let [1, _, 0, _, sizes, counted @ ..] = data else {
         return false;
     };
-    if data.len() < SHORTEST || sizes & 0b1111_1100 != 0b1111_1100 {
+    if sizes & 0b1111_1100 != 0b1111_1100 {
         return false;
     }
     let mut rest = counted;
-    let kinds = [
-        (0b1_1111, unit_type::SEQUENCE_PARAMETER_SET),
-        (0xff, unit_type::PICTURE_PARAMETER_SET),
-    ];
-    for (count_bits, kind) in kinds {
+    for (count_bits, kind) in COUNTED_SETS {
         let Some((&count, after)) = rest.split_first() else {
             return false;
         };

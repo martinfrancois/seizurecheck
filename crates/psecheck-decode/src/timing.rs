@@ -10,9 +10,12 @@
 //! `docs/adr/0169-a-frame-time-that-does-not-rise-takes-its-decoding-time-one-frame-on.md` and
 //! `docs/adr/0171-a-repeated-frame-time-shown-for-less-than-one-frame-is-placed-one-frame-on.md`.
 
+use std::time::Duration;
+
 use psecheck_core::frame::TimeBase;
 
 use crate::error::TimestampProblem;
+use crate::info::Rational;
 
 /// A frame duration has to span at least this many ticks of the container before stored times
 /// are moved to exact ones. Below it, a stored time is near two frame times at once.
@@ -76,15 +79,17 @@ fn greatest_common_divisor(mut a: i64, mut b: i64) -> i64 {
 
 impl Clock {
     /// A clock for a stream with this time base in seconds per tick and this stated frame rate
-    /// in frames per second. A frame rate with a 0 means the file states none.
+    /// in frames per second. It divides by both parts of each, and relies on `Rational::new`,
+    /// which gives a fraction only when both parts are above zero.
     pub(crate) fn new(
-        time_base: (i32, i32),
-        frame_rate: (i32, i32),
+        time_base: Option<Rational>,
+        frame_rate: Option<Rational>,
     ) -> Result<Self, TimestampProblem> {
-        let (seconds, ticks) = (i64::from(time_base.0), i64::from(time_base.1));
-        if seconds <= 0 || ticks <= 0 {
-            return Err(TimestampProblem::InvalidTimeBase);
-        }
+        let time_base = time_base.ok_or(TimestampProblem::InvalidTimeBase)?;
+        let (seconds, ticks) = (
+            i64::from(time_base.numerator),
+            i64::from(time_base.denominator),
+        );
         let stored = Self {
             time_base: time_base_of(seconds, ticks).ok_or(TimestampProblem::InvalidTimeBase)?,
             ticks_per_stored_tick: 1,
@@ -100,10 +105,13 @@ impl Clock {
             placed_last: false,
             placed: None,
         };
-        let (frames, per_seconds) = (i64::from(frame_rate.0), i64::from(frame_rate.1));
-        if frames <= 0 || per_seconds <= 0 {
+        let Some(frame_rate) = frame_rate else {
             return Ok(stored);
-        }
+        };
+        let (frames, per_seconds) = (
+            i64::from(frame_rate.numerator),
+            i64::from(frame_rate.denominator),
+        );
         // One frame lasts `per_seconds / frames` seconds, which is
         // `frame_ticks / frame_parts` ticks of the stream.
         let frame_ticks = per_seconds * ticks;
@@ -132,6 +140,15 @@ impl Clock {
     /// The time base of the yielded frames.
     pub(crate) fn time_base(&self) -> TimeBase {
         self.time_base
+    }
+
+    /// A duration in ticks of [`Self::time_base`], rounded up.
+    pub(crate) fn ticks(&self, duration: Duration) -> Option<i64> {
+        const NANOSECONDS_PER_SECOND: u128 = 1_000_000_000;
+        let divisor = u128::from(self.time_base.numerator()) * NANOSECONDS_PER_SECOND;
+        let ticks =
+            (duration.as_nanos() * u128::from(self.time_base.denominator())).div_ceil(divisor);
+        i64::try_from(ticks).ok()
     }
 
     /// How many frames got a time that was worked out from the frame before.
@@ -331,6 +348,12 @@ fn time_base_of(numerator: i64, denominator: i64) -> Option<TimeBase> {
 mod tests {
     use super::*;
 
+    /// A clock for a time base and a frame rate as FFmpeg gives them, with a 0 for a value the
+    /// file does not state.
+    fn clock_at(time_base: (i32, i32), frame_rate: (i32, i32)) -> Result<Clock, TimestampProblem> {
+        Clock::new(Rational::new(time_base), Rational::new(frame_rate))
+    }
+
     fn at(pts: i64, duration: i64) -> StoredTime {
         StoredTime {
             pts: Some(pts),
@@ -351,7 +374,7 @@ mod tests {
 
     #[test]
     fn millisecond_times_at_30000_over_1001_become_exact() {
-        let mut clock = Clock::new((1, 1000), (30000, 1001)).unwrap();
+        let mut clock = clock_at((1, 1000), (30000, 1001)).unwrap();
         assert_eq!(clock.time_base(), time_base(1, 30000));
         // What Matroska stores for the first frames: each time rounded to a millisecond.
         let stored = [0, 33, 67, 100, 133, 167, 200, 234, 267];
@@ -367,7 +390,7 @@ mod tests {
 
     #[test]
     fn the_second_of_two_stored_times_at_one_grid_point_stays_as_stored() {
-        let mut clock = Clock::new((1, 1000), (30000, 1001)).unwrap();
+        let mut clock = clock_at((1, 1000), (30000, 1001)).unwrap();
         // 33 ms and 34 ms are both less than a millisecond from 1001/30000 s. A file with a
         // variable frame rate can hold both.
         let times: Vec<i64> = [0, 33, 34, 67]
@@ -379,7 +402,7 @@ mod tests {
 
     #[test]
     fn a_stored_time_that_does_not_increase_is_still_refused_at_a_taken_grid_point() {
-        let mut clock = Clock::new((1, 1000), (30000, 1001)).unwrap();
+        let mut clock = clock_at((1, 1000), (30000, 1001)).unwrap();
         clock.stamp(at(0, 0)).unwrap();
         clock.stamp(at(34, 0)).unwrap();
         let not_increasing = Err(TimestampProblem::NotIncreasing {
@@ -393,7 +416,7 @@ mod tests {
 
     #[test]
     fn a_time_one_stream_tick_off_the_grid_stays_as_stored() {
-        let mut clock = Clock::new((1, 1000), (30000, 1001)).unwrap();
+        let mut clock = clock_at((1, 1000), (30000, 1001)).unwrap();
         assert_eq!(clock.stamp(at(0, 33)), Ok(0));
         // 34 ms is 1,020 ticks, 19 from the grid at 1,001: less than the 30 of one millisecond.
         assert_eq!(clock.stamp(at(34, 33)), Ok(1001));
@@ -403,7 +426,7 @@ mod tests {
 
     #[test]
     fn a_time_exactly_one_stream_tick_off_the_grid_stays_as_stored() {
-        let mut clock = Clock::new((1, 1000), (30000, 1001)).unwrap();
+        let mut clock = clock_at((1, 1000), (30000, 1001)).unwrap();
         assert_eq!(clock.stamp(at(0, 0)), Ok(0));
         // Frame 30 is at 1,001 ms to the tick. The milliseconds before and after it are one
         // stream tick away, which is the limit itself.
@@ -414,7 +437,7 @@ mod tests {
 
     #[test]
     fn a_video_that_does_not_start_at_zero_is_counted_from_its_first_frame() {
-        let mut clock = Clock::new((1, 1000), (30000, 1001)).unwrap();
+        let mut clock = clock_at((1, 1000), (30000, 1001)).unwrap();
         assert_eq!(clock.stamp(at(1000, 33)), Ok(30_000));
         assert_eq!(clock.stamp(at(1033, 33)), Ok(31_001));
         assert_eq!(clock.stamp(at(1067, 33)), Ok(32_002));
@@ -423,7 +446,7 @@ mod tests {
 
     #[test]
     fn a_time_base_that_holds_the_frame_rate_is_kept() {
-        let mut clock = Clock::new((1, 30000), (30000, 1001)).unwrap();
+        let mut clock = clock_at((1, 30000), (30000, 1001)).unwrap();
         assert_eq!(clock.time_base(), time_base(1, 30000));
         assert_eq!(clock.stamp(at(0, 1001)), Ok(0));
         // Off the grid on purpose: nothing moves a stored time here.
@@ -432,7 +455,7 @@ mod tests {
 
     #[test]
     fn variable_frame_times_stay_as_stored() {
-        let mut clock = Clock::new((1, 1000), (25, 1)).unwrap();
+        let mut clock = clock_at((1, 1000), (25, 1)).unwrap();
         assert_eq!(clock.time_base(), time_base(1, 1000));
         let times: Vec<i64> = [0, 40, 120, 160, 400]
             .iter()
@@ -446,37 +469,37 @@ mod tests {
     #[test]
     fn a_frame_rate_faster_than_two_stream_ticks_per_frame_keeps_the_stored_times() {
         // 1,001/1,500 of a millisecond per frame.
-        let mut clock = Clock::new((1, 1000), (1_500_000, 1001)).unwrap();
+        let mut clock = clock_at((1, 1000), (1_500_000, 1001)).unwrap();
         assert_eq!(clock.time_base(), time_base(1, 1000));
         assert_eq!(clock.stamp(at(0, 0)), Ok(0));
         assert_eq!(clock.stamp(at(1, 0)), Ok(1));
         // Exactly two ticks per frame would be a whole number of ticks, so the rates on either
         // side of the limit are used: 1.998 ms per frame keeps the stored times, and 2.002 ms
         // per frame gets the finer time base.
-        let clock = Clock::new((1, 1000), (501_000, 1001)).unwrap();
+        let clock = clock_at((1, 1000), (501_000, 1001)).unwrap();
         assert_eq!(clock.time_base(), time_base(1, 1000));
-        let clock = Clock::new((1, 1000), (500_000, 1001)).unwrap();
+        let clock = clock_at((1, 1000), (500_000, 1001)).unwrap();
         assert_eq!(clock.time_base(), time_base(1, 500_000));
     }
 
     #[test]
     fn no_stated_frame_rate_keeps_the_stored_times() {
-        let mut clock = Clock::new((1, 90000), (0, 0)).unwrap();
+        let mut clock = clock_at((1, 90000), (0, 0)).unwrap();
         assert_eq!(clock.time_base(), time_base(1, 90000));
         assert_eq!(clock.stamp(at(129_600, 3600)), Ok(129_600));
     }
 
     #[test]
     fn a_time_base_is_given_in_lowest_terms() {
-        let clock = Clock::new((1001, 30000), (30000, 1001)).unwrap();
+        let clock = clock_at((1001, 30000), (30000, 1001)).unwrap();
         assert_eq!(clock.time_base(), time_base(1001, 30000));
-        let clock = Clock::new((2, 50), (25, 1)).unwrap();
+        let clock = clock_at((2, 50), (25, 1)).unwrap();
         assert_eq!(clock.time_base(), time_base(1, 25));
     }
 
     #[test]
     fn frames_without_any_time_follow_the_durations() {
-        let mut clock = Clock::new((1, 1_200_000), (25, 1)).unwrap();
+        let mut clock = clock_at((1, 1_200_000), (25, 1)).unwrap();
         let untimed = StoredTime {
             duration: 48_000,
             ..NO_TIME
@@ -489,7 +512,7 @@ mod tests {
 
     #[test]
     fn the_best_effort_time_comes_before_an_estimate() {
-        let mut clock = Clock::new((1, 25), (25, 1)).unwrap();
+        let mut clock = clock_at((1, 25), (25, 1)).unwrap();
         let best_effort = |time| StoredTime {
             pts: None,
             best_effort: Some(time),
@@ -509,21 +532,21 @@ mod tests {
 
     #[test]
     fn an_estimate_without_a_duration_uses_the_stated_frame_rate() {
-        let mut clock = Clock::new((1, 1000), (25, 1)).unwrap();
+        let mut clock = clock_at((1, 1000), (25, 1)).unwrap();
         assert_eq!(clock.stamp(at(0, 0)), Ok(0));
         assert_eq!(clock.stamp(NO_TIME), Ok(40));
     }
 
     #[test]
     fn an_estimate_with_nothing_to_go_by_is_an_error() {
-        let mut clock = Clock::new((1, 1000), (0, 0)).unwrap();
+        let mut clock = clock_at((1, 1000), (0, 0)).unwrap();
         assert_eq!(clock.stamp(at(0, 0)), Ok(0));
         assert_eq!(clock.stamp(NO_TIME), Err(TimestampProblem::CannotEstimate));
     }
 
     #[test]
     fn a_time_that_does_not_rise_is_an_error() {
-        let mut clock = Clock::new((1, 1000), (25, 1)).unwrap();
+        let mut clock = clock_at((1, 1000), (25, 1)).unwrap();
         assert_eq!(clock.stamp(at(40, 40)), Ok(40));
         assert_eq!(
             clock.stamp(at(40, 40)),
@@ -544,7 +567,7 @@ mod tests {
 
     #[test]
     fn negative_times_are_kept_and_reach_the_grid_too() {
-        let mut clock = Clock::new((1, 1000), (30000, 1001)).unwrap();
+        let mut clock = clock_at((1, 1000), (30000, 1001)).unwrap();
         assert_eq!(clock.stamp(at(-67, 33)), Ok(-2010));
         assert_eq!(clock.stamp(at(-34, 33)), Ok(-2010 + 1001));
         assert_eq!(clock.stamp(at(0, 33)), Ok(-2010 + 2002));
@@ -552,7 +575,7 @@ mod tests {
 
     #[test]
     fn a_second_pass_starts_where_the_first_ended() {
-        let mut clock = Clock::new((1, 100), (10, 1)).unwrap();
+        let mut clock = clock_at((1, 100), (10, 1)).unwrap();
         for pts in [0, 10, 20] {
             clock.stamp(at(pts, 10)).unwrap();
         }
@@ -566,14 +589,14 @@ mod tests {
 
     #[test]
     fn a_last_frame_without_a_duration_has_no_end() {
-        let mut clock = Clock::new((1, 100), (0, 0)).unwrap();
+        let mut clock = clock_at((1, 100), (0, 0)).unwrap();
         clock.stamp(at(0, 0)).unwrap();
         assert_eq!(clock.end(), None);
     }
 
     #[test]
     fn times_beyond_64_bits_are_an_error() {
-        let mut clock = Clock::new((1, 1000), (30000, 1001)).unwrap();
+        let mut clock = clock_at((1, 1000), (30000, 1001)).unwrap();
         assert_eq!(clock.stamp(at(0, 0)), Ok(0));
         assert_eq!(
             clock.stamp(at(i64::MAX / 2, 0)),
@@ -593,7 +616,7 @@ mod tests {
     /// A clock for 25 frames per second in ticks of 1/90,000 s, 3,600 ticks per frame, after
     /// three frames at 0, 3,600 and 7,200.
     fn after_three_frames() -> Clock {
-        let mut clock = Clock::new((1, 90_000), (25, 1)).unwrap();
+        let mut clock = clock_at((1, 90_000), (25, 1)).unwrap();
         for pts in [0, 3600, 7200] {
             clock.stamp(decoded_at(pts, pts)).unwrap();
         }
@@ -667,7 +690,7 @@ mod tests {
         }
         // 66 and 67 ms both land on the grid point 2,002 at 30,000/1,001 frames per second, and
         // 66 ms is still a step back.
-        let mut clock = Clock::new((1, 1000), (30_000, 1001)).unwrap();
+        let mut clock = clock_at((1, 1000), (30_000, 1001)).unwrap();
         for pts in [0, 33, 67] {
             clock.stamp(decoded_at(pts, pts)).unwrap();
         }
@@ -696,7 +719,7 @@ mod tests {
         // The frame before has no timestamp of its own: FFmpeg or the clock worked its time out,
         // so the file stores no repeat.
         for before in [Some(7200), None] {
-            let mut clock = Clock::new((1, 90_000), (25, 1)).unwrap();
+            let mut clock = clock_at((1, 90_000), (25, 1)).unwrap();
             for pts in [0, 3600] {
                 clock.stamp(decoded_at(pts, pts)).unwrap();
             }
@@ -825,7 +848,7 @@ mod tests {
         for case in cases {
             let [first, second, third, next] = case.stored;
             for best_effort in case.best_efforts {
-                let mut clock = Clock::new(case.time_base, case.frame_rate).unwrap();
+                let mut clock = clock_at(case.time_base, case.frame_rate).unwrap();
                 let times: Vec<i64> = [
                     decoded_at(first, first),
                     decoded_at(second, second),
@@ -900,7 +923,7 @@ mod tests {
 
     #[test]
     fn a_repeated_time_without_a_stated_frame_rate_stays_an_error() {
-        let mut clock = Clock::new((1, 90_000), (0, 0)).unwrap();
+        let mut clock = clock_at((1, 90_000), (0, 0)).unwrap();
         clock.stamp(decoded_at(0, 0)).unwrap();
         clock.stamp(decoded_at(3600, 3600)).unwrap();
         assert_eq!(
@@ -933,7 +956,7 @@ mod tests {
     fn a_frame_placed_on_the_finer_grid_of_a_coarse_time_base() {
         // Milliseconds at 30,000/1,001 frames per second: 67 ms is less than one millisecond
         // from frame 2 at 2,002 ticks of 1/30,000 s.
-        let mut clock = Clock::new((1, 1000), (30000, 1001)).unwrap();
+        let mut clock = clock_at((1, 1000), (30000, 1001)).unwrap();
         clock.stamp(decoded_at(0, 0)).unwrap();
         clock.stamp(decoded_at(33, 33)).unwrap();
         assert_eq!(clock.stamp(decoded_at(33, 67)), Ok(2002));
@@ -949,13 +972,21 @@ mod tests {
     }
 
     #[test]
+    fn a_duration_in_ticks_is_rounded_up() {
+        let clock = clock_at((1, 1000), (0, 0)).unwrap();
+        assert_eq!(clock.ticks(Duration::from_millis(5)), Some(5));
+        assert_eq!(clock.ticks(Duration::from_micros(5_001)), Some(6));
+        assert_eq!(clock.ticks(Duration::MAX), None);
+    }
+
+    #[test]
     fn a_time_base_of_zero_is_an_error() {
         assert_eq!(
-            Clock::new((0, 1000), (25, 1)).unwrap_err(),
+            clock_at((0, 1000), (25, 1)).unwrap_err(),
             TimestampProblem::InvalidTimeBase
         );
         assert_eq!(
-            Clock::new((1, 0), (25, 1)).unwrap_err(),
+            clock_at((1, 0), (25, 1)).unwrap_err(),
             TimestampProblem::InvalidTimeBase
         );
     }

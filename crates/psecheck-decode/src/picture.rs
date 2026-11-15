@@ -38,18 +38,10 @@ pub(crate) struct BackdropLevels {
 impl BackdropLevels {
     /// The levels of a backdrop in frames of this range and depth.
     pub(crate) fn new(backdrop: Backdrop, range: Range, bit_depth: BitDepth) -> Self {
-        /// Black and nominal white of an 8-bit narrow-range signal (ITU-R BT.709-6, 4.6).
-        /// Deeper signals scale both by a power of two.
-        const NARROW_8_BIT: (u16, u16) = (16, 235);
-        let scale = bit_depth.bits() - BitDepth::MIN;
-        let (black, white) = match range {
-            Range::Narrow => (NARROW_8_BIT.0 << scale, NARROW_8_BIT.1 << scale),
-            Range::Full => (0, bit_depth.max_code()),
-        };
         Self {
             level: match backdrop {
-                Backdrop::White => white,
-                Backdrop::Black => black,
+                Backdrop::White => range.white(bit_depth),
+                Backdrop::Black => range.black(bit_depth),
             },
             neutral: 1 << (bit_depth.bits() - 1),
         }
@@ -164,6 +156,18 @@ pub(crate) struct Plan {
     bit_depth: BitDepth,
     samples: Samples,
     alpha: Option<Reader>,
+}
+
+/// What every picture of a file is read into.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Reading {
+    /// The picture's width and height in pixels, neither of which may be 0.
+    pub(crate) size: (usize, usize),
+    /// Whether a grey picture becomes a frame of equal R', G' and B'. Otherwise it becomes
+    /// Y'CbCr with chroma planes that hold no colour.
+    pub(crate) grey_is_rgb: bool,
+    /// What a pixel that is not opaque is shown over.
+    pub(crate) backdrop: BackdropLevels,
 }
 
 /// The samples of a picture, and whether any of its pixels was not opaque.
@@ -330,17 +334,12 @@ impl Plan {
     }
 
     /// Reads a picture.
-    ///
-    /// `size` is the picture's width and height in pixels, neither of which may be 0.
-    /// `grey_is_rgb` makes a grey picture a frame of equal R', G' and B'. Otherwise it becomes
-    /// Y'CbCr with chroma planes that hold no colour.
-    pub(crate) fn read(
-        &self,
-        picture: &Picture,
-        size: (usize, usize),
-        grey_is_rgb: bool,
-        backdrop: BackdropLevels,
-    ) -> Result<Read, DecodeError> {
+    pub(crate) fn read(&self, picture: &Picture, reading: Reading) -> Result<Read, DecodeError> {
+        let Reading {
+            size,
+            grey_is_rgb,
+            backdrop,
+        } = reading;
         let max = self.bit_depth.max_code();
         let alpha = self
             .alpha

@@ -144,7 +144,7 @@ fn check_adr() -> ExitCode {
 }
 
 fn fetch_ffmpeg() -> ExitCode {
-    match fetched_ffmpeg() {
+    match fetch_pinned_ffmpeg() {
         Ok(message) => {
             println!("{message}");
             ExitCode::SUCCESS
@@ -156,7 +156,8 @@ fn fetch_ffmpeg() -> ExitCode {
     }
 }
 
-fn fetched_ffmpeg() -> Result<String, String> {
+/// Fetches the FFmpeg build that the pin file names for this platform, and says where it is.
+fn fetch_pinned_ffmpeg() -> Result<String, String> {
     let pin_file = repository().join(ffmpeg::PIN_FILE);
     let text = fs::read_to_string(&pin_file)
         .map_err(|error| format!("cannot read {}: {error}", pin_file.display()))?;

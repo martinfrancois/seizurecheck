@@ -7,6 +7,8 @@
 
 use core::fmt;
 
+use crate::frame::BitDepth;
+
 /// How a frame's stored colour values relate to light.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ColourDescription {
@@ -129,10 +131,10 @@ pub(crate) const BT2020_LUMA_WEIGHTS: LumaWeights = LumaWeights {
 
 /// The code value of black in a narrow-range 8-bit signal (ITU-R BT.709-6,
 /// 4.6). Deeper signals scale it by a power of two.
-pub const NARROW_RANGE_BLACK_8_BIT: u32 = 16;
+pub(crate) const NARROW_RANGE_BLACK_8_BIT: u32 = 16;
 /// The code values between black and nominal white of narrow-range 8-bit
 /// R', G', B' or Y' (ITU-R BT.709-6, 4.6).
-pub const NARROW_RANGE_LUMA_SPAN_8_BIT: u32 = 219;
+pub(crate) const NARROW_RANGE_LUMA_SPAN_8_BIT: u32 = 219;
 /// The code values that narrow-range 8-bit Cb and Cr span (ITU-R BT.709-6,
 /// 4.6).
 pub(crate) const NARROW_RANGE_CHROMA_SPAN_8_BIT: u32 = 224;
@@ -145,4 +147,59 @@ pub enum Range {
     Narrow,
     /// Black at 0 and white at the highest code value.
     Full,
+}
+
+impl Range {
+    /// The code value of black in R', G', B' or Y' at this depth.
+    #[must_use]
+    pub fn black(self, bit_depth: BitDepth) -> u16 {
+        match self {
+            Self::Narrow => narrow_range(NARROW_RANGE_BLACK_8_BIT, bit_depth),
+            Self::Full => 0,
+        }
+    }
+
+    /// The code value of nominal white in R', G', B' or Y' at this depth.
+    #[must_use]
+    pub fn white(self, bit_depth: BitDepth) -> u16 {
+        match self {
+            Self::Narrow => narrow_range(
+                NARROW_RANGE_BLACK_8_BIT + NARROW_RANGE_LUMA_SPAN_8_BIT,
+                bit_depth,
+            ),
+            Self::Full => bit_depth.max_code(),
+        }
+    }
+}
+
+/// An 8-bit narrow-range code value at a depth: deeper signals scale it by a
+/// power of two (ITU-R BT.709-6, 4.6).
+fn narrow_range(eight_bit: u32, bit_depth: BitDepth) -> u16 {
+    u16::try_from(eight_bit << (bit_depth.bits() - BitDepth::MIN))
+        .expect("a narrow-range level below 256 scaled to at most 16 bits fits")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn depth(bits: u8) -> BitDepth {
+        BitDepth::new(bits).expect("a depth from 8 to 16 bits")
+    }
+
+    #[test]
+    fn narrow_range_black_and_white_scale_with_the_depth() {
+        for (bits, black, white) in [(8, 16, 235), (10, 64, 940), (16, 4_096, 60_160)] {
+            assert_eq!(Range::Narrow.black(depth(bits)), black, "{bits} bits");
+            assert_eq!(Range::Narrow.white(depth(bits)), white, "{bits} bits");
+        }
+    }
+
+    #[test]
+    fn full_range_runs_from_zero_to_the_highest_code_value() {
+        for (bits, white) in [(8, 255), (12, 4_095)] {
+            assert_eq!(Range::Full.black(depth(bits)), 0, "{bits} bits");
+            assert_eq!(Range::Full.white(depth(bits)), white, "{bits} bits");
+        }
+    }
 }

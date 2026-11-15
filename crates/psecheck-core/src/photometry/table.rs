@@ -10,7 +10,7 @@ use super::{
     HLG_PEAK_CD_M2, HLG_SCENE_FRACTION_BITS, LUMINANCE_UNITS_PER_CD_M2, MAX_LIGHT, PQ_PEAK_CD_M2,
     PhotometricModel, SDR_WHITE_CD_M2, SYSTEM_GAMMA_STEP_BITS,
 };
-use crate::colour::{NARROW_RANGE_BLACK_8_BIT, NARROW_RANGE_LUMA_SPAN_8_BIT, Range};
+use crate::colour::Range;
 use crate::frame::BitDepth;
 
 /// IEC 61966-2-1: signal levels up to this one are on the linear part.
@@ -78,16 +78,9 @@ pub(super) fn build(model: PhotometricModel, bit_depth: BitDepth, range: Range) 
     reason = "table building; one IEEE 754 subtraction and division, the same on every platform"
 )]
 fn signal_level(code: u16, bit_depth: BitDepth, range: Range) -> f64 {
-    let code = f64::from(code);
-    match range {
-        Range::Full => code / f64::from(bit_depth.max_code()),
-        Range::Narrow => {
-            let scale = 1_u32 << (bit_depth.bits() - BitDepth::MIN);
-            let black = f64::from(NARROW_RANGE_BLACK_8_BIT * scale);
-            let span = f64::from(NARROW_RANGE_LUMA_SPAN_8_BIT * scale);
-            f64::max((code - black) / span, 0.0)
-        }
-    }
+    let black = range.black(bit_depth);
+    let span = f64::from(range.white(bit_depth) - black);
+    f64::max((f64::from(code) - f64::from(black)) / span, 0.0)
 }
 
 /// The table entry for a signal level: the screen's light in units of

@@ -12,9 +12,11 @@ sound from anywhere else.
 
 - Licence: Apache-2.0, like the rest of psecheck. The copyright is the one in `NOTICE` at the
   repository root.
-- The H.264 and HEVC files carry a line of text that the x264 and x265 encoders write into
-  every stream they make, with their version and settings. It describes the encoder and is not
-  content.
+- The H.264 files carry a line of text that the x264 encoder writes into every stream it makes,
+  with its version and settings. It describes the encoder and is not content. The HEVC files
+  leave out the same text of the x265 encoder (`info=0`), because it also names the processor
+  features of the machine that ran the script, which would make the bytes differ between
+  machines.
 
 The script is the record of how each file was made: it holds every FFmpeg command line. It runs a
 fixed FFmpeg in a container, because the FFmpeg that psecheck links has no encoder. The script

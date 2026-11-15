@@ -11,7 +11,7 @@ use std::fmt;
 use ffmpeg_next::color;
 use psecheck_core::colour::{ColourDescription, Matrix, Primaries, Range, Transfer};
 
-use crate::error::DecodeError;
+use crate::error::{ColourProperty, DecodeError};
 
 /// The picture height of standard-definition video of the 625-line television systems.
 ///
@@ -95,17 +95,14 @@ impl fmt::Display for Tags {
                 |tag| tag.name()
             ),
             shown(self.space, color::Space::Unspecified, |tag| tag.name()),
-            shown(self.range, color::Range::Unspecified, |tag| match tag {
-                color::Range::MPEG => Some("narrow"),
-                color::Range::JPEG => Some("full"),
-                color::Range::Unspecified => None,
-            }),
+            shown(self.range, color::Range::Unspecified, |tag| range_of(tag)
+                .map(range_name)),
         )
     }
 }
 
 /// The enumerator of a tag. A number without one is refused as that number.
-fn named<T>(property: &'static str, tag: Tag<T>) -> Result<T, DecodeError> {
+fn named<T>(property: ColourProperty, tag: Tag<T>) -> Result<T, DecodeError> {
     match tag {
         Tag::Named(enumerator) => Ok(enumerator),
         Tag::Number(number) => Err(unsupported(property, number_text(number))),
@@ -117,32 +114,38 @@ fn tag_name(name: Option<&'static str>, enumerator: impl fmt::Debug) -> String {
     name.map_or_else(|| format!("{enumerator:?}"), str::to_owned)
 }
 
-fn unsupported(property: &'static str, tag: String) -> DecodeError {
+fn unsupported(property: ColourProperty, tag: String) -> DecodeError {
     DecodeError::UnsupportedColour { property, tag }
 }
 
 /// The stated Y'CbCr matrix.
 fn stated_matrix(space: Tag<color::Space>) -> Result<Option<Matrix>, DecodeError> {
     use color::Space;
-    match named("matrix", space)? {
+    match named(ColourProperty::Matrix, space)? {
         Space::Unspecified => Ok(None),
         Space::BT709 => Ok(Some(Matrix::Bt709)),
         Space::BT470BG | Space::SMPTE170M => Ok(Some(Matrix::Bt601)),
         Space::BT2020NCL => Ok(Some(Matrix::Bt2020NonConstant)),
-        other => Err(unsupported("matrix", tag_name(other.name(), other))),
+        other => Err(unsupported(
+            ColourProperty::Matrix,
+            tag_name(other.name(), other),
+        )),
     }
 }
 
 fn stated_primaries(primaries: Tag<color::Primaries>) -> Result<Option<Primaries>, DecodeError> {
     use color::Primaries as Stated;
-    match named("primaries", primaries)? {
+    match named(ColourProperty::Primaries, primaries)? {
         Stated::Unspecified => Ok(None),
         Stated::BT709 => Ok(Some(Primaries::Bt709)),
         // SMPTE 240M has the primaries of SMPTE 170M.
         Stated::SMPTE170M | Stated::SMPTE240M => Ok(Some(Primaries::Bt601Line525)),
         Stated::BT470BG => Ok(Some(Primaries::Bt601Line625)),
         Stated::BT2020 => Ok(Some(Primaries::Bt2020)),
-        other => Err(unsupported("primaries", tag_name(other.name(), other))),
+        other => Err(unsupported(
+            ColourProperty::Primaries,
+            tag_name(other.name(), other),
+        )),
     }
 }
 
@@ -150,7 +153,7 @@ fn stated_transfer(
     transfer: Tag<color::TransferCharacteristic>,
 ) -> Result<Option<Transfer>, DecodeError> {
     use color::TransferCharacteristic as Stated;
-    match named("transfer function", transfer)? {
+    match named(ColourProperty::TransferFunction, transfer)? {
         Stated::Unspecified => Ok(None),
         // The standard-dynamic-range television systems. All are made for the same display.
         Stated::BT709
@@ -164,18 +167,31 @@ fn stated_transfer(
         Stated::SMPTE2084 => Ok(Some(Transfer::Pq)),
         Stated::ARIB_STD_B67 => Ok(Some(Transfer::Hlg)),
         other => Err(unsupported(
-            "transfer function",
+            ColourProperty::TransferFunction,
             tag_name(other.name(), other),
         )),
     }
 }
 
 fn stated_range(range: Tag<color::Range>) -> Result<Option<Range>, DecodeError> {
-    Ok(match named("range", range)? {
+    Ok(range_of(named(ColourProperty::Range, range)?))
+}
+
+/// How a range is written in a message.
+fn range_name(range: Range) -> &'static str {
+    match range {
+        Range::Narrow => "narrow",
+        Range::Full => "full",
+    }
+}
+
+/// The range a tag stands for, or `None` when it states none.
+fn range_of(tag: color::Range) -> Option<Range> {
+    match tag {
         color::Range::Unspecified => None,
         color::Range::MPEG => Some(Range::Narrow),
         color::Range::JPEG => Some(Range::Full),
-    })
+    }
 }
 
 /// The primaries of a Y'CbCr file that states none: the ones of the system its matrix belongs
@@ -233,6 +249,12 @@ pub(crate) fn describe(
             .unwrap_or(if rgb { Range::Full } else { Range::Narrow }),
     };
     Ok((description, tagged))
+}
+
+/// Whether a grey picture is R', G' and B' at once: [`describe`] gives it the identity matrix
+/// when its tags say so.
+pub(crate) fn grey_is_rgb(components: Components, description: ColourDescription) -> bool {
+    components == Components::Grey && description.matrix == Matrix::Identity
 }
 
 #[cfg(test)]
@@ -355,7 +377,7 @@ mod tests {
         assert_eq!(
             describe(Components::YCbCr, tags, 8),
             Err(DecodeError::UnsupportedColour {
-                property: "matrix",
+                property: ColourProperty::Matrix,
                 tag: "gbr".to_owned(),
             })
         );
@@ -468,7 +490,7 @@ mod tests {
                 ..UNTAGGED
             }),
             DecodeError::UnsupportedColour {
-                property: "primaries",
+                property: ColourProperty::Primaries,
                 tag: "smpte432".to_owned(),
             }
         );
@@ -478,7 +500,7 @@ mod tests {
                 ..UNTAGGED
             }),
             DecodeError::UnsupportedColour {
-                property: "transfer function",
+                property: ColourProperty::TransferFunction,
                 tag: "linear".to_owned(),
             }
         );
@@ -488,7 +510,7 @@ mod tests {
                 ..UNTAGGED
             }),
             DecodeError::UnsupportedColour {
-                property: "matrix",
+                property: ColourProperty::Matrix,
                 tag: "ycgco".to_owned(),
             }
         );
@@ -498,7 +520,7 @@ mod tests {
                 ..UNTAGGED
             }),
             DecodeError::UnsupportedColour {
-                property: "matrix",
+                property: ColourProperty::Matrix,
                 tag: "bt2020c".to_owned(),
             }
         );
@@ -530,28 +552,28 @@ mod tests {
                 primaries: Tag::Number(200),
                 ..UNTAGGED
             }),
-            number("primaries", "number 200")
+            number(ColourProperty::Primaries, "number 200")
         );
         assert_eq!(
             refused(Tags {
                 transfer: Tag::Number(19),
                 ..UNTAGGED
             }),
-            number("transfer function", "number 19")
+            number(ColourProperty::TransferFunction, "number 19")
         );
         assert_eq!(
             refused(Tags {
                 space: Tag::Number(255),
                 ..UNTAGGED
             }),
-            number("matrix", "number 255")
+            number(ColourProperty::Matrix, "number 255")
         );
         assert_eq!(
             refused(Tags {
                 range: Tag::Number(3),
                 ..UNTAGGED
             }),
-            number("range", "number 3")
+            number(ColourProperty::Range, "number 3")
         );
     }
 }

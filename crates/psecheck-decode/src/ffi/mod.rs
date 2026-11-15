@@ -27,10 +27,11 @@ use ffmpeg_sys_next as sys;
 use ffmpeg::packet::{Mut as _, Ref as _};
 use ffmpeg::util::frame::video::Video;
 use ffmpeg::{Dictionary, Packet, codec, color, decoder, format, media};
+use psecheck_core::frame::FieldOrder;
 
 use crate::colour::{Tag, Tags};
 use crate::h264::FrameNumbers;
-use crate::info::LeftOutStuffing;
+use crate::info::{LeftOutStuffing, Rational};
 use crate::stuffing::HeldPackets;
 use log::Sink;
 
@@ -150,34 +151,22 @@ pub(crate) struct StreamFacts {
     pub(crate) stream: usize,
     /// How many video streams the file has, attached pictures left out.
     pub(crate) video_streams: usize,
-    /// The seconds per timestamp tick as a fraction.
-    pub(crate) time_base: (i32, i32),
-    /// The stated frames per second as a fraction, with a 0 when the file states none.
-    pub(crate) frame_rate: (i32, i32),
+    /// The seconds per timestamp tick, when both parts are above zero.
+    pub(crate) time_base: Option<Rational>,
+    /// The stated frames per second, when the file states them.
+    pub(crate) frame_rate: Option<Rational>,
     /// The stated number of frames, 0 when the file states none.
     pub(crate) frames: i64,
     /// The stated duration of the file in microseconds.
     pub(crate) duration: Option<i64>,
-    /// Whether the stream says its frames are interlaced, and which field is first.
-    pub(crate) field_order: StatedFieldOrder,
+    /// Whether the stream says its frames are interlaced, and which field is first, when it
+    /// says.
+    pub(crate) field_order: Option<FieldOrder>,
     /// The angle in whole degrees, counter-clockwise, by which the stream's display matrix turns
     /// the picture.
     pub(crate) rotation: Option<i32>,
     /// The brand of an ISO base media file, for example `avis` for an AVIF image sequence.
     pub(crate) major_brand: Option<String>,
-}
-
-/// What a stream's parameters say about interlacing.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum StatedFieldOrder {
-    /// Nothing.
-    Unknown,
-    /// Whole pictures.
-    Progressive,
-    /// Fields, the top one first in time.
-    TopFieldFirst,
-    /// Fields, the bottom one first in time.
-    BottomFieldFirst,
 }
 
 /// What FFmpeg says about one decoded frame.
@@ -199,8 +188,8 @@ pub(crate) struct FrameFacts {
     pub(crate) interlaced: bool,
     /// Whether the top field of an interlaced frame is first in time.
     pub(crate) top_field_first: bool,
-    /// The width of a pixel over its height, with a 0 when the file states none.
-    pub(crate) sample_aspect_ratio: (i32, i32),
+    /// The width of a pixel over its height, when the file states it.
+    pub(crate) sample_aspect_ratio: Option<Rational>,
     /// Whether the colour components are already multiplied by the opacity.
     pub(crate) premultiplied: bool,
 }
@@ -365,15 +354,23 @@ pub(crate) struct Source {
     end_sent: bool,
     byte: Option<u64>,
     packets_without_data: u64,
-    /// Whether a packet without data is a repeat of the frame before, as in Theora.
-    empty_packet_repeats: bool,
-    /// The frame numbers of an H.264 stream, which show a frame that is missing.
-    frame_numbers: Option<FrameNumbers>,
+    /// How the packets of this codec are read beyond FFmpeg's own checks.
+    packet_rule: PacketRule,
     /// Packets read and not yet sent, which in an MPEG-1 stream wait until their group of
     /// pictures shows whether zero bytes at their end are stuffing to leave out.
     held: HeldPackets<Held>,
     /// The pictures read without the zero stuffing after their last slice.
     left_out_stuffing: Option<LeftOutStuffing>,
+}
+
+/// How the packets of one codec are read beyond FFmpeg's own checks.
+enum PacketRule {
+    /// A Theora packet without data repeats the frame before.
+    Theora,
+    /// The frame numbers of an H.264 stream show a frame that is missing.
+    H264(FrameNumbers),
+    /// No rule of its own.
+    Plain,
 }
 
 impl Source {
@@ -405,13 +402,17 @@ impl Source {
             (input, decoder, facts)
         };
         let codec = decoder.id();
-        let frame_numbers = (codec == codec::Id::H264).then(|| {
-            let configuration = input
-                .stream(facts.stream)
-                .map(|stream| extradata(&stream.parameters()))
-                .unwrap_or_default();
-            FrameNumbers::new(&configuration)
-        });
+        let packet_rule = match codec {
+            codec::Id::THEORA => PacketRule::Theora,
+            codec::Id::H264 => {
+                let configuration = input
+                    .stream(facts.stream)
+                    .map(|stream| extradata(&stream.parameters()))
+                    .unwrap_or_default();
+                PacketRule::H264(FrameNumbers::new(&configuration))
+            }
+            _ => PacketRule::Plain,
+        };
         let source = Self {
             decoder,
             input,
@@ -423,8 +424,7 @@ impl Source {
             end_sent: false,
             byte: None,
             packets_without_data: 0,
-            empty_packet_repeats: codec == codec::Id::THEORA,
-            frame_numbers,
+            packet_rule,
             left_out_stuffing: None,
             held: if codec == codec::Id::MPEG1VIDEO {
                 HeldPackets::mpeg1()
@@ -544,7 +544,7 @@ impl Source {
                         // Theora stores a frame that repeats the one before as a packet
                         // without data. FFmpeg's decoder takes no such packet, so it is left
                         // out: the frame before stays on screen until the next one.
-                        if self.empty_packet_repeats {
+                        if matches!(self.packet_rule, PacketRule::Theora) {
                             self.packets_without_data += 1;
                             continue;
                         }
@@ -554,7 +554,7 @@ impl Source {
                             self.fault("the container gives a packet without data".to_owned())
                         );
                     }
-                    if let Some(numbers) = &mut self.frame_numbers {
+                    if let PacketRule::H264(numbers) = &mut self.packet_rule {
                         if let Some(configuration) = new_extradata(&packet) {
                             numbers.configure(configuration);
                         }
@@ -666,10 +666,10 @@ impl Source {
             tags,
             interlaced: frame.is_interlaced(),
             top_field_first: frame.is_top_first(),
-            sample_aspect_ratio: (
+            sample_aspect_ratio: Rational::new((
                 frame.aspect_ratio().numerator(),
                 frame.aspect_ratio().denominator(),
-            ),
+            )),
             premultiplied: alpha_mode == sys::AVAlphaMode::AVALPHA_MODE_PREMULTIPLIED as c_int,
         };
         Picture::new(frame, facts, layout).map_err(|message| self.fault(message))
@@ -751,14 +751,14 @@ fn stream_facts(input: &format::context::Input, stream: &format::stream::Stream)
         codec: parameters.id().name().to_owned(),
         stream: stream.index(),
         video_streams: input.streams().filter(is_real_video).count(),
-        time_base: (
+        time_base: Rational::new((
             stream.time_base().numerator(),
             stream.time_base().denominator(),
-        ),
-        frame_rate: (
+        )),
+        frame_rate: Rational::new((
             stream.avg_frame_rate().numerator(),
             stream.avg_frame_rate().denominator(),
-        ),
+        )),
         frames: stream.frames(),
         duration: Some(input.duration()).filter(|&duration| duration != sys::AV_NOPTS_VALUE),
         field_order: stated_field_order(&parameters),
@@ -846,7 +846,8 @@ fn is_real_video(stream: &format::stream::Stream) -> bool {
     is_video(stream) && !is_attached_picture(stream)
 }
 
-fn stated_field_order(parameters: &codec::Parameters) -> StatedFieldOrder {
+/// What a stream's parameters say about interlacing, when they say anything.
+fn stated_field_order(parameters: &codec::Parameters) -> Option<FieldOrder> {
     // SAFETY: the parameters are valid while `parameters` lives. `field_order` is a C enum that
     // the bindings declare as a Rust enum, so it is read as the integer it is stored as.
     let order = unsafe {
@@ -857,17 +858,17 @@ fn stated_field_order(parameters: &codec::Parameters) -> StatedFieldOrder {
     // In FFmpeg's names the first letter is the field coded first and the second the field
     // shown first. Only the second matters for what a viewer sees.
     if order == sys::AVFieldOrder::AV_FIELD_PROGRESSIVE as c_int {
-        StatedFieldOrder::Progressive
+        Some(FieldOrder::Progressive)
     } else if order == sys::AVFieldOrder::AV_FIELD_TT as c_int
         || order == sys::AVFieldOrder::AV_FIELD_BT as c_int
     {
-        StatedFieldOrder::TopFieldFirst
+        Some(FieldOrder::TopFieldFirst)
     } else if order == sys::AVFieldOrder::AV_FIELD_BB as c_int
         || order == sys::AVFieldOrder::AV_FIELD_TB as c_int
     {
-        StatedFieldOrder::BottomFieldFirst
+        Some(FieldOrder::BottomFieldFirst)
     } else {
-        StatedFieldOrder::Unknown
+        None
     }
 }
 

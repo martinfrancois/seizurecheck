@@ -3,7 +3,7 @@
 
 use std::fs;
 
-use psecheck_decode::{DecodeError, TimestampProblem, VideoFile};
+use psecheck_decode::{ColourProperty, DecodeError, TimestampProblem, VideoFile};
 
 use crate::{error_of, fixture, frames, once};
 
@@ -141,17 +141,32 @@ fn pixel_formats_without_a_frame_are_refused_by_name() {
 #[test]
 fn colour_tags_without_a_description_are_refused_by_name() {
     let cases = [
-        ("primaries", "primaries", "smpte432"),
-        ("transfer", "transfer function", "linear"),
-        ("matrix", "matrix", "ycgco"),
+        (
+            "primaries",
+            ColourProperty::Primaries,
+            "smpte432",
+            "primaries",
+        ),
+        (
+            "transfer",
+            ColourProperty::TransferFunction,
+            "linear",
+            "transfer function",
+        ),
+        ("matrix", ColourProperty::Matrix, "ycgco", "matrix"),
     ];
-    for (file, property, tag) in cases {
+    for (file, property, tag, words) in cases {
+        let error = VideoFile::open(fixture(&format!("ffv1-unsupported-{file}.mkv"))).err();
         assert_eq!(
-            VideoFile::open(fixture(&format!("ffv1-unsupported-{file}.mkv"))).err(),
+            error,
             Some(DecodeError::UnsupportedColour {
                 property,
                 tag: tag.to_owned(),
             })
+        );
+        assert_eq!(
+            error.expect("refused").to_string(),
+            format!("unsupported {words} {tag}")
         );
     }
 }
@@ -161,7 +176,7 @@ fn a_colour_tag_number_without_a_name_is_refused_as_that_number() {
     assert_eq!(
         VideoFile::open(fixture("mpeg2-primaries-number-200.m2v")).err(),
         Some(DecodeError::UnsupportedColour {
-            property: "primaries",
+            property: ColourProperty::Primaries,
             tag: "number 200".to_owned(),
         })
     );
