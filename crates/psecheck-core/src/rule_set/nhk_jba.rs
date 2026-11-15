@@ -12,8 +12,9 @@
 //! `docs/adr/0093-four-rule-sets-judge-regular-patterns-with-itu-r-numbers-for-nhk-jba.md`.
 
 use super::interpretation::{
-    A_CHECKERBOARD_HAS_CROSSING_CHAINS, A_PATTERN_COUNTS_AFTER_HALF_A_SECOND,
-    A_SHORT_ABSENCE_MAKES_A_FLASHING_PATTERN, A_STRIPE_THE_FRAME_EDGE_CUTS_COUNTS,
+    A_CHECKERBOARD_HAS_CROSSING_CHAINS, A_FLIP_THAT_KEEPS_BOTH_STRIPE_ENDS_IS_DEEP,
+    A_PATTERN_COUNTS_AFTER_HALF_A_SECOND, A_SHORT_ABSENCE_MAKES_A_FLASHING_PATTERN,
+    A_STRIPE_THE_FRAME_EDGE_CUTS_COUNTS, AN_END_TILE_IS_JUDGED_WITH_THE_TILE_AHEAD,
     ANY_STRIPES_COUNT, CHANGING_TILES_COUNT_TOWARD_THE_STATIONARY_LIMIT,
     CHECKERBOARDS_ARE_NOT_COUNTED, CLEARLY_DISCERNIBLE_IS_DIFFERENCE_AND_BAND,
     CONSECUTIVE_FRAMES_ARE_ALWAYS_COMPARED, EVERY_EDGE_NEEDS_THE_CRITICAL_DIFFERENCE,
@@ -143,7 +144,7 @@ pub const NHK_JBA_2020: RuleSet = RuleSet {
     standard: "NHK/JBA guideline",
     edition: "revision of 1 April 2020",
     provisional: false,
-    analysis_version: 5,
+    analysis_version: 6,
     // Note 1 sets the nominal peaks of ITU-R BT.1702, whose Annex 2 gives
     // SDR screen luminance through BT.1886.
     sdr_video_display: SdrVideoDisplay::Bt1886,
@@ -248,6 +249,8 @@ pub const NHK_JBA_2020: RuleSet = RuleSet {
             PATTERNS_ARE_ONE_WHEN_TILES_TOUCH,
             MOTION_CLASSES_FROM_POLARITY_FLIPS,
             CHANGING_TILES_COUNT_TOWARD_THE_STATIONARY_LIMIT,
+            A_FLIP_THAT_KEEPS_BOTH_STRIPE_ENDS_IS_DEEP,
+            AN_END_TILE_IS_JUDGED_WITH_THE_TILE_AHEAD,
         ],
     }),
     // The text does not name flashing that lasts longer than five seconds.

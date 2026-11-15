@@ -86,7 +86,7 @@ pub const OFCOM_ANNEX_1: RuleSet = RuleSet {
     standard: "Ofcom Guidance Notes, Section 2, Annex 1",
     edition: "issue of 18 July 2017",
     provisional: false,
-    analysis_version: 7,
+    analysis_version: 8,
     // Footnotes 1 and 2 and the voltage table of the annex.
     sdr_video_display: SdrVideoDisplay::OfcomTable,
     luminance_flash: FlashRule {

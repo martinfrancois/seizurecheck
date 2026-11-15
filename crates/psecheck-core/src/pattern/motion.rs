@@ -73,7 +73,12 @@ fn flip(before: MapPixel, now: MapPixel) -> Option<(usize, bool, bool, bool)> {
     let sided = left >= joined;
     let (numerator, denominator) = DEEP_PIXEL;
     let nearer = u32::from(before.to_start.min(before.to_end));
-    let deep = sided && denominator * nearer >= numerator * left;
+    // A stripe that kept both its ends reversed in contrast: no drift slower than half a period
+    // a frame flips a pixel without moving an end of its stripe. Without this, a tile that
+    // holds only the first or last pixels of reversing stripes sees one side and no deep flip,
+    // and flows, see `docs/adr/0176-a-flip-that-keeps-its-stripe-s-ends-is-a-reversal.md`.
+    let in_place = before.to_start == now.to_start && before.to_end == now.to_end;
+    let deep = sided && (in_place || denominator * nearer >= numerator * left);
     let back = sided && !deep && before.to_start < before.to_end;
     let forward = sided && !deep && before.to_end < before.to_start;
     Some((now.primary(), back, forward, deep))
@@ -160,12 +165,43 @@ impl MotionWindow {
     /// The class of every tile at the newest frame, into `out`.
     pub(crate) fn classes(&self, out: &mut Vec<Class>) {
         out.clear();
-        out.extend(
-            self.sums
-                .iter()
-                .zip(&self.present)
-                .map(|(sums, &present)| classify(sums, present)),
-        );
+        out.extend((0..self.tiles.count()).map(|tile| self.class(tile)));
+    }
+
+    /// The class of `tile`: by its own flips, except that a flowing tile is changing when its
+    /// flips and those of the tile its stripes continue into go against each other.
+    fn class(&self, tile: usize) -> Class {
+        match classify(&self.sums[tile], self.present[tile]) {
+            Class::Flowing if self.turns_against_ahead(tile) => Class::Changing,
+            class => class,
+        }
+    }
+
+    /// Whether the flips of `tile` and of the tile ahead of it together go against the tile's
+    /// main direction more than a flowing tile's may. The tile ahead is the next one along the
+    /// main direction on the side the stripes continue to: a back flip sat at the start of its
+    /// stripe, so the stripe goes on along the line. A tile that holds only the first or last
+    /// pixels of stripes that oscillate sees flips on one side, and the tile ahead sees both,
+    /// see `docs/adr/0177-an-end-tile-of-a-pattern-is-judged-with-the-tile-its-stripes-continue-into.md`.
+    fn turns_against_ahead(&self, tile: usize) -> bool {
+        let sums = &self.sums[tile];
+        let main = main_direction(sums);
+        let (columns, rows) = DIRECTIONS[main].along();
+        // The side of the tile's own flips decides which way is with it, also where the tile
+        // ahead flips more the other way.
+        let (with, against, ahead) = if sums[BACK + main] >= sums[FORWARD + main] {
+            (BACK + main, FORWARD + main, (columns, rows))
+        } else {
+            (FORWARD + main, BACK + main, (-columns, -rows))
+        };
+        self.tiles.beside(tile, ahead).is_some_and(|ahead| {
+            let ahead = &self.sums[ahead];
+            !at_most(
+                sums[against] + ahead[against],
+                AGAINST_SHARE,
+                sums[with] + ahead[with],
+            )
+        })
     }
 }
 
@@ -179,6 +215,17 @@ fn at_most(part: u32, (numerator, denominator): (u32, u32), whole: u32) -> bool 
     u64::from(denominator) * u64::from(part) <= u64::from(numerator) * u64::from(whole)
 }
 
+/// The main direction of a tile's sums: the most flips with a side, the first of the four on a
+/// tie.
+fn main_direction(sums: &Counters) -> usize {
+    DIRECTIONS
+        .iter()
+        .map(|direction| direction.index())
+        .rev()
+        .max_by_key(|&index| sums[BACK + index] + sums[FORWARD + index])
+        .expect("four directions")
+}
+
 /// The class of a tile with `present` pattern pixels and the window's sums.
 fn classify(sums: &Counters, present: u32) -> Class {
     if present == 0 {
@@ -187,13 +234,7 @@ fn classify(sums: &Counters, present: u32) -> Class {
     let moved = sums[FLIP];
     let flashing = at_least(sums[RETURNED], RETURNED_SHARE, present);
     let enough = at_least(moved, MOVED_SHARE, present);
-    // The main direction: the most flips with a side, the first of the four on a tie.
-    let main = DIRECTIONS
-        .iter()
-        .map(|direction| direction.index())
-        .rev()
-        .max_by_key(|&index| sums[BACK + index] + sums[FORWARD + index])
-        .expect("four directions");
+    let main = main_direction(sums);
     let (back, forward) = (sums[BACK + main], sums[FORWARD + main]);
     let (with, against) = (back.max(forward), back.min(forward));
     let flowing = enough
@@ -213,7 +254,10 @@ fn classify(sums: &Counters, present: u32) -> Class {
 
 #[cfg(test)]
 mod tests {
-    use super::{BACK, Class, Counters, DEEP, FLIP, FORWARD, RETURNED, classify};
+    use super::{
+        BACK, Class, Counters, DEEP, FLIP, FORWARD, MotionWindow, RETURNED, classify, flip,
+    };
+    use crate::pattern::frame_map::{MapPixel, Tiles};
 
     fn sums(flips: u32, back: u32, forward: u32, deep: u32, returned: u32) -> Counters {
         let mut sums = Counters::default();
@@ -247,6 +291,69 @@ mod tests {
     fn at_most_a_quarter_of_the_flips_are_deep() {
         assert_eq!(classify(&sums(100, 50, 0, 25, 0), 100), Class::Flowing);
         assert_eq!(classify(&sums(100, 50, 0, 26, 0), 100), Class::Changing);
+    }
+
+    #[test]
+    fn a_flip_that_keeps_both_ends_of_its_stripe_is_deep() {
+        // The first two pixels of a stripe 10 wide. Reversed in contrast, the stripe keeps its
+        // ends; drifted by one pixel, the pixel sits at the other end of the stripe it joined.
+        let (light, dark) = (true, false);
+        for to_start in [0, 1] {
+            let before = MapPixel::on_stripe(light, to_start, 9 - to_start);
+            let reversed = MapPixel::on_stripe(dark, to_start, 9 - to_start);
+            let drifted = MapPixel::on_stripe(dark, 9 - to_start, to_start);
+            assert_eq!(flip(before, reversed), Some((0, false, false, true)));
+            assert_eq!(flip(before, drifted), Some((0, true, false, false)));
+        }
+    }
+
+    /// A window over two tiles, one above the other, with the given sums and 100 pattern
+    /// pixels in each. [`sums`] counts the flips along columns, from the top down.
+    fn two_tiles(top: Counters, bottom: Counters) -> MotionWindow {
+        let mut window = MotionWindow::new(Tiles::new(16, 16, 32));
+        window.sums = vec![top, bottom];
+        window.present = vec![100, 100];
+        window
+    }
+
+    #[test]
+    fn a_flowing_tile_is_changing_when_the_tile_its_stripes_continue_into_turns_back() {
+        // The top tile's flips are all back: its pixels sat at the start of their stripes,
+        // which continue into the bottom tile. There, half the flips go each way.
+        let end = sums(60, 60, 0, 0, 0);
+        let window = two_tiles(end, sums(100, 40, 40, 20, 0));
+        assert_eq!(classify(&end, 100), Class::Flowing);
+        assert_eq!(window.class(0), Class::Changing);
+        // Together 75 with and 18 against still flow; 19 against do not.
+        assert_eq!(
+            two_tiles(end, sums(40, 15, 18, 0, 0)).class(0),
+            Class::Flowing
+        );
+        assert_eq!(
+            two_tiles(end, sums(40, 15, 19, 0, 0)).class(0),
+            Class::Changing
+        );
+    }
+
+    #[test]
+    fn a_flowing_tile_is_judged_only_with_the_tile_ahead_of_it() {
+        // Forward flips sat at the end of their stripes, which continue upwards, outside the
+        // frame here. The bottom tile turns back, and the top one keeps flowing.
+        let end = sums(60, 0, 60, 0, 0);
+        assert_eq!(
+            two_tiles(end, sums(100, 40, 40, 20, 0)).class(0),
+            Class::Flowing
+        );
+        // A drift: the tile ahead flips the same way, deep flips or not.
+        assert_eq!(
+            two_tiles(sums(60, 60, 0, 0, 0), sums(100, 50, 0, 50, 0)).class(0),
+            Class::Flowing
+        );
+        // A tile ahead that flows the other way turns the tile back too.
+        assert_eq!(
+            two_tiles(sums(60, 60, 0, 0, 0), sums(300, 0, 300, 0, 0)).class(0),
+            Class::Changing
+        );
     }
 
     #[test]

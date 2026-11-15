@@ -10,16 +10,17 @@
 //! cuts keeps 3 pixels or more along rows and columns, so that upright and level stripes join
 //! their chains up to the rectangle's edge.
 //!
-//! The changing patterns start 6 lines before a tile edge, and only their upright and level
-//! stripes are tested unaligned. A tile at the start or the end of the scan lines that holds
-//! only the few pixels nearest one end of their stripes sees no deep flip on a reversal and is
-//! sorted as flowing, which counts toward no limit. That is a defect of the motion stage, not of
-//! the tile tests:
-//! [issue 92](https://github.com/martinfrancois/psecheck/issues/92).
+//! The motion stage sorts each tile by its flips. A tile at the start or the end of the scan
+//! lines that holds only the few pixels nearest one end of their stripes sees flips on one side
+//! only, whatever the stripes do, so the changing patterns are tested where such a tile holds 2
+//! lines, and a drifting pattern is tested at the same place for the other side, see
+//! `docs/adr/0176-a-flip-that-keeps-its-stripe-s-ends-is-a-reversal.md` and
+//! `docs/adr/0177-an-end-tile-of-a-pattern-is-judged-with-the-tile-its-stripes-continue-into.md`.
 
+use psecheck_core::pattern::PatternWarningKind::FlowingPattern;
 use psecheck_testgen::pattern::{Motion, Pattern, PatternLayer, Shape};
 
-use crate::support::{ALL_FAIL, ALL_PASS, Layered, Verdicts, layer, rect, upright_stripes};
+use crate::support::{ALL_FAIL, ALL_PASS, Found, Layered, Verdicts, layer, rect, upright_stripes};
 
 /// Stripes with a period of 20 pixels whose normal is turned by `degrees` from the rows:
 /// 0 is upright, 90 level. The weights are 1024 times the cosine and sine.
@@ -69,14 +70,25 @@ fn still(degrees: u32, shape: Shape) -> Verdicts {
         .verdicts
 }
 
+/// The verdicts and warnings on stripes turned by `degrees` over `shape` that move by `motion`,
+/// for `frames` frames.
+fn moving(degrees: u32, shape: Shape, frames: u32, motion: Motion) -> Found {
+    Layered::hd(frames, on_grey(turned(degrees), shape, Some(motion))).found()
+}
+
+/// The verdicts on the same stripes moving to and fro by up to 5 pixels, 5,120 of the
+/// generator's units, once every 10 frames, for 30 frames.
+fn oscillating(degrees: u32, shape: Shape) -> Verdicts {
+    let motion = Motion::Oscillate {
+        amp: 5 * 1_024,
+        period: 10,
+    };
+    moving(degrees, shape, 30, motion).verdicts
+}
+
 /// The verdicts on the same stripes reversing in contrast every 8 frames, for 20 frames.
 fn reversing(degrees: u32, shape: Shape) -> Verdicts {
-    Layered::hd(
-        20,
-        on_grey(turned(degrees), shape, Some(Motion::Reverse { every: 8 })),
-    )
-    .found()
-    .verdicts
+    moving(degrees, shape, 20, Motion::Reverse { every: 8 }).verdicts
 }
 
 #[test]
@@ -97,25 +109,122 @@ fn a_changing_pattern_whose_last_tile_row_holds_two_of_its_rows_fails_just_over_
 }
 
 #[test]
+fn a_reversing_pattern_whose_first_tile_column_holds_two_columns_of_a_stripe_fails() {
+    // Issue 92. Column 110 starts a dark stripe 10 pixels wide, and the tile column from column
+    // 96 holds only columns 110 and 111 of the pattern. 804 x 645 is 518,580 pixels, 25.009% of
+    // 2,073,600.
+    assert_eq!(reversing(0, rect(110, 110, 804, 645)), ALL_FAIL);
+}
+
+#[test]
+fn a_reversing_pattern_whose_last_tile_row_holds_two_rows_of_a_stripe_fails() {
+    // Issue 92. Level stripes from row 106 end with a full light stripe at row 689, and the tile
+    // row from row 688 holds only rows 688 and 689. 888 x 584 is 518,592 pixels, 25.009%.
+    assert_eq!(reversing(90, rect(106, 106, 888, 584)), ALL_FAIL);
+}
+
+#[test]
 fn a_changing_pattern_over_a_quarter_fails_wherever_it_lies_against_the_tiles() {
-    // Unaligned: 888 x 584 = 518,592 pixels, 25.009%, from column and row 106, for upright
-    // stripes, and the same turned for level ones, so that the far side across the stripes ends
-    // 2 lines after a tile edge. Aligned: 624 x 832 = 519,168, 25.037%, from column and row 112.
-    assert_eq!(
-        reversing(0, rect(106, 106, 888, 584)),
-        ALL_FAIL,
-        "unaligned, upright"
-    );
-    assert_eq!(
-        reversing(90, rect(106, 106, 584, 888)),
-        ALL_FAIL,
-        "unaligned, level"
-    );
+    // Unaligned: 888 x 584 = 518,592 pixels, 25.009%, from column and row 106, and the same
+    // turned, so that every side ends 2 lines after a tile edge. Aligned: 624 x 832 = 519,168,
+    // 25.037%, from column and row 112.
     for degrees in ANGLES {
+        assert_eq!(
+            reversing(degrees, rect(106, 106, 888, 584)),
+            ALL_FAIL,
+            "unaligned, {degrees} degrees"
+        );
+        assert_eq!(
+            reversing(degrees, rect(106, 106, 584, 888)),
+            ALL_FAIL,
+            "unaligned and turned, {degrees} degrees"
+        );
         assert_eq!(
             reversing(degrees, rect(112, 112, 624, 832)),
             ALL_FAIL,
             "aligned, {degrees} degrees"
+        );
+    }
+}
+
+#[test]
+fn an_oscillating_pattern_over_a_quarter_fails_wherever_it_lies_against_the_tiles() {
+    // The rectangles of the reversing patterns: the first tile column or row holds 2 or 6 lines,
+    // and the last 2. Slanted stripes are tested on tile edges only, 25.037%: where a rectangle
+    // cuts them, a tile that holds the last 2 columns sees few flips and is stationary, which
+    // loses up to 0.021% of the frame, see the known limits of
+    // `docs/architecture/pattern-model.md`.
+    for degrees in [0, 90] {
+        for shape in [
+            rect(110, 110, 804, 645),
+            rect(106, 106, 888, 584),
+            rect(106, 106, 584, 888),
+        ] {
+            assert_eq!(
+                oscillating(degrees, shape),
+                ALL_FAIL,
+                "{degrees} degrees, {shape:?}"
+            );
+        }
+    }
+    for degrees in ANGLES {
+        assert_eq!(
+            oscillating(degrees, rect(112, 112, 624, 832)),
+            ALL_FAIL,
+            "aligned, {degrees} degrees"
+        );
+    }
+}
+
+#[test]
+fn a_flashing_pattern_over_a_quarter_fails_wherever_it_lies_against_the_tiles() {
+    // Stripes shown for 6 frames and gone for 6, 2.5 times a second, over the rectangles of the
+    // reversing patterns. Every pixel returns to what it was, so every tile flashes and is
+    // changing, end tiles included.
+    for degrees in ANGLES {
+        for shape in [rect(110, 110, 804, 645), rect(106, 106, 888, 584)] {
+            assert_eq!(
+                moving(degrees, shape, 30, Motion::Flash { on: 6, off: 6 }).verdicts,
+                ALL_FAIL,
+                "{degrees} degrees, {shape:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn an_oscillating_pattern_at_or_under_a_quarter_passes_wherever_it_lies_against_the_tiles() {
+    // The rectangles of the reversing patterns at or under the limit: 24.992% unaligned and
+    // exactly 25% on tile edges.
+    for degrees in [0, 90] {
+        for shape in [rect(106, 106, 681, 761), rect(106, 106, 761, 681)] {
+            assert_eq!(
+                oscillating(degrees, shape),
+                ALL_PASS,
+                "{degrees} degrees, {shape:?}"
+            );
+        }
+    }
+    for degrees in ANGLES {
+        assert_eq!(
+            oscillating(degrees, rect(144, 112, 1_200, 432)),
+            ALL_PASS,
+            "aligned, {degrees} degrees"
+        );
+    }
+}
+
+#[test]
+fn a_changing_pattern_over_a_quarter_fails_wherever_its_first_tile_column_starts() {
+    // Upright stripes are found along rows, so the left and right edges are where a tile holds
+    // the first or last pixels of the stripes. The 888 x 584 pixels from row 106 move right
+    // across a whole tile, 25.009% of the frame each. The columns left out cut a stripe at one
+    // end to 1 or 2 pixels, which are no pattern pixels, still or not.
+    for left in [96, 97, 100, 101, 102, 105, 106, 107, 110, 111] {
+        assert_eq!(
+            reversing(0, rect(left, 106, 888, 584)),
+            ALL_FAIL,
+            "from column {left}"
         );
     }
 }
@@ -191,5 +300,37 @@ fn a_changing_pattern_over_a_quarter_fails_at_every_row_its_last_tile_row_can_en
             ALL_FAIL,
             "from row {top}"
         );
+    }
+}
+
+/// The verdicts and warnings on stripes turned by `degrees` over `shape`, drifting by one period
+/// a second, 20 pixels or 20,480 of the generator's units, in the direction `sign`, for 45
+/// frames.
+fn drifting(degrees: u32, shape: Shape, sign: i64) -> Found {
+    let motion = Motion::Drift {
+        num: sign * 2 * 1_024,
+        den: 3,
+    };
+    moving(degrees, shape, 45, motion)
+}
+
+#[test]
+fn a_drifting_pattern_whose_end_tiles_hold_two_lines_of_a_stripe_flows() {
+    // The end tiles of a drift see flips on one side only, as those of a reversal or an
+    // oscillation do, and the pattern must keep flowing in both directions. 1,604 x 852 from
+    // column and row 110 is 65.9% of the frame, over both limits, and its first and last tile
+    // column and row hold 2 lines of it.
+    let flowing = Found {
+        verdicts: ALL_PASS,
+        warnings: core::array::from_fn(|_| vec![FlowingPattern]),
+    };
+    for degrees in ANGLES {
+        for sign in [1, -1] {
+            assert_eq!(
+                drifting(degrees, rect(110, 110, 1_604, 852), sign),
+                flowing,
+                "{degrees} degrees, direction {sign}"
+            );
+        }
     }
 }

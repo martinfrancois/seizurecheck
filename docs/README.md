@@ -142,6 +142,11 @@ How regular patterns are measured, summed up in the [pattern model](architecture
   pattern scan hands out 16 lines of a direction at a time, so it runs on bands of rows
 - [ADR 0175](adr/0175-a-tile-at-the-edge-of-a-pattern-counts-toward-the-pattern-next-to-it.md): a
   tile at the edge of a pattern counts toward the pattern next to it
+- [ADR 0176](adr/0176-a-flip-that-keeps-its-stripe-s-ends-is-a-reversal.md): a flip whose stripe
+  keeps both its ends is a reversal, so a reversing pattern's end tiles are changing
+- [ADR 0177](adr/0177-an-end-tile-of-a-pattern-is-judged-with-the-tile-its-stripes-continue-into.md):
+  a flowing tile is changing when the tile its stripes continue into turns back, so an
+  oscillating pattern's end tiles are changing
 
 The program:
 

@@ -55,6 +55,12 @@ the rates and kinds of content.
 The expected value in a test is written out as a literal. Never compute it with the code under
 test or a copy of that code.
 
+The one exception is a rule set's analysis version. `crates/psecheck-core/tests/rule_set.rs`
+writes each one out as a literal, and the result digests are pinned together with it
+([ADR 0032](../adr/0032-tool-version-and-analysis-version-per-standard.md)). Any other test that
+checks the version a result names compares it with the rule set's constant, so that raising a
+version does not add one more number to change.
+
 ## Tests give the same result everywhere
 
 Verdicts must be identical on Linux, macOS and Windows and on x86-64 and ARM64, and the tests are

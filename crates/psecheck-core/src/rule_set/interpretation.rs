@@ -564,6 +564,9 @@ const ADR_0098: &str =
     "docs/adr/0098-a-pattern-counts-once-it-has-been-on-screen-for-half-a-second.md";
 const ADR_0099: &str = "docs/adr/0099-pattern-area-is-the-pixels-of-one-connected-pattern.md";
 const ADR_0100: &str = "docs/adr/0100-pattern-motion-classes-from-polarity-flips.md";
+const ADR_0176: &str = "docs/adr/0176-a-flip-that-keeps-its-stripe-s-ends-is-a-reversal.md";
+const ADR_0177: &str =
+    "docs/adr/0177-an-end-tile-of-a-pattern-is-judged-with-the-tile-its-stripes-continue-into.md";
 
 pub(super) const FOUR_RULE_SETS_JUDGE_PATTERNS: Interpretation = Interpretation {
     id: "four-rule-sets-judge-patterns",
@@ -775,6 +778,24 @@ pub(super) const CHANGING_TILES_COUNT_TOWARD_THE_STATIONARY_LIMIT: Interpretatio
         applies_to: Findings::PATTERNS,
     };
 
+pub(super) const A_FLIP_THAT_KEEPS_BOTH_STRIPE_ENDS_IS_DEEP: Interpretation = Interpretation {
+    id: "a-flip-that-keeps-both-stripe-ends-is-deep",
+    summary: "A pixel that flips while its stripe keeps both its ends, as in a reversal of contrast, counts as a flip in the middle of its stripe, so the end tiles of a reversing pattern are changing.",
+    record: ADR_0176,
+    relied_on: ReliedOn::Always,
+    lenient: Lenient::NeedsASecondStage(Stage::PatternCheck),
+    applies_to: Findings::PATTERNS,
+};
+
+pub(super) const AN_END_TILE_IS_JUDGED_WITH_THE_TILE_AHEAD: Interpretation = Interpretation {
+    id: "an-end-tile-is-judged-with-the-tile-ahead",
+    summary: "A tile that is flowing by its own flips is changing when its flips and those of the next tile its stripes continue into go against its direction by more than a quarter.",
+    record: ADR_0177,
+    relied_on: ReliedOn::Always,
+    lenient: Lenient::NeedsASecondStage(Stage::PatternCheck),
+    applies_to: Findings::PATTERNS,
+};
+
 /// The interpretations of a pattern rule whose text states neither the time on screen nor the
 /// exemption of checkerboards: ITU-R and Ofcom.
 pub(super) const PATTERN_INTERPRETATIONS: &[Interpretation] = &[
@@ -799,4 +820,6 @@ pub(super) const PATTERN_INTERPRETATIONS: &[Interpretation] = &[
     PATTERNS_ARE_ONE_WHEN_TILES_TOUCH,
     MOTION_CLASSES_FROM_POLARITY_FLIPS,
     CHANGING_TILES_COUNT_TOWARD_THE_STATIONARY_LIMIT,
+    A_FLIP_THAT_KEEPS_BOTH_STRIPE_ENDS_IS_DEEP,
+    AN_END_TILE_IS_JUDGED_WITH_THE_TILE_AHEAD,
 ];

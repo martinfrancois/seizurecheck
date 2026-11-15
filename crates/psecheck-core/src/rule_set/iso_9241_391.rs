@@ -6,8 +6,9 @@
 //! own words and never quoted.
 
 use super::interpretation::{
-    A_CHECKERBOARD_HAS_CROSSING_CHAINS, A_SHORT_ABSENCE_MAKES_A_FLASHING_PATTERN,
-    A_STRIPE_THE_FRAME_EDGE_CUTS_COUNTS, ANY_STRIPES_COUNT,
+    A_CHECKERBOARD_HAS_CROSSING_CHAINS, A_FLIP_THAT_KEEPS_BOTH_STRIPE_ENDS_IS_DEEP,
+    A_SHORT_ABSENCE_MAKES_A_FLASHING_PATTERN, A_STRIPE_THE_FRAME_EDGE_CUTS_COUNTS,
+    AN_END_TILE_IS_JUDGED_WITH_THE_TILE_AHEAD, ANY_STRIPES_COUNT,
     CHANGING_TILES_COUNT_TOWARD_THE_STATIONARY_LIMIT, CLEARLY_DISCERNIBLE_IS_DIFFERENCE_AND_BAND,
     EVERY_EDGE_NEEDS_THE_CRITICAL_DIFFERENCE, FOUR_RULE_SETS_JUDGE_PATTERNS,
     MOTION_CLASSES_FROM_POLARITY_FLIPS, NO_KIND_OF_PICTURE_IS_EXEMPT,
@@ -102,7 +103,7 @@ pub const ISO_9241_391: RuleSet = RuleSet {
     standard: "ISO 9241-391",
     edition: "provisional, from the 2014 draft ISO/DIS 9241-391",
     provisional: true,
-    analysis_version: 7,
+    analysis_version: 8,
     // Annex D only draws a typical curve. The limits and the 200 cd/m2 screen
     // are Ofcom's, so the display is Ofcom's too.
     sdr_video_display: SdrVideoDisplay::OfcomTable,
@@ -165,6 +166,8 @@ pub const ISO_9241_391: RuleSet = RuleSet {
             PATTERNS_ARE_ONE_WHEN_TILES_TOUCH,
             MOTION_CLASSES_FROM_POLARITY_FLIPS,
             CHANGING_TILES_COUNT_TOWARD_THE_STATIONARY_LIMIT,
+            A_FLIP_THAT_KEEPS_BOTH_STRIPE_ENDS_IS_DEEP,
+            AN_END_TILE_IS_JUDGED_WITH_THE_TILE_AHEAD,
         ],
     }),
     extended_flashing: Some(ExtendedFlashing::of_clause("5.2.4")),

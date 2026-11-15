@@ -44,6 +44,17 @@ impl Direction {
     pub(crate) const fn index(self) -> usize {
         self as usize
     }
+
+    /// One step along a line, as `(columns, rows)`: from a sample to the next, which is the
+    /// order in which a stripe's distances to its start and its end are counted.
+    pub(crate) const fn along(self) -> (isize, isize) {
+        match self {
+            Self::Rows => (1, 0),
+            Self::Columns => (0, 1),
+            Self::DownRight => (1, 1),
+            Self::DownLeft => (-1, 1),
+        }
+    }
 }
 
 /// The least stripe pairs a chain needs to be kept. Two pairs also make a direction count as
@@ -576,7 +587,8 @@ impl Chains {
 #[cfg(test)]
 mod tests {
     use super::{
-        ChainLimits, ChainSample, Direction, Edge, StagedLines, find_edges, scan_line, within,
+        ChainLimits, ChainSample, DIRECTIONS, Direction, Edge, StagedLines, find_edges, lines,
+        scan_line, within,
     };
     use crate::photometry::LUMINANCE_UNITS_PER_CD_M2;
     use crate::rule_set::CriticalDifference;
@@ -618,6 +630,27 @@ mod tests {
         let mut out = vec![ChainSample::default(); samples.len()];
         scan_line(samples, CRITICAL, ROWS, &mut edges, &mut out);
         out
+    }
+
+    #[test]
+    fn a_step_along_a_line_is_the_step_from_one_sample_to_the_next() {
+        let width = 10;
+        for direction in DIRECTIONS {
+            let line = lines(direction, width, 10)
+                .find(|line| line.length > 1)
+                .expect("a line of two samples or more");
+            let (first, second) = (
+                line.pixel(direction, width, 0),
+                line.pixel(direction, width, 1),
+            );
+            let to = |pixel: usize| (pixel % width, pixel / width);
+            let ((x0, y0), (x1, y1)) = (to(first), to(second));
+            let step = (
+                x1.cast_signed() - x0.cast_signed(),
+                y1.cast_signed() - y0.cast_signed(),
+            );
+            assert_eq!(step, direction.along(), "{direction:?}");
+        }
     }
 
     #[test]

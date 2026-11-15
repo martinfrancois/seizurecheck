@@ -72,6 +72,19 @@ impl MapPixel {
         }
     }
 
+    /// A pattern pixel of 6 pairs along rows, `to_start` and `to_end` from the ends of its
+    /// stripe, which is light when `light`.
+    #[cfg(test)]
+    pub(crate) fn on_stripe(light: bool, to_start: u8, to_end: u8) -> Self {
+        Self {
+            pairs: 6,
+            flags: if light { LIGHT } else { 0 },
+            to_start,
+            to_end,
+            ..Self::default()
+        }
+    }
+
     /// The width of the pixel's stripe in the primary direction, less one.
     pub(crate) fn stripe_width(self) -> u32 {
         u32::from(self.to_start) + u32::from(self.to_end)
@@ -328,17 +341,24 @@ pub(crate) const OPPOSITE: [usize; 8] = [1, 0, 3, 2, 7, 6, 5, 4];
 impl Tiles {
     /// The neighbours of `tile` inside the frame, each with its index in [`NEIGHBOURS`].
     pub(crate) fn neighbours(self, tile: usize) -> impl Iterator<Item = (usize, usize)> {
-        let (column, row) = (tile % self.columns, tile / self.columns);
         NEIGHBOURS
             .into_iter()
             .enumerate()
-            .filter_map(move |(index, (dx, dy))| {
-                let column = column
-                    .checked_add_signed(dx)
-                    .filter(|&column| column < self.columns)?;
-                let row = row.checked_add_signed(dy).filter(|&row| row < self.rows)?;
-                Some((index, row * self.columns + column))
+            .filter_map(move |(index, step)| {
+                self.beside(tile, step).map(|neighbour| (index, neighbour))
             })
+    }
+
+    /// The tile `across` tile columns and `down` tile rows away from `tile`, if it lies inside
+    /// the frame.
+    pub(crate) fn beside(self, tile: usize, (across, down): (isize, isize)) -> Option<usize> {
+        let column = (tile % self.columns)
+            .checked_add_signed(across)
+            .filter(|&column| column < self.columns)?;
+        let row = (tile / self.columns)
+            .checked_add_signed(down)
+            .filter(|&row| row < self.rows)?;
+        Some(row * self.columns + column)
     }
 
     /// The entry of [`NEIGHBOURS`] that the tile of the pixel `to` is to the tile of the pixel

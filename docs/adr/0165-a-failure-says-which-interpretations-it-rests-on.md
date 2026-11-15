@@ -260,6 +260,8 @@ class, the record that decided it and the rule sets it has that class under.
 | `patterns-are-one-when-tiles-touch` | one pattern where tiles share a side | smaller tiles, which split patterns | not evaluated: needs a second pattern check | [ADR 0099](0099-pattern-area-is-the-pixels-of-one-connected-pattern.md) | ITU-R, Ofcom, ISO, NHK/JBA |
 | `motion-classes-from-polarity-flips` | tile classes by light-dark flips within 0.5 s | a stricter test for changing tiles | not evaluated: needs a second pattern check | [ADR 0100](0100-pattern-motion-classes-from-polarity-flips.md) | ITU-R, Ofcom, ISO, NHK/JBA |
 | `changing-tiles-count-toward-the-stationary-limit` | changing tiles count toward the stationary limit | they count toward the changing limit alone | evaluated exactly | [ADR 0100](0100-pattern-motion-classes-from-polarity-flips.md) | ITU-R, Ofcom, ISO, NHK/JBA |
+| `a-flip-that-keeps-both-stripe-ends-is-deep` | a flip whose stripe keeps both its ends is deep | a flip is deep by its distance to the nearer end alone, so the end tiles of a reversal can flow | not evaluated: needs a second pattern check | [ADR 0176](0176-a-flip-that-keeps-its-stripe-s-ends-is-a-reversal.md) | ITU-R, Ofcom, ISO, NHK/JBA |
+| `an-end-tile-is-judged-with-the-tile-ahead` | a flowing tile is judged with the tile its stripes continue into | each tile by its own flips alone, so the end tiles of an oscillation can flow | not evaluated: needs a second pattern check | [ADR 0177](0177-an-end-tile-of-a-pattern-is-judged-with-the-tile-its-stripes-continue-into.md) | ITU-R, Ofcom, ISO, NHK/JBA |
 
 The cost is in [`docs/performance.md`](../performance.md#the-lenient-readings): no more
 instructions per frame on a still picture, 0.3% more on a pan, and 6.4 to 7.2% more on the
