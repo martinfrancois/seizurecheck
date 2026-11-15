@@ -984,8 +984,11 @@ The test generator needs definitions for each, on both sides of the limit:
 3. Darker state on both sides of 160 cd/m2, and Michelson contrast on both sides of 1/17, under
    ITU-R for HDR content, WCAG and the Trace proposal. SDR content with both states above
    160 cd/m2 under ITU-R, Ofcom and ISO.
-4. Frame rates other than 30: 24, 25, 30,000/1,001, 50, 60, 120, one variable-rate file and one
-   Matroska file with a 1 ms time base, for the one-second window and the 66 ms lookback.
+4. Frame rates other than 30: 24, 24,000/1,001, 25, 30,000/1,001, 50, 60 and variable frame
+   times for every limit that counts or times, as the table in the
+   [reference set](../reference-set/README.md#synthetic-threshold-tests) shows. The one-second
+   window and the 66 ms lookback also need 120 frames per second and one Matroska file with a
+   1 ms time base.
 5. Fast flashes at 144 and 240 frames per second for ISO and the Trace proposal, and a fast burst
    between slow flashes.
 6. SDR video in BT.709 with narrow range at 8 and 10 bit, for BT.1886 under ITU-R and the table

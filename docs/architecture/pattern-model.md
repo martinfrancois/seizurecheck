@@ -799,8 +799,9 @@ and must give the expected verdict of every test, per rule set. The set is data:
 
 The prototype ran on sRGB content at 30 frames per second only. The implementation adds:
 
-14. The time tests at 24, 25, 30,000/1,001, 50 and 60 frames per second: one frame short of
-    0.5 s and the first frame at or over it.
+14. The time tests at 24, 24,000/1,001, 25, 30,000/1,001, 50 and 60 frames per second and at
+    variable frame times: one frame short of 0.5 s and the first frame at or over it. The
+    changing area and the pairs of a changing pattern are tested at the same rates.
 15. SDR video under ITU-R (BT.1886) and under Ofcom (table model) with code values on both sides
     of 20 and 160 cd/m2 between the stripes.
 16. PQ and HLG content: stripes with the darker stripe at 160 cd/m2 or above on both sides of a

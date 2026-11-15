@@ -43,6 +43,14 @@ and the smallest input that fails. A limit of "more than three flashes in any on
 test with exactly three and a test with four. A rule that says "20 cd/m2 or more" and a rule that
 says "more than 0.2" differ at the boundary value, so test the boundary value itself.
 
+A limit that counts frames or measures time is tested at every rate of
+`psecheck_testgen::FRAME_RATES` and once at variable frame times, and on every kind of content
+of the flash tests' `CONTENTS` where the content can change the result. Loop over those tables
+rather than copying a test per rate. A limit that the frame rate cannot move gets one test at
+another rate, with a comment that says why. The
+[reference set](../reference-set/README.md#synthetic-threshold-tests) lists the limits against
+the rates and kinds of content.
+
 The expected value in a test is written out as a literal. Never compute it with the code under
 test or a copy of that code.
 

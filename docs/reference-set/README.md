@@ -15,6 +15,47 @@ Openly licensed footage that flashes stays at its original sources. [real-footag
 names each file by address and digest, and [Real footage](real-footage.md) has the method, the
 results and what they show about the analysis.
 
+## Synthetic threshold tests
+
+Every limit has a test just inside it and one just outside it
+([ADR 0019](../adr/0019-go-public-bar.md)). Trace's media are all 30 frames per second and
+8-bit sRGB, so the tests in `crates/psecheck-core/tests/flash` and
+`crates/psecheck-core/tests/pattern` add the other frame rates and kinds of content. Each test
+runs over the shared tables in `psecheck_testgen::frame_rates` and the flash tests' `CONTENTS`,
+so a new rate or kind of content is added in one place.
+
+- Every rate means 24, 24,000/1,001, 25, 30,000/1,001, 30, 50 and 60 frames per second. The
+  table of rates gives each one the frames that each time of the rule sets takes.
+- Variable frame times put frames 17, 33 and 50 ms apart in turn, and a frame exactly where the
+  limit lies.
+- Every kind of content means 8-bit sRGB, 8-bit BT.709 video in narrow range, 10-bit PQ and
+  10-bit HLG.
+- A limit that the frame rate cannot move is run at 30 and at 25 frames per second, and its test
+  says why the rate cannot matter.
+
+| Limit | Frame rates | Variable frame times | Content |
+| --- | --- | --- | --- |
+| Flash count: six transitions in a row and seven; seven that span one second and one frame less | every rate | yes | every kind |
+| The 66 ms lookback: a rise in steps within it and over one more frame | every rate, 120 and 10 | yes | sRGB: a time, and the content changes only how bright each step is |
+| Critical difference: 20 cd/m2, the darker state at 160 cd/m2, Michelson contrast 1/17 | 30 and 25: two frames' light | not timed | sRGB at both; BT.709, PQ and HLG at 25 |
+| Flash area: a quarter of the frame and one pixel more | 30 and 25: one frame's pixels | not timed | every kind at 25 |
+| WCAG and Trace windows | 30 and 25: one frame's pixels | not timed | every kind at 25 |
+| Red flash count | every rate | yes | every kind |
+| Red share of 0.8 and chromaticity distance of 0.2 | 30 and 25: two frames' colour | not timed | sRGB at both; PQ and HLG at 25 |
+| Red flash area | 30 and 25 | not timed | every kind at 25 |
+| Fast flashes merged at 1/65 s (ISO) and 15 ms (Trace) | 120, 129, 130, 144, 240; at 60 and below transitions in one direction are 33 ms apart or more | yes | sRGB |
+| Trace synchrony gate of 20 ms | every rate, 49 and 240 | yes | sRGB: a time between two areas |
+| NHK/JBA: more than 3 flashes, more than 5 in the relaxed tier, more than 3 red flashes, more than 3 scene changes | every rate | yes | every kind |
+| NHK/JBA: the relaxed tier's 2 s | every rate | yes | every kind |
+| NHK/JBA: a run's strength and a scene change over two frames, within the 66 ms lookback and outside it | every rate | yes | sRGB: a time |
+| NHK/JBA: 40 cd/m2 of the relaxed tier and of a scene change | 30 and 25 | not timed | sRGB |
+| NHK/JBA: the relaxed tier's quarter of the frame, a scene change's 80% | 30 and 25 | not timed | every kind at 25 |
+| Extended flashing: 4 s near the limit, a video of 5 s, four runs a second | every rate | yes | every kind |
+| Extended flashing: the area | 30 and 25 | not timed | every kind at 25 |
+| Pattern time on screen of 0.5 s | every rate | yes | sRGB: a time |
+| Changing pattern: a quarter of the frame, more than 5 pairs | every rate | yes | sRGB |
+| Stationary pattern: pairs, 40% of the frame, band of periods, contrast, the darker stripe's 160 cd/m2 | 30 and 25: one frame | not timed | sRGB at both; BT.709, PQ and HLG at 30 |
+
 ## Real broadcasts with a documented outcome
 
 The broadcasts are copyrighted, so neither this repository nor the public media repository may
