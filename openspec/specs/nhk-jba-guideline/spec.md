@@ -529,31 +529,6 @@ content, without a relaxed tier.
 - **THEN** the rule set fails for red flashes
 - **AND** with (554, 460, 408), 0.1999995 away, it passes without a warning
 
-### Requirement: The rule set states its edition and analysis version
-
-The rule set SHALL name its standard as "NHK/JBA guideline" and its edition as "revision of 1
-April 2020", and its verdicts are not provisional. Its analysis version SHALL be 3 and SHALL go
-up with every change that could alter a verdict against this guideline, as ADR 0032 records.
-Version 1 checked luminance flashes, red flashes and scene changes on SDR and HDR content, and
-no regular pattern.
-
-#### Scenario: The first analysis version
-
-- **WHEN** a result names analysis version 1
-- **THEN** it covers flashes and scene changes only, and no regular pattern
-
-#### Scenario: The second analysis version
-
-- **WHEN** a result names analysis version 2
-- **THEN** a transition in the direction of the pixel's last one continued that run however long
-  ago the last one was
-
-#### Scenario: The third analysis version
-
-- **WHEN** a video is analysed against this rule set
-- **THEN** the result names the NHK/JBA guideline, revision of 1 April 2020, analysis version 3,
-  not provisional
-
 ### Requirement: Regular patterns over ITU-R's area limits break rule 3
 
 Under rule 3 of the NHK/JBA guideline, with the numbers of ITU-R BT.1702-3 as ADR 0093 records,
@@ -608,3 +583,28 @@ The pattern-analysis capability says which stripes count.
   black
 - **THEN** the video passes with the warning for a short pattern, and shown for 15 frames it
   fails
+
+### Requirement: The rule set states its edition, and its analysis version follows ADR 0032
+
+The rule set SHALL name its standard as "NHK/JBA guideline" and its edition as "revision of 1 April
+2020", and its verdicts are not provisional. Its analysis version SHALL go up with every change that
+could alter a verdict against this guideline, as ADR 0032 records, and
+`crates/psecheck-core/tests/rule_set.rs` pins the current number. The scenarios below say what
+versions 1 and 2 covered.
+
+#### Scenario: The first analysis version
+
+- **WHEN** a result names analysis version 1
+- **THEN** it covers flashes and scene changes only, and no regular pattern
+
+#### Scenario: The second analysis version
+
+- **WHEN** a result names analysis version 2
+- **THEN** a transition in the direction of the pixel's last one continued that run however long
+  ago the last one was
+
+#### Scenario: The current analysis version
+
+- **WHEN** a video is analysed against this rule set
+- **THEN** the result names the NHK/JBA guideline, revision of 1 April 2020, the analysis version
+  that `crates/psecheck-core/tests/rule_set.rs` pins, not provisional

@@ -105,40 +105,6 @@ ITU-R BT.1702-3 (11/2023), Annex 2, Table 1 does. This is an interpretation, rec
 - **THEN** each change is a transition
 - **AND** with code value 399, 19.91 cd/m2, none is
 
-### Requirement: The rule set states its edition and analysis version
-
-The rule set SHALL name its standard as "ITU-R BT.1702-3" and its edition as "11/2023", and its
-verdicts are not provisional. Its analysis version SHALL be 5 and SHALL go up with every change
-that could alter a verdict against this standard, as ADR 0032 records. Version 1 checked
-luminance flashes only. Version 2 checked luminance and red flashes on SDR content only. Version
-3 checked flashes only. Version 4 kept a pixel's last direction of change without a time limit.
-
-#### Scenario: The first analysis version
-
-- **WHEN** a result names analysis version 1
-- **THEN** it covers luminance flashes only
-
-#### Scenario: The second analysis version
-
-- **WHEN** a result names analysis version 2
-- **THEN** it covers SDR content only
-
-#### Scenario: The third analysis version
-
-- **WHEN** a result names analysis version 3
-- **THEN** it covers flashes only, and no regular pattern
-
-#### Scenario: The fourth analysis version
-
-- **WHEN** a result names analysis version 4
-- **THEN** a transition in the direction of the pixel's last one continued that run however long
-  ago the last one was
-
-#### Scenario: The fifth analysis version
-
-- **WHEN** a video is analysed against this rule set
-- **THEN** the result names ITU-R BT.1702-3, edition 11/2023, analysis version 5, not provisional
-
 ### Requirement: A red transition needs a chromaticity distance of more than 0.2
 
 ITU-R BT.1702-3 (11/2023), Annex 1, Guideline 1 calls a transition to or from a saturated red
@@ -301,3 +267,37 @@ changing one over 25%, and the pixels of changing tiles count toward the 40% too
 - **WHEN** 8-bit SDR video stripes alternate between code values 16 and 99, 19.49 cd/m2 apart on
   a BT.1886 display, or 16 and 100, 20.06 cd/m2 apart
 - **THEN** the first passes and the second fails
+
+### Requirement: The rule set states its edition, and its analysis version follows ADR 0032
+
+The rule set SHALL name its standard as "ITU-R BT.1702-3" and its edition as "11/2023", and its
+verdicts are not provisional. Its analysis version SHALL go up with every change that could alter a
+verdict against this standard, as ADR 0032 records, and `crates/psecheck-core/tests/rule_set.rs`
+pins the current number. The scenarios below say what versions 1 to 4 covered.
+
+#### Scenario: The first analysis version
+
+- **WHEN** a result names analysis version 1
+- **THEN** it covers luminance flashes only
+
+#### Scenario: The second analysis version
+
+- **WHEN** a result names analysis version 2
+- **THEN** it covers SDR content only
+
+#### Scenario: The third analysis version
+
+- **WHEN** a result names analysis version 3
+- **THEN** it covers flashes only, and no regular pattern
+
+#### Scenario: The fourth analysis version
+
+- **WHEN** a result names analysis version 4
+- **THEN** a transition in the direction of the pixel's last one continued that run however long
+  ago the last one was
+
+#### Scenario: The current analysis version
+
+- **WHEN** a video is analysed against this rule set
+- **THEN** the result names ITU-R BT.1702-3, edition 11/2023, the analysis version that
+  `crates/psecheck-core/tests/rule_set.rs` pins, not provisional

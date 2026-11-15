@@ -59,7 +59,8 @@ The one exception is a rule set's analysis version. `crates/psecheck-core/tests/
 writes each one out as a literal, and the result digests are pinned together with it
 ([ADR 0032](../adr/0032-tool-version-and-analysis-version-per-standard.md)). Any other test that
 checks the version a result names compares it with the rule set's constant, so that raising a
-version does not add one more number to change.
+version does not add one more number to change. The specs leave the number to that test too:
+they state the rule of ADR 0032.
 
 ## Tests give the same result everywhere
 
