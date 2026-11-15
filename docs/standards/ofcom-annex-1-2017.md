@@ -79,4 +79,4 @@ used in place of the guidelines if editorially justified", and point to Annex 1.
 | No duration for patterns | [ADR 0098](../adr/0098-a-pattern-counts-once-it-has-been-on-screen-for-half-a-second.md): 0.5 s or longer, ISO's number |
 | Checkerboards; how slow a drift is stationary and what flows smoothly | [ADR 0097](../adr/0097-checkerboards-are-not-counted.md) and [ADR 0100](../adr/0100-pattern-motion-classes-from-polarity-flips.md) |
 | Viewing distance for patterns | [ADR 0022](../adr/0022-pattern-viewing-distance-default.md) |
-| Rule 2.12 lets an editorially justified warning stand in for the guidelines | Not discussed in the interview. psecheck judges the pictures; whether the report should mention the warning route is open for the change that builds the report |
+| Rule 2.12 lets an editorially justified viewer warning stand in for the guidelines | [ADR 0160](../adr/0160-a-verdict-judges-the-pictures-and-viewer-warnings-stay-out-of-the-report.md): the verdict judges the pictures alone, a viewer warning changes no verdict, and the report does not mention it |

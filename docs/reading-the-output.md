@@ -27,6 +27,12 @@ psecheck gives one verdict per rule set and no verdict across them. A pass means
 within the limits that rule set sets, as psecheck measures them. It does not mean the video is
 harmless to everyone who watches it. Some people react to video that passes every standard.
 
+A verdict judges the pictures alone. Ofcom's guidance notes to Rule 2.12 of the Broadcasting Code
+(Issue Twelve, 2017) let an editorially justified viewer warning, a notice to the audience before
+the video, stand in for the guidelines. Clause 5.2.5 of the 2014 draft of ISO 9241-391, which the
+provisional rule set is built from, asks for one before images that can't be changed to meet its
+limits. psecheck can't see a viewer warning, and one changes no verdict.
+
 A verdict covers only what psecheck checks today. Where some kind of hazard is not checked yet,
 the summary and both reports name it.
 

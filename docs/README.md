@@ -52,6 +52,9 @@ What psecheck claims and checks:
 - [ADR 0010](adr/0010-current-editions-only-one-wcag-choice.md): current editions only, one WCAG choice for 2.0 to 2.2
 - [ADR 0012](adr/0012-regular-patterns-in-version-1.md): regular patterns are checked in version 1
 - [ADR 0026](adr/0026-version-1-scope-files-in-verdicts-out.md): files in, verdicts out
+- [ADR 0160](adr/0160-a-verdict-judges-the-pictures-and-viewer-warnings-stay-out-of-the-report.md):
+  a verdict judges the pictures, and the viewer warnings of Ofcom and the provisional ISO 9241-391
+  stay out of the report
 
 How gaps in the standards are filled:
 

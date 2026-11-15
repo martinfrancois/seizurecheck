@@ -295,6 +295,12 @@ under the relaxed tier of the NHK/JBA guideline, or a flowing pattern over a qua
 frame.
 _Avoid_: Soft fail, caution, partial fail
 
+**Viewer warning**:
+A notice to the audience before a video that it holds flashing images or patterns. Ofcom's
+guidance on Rule 2.12 and the provisional ISO 9241-391 name it. psecheck can't see one, and it
+changes no verdict.
+_Avoid_: Warning, which is a finding of a rule set
+
 **Fingerprint**:
 The SHA3-256 digest of the input file's bytes, which identifies the file in a report without its
 name or location.
