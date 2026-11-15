@@ -157,6 +157,12 @@ A named, documented choice of a measurable value where a standard bans something
 how to measure it. A verdict lists every interpretation it relied on.
 _Avoid_: Assumption, heuristic, default, working value
 
+**Placed frame**:
+A frame whose stored time is not after the time of the frame before and that the decoder gives
+its decoding time instead, one frame after the frame before. A verdict lists the placed frames as
+an interpretation.
+_Avoid_: Repaired frame, fixed timestamp
+
 **Evidence note**:
 A statement that a limit's number has little published evidence behind it, kept with the limit so
 that a report prints it wherever a verdict rests on that limit. It is not an interpretation: the

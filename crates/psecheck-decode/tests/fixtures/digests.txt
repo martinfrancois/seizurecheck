@@ -125,6 +125,14 @@ b366a53e591e358d2849362f6a3408a7a41159ab58316f2f8788954d7fb468a5  still.png
 f6238d235ae57e14f261ee9d16f754f0052769c7179b0c9c2fe834a99bfc079d  theora-repeated-frames.ogv
 dbf4d5df166fcc5ca4d89f40aebe29822d40622c666b531eab49edb6446a5f34  theora.ogv
 refused  time-repeats.mkv
+fa452fe6008cf9416c7f2916787f60b23e887bc5ca5d232bf2166d7afe35fba6  times-flash-before-a-repeat.mp4
+5ecb139c7af6d0f26cf77e2ab40c176884ca47f5c46a7b277b0b2b2c9c2a29f2  times-gap-at-a-join.mp4
+refused  times-near-repeat-before-a-key-frame.mp4
+94348c8c7d98181384426d1b43ff78d9982bb4de329e3a9972d565de34b04560  times-one-tick-apart-at-a-join.mp4
+refused  times-out-of-order.mp4
+d3f14d221006937734f6838a4ace52166f28a27b474bf24ebce995d6132fa176  times-repeat-at-a-key-frame.mp4
+d3f14d221006937734f6838a4ace52166f28a27b474bf24ebce995d6132fa176  times-step-back-after-key-frames.mp4
+refused  times-step-back-at-a-join.mkv
 ae96affa43ec259fdfb1f1a777f6a42c74279367c1fa0c37e94c03a334eee7a0  two-video-streams.mkv
 45057a22e355da959184e507250ab91b10cbd906cce4e5a1030701dd1e3c0a22  unnoticed-cut-at-a-frame-boundary.h264
 80262962b7a3d1c6c9c5fba2f255822c6830d09eb44fcd1bc3bf12cc49deef67  unnoticed-missing-frame-nothing-depends-on.h264

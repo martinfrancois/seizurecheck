@@ -38,12 +38,30 @@ pub enum TimestampProblem {
     /// The frame has no timestamp, and neither the frame before nor the stated frame rate gives
     /// a duration to estimate one from.
     CannotEstimate,
-    /// The frame's time is not after the time of the frame before.
+    /// The frame's time is not after the time of the frame before, and its decoding time does
+    /// not place it one frame after that frame either.
     NotIncreasing {
         /// The time of the frame before, in ticks of the time base of the yielded frames.
         previous: i64,
         /// The time of this frame, in the same ticks.
         current: i64,
+    },
+    /// The frame before had a stored time that did not rise and was placed one frame after the
+    /// frame before it by its decoding time, and this frame does not follow one frame later.
+    NotOneFrameAfterAPlacedFrame {
+        /// The time the frame before was placed at, in ticks of the time base of the yielded
+        /// frames.
+        placed: i64,
+        /// The time of this frame, in the same ticks.
+        current: i64,
+    },
+    /// The frame before had a stored time that did not rise and was placed one frame after the
+    /// frame before it by its decoding time, and this frame has no timestamp of its own to
+    /// confirm that place.
+    NoTimestampAfterAPlacedFrame {
+        /// The time the frame before was placed at, in ticks of the time base of the yielded
+        /// frames.
+        placed: i64,
     },
     /// The time does not fit a 64-bit tick count.
     OutOfRange,
@@ -63,7 +81,20 @@ impl fmt::Display for TimestampProblem {
             Self::NotIncreasing { previous, current } => write!(
                 formatter,
                 "the frame's time of {current} ticks is not after the {previous} ticks of the \
-                 frame before"
+                 frame before, and the file gives it no other time one frame after that frame, \
+                 so when the frame is shown is unclear"
+            ),
+            Self::NotOneFrameAfterAPlacedFrame { placed, current } => write!(
+                formatter,
+                "the frame before had a time that did not rise and was placed at {placed} ticks \
+                 by its decoding time, and this frame's time of {current} ticks is not one frame \
+                 after that, so when the frames are shown is unclear"
+            ),
+            Self::NoTimestampAfterAPlacedFrame { placed } => write!(
+                formatter,
+                "the frame before had a time that did not rise and was placed at {placed} ticks \
+                 by its decoding time, and this frame has no timestamp of its own to confirm \
+                 that, so when the frames are shown is unclear"
             ),
             Self::OutOfRange => formatter.write_str("the frame's time does not fit 64 bits"),
             Self::InvalidTimeBase => {

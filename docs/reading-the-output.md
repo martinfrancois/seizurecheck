@@ -136,6 +136,23 @@ well formed, for example a stream that was cut at a frame boundary or lost a fra
 frame depends on. Such a file decodes without an error, and psecheck analyses the frames it has.
 Check the duration and frame count in the report against what you expect.
 
+## Frame times that repeat or step back
+
+The analysis needs to know when each frame is shown. In some files a frame carries a time that is
+not later than the frame before it, for example in MP4 files made from HLS segments, where the
+frame after a key frame often carries the key frame's time. psecheck then takes the time the file's
+decoding times give that frame, when that time is exactly one frame after the frame before and the
+next frame follows one frame later. Every verdict lists how many frames got their time this way
+and where the first and the last are. Any other frame time that does not rise gets no verdict, and
+standard error says at which frame the time is unclear.
+
+Players do not all agree on such a frame. Some show the frame before it for no time and hold it
+for two frames. psecheck analyses every frame for one frame duration, so it sees every frame
+those players show, and the one they skip too. At each such frame, from the first to the last
+that the verdict names, the frame times can differ from such a player's by one frame, so a count
+that sits exactly on a limit there can come out on the other side in that player. Look there when
+a verdict is close.
+
 ## The reports
 
 `--json PATH` writes the JSON report, and `--json -` writes it to standard output in place of the

@@ -287,6 +287,31 @@ fn a_stated_viewing_condition_is_recorded() {
 }
 
 #[test]
+fn a_flash_on_the_frame_before_a_repeated_time_is_counted() {
+    // Frame 9 repeats the time of frame 8, and psecheck places it one frame on, so frame 8, the
+    // only black frame between white ones, is analysed for one frame duration. A player that
+    // keeps the repeated time shows frame 8 for no time and 5 transitions in that second. The
+    // analysis counts 7, more than the 6 of ITU-R BT.1702-3.
+    let output = psecheck([
+        "--json".as_ref(),
+        "-".as_ref(),
+        fixture("times-flash-before-a-repeat.mp4").as_os_str(),
+    ]);
+
+    assert_eq!(output.status.code(), Some(1), "{}", stderr(&output));
+    let report = json(&output);
+    let itu = rule_set(&report, "itu-r-bt1702-3");
+    assert_eq!(itu["verdict"], "fail");
+    let failure = &itu["failures"][0];
+    assert_eq!(failure["kind"], "luminance_flash");
+    assert_eq!(failure["measurements"][0]["measured"], 7);
+    assert!(
+        interpretation_ids(itu).contains(&"frame-times-from-the-decoding-times".to_owned()),
+        "{itu}"
+    );
+}
+
+#[test]
 fn what_the_decoder_decided_is_listed_as_an_interpretation() {
     for (file, interpretation) in [
         ("apng-rgb-8.apng", "animated-image-repeated-as-a-loop"),
@@ -296,6 +321,10 @@ fn what_the_decoder_decided_is_listed_as_an_interpretation() {
             "transparent-pixels-on-a-white-backdrop",
         ),
         ("h264-no-timestamps.h264", "frames-without-a-stored-time"),
+        (
+            "times-step-back-after-key-frames.mp4",
+            "frame-times-from-the-decoding-times",
+        ),
         ("field-order-changes.m2v", "frames-in-another-field-order"),
         ("two-video-streams.mkv", "one-of-several-video-streams"),
         (

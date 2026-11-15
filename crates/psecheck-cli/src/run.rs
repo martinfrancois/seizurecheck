@@ -113,7 +113,7 @@ fn check(check: &Check) -> Result<u8, NoVerdict> {
     let analysis = analyzer
         .finish()
         .map_err(|error| NoVerdict::file(path, error))?;
-    let decided = decoder::interpretations(&info, &notes, &options);
+    let decided = decoder::interpretations(&info, &notes, &options, file_read.clock);
     let entries = mapping::entries(&analysis, file_read.clock, &decided).map_err(NoVerdict::run)?;
     let viewing_condition =
         mapping::viewing_condition(analysis.viewing_condition).map_err(NoVerdict::run)?;

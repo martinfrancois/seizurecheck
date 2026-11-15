@@ -539,6 +539,18 @@ fn a_file_damaged_in_its_last_frame_gets_no_verdict() {
 }
 
 #[test]
+fn a_frame_time_that_steps_back_with_no_other_time_gets_no_verdict() {
+    let output = psecheck([fixture("times-step-back-at-a-join.mkv").as_os_str()]);
+
+    assert_no_verdict(&output);
+    assert!(
+        stderr(&output).contains("when the frame is shown is unclear at frame 9"),
+        "stderr was: {}",
+        stderr(&output)
+    );
+}
+
+#[test]
 fn a_colour_without_a_reading_gets_no_verdict() {
     assert_no_verdict(&psecheck([
         fixture("ffv1-unsupported-transfer.mkv").as_os_str()

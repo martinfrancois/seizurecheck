@@ -161,7 +161,7 @@ Platform, language and decoding:
 - [ADR 0076](adr/0076-transparent-pictures-are-put-on-a-white-backdrop.md): transparent pixels on
   a white or black backdrop
 - [ADR 0077](adr/0077-frame-times-are-exact-also-when-the-container-rounds-them.md): exact frame
-  times from containers with a coarse time base
+  times from containers with a coarse time base, superseded by ADR 0169
 - [ADR 0078](adr/0078-animated-images-are-analysed-as-loops.md): animated images repeat for a
   loop tail of 5 seconds
 - [ADR 0079](adr/0079-only-listed-containers-are-opened.md): only containers that hold their own
@@ -177,6 +177,9 @@ Platform, language and decoding:
   bindings
 - [ADR 0085](adr/0085-a-frame-missing-from-an-h264-stream-is-found-by-its-frame-numbers.md): a
   frame missing from an H.264 stream ends the decoding
+- [ADR 0169](adr/0169-a-frame-time-that-does-not-rise-takes-its-decoding-time-one-frame-on.md): a
+  frame time that repeats or steps back takes its decoding time when that is one frame on, or ends
+  the decoding
 
 Evidence and publication:
 

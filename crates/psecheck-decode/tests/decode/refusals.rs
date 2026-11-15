@@ -3,7 +3,7 @@
 
 use std::fs;
 
-use psecheck_decode::{DecodeError, VideoFile};
+use psecheck_decode::{DecodeError, TimestampProblem, VideoFile};
 
 use crate::{error_of, fixture, frames, once};
 
@@ -284,5 +284,82 @@ fn a_bare_stream_cut_at_a_frame_boundary_reads_as_a_shorter_video() {
     assert_eq!(
         frames("unnoticed-cut-at-a-frame-boundary.h264", &once()).len(),
         8
+    );
+}
+
+#[test]
+fn frame_times_out_of_the_decoders_order_are_refused() {
+    // Two frames nothing depends on swap their times. The decoder shows them in its order, and
+    // the second's decoding time would place it one frame on, but the frame after it does not
+    // follow one frame later.
+    let (decoded, error) = error_of("times-out-of-order.mp4");
+    assert_eq!(decoded, 3);
+    let DecodeError::Timestamp { position, problem } = error else {
+        panic!("gives {error:?}");
+    };
+    assert_eq!(position.frame, 3);
+    assert_eq!(
+        problem,
+        TimestampProblem::NotOneFrameAfterAPlacedFrame {
+            placed: 10_800,
+            current: 10_800,
+        }
+    );
+    assert!(
+        problem
+            .to_string()
+            .contains("is not one frame after that, so when the frames are shown is unclear"),
+        "{problem}"
+    );
+}
+
+#[test]
+fn a_time_that_steps_back_at_a_join_is_refused() {
+    // From frame 9 on every time is one frame early, as when two segments that overlap by one
+    // frame are joined. Matroska stores no decoding times, so nothing gives frame 9 another place.
+    let (decoded, error) = error_of("times-step-back-at-a-join.mkv");
+    assert_eq!(decoded, 9);
+    let DecodeError::Timestamp { position, problem } = error else {
+        panic!("gives {error:?}");
+    };
+    assert_eq!(position.frame, 9);
+    assert_eq!(
+        problem,
+        TimestampProblem::NotIncreasing {
+            previous: 320,
+            current: 320,
+        }
+    );
+    assert!(
+        problem
+            .to_string()
+            .contains("when the frame is shown is unclear"),
+        "{problem}"
+    );
+}
+
+#[test]
+fn a_repeated_time_whose_decoding_time_is_one_tick_later_is_refused() {
+    // Frame 8 repeats the time of frame 7, and its decoding time is one tick later, so a player
+    // that follows the decoding times shows frame 7 for one tick and frame 8 for two frames. Where
+    // frame 8 belongs is open: see issue 86.
+    let (decoded, error) = error_of("times-near-repeat-before-a-key-frame.mp4");
+    assert_eq!(decoded, 8);
+    let DecodeError::Timestamp { position, problem } = error else {
+        panic!("gives {error:?}");
+    };
+    assert_eq!(position.frame, 8);
+    assert_eq!(
+        problem,
+        TimestampProblem::NotIncreasing {
+            previous: 25_200,
+            current: 25_200,
+        }
+    );
+    assert!(
+        problem
+            .to_string()
+            .contains("when the frame is shown is unclear"),
+        "{problem}"
     );
 }

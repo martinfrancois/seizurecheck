@@ -9,7 +9,7 @@ use psecheck_core::frame::{FieldOrder, Frame, FrameError, FrameFormat, Timestamp
 use crate::colour::{self, Components, Tags};
 use crate::error::{DecodeError, Position, TimestampProblem};
 use crate::ffi::{Fault, FrameFacts, Layout, OpenFault, Picture, Source, StatedFieldOrder};
-use crate::info::{Notes, Rational, VideoInfo};
+use crate::info::{Notes, PlacedFrames, Rational, VideoInfo};
 use crate::picture::{Backdrop, BackdropLevels, Plan};
 use crate::timing::{Clock, StoredTime};
 
@@ -269,8 +269,17 @@ impl VideoFile {
     /// What the decoder had to decide for the frames yielded so far.
     #[must_use]
     pub fn notes(&self) -> Notes {
+        let timestamp = |pts| Timestamp {
+            pts,
+            time_base: self.clock.time_base(),
+        };
         Notes {
             estimated_timestamps: self.clock.estimated(),
+            placed_frames: self.clock.placed().map(|placed| PlacedFrames {
+                count: placed.count,
+                first: timestamp(placed.first),
+                last: timestamp(placed.last),
+            }),
             ..self.notes
         }
     }

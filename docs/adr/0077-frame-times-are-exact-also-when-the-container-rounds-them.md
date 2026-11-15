@@ -1,5 +1,5 @@
 ---
-status: accepted
+status: superseded by [ADR 0169](0169-a-frame-time-that-does-not-rise-takes-its-decoding-time-one-frame-on.md)
 date: 2026-11-14
 decision-makers: ["implementing coding agent, under the owner's autonomy rule of 2026-11-13"]
 consulted: []
@@ -7,6 +7,10 @@ informed: [martinfrancois, Future maintainers and coding agents working on this 
 ---
 
 # Frame times are exact also when the container rounds them
+
+[ADR 0169](0169-a-frame-time-that-does-not-rise-takes-its-decoding-time-one-frame-on.md) replaces
+this decision: it keeps the stored times and the grid described here, and gives a frame whose
+time does not rise its decoding time when that is one frame after the frame before.
 
 ## Context and Problem Statement
 

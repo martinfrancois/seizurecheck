@@ -2,7 +2,7 @@
 
 use std::time::Duration;
 
-use psecheck_core::frame::{FieldOrder, FrameFormat, TimeBase};
+use psecheck_core::frame::{FieldOrder, FrameFormat, TimeBase, Timestamp};
 
 use crate::colour::ColourTags;
 
@@ -73,12 +73,27 @@ pub struct VideoInfo {
     pub animated_image: bool,
 }
 
+/// The frames whose stored time was not after the time of the frame before and that got the
+/// decoding time FFmpeg gives them, which put each one frame after the frame before. Why:
+/// `docs/adr/0169-a-frame-time-that-does-not-rise-takes-its-decoding-time-one-frame-on.md`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PlacedFrames {
+    /// How many frames were placed.
+    pub count: u64,
+    /// The time of the first placed frame.
+    pub first: Timestamp,
+    /// The time of the last placed frame.
+    pub last: Timestamp,
+}
+
 /// What the decoder had to decide while it read the frames. A report lists each count above
 /// zero, because each stands for a reading the file did not spell out.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Notes {
     /// Frames that had no timestamp and got the end of the frame before as their time.
     pub estimated_timestamps: u64,
+    /// The placed frames, when there are any.
+    pub placed_frames: Option<PlacedFrames>,
     /// Frames with pixels that were not opaque and were put on the backdrop.
     pub transparent_frames: u64,
     /// Frames whose field order differs from the one in [`VideoInfo::format`], as happens in a

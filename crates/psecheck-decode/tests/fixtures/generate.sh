@@ -201,6 +201,7 @@ RATE=30000/1001 encode time-repeats.mkv yuv420p 16x8 3 \
 # A bare H.264 stream has no timestamp at all.
 encode h264-no-timestamps.h264 yuv420p 16x8 9 -vf "$bt709" "${x264[@]}" -bf 2 -f h264
 
+
 # --- Animated images --------------------------------------------------------------------------
 # The palette source has transparent pixels, which GIF keeps.
 RATE=10 encode gif-transparent.gif pal8 16x8 3 -c:v gif -loop 0
@@ -413,6 +414,80 @@ ff -i "$scratch/sets-change.h264" -c copy -bsf:v "$sets_apart" -map_metadata -1 
 log damaged-missing-frame-after-new-parameter-sets.flv
 ff -i "$scratch/sets-change.h264" -c copy -bsf:v "$sets_apart,noise=drop=eq(n\,7)" \
   -map_metadata -1 -fflags +bitexact "$media/damaged-missing-frame-after-new-parameter-sets.flv"
+
+# --- Frame times that repeat, step back or jump --------------------------------------------
+# The cases of
+# docs/adr/0169-a-frame-time-that-does-not-rise-takes-its-decoding-time-one-frame-on.md. The
+# source runs twice, 18 frames at 25 frames per second, with B-frames and a key frame every 9
+# frames, in an MP4 time base of 1/90,000 s as the MP4 files made from HLS segments have. The
+# last -f of a command is the one FFmpeg takes.
+mapfile -t twice < <(printf '%s\n' -stream_loop 1; raw yuv420p 64x32)
+times_source="$scratch/times-source.mp4"
+log "${times_source##*/}"
+ff "${twice[@]}" -frames:v 18 -an -threads 1 -map_metadata -1 -fflags +bitexact \
+  -flags:v +bitexact "${with_b_frames[@]}" -f mp4 -video_track_timescale 90000 "$times_source"
+# Rewrites the timestamps of a copy of the source with the setts filter. Arguments: output, then
+# the filter's options.
+retimed() {
+  log "$1"
+  ff -i "$times_source" -c copy -bsf:v "setts=$2" -map_metadata -1 -fflags +bitexact \
+    "$media/$1"
+}
+# The shape of an MP4 file made from HLS segments: the frame after each key frame in the decoding
+# order carries its decoding time as its presentation time, which is the key frame's time or
+# earlier. The decoder shows it three frames later.
+retimed times-step-back-after-key-frames.mp4 "pts='if(eq(N\\,1)+eq(N\\,10)\\,DTS\\,PTS)'"
+# The second key frame carries the time of the frame before it, and its decoding time is one
+# tick after the decoding time of the packet before.
+retimed times-repeat-at-a-key-frame.mp4 \
+  "pts='if(eq(N\\,9)\\,PTS-3600\\,PTS)':dts='if(eq(N\\,9)\\,PREV_OUTDTS+1\\,DTS)'"
+# A frame repeats the time of the frame before, and the decoding time FFmpeg gives it is one tick
+# later, because the key frame after it repeats the decoding time before it and the ffmpeg
+# program moves that on by one tick. The step back at the second packet makes FFmpeg's
+# best-effort timestamp follow the decoding times from there on.
+retimed times-near-repeat-before-a-key-frame.mp4 \
+  "pts='if(eq(N\\,1)\\,DTS\\,if(eq(N\\,7)\\,PTS-3600\\,PTS))':dts='if(eq(N\\,9)\\,DTS-3600\\,DTS)'"
+# The same repeated key frame as times-repeat-at-a-key-frame.mp4 in a picture of black and white
+# that frame number gives: the frame before the repeated one is the only black frame between two
+# white ones, and its two transitions make 7 in one second.
+log times-flash-before-a-repeat.mp4
+ff "${twice[@]}" -frames:v 18 -an -threads 1 -map_metadata -1 -fflags +bitexact \
+  -flags:v +bitexact \
+  -vf "geq=lum='if(eq(N\\,0)+eq(N\\,2)+eq(N\\,4)+eq(N\\,8)\\,16\\,235)':cb=128:cr=128" \
+  "${with_b_frames[@]}" -f mp4 -video_track_timescale 90000 "$scratch/flash-source.mp4"
+ff -i "$scratch/flash-source.mp4" -c copy \
+  -bsf:v "setts=pts='if(eq(N\\,9)\\,PTS-3600\\,PTS)':dts='if(eq(N\\,9)\\,PREV_OUTDTS+1\\,DTS)'" \
+  -map_metadata -1 -fflags +bitexact "$media/times-flash-before-a-repeat.mp4"
+# Two frames that nothing depends on swap their times, so the decoder shows them out of the
+# order their times give.
+retimed times-out-of-order.mp4 \
+  "pts='if(eq(N\\,2)\\,PTS+3600\\,if(eq(N\\,3)\\,PTS-3600\\,PTS))'"
+# Two segments made on their own that overlap by one frame, joined byte for byte: the first
+# frame of the second has the time of the last frame of the first. The ffmpeg program moves that
+# time on by one tick when it writes the joined stream to an MP4 file.
+encode "$scratch/segment-0.ts" yuv420p 64x32 9 "${only_p_frames[@]}" -f mpegts
+encode "$scratch/segment-1.ts" yuv420p 64x32 9 "${only_p_frames[@]}" -f mpegts \
+  -output_ts_offset 0.32
+cat "$scratch/segment-0.ts" "$scratch/segment-1.ts" >"$scratch/overlap.ts"
+log times-one-tick-apart-at-a-join.mp4
+ff -i "$scratch/overlap.ts" -c copy -map_metadata -1 -fflags +bitexact \
+  "$media/times-one-tick-apart-at-a-join.mp4"
+# The same overlap where nothing moves it: from frame 9 on every time is one frame early, so
+# frame 9 has the time of frame 8. Matroska stores no decoding times.
+mapfile -t twice_p < <(printf '%s\n' -stream_loop 1; raw yuv420p 64x32)
+log times-step-back-at-a-join.mkv
+ff "${twice_p[@]}" -frames:v 18 -an -threads 1 -map_metadata -1 -fflags +bitexact \
+  -flags:v +bitexact "${only_p_frames[@]}" -bsf:v "setts=ts='if(gte(N\\,9)\\,TS-1\\,TS)'" \
+  "$media/times-step-back-at-a-join.mkv"
+# The HLS segments of one stream joined without the middle one: the time jumps on at the join.
+mapfile -t thrice < <(printf '%s\n' -stream_loop 2; raw yuv420p 64x32)
+mkdir "$scratch/segments"
+log times-gap-at-a-join.mp4
+ff "${thrice[@]}" -frames:v 27 -an -threads 1 -map_metadata -1 -fflags +bitexact \
+  -flags:v +bitexact "${only_p_frames[@]}" -f hls -hls_time 0.36 -hls_playlist_type vod \
+  -hls_segment_filename "$scratch/segments/%d.ts" "$scratch/segments/index.m3u8"
+cat "$scratch/segments/0.ts" "$scratch/segments/2.ts" >"$scratch/gap.ts"
+ff -i "$scratch/gap.ts" -c copy -map_metadata -1 -fflags +bitexact "$media/times-gap-at-a-join.mp4"
 
 # --- A packet without data --------------------------------------------------------------------
 # Only Theora gives a packet without data a meaning. NUT writes the size of a small frame in

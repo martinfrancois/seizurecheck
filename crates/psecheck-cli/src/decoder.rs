@@ -3,12 +3,19 @@
 //! interpretations: `docs/adr/0111-what-the-decoder-decided-is-an-interpretation-of-every-verdict.md`.
 
 use psecheck_decode::{Notes, Options, VideoInfo};
-use psecheck_report::Interpretation;
+use psecheck_report::{Interpretation, Time};
+
+use crate::mapping::Clock;
 
 /// The interpretations for a file the decoder read with `options`, given what it says about the
-/// file and what it noted while it read every frame. The stream and the backdrop are taken to be
-/// the defaults the decision records describe.
-pub fn interpretations(info: &VideoInfo, notes: &Notes, options: &Options) -> Vec<Interpretation> {
+/// file and what it noted while it read every frame. `clock` gives the times from the first
+/// frame. The stream and the backdrop are taken to be the defaults the decision records describe.
+pub fn interpretations(
+    info: &VideoInfo,
+    notes: &Notes,
+    options: &Options,
+    clock: Clock,
+) -> Vec<Interpretation> {
     let mut found: Vec<Interpretation> = untagged_colour(info).into_iter().collect();
     if notes.estimated_timestamps > 0 {
         found.push(interpretation(
@@ -21,6 +28,7 @@ pub fn interpretations(info: &VideoInfo, notes: &Notes, options: &Options) -> Ve
             "docs/adr/0077-frame-times-are-exact-also-when-the-container-rounds-them.md",
         ));
     }
+    found.extend(placed_by_decoding_time(notes, clock));
     if notes.transparent_frames > 0 {
         found.push(interpretation(
             "transparent-pixels-on-a-white-backdrop",
@@ -74,6 +82,32 @@ pub fn interpretations(info: &VideoInfo, notes: &Notes, options: &Options) -> Ve
     }
     found.extend(picture_as_stored(info));
     found
+}
+
+/// The frames whose stored time did not rise and that took their decoding time, with where they
+/// are.
+fn placed_by_decoding_time(notes: &Notes, clock: Clock) -> Option<Interpretation> {
+    let placed = notes.placed_frames?;
+    // A time before the first frame or too large to write leaves the place out, never the note.
+    let time = |timestamp| {
+        let seconds = clock.seconds(timestamp).ok()?;
+        Some(Time::new(seconds.numerator(), seconds.denominator()).in_words())
+    };
+    let place = match (time(placed.first), time(placed.last)) {
+        (Some(first), Some(last)) if first == last => format!(", at {first}"),
+        (Some(first), Some(last)) => format!(", between {first} and {last}"),
+        _ => String::new(),
+    };
+    Some(interpretation(
+        "frame-times-from-the-decoding-times",
+        format!(
+            "{} a stored time that was not after the time of the frame before, and took the \
+             decoding time the file gives {}, one frame after the frame before{place}.",
+            count(placed.count, "frame had", "frames had"),
+            if placed.count == 1 { "it" } else { "them" },
+        ),
+        "docs/adr/0169-a-frame-time-that-does-not-rise-takes-its-decoding-time-one-frame-on.md",
+    ))
 }
 
 /// The colour tags the file left out, which the decoder filled in by its rule.
@@ -179,17 +213,36 @@ mod tests {
     use std::path::Path;
     use std::time::Duration;
 
-    use psecheck_decode::{Notes, Options, VideoFile};
+    use psecheck_core::frame::{TimeBase, Timestamp};
+    use psecheck_decode::{Notes, Options, PlacedFrames, VideoFile};
     use psecheck_report::Interpretation;
 
     use super::interpretations;
+    use crate::mapping::Clock;
+
+    /// Ticks of 1/90,000 s from the first frame, as the MP4 files made from HLS segments have.
+    fn at(pts: i64) -> Timestamp {
+        Timestamp {
+            pts,
+            time_base: TimeBase::new(1, 90_000).unwrap(),
+        }
+    }
 
     /// The interpretations for a fixture whose only facts are that it is not tagged and loops.
     fn found(notes: &Notes, options: &Options) -> Vec<Interpretation> {
         let path = Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("../psecheck-decode/tests/fixtures/media/apng-rgb-8.apng");
         let video = VideoFile::open(path).expect("the fixture opens");
-        interpretations(video.info(), notes, options)
+        interpretations(video.info(), notes, options, Clock { first: at(0) })
+    }
+
+    /// The sentence about frames that got their decoding time.
+    fn placed(notes: &Notes) -> String {
+        found(notes, &Options::default())
+            .into_iter()
+            .find(|interpretation| interpretation.id == "frame-times-from-the-decoding-times")
+            .expect("the placed frames are an interpretation")
+            .title
     }
 
     fn ids(notes: &Notes) -> Vec<String> {
@@ -209,12 +262,18 @@ mod tests {
             frames_with_other_field_order: 3,
             repeated_passes: 4,
             packets_without_data: 5,
+            placed_frames: Some(PlacedFrames {
+                count: 6,
+                first: at(21_600),
+                last: at(2_304_000),
+            }),
         };
         assert_eq!(
             ids(&notes),
             [
                 "colour-without-a-tag",
                 "frames-without-a-stored-time",
+                "frame-times-from-the-decoding-times",
                 "transparent-pixels-on-a-white-backdrop",
                 "animated-image-repeated-as-a-loop",
                 "frames-in-another-field-order",
@@ -239,5 +298,38 @@ mod tests {
             .find(|interpretation| interpretation.id == "animated-image-repeated-as-a-loop")
             .expect("the loop is an interpretation");
         assert!(looped.title.contains("runs 3 s past"), "{}", looped.title);
+    }
+
+    #[test]
+    fn the_placed_frames_are_counted_and_located() {
+        let one = Notes {
+            placed_frames: Some(PlacedFrames {
+                count: 1,
+                first: at(21_600),
+                last: at(21_600),
+            }),
+            ..Notes::default()
+        };
+        assert_eq!(
+            placed(&one),
+            "1 frame had a stored time that was not after the time of the frame before, and \
+             took the decoding time the file gives it, one frame after the frame before, at \
+             0:00.24."
+        );
+        // 25.64 s and one tick: a time is rounded down, as the HTML report rounds it.
+        let several = Notes {
+            placed_frames: Some(PlacedFrames {
+                count: 6,
+                first: at(21_600),
+                last: at(2_307_601),
+            }),
+            ..Notes::default()
+        };
+        assert_eq!(
+            placed(&several),
+            "6 frames had a stored time that was not after the time of the frame before, and \
+             took the decoding time the file gives them, one frame after the frame before, \
+             between 0:00.24 and 0:25.64."
+        );
     }
 }

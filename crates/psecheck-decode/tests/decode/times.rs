@@ -117,9 +117,10 @@ fn a_transport_stream_keeps_its_start_time() {
 }
 
 #[test]
-fn a_time_that_repeats_ends_the_decoding() {
+fn a_time_that_repeats_without_a_decoding_time_ends_the_decoding() {
     // Matroska stores 0, 33 and 33 ms at 30,000/1,001 frames per second. The second frame is
     // moved onto the frame grid at 1,001 ticks, and the third has the same stored time.
+    // Matroska stores no decoding times, so nothing places the third frame.
     let mut video = open("time-repeats.mkv", &once());
     assert_eq!(video.info().time_base, time_base(1, 30000));
     let results: Vec<_> = video.by_ref().collect();
@@ -133,4 +134,64 @@ fn a_time_that_repeats_ends_the_decoding() {
             current: 1001
         }
     );
+}
+
+/// The frame times of a 25 frames per second fixture in ticks of 1/90,000 s, 3,600 per frame.
+fn every_frame_from(first: i64, frames: i64) -> Vec<i64> {
+    (0..frames).map(|frame| first + frame * 3600).collect()
+}
+
+#[test]
+fn a_time_that_steps_back_after_a_key_frame_takes_its_decoding_time() {
+    // The shape of MP4 files made from HLS segments: the frame after each of the two key frames
+    // in the decoding order stores the time 0 or 32,400 and is shown three frames later.
+    let (times, base, end) = times("times-step-back-after-key-frames.mp4");
+    assert_eq!(base, time_base(1, 90_000));
+    assert_eq!(times, every_frame_from(0, 18));
+    assert_eq!(end, Some(18 * 3600));
+    let mut video = open("times-step-back-after-key-frames.mp4", &once());
+    assert!(video.by_ref().all(|frame| frame.is_ok()));
+    let notes = video.notes();
+    let placed = notes
+        .placed_frames
+        .map(|placed| (placed.count, placed.first.pts, placed.last.pts));
+    assert_eq!(placed, Some((2, 10_800, 43_200)));
+    assert_eq!(notes.estimated_timestamps, 0);
+}
+
+#[test]
+fn a_time_that_repeats_at_a_key_frame_takes_its_decoding_time() {
+    let (times, _, _) = times("times-repeat-at-a-key-frame.mp4");
+    assert_eq!(times, every_frame_from(0, 18));
+    let mut video = open("times-repeat-at-a-key-frame.mp4", &once());
+    assert!(video.by_ref().all(|frame| frame.is_ok()));
+    assert_eq!(
+        video.notes().placed_frames.map(|placed| placed.count),
+        Some(1)
+    );
+}
+
+#[test]
+fn a_gap_at_a_join_is_kept() {
+    // HLS segments of 9 frames each, joined without the middle one. A player holds the last
+    // frame before the join until the next one, and so does the analysis.
+    let (times, _, _) = times("times-gap-at-a-join.mp4");
+    let mut expected = every_frame_from(0, 9);
+    expected.extend(every_frame_from(64_800, 9));
+    assert_eq!(times, expected);
+    let mut video = open("times-gap-at-a-join.mp4", &once());
+    assert!(video.by_ref().all(|frame| frame.is_ok()));
+    assert_eq!(video.notes().placed_frames, None);
+}
+
+#[test]
+fn a_frame_one_tick_before_the_next_at_a_join_is_kept() {
+    // Two segments that overlap by one frame, written to MP4 by the ffmpeg program: it moves the
+    // first frame of the second segment on by one tick. The frame before is shown for that one
+    // tick, by players too.
+    let (times, _, _) = times("times-one-tick-apart-at-a-join.mp4");
+    let mut expected = every_frame_from(0, 9);
+    expected.extend(every_frame_from(28_801, 1));
+    expected.extend(every_frame_from(32_400, 8));
+    assert_eq!(times, expected);
 }
