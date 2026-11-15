@@ -6,9 +6,11 @@
 )]
 mod support;
 
+use std::num::NonZeroU64;
+
 use psecheck_report::{
-    CountEffect, CountLimit, CountStretch, FailureKind, Limit, Report, ReportError, RuleSetKind,
-    Verdict, ViewingCondition, Warning, WarningKind,
+    BalancedTransitions, CountEffect, CountLimit, CountStretch, FailureKind, Limit, Report,
+    ReportError, RuleSetKind, Verdict, ViewingCondition, Warning, WarningKind,
 };
 use support::{
     default_viewing_condition, input, iso, itu, itu_pattern, nhk, nhk_failing, number,
@@ -286,7 +288,9 @@ fn accepts_a_failure_of_a_single_instant() {
 #[test]
 fn refuses_a_failure_with_an_unlisted_interpretation() {
     let mut rule_set = itu();
-    rule_set.interpretations.remove(1);
+    rule_set
+        .interpretations
+        .retain(|interpretation| interpretation.id != "saturated-red");
 
     let error = Report::new(
         "0.1.0",
@@ -756,7 +760,7 @@ fn a_window_past_the_edge_of_the_frame_keeps_the_whole_window_as_its_region() {
 fn a_report_of_the_whole_file_has_no_time_range() {
     let value = json_value(&example());
 
-    assert_eq!(value["schema_version"], "2.1");
+    assert_eq!(value["schema_version"], "2.2");
     assert!(value["time_range"].is_null());
     assert_eq!(value["video"]["duration"]["seconds"], 10);
 }
@@ -1044,7 +1048,45 @@ fn gives_what_the_pattern_check_found_in_a_failing_pattern() {
 }
 
 #[test]
+fn a_failure_for_luminance_flashes_says_how_many_of_its_transitions_are_balanced() {
+    let value = json_value(&example());
+    let failures = &value["rule_sets"][0]["failures"];
+
+    assert_eq!(
+        failures[0]["balanced_transitions"],
+        serde_json::json!({ "transitions": 2_400_000, "balanced": 1_464_000, "share": 0.61 })
+    );
+    // With 61% balanced the failure names the interpretation, and it does not rest on it.
+    assert_eq!(
+        failures[0]["interpretations"],
+        serde_json::json!(["motion-counts-as-flashing"])
+    );
+    assert_eq!(failures[0]["rests_on_interpretation"], false);
+    // A red flash has none.
+    assert_eq!(failures[1]["balanced_transitions"], serde_json::Value::Null);
+    // With 2% balanced the numbers are there and the failure names nothing.
+    let under_wcag = &value["rule_sets"][1]["failures"][0];
+    assert_eq!(
+        under_wcag["balanced_transitions"],
+        serde_json::json!({ "transitions": 390_000, "balanced": 7_800, "share": 0.02 })
+    );
+    assert_eq!(under_wcag["interpretations"], serde_json::json!([]));
+}
+
+#[test]
+fn no_more_transitions_are_balanced_than_there_are() {
+    let ten = NonZeroU64::new(10).expect("non-zero");
+
+    assert!(BalancedTransitions::new(ten, 0).is_some());
+    assert!(BalancedTransitions::new(ten, 10).is_some());
+    assert!(BalancedTransitions::new(ten, 11).is_none());
+}
+
+#[test]
 fn refuses_findings_that_do_not_fit_the_kind() {
+    let mut red_with_balanced_transitions = itu();
+    red_with_balanced_transitions.failures[1].balanced_transitions =
+        red_with_balanced_transitions.failures[0].balanced_transitions;
     let mut flash_with_pattern = itu();
     flash_with_pattern.failures[0].pattern = itu_pattern().failures[0].pattern.clone();
     let mut pattern_without = itu_pattern();
@@ -1067,6 +1109,10 @@ fn refuses_findings_that_do_not_fit_the_kind() {
     }
 
     for (case, rule_set) in [
+        (
+            "balanced transitions on a red flash",
+            red_with_balanced_transitions,
+        ),
         ("a flash with pattern findings", flash_with_pattern),
         ("a pattern without them", pattern_without),
         ("an onset after the start", late_onset),

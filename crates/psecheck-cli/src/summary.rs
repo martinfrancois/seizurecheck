@@ -11,6 +11,10 @@ use psecheck_report::{TimeRange, Verdict, ViewingCondition};
 
 use crate::mapping::Entry;
 
+/// What a failure's line adds to the share of its balanced transitions. The words of the
+/// interpretation come far below the line, so the line says itself that the share changes nothing.
+const COUNTED_AS_FLASHING: &str = "and psecheck counts them as flashing whatever makes them";
+
 /// What the summary says besides the entries.
 #[derive(Debug)]
 pub struct Context<'a> {
@@ -63,6 +67,11 @@ pub fn text(entries: &[Entry], context: &Context<'_>, colour: bool) -> String {
                 )
                 .chain([failure.area_in_words()])
                 .chain(failure.pattern_found_in_words())
+                .chain(
+                    failure
+                        .balanced_transitions_in_words()
+                        .map(|share| format!("{share}, {COUNTED_AS_FLASHING}")),
+                )
                 .collect();
             let _ = writeln!(
                 text,

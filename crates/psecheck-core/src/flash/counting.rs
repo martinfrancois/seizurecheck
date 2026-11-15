@@ -322,6 +322,20 @@ impl Counter {
             .map(move |run| run.frame() >= window_from)
     }
 
+    /// Which pixels have at least `runs` runs among the frames from
+    /// `window_from` on, to read on bands of rows. `None` when none has.
+    ///
+    /// # Panics
+    ///
+    /// When `runs` is not one more than a limit the rings were made for.
+    pub(crate) fn with_runs(&self, runs: usize, window_from: FrameNumber) -> Option<WithRuns<'_>> {
+        let asked = self.asked_place(runs);
+        (asked.newest >= window_from).then(|| WithRuns {
+            place: &self.places[asked.place],
+            window_from,
+        })
+    }
+
     /// The pixels with at least `runs` runs among the frames from
     /// `window_from` on: the flash area of a rule that allows one run less.
     ///
@@ -398,6 +412,41 @@ impl Counter {
             .map(|plane| plane[pixel].frame())
             .position(|frame| frame < window_from)
             .map(|older| self.places[place + older - 1][pixel].frame())
+    }
+}
+
+/// For each pixel of a frame, or of some of its rows, whether it has at least
+/// some number of runs inside a counting window: one ring place of each
+/// pixel, and the oldest frame of the window.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct WithRuns<'a> {
+    place: &'a [Run],
+    window_from: FrameNumber,
+}
+
+impl<'a> WithRuns<'a> {
+    /// The same for each band of rows, in the order of the bands.
+    pub(crate) fn bands(self, bands: &Bands) -> impl Iterator<Item = Self> {
+        self.chunks(bands.of(self.place))
+    }
+
+    /// The same for each `pixels` pixels in turn, the last with those left
+    /// over.
+    pub(crate) fn every(self, pixels: usize) -> impl Iterator<Item = Self> {
+        self.chunks(self.place.chunks(pixels))
+    }
+
+    fn chunks(self, places: core::slice::Chunks<'a, Run>) -> impl Iterator<Item = Self> {
+        let window_from = self.window_from;
+        places.map(move |place| Self { place, window_from })
+    }
+
+    /// Whether the pixel at `index`, counted in row order, has the runs.
+    pub(crate) fn has(self, index: usize) -> bool {
+        // The places of a ring are in the order of their frames, so when
+        // the run at this place is inside the window, all the newer ones
+        // are.
+        self.place[index].frame() >= self.window_from
     }
 }
 

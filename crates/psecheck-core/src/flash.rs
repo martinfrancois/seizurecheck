@@ -11,6 +11,7 @@
 #![deny(clippy::float_arithmetic)]
 
 pub(crate) mod admission;
+pub(crate) mod balance;
 pub(crate) mod clock;
 pub(crate) mod counting;
 pub(crate) mod detection;

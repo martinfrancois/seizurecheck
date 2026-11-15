@@ -101,6 +101,8 @@ struct FailureView {
     /// What the pattern check found, for a pattern failure.
     found: Vec<String>,
     rests_on: Option<String>,
+    /// What the failure relies on without resting on it alone.
+    relies_on: Option<String>,
     stills: Vec<StillView>,
 }
 
@@ -638,18 +640,18 @@ fn failure_view(
     failure: &Failure,
     stills: &[EncodedStill<'_>],
 ) -> FailureView {
+    let titles: Vec<&str> = failure
+        .interpretations
+        .iter()
+        .filter_map(|id| {
+            rule_set
+                .interpretations
+                .iter()
+                .find(|interpretation| &interpretation.id == id)
+                .map(|interpretation| interpretation.title.as_str())
+        })
+        .collect();
     let rests_on = failure.rests_on_interpretation.then(|| {
-        let titles: Vec<&str> = failure
-            .interpretations
-            .iter()
-            .filter_map(|id| {
-                rule_set
-                    .interpretations
-                    .iter()
-                    .find(|interpretation| &interpretation.id == id)
-                    .map(|interpretation| interpretation.title.as_str())
-            })
-            .collect();
         format!(
             "This failure rests on an interpretation alone: {}. Under the lenient reading the \
              video would pass here.",
@@ -670,6 +672,7 @@ fn failure_view(
         area: labelled_area(failure),
         found: failure.pattern_found_in_words(),
         rests_on,
+        relies_on: relies_on(failure, &titles),
         stills: stills
             .iter()
             .filter(|encoded| {
@@ -678,6 +681,36 @@ fn failure_view(
             .map(|encoded| still_view(encoded, failure.kind))
             .collect(),
     }
+}
+
+/// What the report says under a failure that names interpretations without resting on them
+/// alone: how many of its transitions are balanced, where it has the numbers, and then what each
+/// interpretation says, by its title.
+fn relies_on(failure: &Failure, titles: &[&str]) -> Option<String> {
+    if failure.rests_on_interpretation || titles.is_empty() {
+        return None;
+    }
+    let balanced = balanced_transitions(failure).map(|words| format!("{words}."));
+    let sentences: Vec<&str> = balanced
+        .as_deref()
+        .into_iter()
+        .chain(titles.iter().copied())
+        .collect();
+    Some(sentences.join(" "))
+}
+
+/// The share of a failure's transitions that are balanced, for a failure that names an
+/// interpretation. The analysis decides from which share a failure names one. Below it the
+/// share explains nothing to a reader, and the JSON report still holds the numbers.
+pub(crate) fn balanced_transitions(failure: &Failure) -> Option<String> {
+    if failure.interpretations.is_empty() {
+        return None;
+    }
+    let balanced = failure.balanced_transitions?;
+    Some(format!(
+        "{}% of the transitions of this failure are balanced",
+        format::percent_rounded_down(balanced.balanced, balanced.transitions)
+    ))
 }
 
 /// Decimals of a stripe period in pixels, which comes in steps of 1/16 pixel.

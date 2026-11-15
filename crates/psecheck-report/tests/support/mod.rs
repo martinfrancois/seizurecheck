@@ -5,11 +5,11 @@
 use std::num::{NonZeroU32, NonZeroU64};
 
 use psecheck_report::{
-    Area, ColourDescription, Comparison, CountEffect, CountLimit, CountScope, CountStretch, Curve,
-    DarkerStateShare, EvidenceNote, Failure, FailureKind, InputFile, Interpretation, Limit,
-    Measurement, Number, PatternFound, PhotometricModel, Quantity, RuleSetKind, RuleSetResult,
-    Sha3Digest, Still, StillImage, StripePeriod, Time, TimeRange, UncountedPixels, Verdict, Video,
-    ViewingCondition, Warning, WarningKind, Window, WindowSize,
+    Area, BalancedTransitions, ColourDescription, Comparison, CountEffect, CountLimit, CountScope,
+    CountStretch, Curve, DarkerStateShare, EvidenceNote, Failure, FailureKind, InputFile,
+    Interpretation, Limit, Measurement, Number, PatternFound, PhotometricModel, Quantity,
+    RuleSetKind, RuleSetResult, Sha3Digest, Still, StillImage, StripePeriod, Time, TimeRange,
+    UncountedPixels, Verdict, Video, ViewingCondition, Warning, WarningKind, Window, WindowSize,
 };
 
 pub fn time(numerator: u64, denominator: u64) -> Time {
@@ -124,6 +124,18 @@ fn frame_pixels() -> NonZeroU32 {
     NonZeroU32::new(1920 * 1080).expect("a frame has pixels")
 }
 
+/// The title of the interpretation a failure names when at least an eighth of its transitions are
+/// balanced, as the analysis words it.
+pub const MOTION_COUNTS_AS_FLASHING: &str = "Transitions are balanced where about as many pixels turned brighter as darker in the same frame. Motion makes such transitions, and so do lights that are lit in turn and noise. psecheck counts all of them as flashing. The still frames of the HTML report show which it is.";
+
+/// `balanced` of `transitions` transitions of a failure.
+fn balanced(transitions: u64, balanced: u64) -> Option<BalancedTransitions> {
+    BalancedTransitions::new(
+        NonZeroU64::new(transitions).expect("a failure with transitions"),
+        balanced,
+    )
+}
+
 fn interpretation(id: &str, title: &str, record: &str) -> Interpretation {
     Interpretation {
         id: id.to_owned(),
@@ -155,9 +167,10 @@ pub fn itu() -> RuleSetResult {
                     number(0.25),
                     Comparison::MoreThan,
                 ),
-                interpretations: vec!["flash-area-per-pixel".to_owned()],
+                interpretations: vec!["motion-counts-as-flashing".to_owned()],
                 rests_on_interpretation: false,
                 pattern: None,
+                balanced_transitions: balanced(2_400_000, 1_464_000),
             },
             Failure {
                 kind: FailureKind::RedFlash,
@@ -176,6 +189,7 @@ pub fn itu() -> RuleSetResult {
                 interpretations: vec!["saturated-red".to_owned()],
                 rests_on_interpretation: true,
                 pattern: None,
+                balanced_transitions: None,
             },
         ],
         warnings: vec![],
@@ -184,6 +198,11 @@ pub fn itu() -> RuleSetResult {
                 "flash-area-per-pixel",
                 "Flash area is the pixels that each exceed the limit",
                 "docs/adr/0045-flash-area-is-the-pixels-that-each-exceed-the-limit.md",
+            ),
+            interpretation(
+                "motion-counts-as-flashing",
+                MOTION_COUNTS_AS_FLASHING,
+                "docs/adr/0140-motion-stays-in-the-flash-count.md",
             ),
             interpretation(
                 "saturated-red",
@@ -247,6 +266,8 @@ pub fn wcag() -> RuleSetResult {
             interpretations: vec![],
             rests_on_interpretation: false,
             pattern: None,
+            // Under an eighth, so the failure names no interpretation.
+            balanced_transitions: balanced(390_000, 7_800),
         }],
         warnings: vec![],
         interpretations: vec![],
@@ -341,6 +362,7 @@ fn nhk_failure(limit: Limit, start: u64, end: u64, measurements: Vec<Measurement
         interpretations: vec![],
         rests_on_interpretation: false,
         pattern: None,
+        balanced_transitions: None,
     }
 }
 
@@ -530,6 +552,7 @@ pub fn itu_pattern() -> RuleSetResult {
                 },
                 even_pixels: 687_360,
             }),
+            balanced_transitions: None,
         }],
         warnings: vec![
             warning(WarningKind::PatternsAddUp, 63, 75),

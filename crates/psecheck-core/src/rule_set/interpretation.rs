@@ -40,6 +40,9 @@ pub enum ReliedOn {
     /// When a pixel had more transitions than the analysis keeps for it in
     /// the second in which flashing first went to a relaxed tier.
     RelaxedDurationFromTheStartOfTheSecond,
+    /// When enough of the transitions of a luminance flash failure are
+    /// balanced, as `BalancedTransitions::name_the_interpretation` decides.
+    ManyTransitionsBalanced,
 }
 
 /// A documented choice of how to measure what a standard leaves open.
@@ -47,7 +50,8 @@ pub enum ReliedOn {
 pub struct Interpretation {
     /// A short name that stays the same between releases.
     pub id: &'static str,
-    /// What psecheck does, in one sentence.
+    /// What psecheck does, in one sentence or a few. A report prints the
+    /// words as they are.
     pub summary: &'static str,
     /// The decision record that settles it, as a path from the repository
     /// root.
@@ -160,6 +164,18 @@ pub(super) const FLASH_AREA_IS_COUNTED_PER_PIXEL: Interpretation = Interpretatio
     summary: "The flash area is the pixels that each saw more transitions within one second than the limit, whether or not they changed at the same time.",
     record: "docs/adr/0045-flash-area-is-the-pixels-that-each-exceed-the-limit.md",
     relied_on: ReliedOn::Always,
+};
+
+/// The note of step 4 of the four-step procedure on a failure that can come
+/// from motion. psecheck cannot tell which failures do. The wording says what
+/// balances and that all of it counts, and never that a failure is motion,
+/// see
+/// `docs/adr/0158-a-luminance-flash-failure-says-how-many-of-its-transitions-balance.md`.
+pub(crate) const MOTION_COUNTS_AS_FLASHING: Interpretation = Interpretation {
+    id: "motion-counts-as-flashing",
+    summary: "Transitions are balanced where about as many pixels turned brighter as darker in the same frame. Motion makes such transitions, and so do lights that are lit in turn and noise. psecheck counts all of them as flashing. The still frames of the HTML report show which it is.",
+    record: "docs/adr/0140-motion-stays-in-the-flash-count.md",
+    relied_on: ReliedOn::ManyTransitionsBalanced,
 };
 
 pub(super) const THE_WHOLE_FRAME_IS_ANALYSED: Interpretation = Interpretation {

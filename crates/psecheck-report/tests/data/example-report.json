@@ -1,5 +1,5 @@
 {
-  "schema_version": "2.1",
+  "schema_version": "2.2",
   "tool_version": "0.1.0",
   "input": {
     "name": "clip.mp4",
@@ -77,10 +77,15 @@
             "comparison": "more_than"
           },
           "interpretations": [
-            "flash-area-per-pixel"
+            "motion-counts-as-flashing"
           ],
           "rests_on_interpretation": false,
-          "pattern": null
+          "pattern": null,
+          "balanced_transitions": {
+            "transitions": 2400000,
+            "balanced": 1464000,
+            "share": 0.61
+          }
         },
         {
           "kind": "red_flash",
@@ -122,7 +127,8 @@
             "saturated-red"
           ],
           "rests_on_interpretation": true,
-          "pattern": null
+          "pattern": null,
+          "balanced_transitions": null
         }
       ],
       "warnings": [],
@@ -131,6 +137,11 @@
           "id": "flash-area-per-pixel",
           "title": "Flash area is the pixels that each exceed the limit",
           "record": "docs/adr/0045-flash-area-is-the-pixels-that-each-exceed-the-limit.md"
+        },
+        {
+          "id": "motion-counts-as-flashing",
+          "title": "Transitions are balanced where about as many pixels turned brighter as darker in the same frame. Motion makes such transitions, and so do lights that are lit in turn and noise. psecheck counts all of them as flashing. The still frames of the HTML report show which it is.",
+          "record": "docs/adr/0140-motion-stays-in-the-flash-count.md"
         },
         {
           "id": "saturated-red",
@@ -245,7 +256,12 @@
           },
           "interpretations": [],
           "rests_on_interpretation": false,
-          "pattern": null
+          "pattern": null,
+          "balanced_transitions": {
+            "transitions": 390000,
+            "balanced": 7800,
+            "share": 0.02
+          }
         }
       ],
       "warnings": [],

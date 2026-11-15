@@ -15,8 +15,8 @@ use std::fmt;
 use std::num::{NonZeroU32, NonZeroU64};
 
 use psecheck_core::analysis::{
-    Analysis, Bounds, Failure, FrameTime, Limit, RuleSetResult, Verdict, Warning, WarningKind,
-    Window,
+    Analysis, BalancedTransitions, Bounds, Failure, FrameTime, Limit, RuleSetResult, Verdict,
+    Warning, WarningKind, Window,
 };
 use psecheck_core::colour::{ColourDescription, Matrix, Primaries, Range, Transfer};
 use psecheck_core::frame::{FrameFormat, TimeBase, Timestamp};
@@ -567,11 +567,38 @@ impl Mapping<'_> {
             end: self.clock.time(failure.end.timestamp)?,
             measurements,
             area,
-            // The core does not say yet which failure rests on an interpretation alone.
-            interpretations: Vec::new(),
+            // The core does not say yet which failure rests on an interpretation alone. The
+            // one it names here describes what the failure was measured to hold, and whether
+            // the video would pass without it is not known.
+            interpretations: failure
+                .interpretations()
+                .map(|interpretation| interpretation.id.to_owned())
+                .collect(),
             rests_on_interpretation: false,
             pattern: None,
+            balanced_transitions: failure
+                .balanced_transitions
+                .map(|balanced| self.balanced_transitions(balanced))
+                .transpose()?,
         })
+    }
+
+    /// How many of a failure's transitions are balanced.
+    fn balanced_transitions(
+        &self,
+        balanced: BalancedTransitions,
+    ) -> Result<report::BalancedTransitions, MappingError> {
+        NonZeroU64::new(balanced.transitions)
+            .and_then(|transitions| {
+                report::BalancedTransitions::new(transitions, balanced.balanced)
+            })
+            .ok_or_else(|| {
+                error(format!(
+                    "a failure of {} gives balanced transitions without a transition, or more \
+                     of them than it has transitions",
+                    self.standard()
+                ))
+            })
     }
 
     /// The strength limit of the relaxed tier for the content's transfer function.
@@ -822,6 +849,7 @@ impl Mapping<'_> {
                 longest_period: stripe_period(failure.longest_period)?,
                 even_pixels,
             }),
+            balanced_transitions: None,
         })
     }
 
@@ -1031,7 +1059,9 @@ mod tests {
     use psecheck_core::frame::{
         BitDepth, FieldOrder, Frame, FrameFormat, Pixels, TimeBase, Timestamp,
     };
-    use psecheck_core::rule_set::{NHK_JBA_2020, RULE_SETS, RuleSet};
+    use std::num::NonZeroU64;
+
+    use psecheck_core::rule_set::{ITU_R_BT1702_3, NHK_JBA_2020, RULE_SETS, RuleSet};
     use psecheck_core::viewing_condition::ViewingCondition;
     use psecheck_report as report;
 
@@ -1103,6 +1133,21 @@ mod tests {
             "Failure",
             "window",
             "the window's place and the outline of the still frame",
+        ),
+        (
+            "Failure",
+            "balanced_transitions",
+            "the balanced transitions, and the interpretation a failure names from the share ADR 0158 gives",
+        ),
+        (
+            "BalancedTransitions",
+            "transitions",
+            "the transitions of the balanced transitions",
+        ),
+        (
+            "BalancedTransitions",
+            "balanced",
+            "the balanced ones of them",
         ),
         ("Warning", "kind", "the warning's kind"),
         ("Warning", "clause", "the clause"),
@@ -1466,6 +1511,7 @@ mod tests {
         include_str!("../../psecheck-core/src/rule_set.rs"),
         include_str!("../../psecheck-core/src/rule_set/interpretation.rs"),
         include_str!("../../psecheck-core/src/flash/counting.rs"),
+        include_str!("../../psecheck-core/src/flash/balance.rs"),
         include_str!("../../psecheck-core/src/frame.rs"),
         include_str!("../../psecheck-core/src/colour.rs"),
         include_str!("../../psecheck-core/src/viewing_condition.rs"),
@@ -1480,6 +1526,37 @@ mod tests {
     }
 
     fn analysis_of_red_flashes(rule_sets: &[RuleSet]) -> Analysis {
+        analysis_of(rule_sets, 20, |frame, _| {
+            if frame % 2 == 0 {
+                [0, 0, 0]
+            } else {
+                [255, 0, 0]
+            }
+        })
+    }
+
+    /// An analysis of lights in two groups that are lit in turn: squares of 2 pixels, of which
+    /// those of even columns and rows are white while those of odd columns and rows are black,
+    /// and both change every two frames.
+    fn analysis_of_lights_lit_in_turn(rule_sets: &[RuleSet]) -> Analysis {
+        analysis_of(rule_sets, 30, |frame, pixel| {
+            let lit = usize::from(frame % 4 >= 2);
+            let (column, row) = (pixel % 64, pixel / 64);
+            if (column / 2) % 2 == lit && (row / 2) % 2 == lit {
+                [255, 255, 255]
+            } else {
+                [0, 0, 0]
+            }
+        })
+    }
+
+    /// An analysis of `frames` frames of 64 by 36 pixels at 20 frames per second. `colour` gives
+    /// the colour of a pixel, counted in row order, at a frame.
+    fn analysis_of(
+        rule_sets: &[RuleSet],
+        frames: i64,
+        colour: impl Fn(i64, usize) -> [u16; 3],
+    ) -> Analysis {
         let format = FrameFormat {
             width: 64,
             height: 36,
@@ -1494,14 +1571,12 @@ mod tests {
         };
         let mut analyzer = Analyzer::new(rule_sets, ViewingCondition::Default, format)
             .expect("the format can be analysed");
-        for frame in 0..20 {
-            let colour: [u16; 3] = if frame % 2 == 0 {
-                [0, 0, 0]
-            } else {
-                [255, 0, 0]
-            };
-            let pixels = Pixels::PackedRgb(colour.repeat(64 * 36));
-            let frame = Frame::new(format, timestamp(frame), pixels).expect("a valid frame");
+        for frame in 0..frames {
+            let samples = (0..64 * 36)
+                .flat_map(|pixel| colour(frame, pixel))
+                .collect();
+            let frame = Frame::new(format, timestamp(frame), Pixels::PackedRgb(samples))
+                .expect("a valid frame");
             analyzer.push(&frame).expect("the frame is analysed");
         }
         analyzer.finish().expect("a result")
@@ -1626,6 +1701,69 @@ mod tests {
             entries[0].stills.len(),
             entries[0].result.failures.len(),
             "one still frame per failure"
+        );
+    }
+
+    #[test]
+    fn a_failure_with_its_transitions_balanced_names_the_interpretation() {
+        // A box is 4 pixels a side on this frame and holds one square of each group, so every
+        // transition is balanced. Half of the frame, 1,152 pixels, changes every two frames. At
+        // 20 frames per second the seventh change is at frame 14, and 8 changes lie from there
+        // to frame 29.
+        let analysis = analysis_of_lights_lit_in_turn(&[ITU_R_BT1702_3]);
+        let entries = entries(&analysis, clock(), &[]).expect("a report");
+        let result = &entries[0].result;
+        let [failure] = &result.failures[..] else {
+            panic!("one failure expected, found {:?}", result.failures);
+        };
+
+        assert_eq!(
+            failure.balanced_transitions,
+            report::BalancedTransitions::new(NonZeroU64::new(9_216).expect("non-zero"), 9_216)
+        );
+        assert_eq!(failure.interpretations, ["motion-counts-as-flashing"]);
+        assert!(!failure.rests_on_interpretation);
+        assert!(
+            result
+                .interpretations
+                .iter()
+                .any(|interpretation| interpretation.id == "motion-counts-as-flashing"),
+            "{:?}",
+            result.interpretations
+        );
+    }
+
+    #[test]
+    fn a_flash_of_the_whole_frame_names_no_interpretation() {
+        // The whole frame of 2,304 pixels changes at every frame. Its seventh transition is at
+        // frame 7, and 13 frames lie from there to frame 19.
+        let analysis = analysis_of_red_flashes(&[ITU_R_BT1702_3]);
+        let entries = entries(&analysis, clock(), &[]).expect("a report");
+        let result = &entries[0].result;
+        let luminance = result
+            .failures
+            .iter()
+            .find(|failure| failure.kind == report::FailureKind::LuminanceFlash)
+            .expect("a failure for luminance flashes");
+        let red = result
+            .failures
+            .iter()
+            .find(|failure| failure.kind == report::FailureKind::RedFlash)
+            .expect("a failure for red flashes");
+
+        assert_eq!(
+            luminance.balanced_transitions,
+            report::BalancedTransitions::new(NonZeroU64::new(29_952).expect("non-zero"), 0)
+        );
+        assert_eq!(red.balanced_transitions, None);
+        for failure in &result.failures {
+            assert_eq!(failure.interpretations, Vec::<String>::new());
+        }
+        assert!(
+            result
+                .interpretations
+                .iter()
+                .all(|interpretation| interpretation.id != "motion-counts-as-flashing")
         );
     }
 

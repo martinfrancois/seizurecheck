@@ -75,7 +75,8 @@ pub enum ReportError {
     },
     /// A failure or a warning carries the findings of another kind: the pattern details on a
     /// flash, none on a pattern, an onset after the failure's start, more even or uncounted pixels
-    /// than its area, or uncounted pixels on another warning than an uncounted pattern.
+    /// than its area, uncounted pixels on another warning than an uncounted pattern, or balanced
+    /// transitions on another failure than one for luminance flashes.
     FindingsContradictKind {
         /// The rule set's identifier.
         rule_set: String,

@@ -785,6 +785,40 @@ the reference set.
 The test runs after detection and before counting, on the transitions of one frame. It is the
 admission rule of the WCAG detector, so the WCAG rule set keeps its own counts.
 
+## Balanced transitions of a failure
+
+Decision record:
+[ADR 0158](../adr/0158-a-luminance-flash-failure-says-how-many-of-its-transitions-balance.md).
+
+Motion stays in the flash count (ADR 0140, ADR 0156). Step 4 of ADR 0015 asks the report to say
+where that reading may affect a verdict, so each failure for luminance flashes carries how many of
+its transitions balance. That is a measurement next to the flash area. It changes no verdict,
+failure, area, count or warning.
+
+```text
+s     = floor(128 * max(width / 1920, height / 1080)), at least 1   # the side of a box
+over  = pixels with more runs in the counting window than the flash limit allows,
+        on the whole frame and before any window
+up, down (box, f) = pixels of over with a rising, a falling admitted transition at f,
+        in the box of s x s on the grid from the top left corner of the frame
+balanced (box, f) = 4 * |up - down| <= up + down
+
+transitions (failure) = sum over its frames and all boxes of up + down
+balanced (failure)    = the same sum over the boxes that balance
+none                  when transitions < s * s
+named                 when 8 * balanced >= transitions
+```
+
+A failure that is named lists `motion-counts-as-flashing`, and its rule set's result lists it
+then. The failure does not rest on it: whether the video would pass without motion is not known.
+
+The counting stage measures the numbers on the bands of rows of the flash area. Each band counts
+its boxes, the counts of all bands are added per box in the order of the bands, and only then is
+a box held against the balance limit, so the numbers are the same on any number of threads. Rule
+sets that share a stage share the numbers. Under the NHK/JBA relaxed tier each tier limit gets the
+numbers of the pixels over the flash limit. A failure adds up the numbers of its frames, and the
+floor applies once it has all of them. Failures for red flashes and for scene changes carry none.
+
 ## Numbers and determinism
 
 Decision record: [ADR
@@ -973,7 +1007,7 @@ one stage or one number.
 
 | Open point | Where it lives | State until measured |
 | --- | --- | --- |
-| Camera motion: a pan across a high-contrast edge makes per-pixel transitions | motion compensation stage before photometry | stage does nothing; a candidate that drops transitions which balance inside a box was measured and not adopted, because it passes lights that are lit in turn and coarse noise ([ADR 0140](../adr/0140-motion-stays-in-the-flash-count.md), [motion prototype](../research/motion-prototype.md)); a second one, a shift test with a return test, keeps what flashes failing and was not adopted, because it changes one harmless clip under the broadcast rule sets for eleven chosen values without a source ([ADR 0156](../adr/0156-a-shift-test-with-a-return-test-is-not-adopted-either.md), [motion, second attempt](../research/motion-second-attempt.md)) |
+| Camera motion: a pan across a high-contrast edge makes per-pixel transitions | motion compensation stage before photometry | stage does nothing; a candidate that drops transitions which balance inside a box was measured and not adopted, because it passes lights that are lit in turn and coarse noise ([ADR 0140](../adr/0140-motion-stays-in-the-flash-count.md), [motion prototype](../research/motion-prototype.md)); a second one, a shift test with a return test, keeps what flashes failing and was not adopted, because it changes one harmless clip under the broadcast rule sets for eleven chosen values without a source ([ADR 0156](../adr/0156-a-shift-test-with-a-return-test-is-not-adopted-either.md), [motion, second attempt](../research/motion-second-attempt.md)); a failure says how many of its transitions balance and, from an eighth on, names that motion counts as flashing ([ADR 0158](../adr/0158-a-luminance-flash-failure-says-how-many-of-its-transitions-balance.md)) |
 | Film grain and compression noise | spatial pre-filter stage; a tolerance in the new-extreme test of the detector | no filter, tolerance 0 |
 | Interlaced video | de-interlacing stage; ITU-R Annex 3 says to de-interlace first | frames are analysed as decoded |
 | Spatial pre-filtering in general | spatial pre-filter stage | none; a blur would move Trace's WCAG area results across the limit |
@@ -1039,3 +1073,4 @@ The test generator needs definitions for each, on both sides of the limit:
 | The whole frame is analysed | agent choice; no published tool trims a border | [ADR 0036](../adr/0036-analyse-the-whole-frame.md) |
 | The ITU-R boundary for bright images is "more than 1/17", for HDR content only | the text: Guideline 1 over the note in Annex 2 | [ADR 0052](../adr/0052-itu-r-guideline-1-wording-decides-the-hdr-flash-boundary.md) |
 | WCAG fine balanced patterns are dropped by a block test and a balance test | WCAG's text for the size; balance limit open for step 2 | [ADR 0055](../adr/0055-wcag-fine-balanced-patterns-by-a-block-and-balance-test.md) |
+| Motion counts as flashing; a luminance flash failure names it from an eighth of its transitions balanced | step 4, the gap between flashes on a still picture and failures on a moving one | [ADR 0140](../adr/0140-motion-stays-in-the-flash-count.md), [ADR 0158](../adr/0158-a-luminance-flash-failure-says-how-many-of-its-transitions-balance.md) |

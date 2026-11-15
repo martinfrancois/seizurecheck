@@ -26,6 +26,7 @@ use crate::bands::Bands;
 use crate::colour::Transfer;
 use crate::conversion::rgb_row_into;
 use crate::flash::admission::{FinePatternFilter, FrameSize, Scratch, SynchronyGate};
+use crate::flash::balance::Boxes;
 use crate::flash::clock::{Clock, ClockError, Edge, FrameNumber};
 use crate::flash::counting::{Counter, FlashArea};
 use crate::flash::detection::{Direction, detect, detect_with_origins};
@@ -41,12 +42,13 @@ use crate::pattern::{
 use crate::photometry::{Photometer, PhotometricModel};
 use crate::rule_set::{
     Admission, AreaLimit, AreaTest, COUNTING_WINDOW, ChromaticityDistance, CriticalDifference,
-    ExtendedFlashing, FlashKind, FlashRule, Interpretation, Interval, PatternRule, Region,
-    RelaxedTier, ReliedOn, RuleSet, RuleSetId, SceneChangeRule, StrengthLimit,
+    ExtendedFlashing, FlashKind, FlashRule, Interpretation, Interval, MOTION_COUNTS_AS_FLASHING,
+    PatternRule, Region, RelaxedTier, ReliedOn, RuleSet, RuleSetId, SceneChangeRule, StrengthLimit,
 };
 use crate::time_range::{Limits, Margins, Place, TimeRange};
 use crate::viewing_condition::ViewingCondition;
 
+pub use crate::flash::balance::BalancedTransitions;
 pub use crate::flash::counting::Bounds;
 pub use crate::viewing_condition::Window;
 
@@ -148,15 +150,38 @@ pub struct Failure {
     /// clipped to the frame. `None` where the flash area is measured on the
     /// whole frame, and where the area limit applies to each transition.
     pub window: Option<Bounds>,
+    /// How many of the transitions of the flash area are balanced, added up
+    /// over the frames of the span. Under a relaxed tier the flash area is
+    /// the pixels over the flash limit, for each limit of the tier. `None`
+    /// for a red flash, for scene changes, and where the flash area has fewer
+    /// transitions over the span than one box has pixels. It changes nothing else
+    /// of the failure, see
+    /// `docs/adr/0158-a-luminance-flash-failure-says-how-many-of-its-transitions-balance.md`.
+    pub balanced_transitions: Option<BalancedTransitions>,
 }
 
 impl Failure {
+    /// The interpretations the failure names besides those its rule set
+    /// relies on for every failure: that motion counts as flashing, when
+    /// enough of its transitions are balanced, as
+    /// [`BalancedTransitions::name_the_interpretation`] decides. The failure
+    /// does not rest on it. Whether the video would pass under a reading
+    /// without motion is not known.
+    pub fn interpretations(&self) -> impl Iterator<Item = Interpretation> + use<> {
+        self.balanced_transitions
+            .filter(|balanced| balanced.name_the_interpretation())
+            .map(|_| MOTION_COUNTS_AS_FLASHING)
+            .into_iter()
+    }
+
     /// Makes the span one frame longer, by what `newest` holds for that
     /// frame.
     fn extend_by(&mut self, newest: Self) {
         self.end = newest.end;
         self.limit = newest.limit;
         self.bounds = self.bounds.union(newest.bounds);
+        self.balanced_transitions =
+            BalancedTransitions::sum(self.balanced_transitions, newest.balanced_transitions);
         if newest.area_pixels > self.area_pixels {
             self.area_pixels = newest.area_pixels;
             self.window = newest.window;
@@ -596,6 +621,9 @@ struct Counted {
     has_transitions: bool,
     /// The pixels with more runs than the stage's transition limit.
     area: FlashArea,
+    /// How many of the frame's transitions at those pixels are balanced,
+    /// for luminance transitions.
+    balanced: Option<BalancedTransitions>,
 }
 
 /// The run rings for one kind of transition, transition limit, ring size,
@@ -676,6 +704,7 @@ impl CountingStage {
         ended: bool,
         frame: FrameSize,
         scratch: &mut Scratch,
+        boxes: Boxes,
         bands: &Bands,
     ) -> Option<Counted> {
         let Waiting {
@@ -702,15 +731,20 @@ impl CountingStage {
                 bands,
             );
         }
+        let over_the_limit = runs_over(self.transition_limit);
+        // Red flash failures report no balance, so a red stage measures none.
+        let balanced = (has_transitions && matches!(self.detection, Detection::Luminance(_)))
+            .then(|| self.counter.with_runs(over_the_limit, arrival.window_from))
+            .flatten()
+            .and_then(|over| boxes.measure(over, &self.admitted, bands));
         Some(Counted {
             number,
             arrival,
             has_transitions,
-            area: self.counter.flash_area(
-                runs_over(self.transition_limit),
-                arrival.window_from,
-                bands,
-            ),
+            area: self
+                .counter
+                .flash_area(over_the_limit, arrival.window_from, bands),
+            balanced,
         })
     }
 
@@ -744,6 +778,9 @@ struct Judged {
     window_from: FrameNumber,
     /// The pixels of a frame.
     frame_pixels: u64,
+    /// How many of the frame's transitions at the pixels over the flash
+    /// limit are balanced, where the limit is one for luminance flashes.
+    balanced: Option<BalancedTransitions>,
 }
 
 impl Judged {
@@ -758,6 +795,7 @@ impl Judged {
                 window: None,
             },
             self.frame_pixels,
+            self.balanced,
         )
     }
 
@@ -780,8 +818,15 @@ struct Found {
 
 impl Found {
     /// A failure of the one frame at `at`, where `over` breaks the limit as
-    /// a share of `region_pixels`.
-    fn failure(self, at: FrameTime, over: OverTheLimit, region_pixels: u64) -> Failure {
+    /// a share of `region_pixels` and `balanced` of the frame's transitions
+    /// in the flash area are balanced.
+    fn failure(
+        self,
+        at: FrameTime,
+        over: OverTheLimit,
+        region_pixels: u64,
+        balanced: Option<BalancedTransitions>,
+    ) -> Failure {
         Failure {
             kind: self.kind,
             clause: self.clause,
@@ -793,6 +838,7 @@ impl Found {
             region_pixels,
             bounds: over.bounds,
             window: over.window,
+            balanced_transitions: balanced,
         }
     }
 }
@@ -819,9 +865,17 @@ impl Spans {
         }
     }
 
-    /// The failures in the order they began.
-    fn into_failures(self) -> impl Iterator<Item = Failure> {
-        self.closed.into_iter().chain(self.open)
+    /// The failures in the order they began, each kept with its balanced
+    /// transitions only once all of its frames are added up and they fill a
+    /// box.
+    fn into_failures(self, boxes: Boxes) -> impl Iterator<Item = Failure> {
+        self.closed
+            .into_iter()
+            .chain(self.open)
+            .map(move |mut failure| {
+                failure.balanced_transitions = boxes.at_least_a_box(failure.balanced_transitions);
+                failure
+            })
     }
 }
 
@@ -1278,6 +1332,9 @@ pub struct Analyzer {
     /// The bands that conversion, photometry, detection and counting split
     /// the frame into, and the threads that work on them.
     bands: Bands,
+    /// The boxes in which the transitions of a flash area are held against
+    /// each other.
+    boxes: Boxes,
     scratch: Scratch,
     /// The timestamps of every frame, when a rule set checks patterns.
     timeline: Option<Timeline>,
@@ -1354,6 +1411,7 @@ impl Analyzer {
             countings: Vec::new(),
             rules: Vec::new(),
             bands: Bands::new(frame.width),
+            boxes: Boxes::new(format.width, format.height),
             scratch: Scratch::default(),
             timeline: None,
             patterns: Vec::new(),
@@ -1950,6 +2008,8 @@ impl Analyzer {
             number,
             window_from: self.clock.oldest_within(COUNTING_WINDOW, Edge::Outside),
             frame_pixels: frame_pixels(self.frame),
+            // A scene change is no flash area whose transitions could balance.
+            balanced: None,
         };
         let whole_frame = Bounds {
             left: 0,
@@ -2054,10 +2114,19 @@ impl Analyzer {
         let gate = self.gate;
         let counting_for = self.countings_for();
         for (index, stage) in self.countings.iter_mut().enumerate() {
-            while let Some(counted) =
-                stage.count_next(ended, self.frame, &mut self.scratch, &self.bands)
-            {
-                let Counted { arrival, area, .. } = counted;
+            while let Some(counted) = stage.count_next(
+                ended,
+                self.frame,
+                &mut self.scratch,
+                self.boxes,
+                &self.bands,
+            ) {
+                let Counted {
+                    arrival,
+                    area,
+                    balanced,
+                    ..
+                } = counted;
                 for rule in &mut self.rules {
                     let counts_luminance = rule.kinds.iter().any(|state| {
                         state.kind == FlashKind::Luminance && counting_for[state.counting] == index
@@ -2097,6 +2166,7 @@ impl Analyzer {
                                 number: counted.number,
                                 window_from: arrival.window_from,
                                 frame_pixels,
+                                balanced,
                             };
                             tier.track(
                                 flash,
@@ -2125,7 +2195,7 @@ impl Analyzer {
                                 self.frame,
                                 &mut self.scratch,
                             )
-                            .map(|over| found.failure(arrival.at, over, region_pixels));
+                            .map(|over| found.failure(arrival.at, over, region_pixels, balanced));
                         rule.kinds[kind].spans.track(gate.pass(failure));
                     }
                 }
@@ -2195,6 +2265,7 @@ impl Analyzer {
         let red_detections = &self.red_detections;
         let transfer = self.format.colour.transfer;
         let viewing_condition = self.viewing_condition;
+        let boxes = self.boxes;
         let results = self
             .rules
             .into_iter()
@@ -2204,7 +2275,7 @@ impl Analyzer {
                         .iter()
                         .map(|state| &countings[counting_for[state.counting]])
                 };
-                let seen = Seen {
+                let mut seen = Seen {
                     transfer,
                     gap_above_lookback: detections[rule.detection].gap_above_lookback,
                     merged: stages().any(|stage| stage.counter.has_merged()),
@@ -2216,19 +2287,8 @@ impl Analyzer {
                         .tier
                         .as_ref()
                         .is_some_and(|tier| tier.dated_from_a_full_ring),
+                    many_transitions_balanced: false,
                 };
-                let pattern_interpretations = rule
-                    .rule_set
-                    .pattern
-                    .map_or(&[][..], |pattern| pattern.interpretations);
-                let interpretations = rule
-                    .rule_set
-                    .interpretations
-                    .iter()
-                    .chain(pattern_interpretations)
-                    .filter(|interpretation| interpretation.relied_on.holds(&seen))
-                    .copied()
-                    .collect();
                 // A pattern rule has a detector, so the frames pushed made the timeline.
                 let pattern = rule.pattern.zip(timeline).map(|(state, timeline)| {
                     let band = patterns[state.detector].band();
@@ -2251,11 +2311,15 @@ impl Analyzer {
                     .chain(tier_spans)
                     .chain([red])
                     .chain(scene)
-                    .flat_map(Spans::into_failures)
+                    .flat_map(|spans| spans.into_failures(boxes))
                     .collect();
                 // The sort keeps the order of the kinds and limits where two
                 // failures begin at the same frame.
                 failures.sort_by_key(|failure| failure.start.frame);
+                seen.many_transitions_balanced = failures
+                    .iter()
+                    .any(|failure| failure.interpretations().next().is_some());
+                let interpretations = listed_interpretations(&rule.rule_set, &seen);
                 RuleSetResult {
                     rule_set: rule.rule_set,
                     verdict: verdict(&failures, pattern.as_ref()),
@@ -2409,6 +2473,24 @@ struct Seen {
     /// Whether a relaxed tier dated flashing from the first frame of a
     /// second, for want of a pixel's first run in it.
     relaxed_duration_from_a_full_ring: bool,
+    /// Whether some luminance flash failure has enough of its transitions
+    /// balanced to name that motion counts as flashing.
+    many_transitions_balanced: bool,
+}
+
+/// The interpretations of `rule_set` and of its pattern rule that a result
+/// lists, for what the analysis `seen`.
+fn listed_interpretations(rule_set: &RuleSet, seen: &Seen) -> Vec<Interpretation> {
+    let pattern_interpretations = rule_set
+        .pattern
+        .map_or(&[][..], |pattern| pattern.interpretations);
+    rule_set
+        .interpretations
+        .iter()
+        .chain(pattern_interpretations)
+        .filter(|interpretation| interpretation.relied_on.holds(seen))
+        .copied()
+        .collect()
 }
 
 impl ReliedOn {
@@ -2430,6 +2512,7 @@ impl ReliedOn {
             Self::FinePatternDropped => seen.fine_pattern_dropped,
             Self::RelaxedTier => seen.relaxed_tier,
             Self::RelaxedDurationFromTheStartOfTheSecond => seen.relaxed_duration_from_a_full_ring,
+            Self::ManyTransitionsBalanced => seen.many_transitions_balanced,
         }
     }
 }

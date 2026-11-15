@@ -11,7 +11,9 @@
 //! The digests pin the results as they are. A change that is meant to leave every result as it
 //! is, such as one that makes the analysis faster or splits its work over threads, must leave
 //! them as they are. A change that alters a result on purpose raises the analysis versions of
-//! the rule sets it reaches, as `result_digest.rs` asks, and pins the new digests here.
+//! the rule sets it reaches, as `result_digest.rs` asks, and pins the new digests here. A change
+//! that only adds an interpretation a result lists, and can change no verdict, pins the new
+//! digests and keeps the versions, see `docs/agents/rust-style.md`.
 
 use std::num::NonZeroUsize;
 
@@ -151,7 +153,7 @@ const PINNED: [(Case, &str); 7] = [
             frames: 45,
             fast_flashes_merge: false,
         },
-        "d3e5e2108b4708e0b5511aa5984d7ceac98e8fee5a38e7e139ee67022a727410",
+        "be1b876f48b757dd40d6e164c77b6c98a687d584bdf1cf60fb683ed745351a28",
     ),
     (
         Case {
@@ -168,7 +170,7 @@ const PINNED: [(Case, &str); 7] = [
             frames: 160,
             fast_flashes_merge: true,
         },
-        "c2d808038b40cb4297f5b03764e4ce05c3945de3dc790a6af47dce1f3537f0a5",
+        "c14a7a154bed8161751fb3defae37959ea4c30f15b0fdcf65f69ae71e223379f",
     ),
     (
         Case {
@@ -185,7 +187,7 @@ const PINNED: [(Case, &str); 7] = [
             frames: 45,
             fast_flashes_merge: true,
         },
-        "6ef6a9355e300751f78005991df0e26057c6031bae13162259e9efd925a2a5bc",
+        "ba3306e56d8955cd26558e501bac4502f193c1bdb6699dd341850d1057e42ffe",
     ),
     (
         Case {
@@ -202,7 +204,7 @@ const PINNED: [(Case, &str); 7] = [
             frames: 45,
             fast_flashes_merge: false,
         },
-        "61bbf8a213e3473dda1e12d43625aa3213a032b8fbfa7c513a0cecb7c234d4ba",
+        "930fb1a715bba6673882c9064df002e21fdafdbdd879aaad28057236cf2f3d80",
     ),
     (
         Case {
@@ -219,7 +221,7 @@ const PINNED: [(Case, &str); 7] = [
             frames: 40,
             fast_flashes_merge: false,
         },
-        "33bf8777ae05936ced18923c0e624a5c8b2c95b03d0c95f072673a843986259e",
+        "cf444465fb49753b138ed2f79035479f353b1ebe54c45ce4ed01fb30a89bf778",
     ),
     (
         Case {
@@ -236,7 +238,7 @@ const PINNED: [(Case, &str); 7] = [
             frames: 80,
             fast_flashes_merge: false,
         },
-        "c07185573081d5d0383f2be6c2d60cc114068788e0eb9b7799b5dbac5df2c48e",
+        "6878942339fcb0ce4531b7d18b6250191c11984d32110f9e7e3ff405cc6a7ff0",
     ),
     (
         Case {
@@ -253,21 +255,20 @@ const PINNED: [(Case, &str); 7] = [
             frames: 70,
             fast_flashes_merge: false,
         },
-        "1fd363eafea5bb3a36d9dc5c23880c2baa9a7b75ea334b5a36a4193d20575a92",
+        "2a5acef2e96304ca36d738180b62b79b7bb47499ec3e34739564e763f0620a87",
     ),
 ];
 
-/// The SHA3-256 digest of the flash results alone on each video of [`PINNED`], in its order:
-/// the digests it held before the pattern check. They show that the pattern check changed no
-/// flash result here either.
+/// The SHA3-256 digest of the flash results alone on each video of [`PINNED`], in its order.
+/// They show that the pattern check changed no flash result here either.
 const FLASH_PART: [&str; 7] = [
-    "63ec68a79ba44fc02905d0822392580c3efc2842989cd544509b376c2aa1e647",
-    "ef01d80507f22ff3bb45886fd1be75b0926752336a3cadef9bfdf4f1fff2a684",
-    "6e29f98ca09bad6da156f9b28e8ceed9501457d8c260c8ee3ceca3ee3ae28d45",
-    "c6cb0835f8728a949993205dfad3b44d3e9e547a3a7b4625dbb17f0a367378af",
-    "72f94f8f6f48d888eae044e6137c902ecc18a1bdc074dd50d36872a0ddcf3e5f",
-    "36c9c0c900bdecce498783f2c41c863740c1538a3dbeb90a7f44e733cf264c62",
-    "f556c58358dce3cc880de59544e74659c7aae0a154c3dc2e3cc5f234649743b9",
+    "a62ab8de946e819dfa0c9deeeafd72a7c6a6d39e77e8e097d11e74dcfbe58b3d",
+    "ae82a8cacd6542a87758ee9c6a3344357adce37c040ab515c9a9fd409c0e4928",
+    "a659cde190f29ae2c1af1cdc52d72f9e5054cf22645fac8f8aaebc1d6d91429f",
+    "ca2db0be354de0f618a317f6c969df81be40be89544555ad3a3b49a78c477fb7",
+    "cb81adbc3f9520f734da825858e13bb46f3a513524df1a2c5183a80ce56da4bf",
+    "3f1b9f72b7fa250ded98df85e3c671f6904f6b82e9094849b13b4e5045efad06",
+    "50872de4a0ff5875f89d7af9347932ca85308202e71352b74b37a0fbfdbace83",
 ];
 
 /// The SHA3-256 digest of everything the results of an analysis hold, and of their flash

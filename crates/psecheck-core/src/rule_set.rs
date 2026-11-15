@@ -26,6 +26,7 @@ use crate::photometry::{
     CHROMATICITY_UNITS, Chromaticity, LUMINANCE_UNITS_PER_CD_M2, SdrVideoDisplay,
 };
 
+pub(crate) use interpretation::MOTION_COUNTS_AS_FLASHING;
 pub use interpretation::{EvidenceNote, Interpretation, ReliedOn};
 pub use iso_9241_391::ISO_9241_391;
 pub use itu_r_bt1702::ITU_R_BT1702_3;

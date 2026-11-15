@@ -179,6 +179,24 @@ pub fn analysis_of_frames_sized(
     white: impl Fn(u64, u64) -> bool,
     rule_sets: &[RuleSet],
 ) -> Analysis {
+    // Through the helper, so that this large analysis waits for its share
+    // of the memory the tests hold at once.
+    support::analyse_frames(
+        ViewingCondition::Default,
+        frames_sized(width, height, frames, white),
+        rule_sets,
+    )
+}
+
+/// `frames` frames of `width` by `height` black and white pixels at 30
+/// frames per second, of which `white` says for a frame and a pixel, counted
+/// in row order, whether the pixel is white.
+pub fn frames_sized(
+    width: u32,
+    height: u32,
+    frames: u64,
+    white: impl Fn(u64, u64) -> bool,
+) -> impl Iterator<Item = Frame> {
     let format = FrameFormat {
         width,
         height,
@@ -192,7 +210,7 @@ pub fn analysis_of_frames_sized(
         field_order: FieldOrder::Progressive,
     };
     let time_base = TimeBase::new(1, 30).expect("a time base");
-    let frames = (0..frames).map(|frame| {
+    (0..frames).map(move |frame| {
         let samples = (0..u64::from(width * height))
             .flat_map(|index| [if white(frame, index) { 255 } else { 0 }; 3])
             .collect();
@@ -201,10 +219,7 @@ pub fn analysis_of_frames_sized(
             time_base,
         };
         Frame::new(format, timestamp, Pixels::PackedRgb(samples)).expect("a valid frame")
-    });
-    // Through the helper, so that this large analysis waits for its share
-    // of the memory the tests hold at once.
-    support::analyse_frames(ViewingCondition::Default, frames, rule_sets)
+    })
 }
 
 /// The verdicts of ITU-R BT.1702-3 and WCAG on such frames.

@@ -61,6 +61,14 @@ Trace Center 2024 proposal has no flash area in this sense: it applies its area 
 transition and fails when any pixel then exceeds the count.
 _Avoid_: Flash region, flashing zone
 
+**Balanced transition**:
+A transition of a pixel of the flash area, in a box of the frame where the rising and the falling
+transitions of the flash area differ by a quarter of their number or less at that frame. A box is
+128 pixels a side at 1920 by 1080 and scales with the frame. Motion makes balanced transitions,
+and so do lights that are lit in turn and noise. A report says how many of the transitions of a
+failure for luminance flashes are balanced. No verdict depends on it.
+_Avoid_: Motion share, motion score, motion transition
+
 **Red flash**:
 A flash whose transitions go to or from a saturated red and change the colour on the CIE 1976
 chromaticity diagram by the amount the rule set names: more than 0.2, or 0.2 or more under the

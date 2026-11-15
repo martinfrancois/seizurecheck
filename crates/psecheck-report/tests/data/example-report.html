@@ -64,6 +64,7 @@ a { color: var(--link); text-decoration: underline; text-decoration-thickness: 0
 .failure h3 { color: var(--fail); }
 .measurements { margin: 0.25rem 0; padding-left: 1.25rem; }
 .rests-on { border-left: 4px solid var(--warning); padding-left: 0.5rem; }
+.relies-on { border-left: 4px solid var(--muted); padding-left: 0.5rem; }
 .stills { display: flex; flex-wrap: wrap; gap: 0.75rem; margin-top: 0.5rem; }
 figure { margin: 0; max-width: 100%; }
 figure svg { display: block; width: 20rem; max-width: 100%; height: auto; border: 1px solid var(--muted); }
@@ -166,6 +167,7 @@ dl.about dd { margin: 0; }
 
 </ul>
 
+<p class="relies-on">61% of the transitions of this failure are balanced. Transitions are balanced where about as many pixels turned brighter as darker in the same frame. Motion makes such transitions, and so do lights that are lit in turn and noise. psecheck counts all of them as flashing. The still frames of the HTML report show which it is.</p>
 
 <div class="stills">
 
@@ -191,6 +193,7 @@ dl.about dd { margin: 0; }
 
 </ul>
 <p class="rests-on">This failure rests on an interpretation alone: Saturated red has a red share of at least 0.8. Under the lenient reading the video would pass here.</p>
+
 
 </article>
 
@@ -228,7 +231,7 @@ dl.about dd { margin: 0; }
 <h3>Interpretations this verdict relies on</h3>
 
 <ul class="entries">
-<li><a href="https://github.com/martinfrancois/psecheck/blob/main/docs/adr/0045-flash-area-is-the-pixels-that-each-exceed-the-limit.md">Flash area is the pixels that each exceed the limit</a> <span class="note">(flash-area-per-pixel)</span></li><li><a href="https://github.com/martinfrancois/psecheck/blob/main/docs/adr/0016-iso-red-flash-definition-for-broadcast-standards.md">Saturated red has a red share of at least 0.8</a> <span class="note">(saturated-red)</span></li>
+<li><a href="https://github.com/martinfrancois/psecheck/blob/main/docs/adr/0045-flash-area-is-the-pixels-that-each-exceed-the-limit.md">Flash area is the pixels that each exceed the limit</a> <span class="note">(flash-area-per-pixel)</span></li><li><a href="https://github.com/martinfrancois/psecheck/blob/main/docs/adr/0140-motion-stays-in-the-flash-count.md">Transitions are balanced where about as many pixels turned brighter as darker in the same frame. Motion makes such transitions, and so do lights that are lit in turn and noise. psecheck counts all of them as flashing. The still frames of the HTML report show which it is.</a> <span class="note">(motion-counts-as-flashing)</span></li><li><a href="https://github.com/martinfrancois/psecheck/blob/main/docs/adr/0016-iso-red-flash-definition-for-broadcast-standards.md">Saturated red has a red share of at least 0.8</a> <span class="note">(saturated-red)</span></li>
 </ul>
 
 
@@ -259,6 +262,7 @@ dl.about dd { margin: 0; }
 <li>Flash area: 25.7% of a 341 x 256 pixel window at column 800, row 400 (the limit is 25%; more than 25% fails)</li>
 
 </ul>
+
 
 
 <div class="stills">
@@ -375,7 +379,7 @@ dl.about dd { margin: 0; }
 <dt>Colour</dt><dd>primaries bt709, transfer bt709, matrix bt709, limited range</dd>
 <dt>Viewing condition</dt><dd>default: a 1920 x 1080 CSS-pixel display that the video fills, with patterns seen from 3.2 picture heights</dd>
 <dt>Written by</dt><dd>psecheck 0.1.0</dd>
-<dt>Report format</dt><dd>JSON schema version 2.1</dd>
+<dt>Report format</dt><dd>JSON schema version 2.2</dd>
 
 </dl>
 </section>

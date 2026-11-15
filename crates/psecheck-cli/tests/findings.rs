@@ -61,6 +61,18 @@ fn left_half(colour: [u8; 3]) -> Picture {
     whole(BLACK).with_rectangle((0, 0, WIDTH / 2, HEIGHT), colour)
 }
 
+/// Squares of 2 pixels on black, white where the square's column and row, counted in squares,
+/// both leave the remainder `group` on division by 2.
+fn lights(group: u32) -> Picture {
+    let mut picture = whole(BLACK);
+    for top in (2 * group..HEIGHT).step_by(4) {
+        for left in (2 * group..WIDTH).step_by(4) {
+            picture = picture.with_rectangle((left, top, 2, 2), WHITE);
+        }
+    }
+    picture
+}
+
 /// Runs the NHK/JBA guideline on `video` and gives the exit code, the JSON report, the HTML
 /// report and the summary of one run each.
 fn nhk_jba(directory: &Path, video: &Path) -> (Option<i32>, Value, String, String) {
@@ -570,4 +582,102 @@ fn flashing_near_the_limit_for_long_is_a_warning_of_extended_flashing() {
             .starts_with("Warning: Extended flashing, 0:0")),
         "no warning line in:\n{summary}"
     );
+}
+
+/// The words of the interpretation that a failure names when at least an eighth of its
+/// transitions are balanced.
+const MOTION_COUNTS_AS_FLASHING: &str = "Transitions are balanced where about as many pixels \
+     turned brighter as darker in the same frame. Motion makes such transitions, and so do lights \
+     that are lit in turn and noise. psecheck counts all of them as flashing. The still frames of \
+     the HTML report show which it is.";
+
+#[test]
+fn a_failure_whose_transitions_are_balanced_says_so_in_every_report() {
+    let directory = scratch("a_failure_whose_transitions_are_balanced");
+    // Lights in two groups that are lit in turn, 4 changes per second. A box is 4 pixels a side
+    // on this frame and holds one square of each group, so every transition is balanced.
+    let video = flashes(
+        &directory,
+        "lights.apng",
+        (&lights(0), &lights(1)),
+        8,
+        11,
+        16,
+    );
+
+    let (code, report, html, summary) = run(&directory, &video, &["--standard", "itu-r-bt1702-3"]);
+
+    assert_eq!(code, Some(1), "{summary}");
+    let entry = rule_set(&report, "itu-r-bt1702-3");
+    let failure = &entry["failures"][0];
+    assert_eq!(failure["kind"], "luminance_flash");
+    let balanced = &failure["balanced_transitions"];
+    assert_eq!(balanced["share"], 1, "{failure}");
+    assert_eq!(balanced["balanced"], balanced["transitions"]);
+    assert_eq!(
+        failure["interpretations"],
+        serde_json::json!(["motion-counts-as-flashing"])
+    );
+    assert_eq!(failure["rests_on_interpretation"], false);
+    let listed = entry["interpretations"]
+        .as_array()
+        .expect("a list")
+        .iter()
+        .find(|interpretation| interpretation["id"] == "motion-counts-as-flashing")
+        .unwrap_or_else(|| panic!("the rule set does not list the interpretation: {entry}"));
+    assert_eq!(listed["title"], MOTION_COUNTS_AS_FLASHING);
+    assert_eq!(
+        listed["record"],
+        "docs/adr/0140-motion-stays-in-the-flash-count.md"
+    );
+    assert!(
+        html.contains(&format!(
+            "<p class=\"relies-on\">100% of the transitions of this failure are balanced. \
+             {MOTION_COUNTS_AS_FLASHING}</p>"
+        )),
+        "{html}"
+    );
+    let under = lines_under(&summary, "ITU-R BT.1702-3");
+    let line = under
+        .iter()
+        .find(|line| line.trim_start().starts_with("Luminance flashes, "))
+        .unwrap_or_else(|| panic!("no failure line in:\n{summary}"));
+    assert!(
+        line.ends_with(
+            "; 100% of the transitions of this failure are balanced, and psecheck counts them as \
+             flashing whatever makes them"
+        ),
+        "{line}"
+    );
+    assert!(
+        summary.contains(&format!(
+            "  {MOTION_COUNTS_AS_FLASHING} (docs/adr/0140-motion-stays-in-the-flash-count.md)"
+        )),
+        "{summary}"
+    );
+}
+
+#[test]
+fn a_flash_of_the_whole_frame_gives_the_numbers_and_no_words_about_them() {
+    let directory = scratch("a_flash_of_the_whole_frame_has_no_balanced_transition");
+    let video = flashes(
+        &directory,
+        "whole.apng",
+        (&whole(BLACK), &whole(WHITE)),
+        8,
+        11,
+        16,
+    );
+
+    let (code, report, html, summary) = run(&directory, &video, &["--standard", "itu-r-bt1702-3"]);
+
+    assert_eq!(code, Some(1), "{summary}");
+    let entry = rule_set(&report, "itu-r-bt1702-3");
+    let failure = &entry["failures"][0];
+    assert_eq!(failure["balanced_transitions"]["balanced"], 0, "{failure}");
+    assert_eq!(failure["balanced_transitions"]["share"], 0);
+    assert_eq!(failure["interpretations"], serde_json::json!([]));
+    for text in [&html, &summary] {
+        assert!(!text.contains("balanced"), "{text}");
+    }
 }

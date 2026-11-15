@@ -24,7 +24,7 @@
     "schema_version": {
       "description": "The version of this schema, MAJOR.MINOR. The major number goes up with a breaking change, the minor number with an addition.",
       "type": "string",
-      "const": "2.1"
+      "const": "2.2"
     },
     "time_range": {
       "description": "The part of the file the verdicts cover, or null when they cover the whole file. Added in\nschema version 2.0.",
@@ -98,6 +98,33 @@
         "share",
         "limit",
         "comparison"
+      ]
+    },
+    "BalancedTransitions": {
+      "description": "How many of a failure's transitions are balanced. The frame is cut into boxes, 128 pixels a\nside at 1920 by 1080 and scaled with the frame. A transition is balanced when the rising and\nthe falling transitions of the flash area in its box, at its frame, differ by a quarter of\ntheir number or less. Motion makes balanced transitions, and so do lights that are lit in\nturn and noise. psecheck counts all of them as flashing, and the still frames of the HTML\nreport show which it is. From the share that ADR 0158 gives on, the failure names the\ninterpretation that says so. Added in schema version 2.2.",
+      "type": "object",
+      "properties": {
+        "balanced": {
+          "description": "Those of them that are balanced. At most `transitions`.",
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "share": {
+          "description": "`balanced` divided by `transitions`.",
+          "type": "number"
+        },
+        "transitions": {
+          "description": "The transitions of the pixels of the flash area, added up over the frames of the failure.",
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 1
+        }
+      },
+      "required": [
+        "transitions",
+        "balanced",
+        "share"
       ]
     },
     "ColourDescription": {
@@ -317,6 +344,17 @@
         "area": {
           "description": "The flash area, or the pattern's area, at the failure's peak.",
           "$ref": "#/$defs/Area"
+        },
+        "balanced_transitions": {
+          "description": "How many of the transitions of the flash area are balanced, added up over the frames of\nthe failure. Present on a failure for luminance flashes whose flash area has at least as\nmany transitions as one box has pixels, and null on any other. For each limit of a relaxed tier, the flash area here is the pixels\nover the flash limit. The numbers describe the failure and change nothing else of it.\nAdded in schema version 2.2.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/BalancedTransitions"
+            },
+            {
+              "type": "null"
+            }
+          ]
         },
         "clause": {
           "description": "The clause of the rule set's text that the video broke.",

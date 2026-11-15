@@ -2,6 +2,8 @@
 //! parts, and other numbers are rounded by Rust's exact decimal formatting, so every platform
 //! writes the same digits.
 
+use std::num::NonZeroU64;
+
 use crate::model::{Comparison, Number, Time};
 
 /// `m:ss.hh`, or `h:mm:ss.hh` from one hour on, rounded down to the hundredth of a second so a
@@ -87,6 +89,18 @@ pub(crate) fn decimal(value: f64, places: usize) -> String {
     }
 }
 
+/// `part` of `whole` in percent with up to one decimal, rounded down so that a share never reads
+/// larger than it is: 9,999 of 10,000 reads `99.9`, not `100`.
+pub(crate) fn percent_rounded_down(part: u64, whole: NonZeroU64) -> String {
+    let tenths = u128::from(part) * 1_000 / u128::from(whole.get());
+    let (percent, tenth) = (tenths / 10, tenths % 10);
+    if tenth == 0 {
+        percent.to_string()
+    } else {
+        format!("{percent}.{tenth}")
+    }
+}
+
 /// An integer with a comma between groups of three digits, for example `1,048,576`.
 pub(crate) fn grouped(value: u64) -> String {
     let digits = value.to_string();
@@ -119,7 +133,7 @@ pub(crate) fn failing(comparison: Comparison, limit: &str) -> String {
 mod tests {
     use std::num::NonZeroU64;
 
-    use super::{against, grouped, number, time};
+    use super::{against, grouped, number, percent_rounded_down, time};
     use crate::model::{Number, Time};
 
     fn at(numerator: u64, denominator: u64) -> Time {
@@ -181,6 +195,19 @@ mod tests {
         assert_eq!(number(of(1.0 / 6.0)), "0.17");
         assert_eq!(number(of(0.07 * 100.0)), "7");
         assert_eq!(number(of(0.29 * 100.0)), "29");
+    }
+
+    #[test]
+    fn a_share_never_reads_larger_than_it_is() {
+        let percent =
+            |part, whole| percent_rounded_down(part, NonZeroU64::new(whole).expect("non-zero"));
+        assert_eq!(percent(1_464_000, 2_400_000), "61");
+        assert_eq!(percent(1, 3), "33.3");
+        assert_eq!(percent(2, 3), "66.6");
+        assert_eq!(percent(9_999, 10_000), "99.9");
+        assert_eq!(percent(10_000, 10_000), "100");
+        assert_eq!(percent(0, 7), "0");
+        assert_eq!(percent(u64::MAX, u64::MAX), "100");
     }
 
     #[test]

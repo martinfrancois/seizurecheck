@@ -166,6 +166,14 @@ impl Failure {
             .unwrap_or_default()
     }
 
+    /// How many of the failure's transitions are balanced in the words of the HTML report, for
+    /// example "61% of the transitions of this failure are balanced", or `None` for a failure
+    /// without the numbers and for one that names no interpretation.
+    #[must_use]
+    pub fn balanced_transitions_in_words(&self) -> Option<String> {
+        view::balanced_transitions(self)
+    }
+
     /// What the HTML report says of a failure whose clause is a recommendation, or `None`.
     #[must_use]
     pub fn recommendation_in_words(&self) -> Option<&'static str> {

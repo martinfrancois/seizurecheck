@@ -36,6 +36,8 @@ use psecheck_core::time_range::{Margins, Seconds, TimeRange, TimeRangeError};
 use psecheck_core::viewing_condition::ViewingCondition;
 use psecheck_testgen::{ColourEncoding, VideoDefinition};
 
+use crate::fine_patterns::frames_sized;
+use crate::motion_acceptance::in_lit_group;
 use crate::nhk_jba::{GENTLE_BRIGHT, GENTLE_DARK};
 use crate::support::{
     BLACK, GREY, RED, Video, WHITE, analyse_frames_on_threads, colour_of, core_frame_as, grey,
@@ -1097,4 +1099,44 @@ fn a_range_warns_of_extended_flashing_that_began_before_it() {
 #[test]
 fn a_range_after_extended_flashing_draws_no_warning() {
     assert_eq!(extended_flashing_from(12_000), []);
+}
+
+#[test]
+fn a_range_adds_up_the_balanced_transitions_of_its_own_frames() {
+    // Lights in two groups of squares of 4 pixels that are lit in turn, on
+    // frames of 240 by 135: half of the frame, 16,200 pixels, changes every
+    // two frames, and all of these transitions are balanced. The whole video
+    // fails from the seventh change at frame 14 to its last frame, with 23
+    // changes. The range from 1 s to 1.5 s holds the frames 30 to 45, with
+    // the 8 changes at the frames 30 to 44.
+    let frames: Vec<Frame> = frames_sized(240, 135, 60, |frame, index| {
+        in_lit_group(index % 240, index / 240, 4, 2, (frame / 2) % 2)
+    })
+    .collect();
+    let numbers = |analysis: &Analysis| {
+        let [failure] = analysis.results[0].failures[..] else {
+            panic!("one failure expected, found {:?}", analysis.results[0]);
+        };
+        let balanced = failure
+            .balanced_transitions
+            .expect("a failure with transitions");
+        (
+            (failure.start.frame, failure.end.frame),
+            (balanced.transitions, balanced.balanced),
+        )
+    };
+    assert_eq!(
+        numbers(&analyse_whole(&frames, &[ITU_R_BT1702_3])),
+        ((14, 59), (372_600, 372_600))
+    );
+    let (limited, _) = analyse_range(
+        &frames,
+        &[ITU_R_BT1702_3],
+        range(1_000, Some(1_500)),
+        Margins::for_rule_sets(&[ITU_R_BT1702_3]),
+    );
+    assert_eq!(
+        numbers(&limited.expect("frames in the range")),
+        ((30, 45), (129_600, 129_600))
+    );
 }

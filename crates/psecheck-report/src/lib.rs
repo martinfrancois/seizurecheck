@@ -23,11 +23,11 @@ mod model;
 pub use error::ReportError;
 pub use html::{Still, StillImage};
 pub use model::{
-    Area, ColourDescription, Comparison, CountEffect, CountLimit, CountScope, CountStretch, Curve,
-    DarkerStateShare, EvidenceNote, Failure, FailureKind, InputFile, Interpretation, Limit,
-    Measurement, Number, PatternFound, PhotometricModel, Quantity, Region, Report, RuleSetKind,
-    RuleSetResult, SCHEMA_VERSION, Sha3Digest, StripePeriod, Time, TimeRange, UncountedPixels,
-    Verdict, Video, ViewingCondition, Warning, WarningKind, Window, WindowSize,
+    Area, BalancedTransitions, ColourDescription, Comparison, CountEffect, CountLimit, CountScope,
+    CountStretch, Curve, DarkerStateShare, EvidenceNote, Failure, FailureKind, InputFile,
+    Interpretation, Limit, Measurement, Number, PatternFound, PhotometricModel, Quantity, Region,
+    Report, RuleSetKind, RuleSetResult, SCHEMA_VERSION, Sha3Digest, StripePeriod, Time, TimeRange,
+    UncountedPixels, Verdict, Video, ViewingCondition, Warning, WarningKind, Window, WindowSize,
 };
 
 /// The JSON Schema of the JSON report, as the repository publishes it in

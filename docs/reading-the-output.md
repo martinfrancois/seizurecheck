@@ -56,6 +56,41 @@ together over it, stripes psecheck did not count, a flowing pattern the text exe
 pattern that left before it had been on screen for 0.5 s. Each warning gives its time span, its
 clause and the area it is about.
 
+## When a failure may come from motion
+
+psecheck counts the transitions of every pixel. When an edge moves across the picture, the pixels
+it crosses turn brighter and darker just as they would in a flash, so a fast pan, a credits crawl
+or a moving object can fail a rule set without anything flashing. psecheck can't tell which
+failures come from motion. [ADR 0140](adr/0140-motion-stays-in-the-flash-count.md) says why it
+counts them all.
+
+What psecheck measures is a sign. Where a picture moves, about as many pixels turn brighter as turn
+darker in the same frame, close to each other. Where an area flashes, its pixels turn the same way
+at once. For each failure for luminance flashes the JSON report gives, in `balanced_transitions`,
+how many transitions of the flash area the failure has and how many of them lie in a box of the
+frame where rising and falling transitions are about even. When at least an eighth of them do, the
+failure names the interpretation `motion-counts-as-flashing`, and the HTML report says under the
+failure, for example:
+
+> 61% of the transitions of this failure are balanced. Transitions are balanced where about as
+> many pixels turned brighter as darker in the same frame. Motion makes such transitions, and so do
+> lights that are lit in turn and noise. psecheck counts all of them as flashing. The still frames
+> of the HTML report show which it is.
+
+The summary gives the share on the failure's line, with "and psecheck counts them as flashing
+whatever makes them", and the rest with the other interpretations under the rule sets.
+
+The note never changes a verdict, and it does not say that a failure is motion. Real flashes carry
+it too. The stroboscope on a moving arm in the reference footage is one: its LED flashes fail WCAG
+2.3.1 with more than half of their transitions balanced, because the arm moves while it flashes and
+the pixels of the arm outnumber those of the LED. A flash on a moving picture, such as gunfire in a
+film, carries it as well. Look at the still frames to see which it is.
+
+A failure whose flash area has fewer transitions than one box holds gets no numbers and no note:
+the share of a handful of pixels says nothing. The box is 128 pixels a side at 1920 by 1080.
+[ADR 0158](adr/0158-a-luminance-flash-failure-says-how-many-of-its-transitions-balance.md) gives
+the measurements behind the box, the share of one eighth and the floor.
+
 ## Provisional verdicts and proposals
 
 A provisional verdict is one against a standard whose published text psecheck has not read. The
@@ -163,7 +198,7 @@ a verdict is close.
 `--json PATH` writes the JSON report, and `--json -` writes it to standard output in place of the
 summary. Its schema is `crates/psecheck-report/schema/report.schema.json` in the psecheck
 repository, and `schema_version` says which version a report follows. Version 2.0 added the time
-range and allows a null duration.
+range and allows a null duration. Version 2.2 added `balanced_transitions` on each failure.
 
 `--html PATH` writes the HTML report: one file that loads nothing, never plays the video and
 never animates. Each failure shows a still frame, the first frame of the failure, with the flash

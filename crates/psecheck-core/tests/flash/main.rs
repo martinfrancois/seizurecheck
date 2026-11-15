@@ -11,6 +11,7 @@
 
 mod analyzer;
 mod area;
+mod balanced_transitions;
 mod count;
 mod extended;
 mod fast_flashes;

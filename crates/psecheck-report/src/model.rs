@@ -13,7 +13,7 @@ use crate::ReportError;
 /// The version of the JSON report's schema, `MAJOR.MINOR`. A breaking change raises the major
 /// number and an addition the minor number; the rule is in
 /// `docs/adr/0060-json-report-is-a-versioned-contract-with-a-generated-schema.md`.
-pub const SCHEMA_VERSION: &str = "2.1";
+pub const SCHEMA_VERSION: &str = "2.2";
 
 /// The report of one analysis of one video file: one entry per analysed rule set, and no verdict
 /// across rule sets.
@@ -46,8 +46,9 @@ impl Report {
     /// Returns a [`ReportError`] when the input file's name holds a directory, a verdict
     /// contradicts its failures, a span ends before it starts, a failure or warning relies on an
     /// interpretation its rule set does not list, a failure rests on an interpretation alone but
-    /// names none, a failure's limit does not fit its kind, two stretches of one kind overlap, a
-    /// rule set gives two count limits with one kind and effect, or a rule set appears twice.
+    /// names none, a failure's limit or findings do not fit its kind, two stretches of one kind
+    /// overlap, a rule set gives two count limits with one kind and effect, or a rule set appears
+    /// twice.
     pub fn new(
         tool_version: impl Into<String>,
         input: InputFile,
@@ -550,6 +551,41 @@ pub struct Failure {
     /// What the pattern check found in the largest failing pattern, so a reader can see what was
     /// found. Present on a pattern failure and null on any other. Added in schema version 2.1.
     pub pattern: Option<PatternFound>,
+    /// How many of the transitions of the flash area are balanced, added up over the frames of
+    /// the failure. Present on a failure for luminance flashes whose flash area has at least as
+    /// many transitions as one box has pixels, and null on any other. For each limit of a relaxed tier, the flash area here is the pixels
+    /// over the flash limit. The numbers describe the failure and change nothing else of it.
+    /// Added in schema version 2.2.
+    pub balanced_transitions: Option<BalancedTransitions>,
+}
+
+/// How many of a failure's transitions are balanced. The frame is cut into boxes, 128 pixels a
+/// side at 1920 by 1080 and scaled with the frame. A transition is balanced when the rising and
+/// the falling transitions of the flash area in its box, at its frame, differ by a quarter of
+/// their number or less. Motion makes balanced transitions, and so do lights that are lit in
+/// turn and noise. psecheck counts all of them as flashing, and the still frames of the HTML
+/// report show which it is. From the share that ADR 0158 gives on, the failure names the
+/// interpretation that says so. Added in schema version 2.2.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, JsonSchema)]
+pub struct BalancedTransitions {
+    /// The transitions of the pixels of the flash area, added up over the frames of the failure.
+    pub(crate) transitions: NonZeroU64,
+    /// Those of them that are balanced. At most `transitions`.
+    pub(crate) balanced: u64,
+    /// `balanced` divided by `transitions`.
+    pub(crate) share: Number,
+}
+
+impl BalancedTransitions {
+    /// `balanced` of `transitions` transitions, or `None` when more are balanced than there are.
+    #[must_use]
+    pub fn new(transitions: NonZeroU64, balanced: u64) -> Option<Self> {
+        (balanced <= transitions.get()).then(|| Self {
+            transitions,
+            balanced,
+            share: Number::ratio(balanced, transitions.get()),
+        })
+    }
 }
 
 /// What the pattern check found in the largest pattern of a pattern failure, at the frame where
@@ -649,9 +685,13 @@ impl Limit {
 }
 
 impl Failure {
-    /// Whether the pattern findings fit the failure: present on a pattern kind only, with an
-    /// onset no later than the start and no more even pixels than the pattern area.
+    /// Whether the findings fit the failure: the pattern findings present on a pattern kind
+    /// only, with an onset no later than the start and no more even pixels than the pattern
+    /// area, and balanced transitions on no other kind than a luminance flash.
     fn findings_fit(&self) -> bool {
+        if self.balanced_transitions.is_some() && self.kind != FailureKind::LuminanceFlash {
+            return false;
+        }
         match &self.pattern {
             None => !self.kind.is_pattern(),
             Some(found) => {

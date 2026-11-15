@@ -152,7 +152,7 @@ fn small_frames_fail(frames: u64, white: impl Fn(u64, u64, u64) -> bool) -> OfEv
 /// group `lit` of `groups` is lit: a square belongs to group `lit` when its
 /// column and its row, counted in squares, both leave the remainder `lit`
 /// on division by `groups`. The rest of the frame stays black.
-fn in_lit_group(column: u64, row: u64, side: u64, groups: u64, lit: u64) -> bool {
+pub fn in_lit_group(column: u64, row: u64, side: u64, groups: u64, lit: u64) -> bool {
     (column / side) % groups == lit && (row / side) % groups == lit
 }
 

@@ -8,8 +8,8 @@ use psecheck_report::{
     ViewingCondition,
 };
 use support::{
-    default_viewing_condition, input, iso, itu, itu_pattern, nhk, nhk_failing,
-    one_to_seven_seconds, still, time, video, wcag,
+    MOTION_COUNTS_AS_FLASHING, default_viewing_condition, input, iso, itu, itu_pattern, nhk,
+    nhk_failing, one_to_seven_seconds, still, time, video, wcag,
 };
 
 fn example() -> Report {
@@ -162,6 +162,26 @@ fn marks_a_failure_that_rests_on_an_interpretation_alone() {
         "This failure rests on an interpretation alone: Saturated red has a red share of at least \
          0.8. Under the lenient reading the video would pass here."
     ));
+}
+
+#[test]
+fn says_how_many_transitions_are_balanced_under_a_failure_that_names_the_interpretation() {
+    let html = html();
+
+    // What was measured, that psecheck counts these transitions as flashing whatever makes
+    // them, and that the still frames show which it is.
+    assert!(html.contains(&format!(
+        "<p class=\"relies-on\">61% of the transitions of this failure are balanced. \
+         {MOTION_COUNTS_AS_FLASHING}</p>"
+    )));
+    // The failure under WCAG has 2% of its transitions balanced and names no interpretation,
+    // and the red flash rests on its interpretation alone.
+    assert_eq!(html.matches("class=\"relies-on\"").count(), 1);
+    assert_eq!(
+        html.matches("of the transitions of this failure are balanced")
+            .count(),
+        1
+    );
 }
 
 #[test]
@@ -448,7 +468,7 @@ fn shows_the_versions_and_the_fingerprint() {
     let html = html();
 
     assert!(html.contains("psecheck 0.1.0"));
-    assert!(html.contains("JSON schema version 2.1"));
+    assert!(html.contains("JSON schema version 2.2"));
     assert!(html.contains("analysis version 3"));
     assert!(html.contains("000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f"));
     assert!(html.contains("1,048,576 bytes"));
@@ -571,6 +591,12 @@ fn a_summary_can_print_values_in_the_words_of_the_report() {
     );
     assert_eq!(failure.start.in_words(), "0:05.00");
     assert_eq!(failure.kind.in_words(), "Red flashes");
+    assert_eq!(failure.balanced_transitions_in_words(), None);
+    assert_eq!(
+        itu().failures[0].balanced_transitions_in_words().as_deref(),
+        Some("61% of the transitions of this failure are balanced")
+    );
+    assert_eq!(wcag().failures[0].balanced_transitions_in_words(), None);
     let model = |curve, peak_cd_m2| PhotometricModel { curve, peak_cd_m2 }.in_words();
     assert_eq!(
         model(Curve::Srgb, 200),

@@ -29,8 +29,14 @@ one, so a platform that builds a different table fails its tests. The second par
 `crates/psecheck-core/tests/flash/result_digest.rs`. It pins, per rule set, the SHA3-256 digest
 of every verdict, failure, warning, window and interpretation on the Trace Center's test videos,
 so a platform that computes any of them differently fails its tests. The digest sits next to the
-rule set's analysis version: a change that alters a result raises that version and pins the new
-digest in the same change.
+rule set's analysis version: a change that could alter a verdict raises that version and pins the
+new digest in the same change, as
+[ADR 0032](../adr/0032-tool-version-and-analysis-version-per-standard.md) asks. A change that only
+adds an interpretation that results list, and can alter no verdict, pins the new digest and keeps
+the version. Its pull request shows that every old digest still holds with that interpretation
+left out of the digested text.
+[ADR 0158](../adr/0158-a-luminance-flash-failure-says-how-many-of-its-transitions-balance.md) gives
+the reason.
 
 A new lookup table gets its digest in that test file in the same change. Compute the digest
 outside the code base, from the table's formula in decimal arithmetic of at least 50 digits, so
