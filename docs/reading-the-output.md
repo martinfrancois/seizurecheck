@@ -73,6 +73,34 @@ are each within the limit but together over it, stripes psecheck did not count, 
 the text exempts, or a pattern that left before it had been on screen for 0.5 s. Each warning gives
 its time span, its clause and the area it is about.
 
+## Which interpretations a failure rests on
+
+An interpretation has a lenient reading: the reading of the text under which the fewest videos
+fail. The verdict is always the one of the readings psecheck applies. For eight interpretations
+psecheck also works out, exactly, what their lenient readings would do to each failure, such as
+`nine-frames-are-360-ms`: psecheck reads Ofcom's nine frames as 360 ms, and their lenient reading
+is nine frames of the video. Under each failure the summary and the HTML report say one of these
+things:
+
+- The failure rests on an interpretation alone: under its lenient reading psecheck would not
+  report it. For example, "This failure rests on nine-frames-are-360-ms alone: under its lenient
+  reading, psecheck would not report it." When several readings each remove it alone, the report
+  names them all.
+- No lenient reading alone removes the failure, but all those psecheck evaluates for it remove it
+  together.
+- The failure remains under every lenient reading psecheck evaluates for it, or psecheck evaluates
+  no lenient reading for that kind of failure. The report then names the interpretations whose
+  lenient readings psecheck does not evaluate, because they would need a stage of the analysis to
+  run a second time or the file decoded again, and the failure can still rest on one of them.
+
+For a rule set the video fails, the report says whether it "would pass under the lenient readings
+psecheck evaluates", or would still fail. That covers the evaluated readings only, never every
+reading of the text. Each interpretation in the JSON report says in `lenient_reading` whether
+psecheck evaluates its lenient reading, whether the reading it applies is already the lenient one,
+whether it does not evaluate it, or whether there is no other reading to test.
+[ADR 0165](adr/0165-a-failure-says-which-interpretations-it-rests-on.md) lists every
+interpretation with its lenient reading and its class.
+
 ## When a failure may come from motion
 
 psecheck counts the transitions of every pixel. When an edge moves across the picture, the pixels

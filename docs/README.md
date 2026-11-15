@@ -100,6 +100,7 @@ How flashes are measured, summed up in the [analysis model](architecture/analysi
 - [ADR 0140](adr/0140-motion-stays-in-the-flash-count.md): motion stays in the flash count until a reading keeps what flashes failing
 - [ADR 0156](adr/0156-a-shift-test-with-a-return-test-is-not-adopted-either.md): a shift test with a return test keeps what flashes failing and is not adopted, and what a third attempt would need
 - [ADR 0158](adr/0158-a-luminance-flash-failure-says-how-many-of-its-transitions-balance.md): a luminance flash failure says how many of its transitions balance, and names that motion counts as flashing from an eighth on
+- [ADR 0165](adr/0165-a-failure-says-which-interpretations-it-rests-on.md): a failure says which interpretations it rests on, for the eight lenient readings psecheck evaluates, and names the ones it does not evaluate
 - [ADR 0159](adr/0159-the-report-names-moving-flashes-and-interlaced-fields-as-not-checked.md):
   the report names flashes on a moving object, and on interlaced files flashes between the two
   fields, as not checked
@@ -110,9 +111,10 @@ How flashes are measured, summed up in the [analysis model](architecture/analysi
 - [ADR 0056](adr/0056-repeat-subsampled-chroma-samples.md): subsampled chroma samples are repeated, not interpolated
 - [ADR 0057](adr/0057-luminance-weights-as-the-standards-print-them-and-the-chromaticity-matrix-of-wcag.md): luminance weights as the standards print them, chromaticity from the matrix WCAG prints
 - [ADR 0064](adr/0064-the-frame-before-is-always-inside-the-lookback.md): the frame before is compared also when it is more than 66 ms old
-- [ADR 0065](adr/0065-run-rings-hold-frame-numbers-in-one-plane-per-ring-place.md): how the counting stage stores its runs, with the measured memory and speed
+- [ADR 0065](adr/0065-run-rings-hold-frame-numbers-in-one-plane-per-ring-place.md): how the counting stage stores its runs, with the measured memory and speed, narrowed by ADR 0165
 - [ADR 0066](adr/0066-a-failure-is-an-unbroken-span-of-frames-over-the-area-limit.md): what one failure is and which numbers it holds
-- [ADR 0086](adr/0086-a-relaxed-tier-measures-strength-and-duration-from-the-run-rings.md): how the NHK/JBA relaxed tier measures strength and duration, with the measured memory and speed
+- [ADR 0086](adr/0086-a-relaxed-tier-measures-strength-and-duration-from-the-run-rings.md): how the NHK/JBA relaxed tier measures strength and duration, with the measured memory and speed, narrowed
+  by ADR 0165
 - [ADR 0087](adr/0087-a-failure-names-the-limit-it-breaks-and-a-pass-through-a-tier-is-a-warning.md): a failure names the limit it breaks, and a pass through a relaxed tier is a warning
 - [ADR 0088](adr/0088-the-command-offers-a-rule-set-once-the-report-can-show-its-results.md): the command offers a rule set once the report can show its results, superseded by ADR 0147
 - [ADR 0147](adr/0147-the-command-offers-every-rule-set-and-a-failure-names-its-limit.md): the command offers every rule set, and a failure names its limit
@@ -164,7 +166,7 @@ The program:
 - [ADR 0109](adr/0109-command-tests-write-animated-png-inputs.md): the command's tests write
   animated PNG files as their input
 - [ADR 0110](adr/0110-the-report-says-where-the-cores-result-is-incomplete.md): the report says
-  where the core's result is incomplete
+  where the core's result is incomplete, narrowed by ADR 0165
 - [ADR 0148](adr/0148-the-mapping-matches-the-cores-enums-without-a-wildcard-arm.md): the mapping
   matches the core's enums without a wildcard arm
 - [ADR 0111](adr/0111-what-the-decoder-decided-is-an-interpretation-of-every-verdict.md): what

@@ -34,8 +34,23 @@ pub enum ReportError {
         /// The interpretation's identifier.
         interpretation: String,
     },
-    /// A failure says it rests on an interpretation alone but names none.
+    /// A failure says it rests on an interpretation alone but names none, or names one without
+    /// saying so.
     RestsOnNoInterpretation {
+        /// The rule set's identifier.
+        rule_set: String,
+    },
+    /// A failure rests on, or lists as evaluated or not evaluated, an interpretation whose
+    /// lenient reading the rule set's list classes otherwise.
+    LenientReadingContradictsClass {
+        /// The rule set's identifier.
+        rule_set: String,
+        /// The interpretation's identifier.
+        interpretation: String,
+    },
+    /// The verdict under the lenient readings is a pass while a failure remains under them, or
+    /// a fail while none does.
+    LenientVerdictContradictsFailures {
         /// The rule set's identifier.
         rule_set: String,
     },
@@ -125,8 +140,21 @@ impl fmt::Display for ReportError {
             ),
             Self::RestsOnNoInterpretation { rule_set } => write!(
                 formatter,
-                "rule set {rule_set} has a failure that rests on an interpretation alone but names \
-                 none"
+                "rule set {rule_set} has a failure whose rests_on_interpretation disagrees with \
+                 the interpretations it rests on"
+            ),
+            Self::LenientReadingContradictsClass {
+                rule_set,
+                interpretation,
+            } => write!(
+                formatter,
+                "rule set {rule_set} has a failure that names the lenient reading of \
+                 interpretation {interpretation} against the class its list gives it"
+            ),
+            Self::LenientVerdictContradictsFailures { rule_set } => write!(
+                formatter,
+                "rule set {rule_set} has a verdict under the lenient readings that contradicts \
+                 its failures"
             ),
             Self::StillForUnknownFailure { rule_set, failure } => write!(
                 formatter,

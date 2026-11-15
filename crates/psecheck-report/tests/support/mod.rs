@@ -7,9 +7,10 @@ use std::num::{NonZeroU32, NonZeroU64};
 use psecheck_report::{
     Area, BalancedTransitions, ColourDescription, Comparison, CountEffect, CountLimit, CountScope,
     CountStretch, Curve, DarkerStateShare, EvidenceNote, Failure, FailureKind, InputFile,
-    Interpretation, Limit, Measurement, Number, PatternFound, PhotometricModel, Quantity,
-    RuleSetKind, RuleSetResult, Sha3Digest, Still, StillImage, StripePeriod, Time, TimeRange,
-    UncountedPixels, Verdict, Video, ViewingCondition, Warning, WarningKind, Window, WindowSize,
+    Interpretation, LenientReading, Limit, Measurement, Number, PatternFound, PhotometricModel,
+    Quantity, RuleSetKind, RuleSetResult, Sha3Digest, Still, StillImage, StripePeriod, Time,
+    TimeRange, UncountedPixels, Verdict, Video, ViewingCondition, Warning, WarningKind, Window,
+    WindowSize,
 };
 
 pub fn time(numerator: u64, denominator: u64) -> Time {
@@ -137,10 +138,16 @@ fn balanced(transitions: u64, balanced: u64) -> Option<BalancedTransitions> {
 }
 
 fn interpretation(id: &str, title: &str, record: &str) -> Interpretation {
+    let lenient_reading = match id {
+        "saturated-red" => LenientReading::Evaluated,
+        "flash-area-per-pixel" => LenientReading::NotEvaluated,
+        _ => LenientReading::None,
+    };
     Interpretation {
         id: id.to_owned(),
         title: title.to_owned(),
         record: record.to_owned(),
+        lenient_reading,
     }
 }
 
@@ -151,6 +158,7 @@ pub fn itu() -> RuleSetResult {
         kind: RuleSetKind::Standard,
         analysis_version: 3,
         verdict: Verdict::Fail,
+        verdict_under_lenient_readings: Verdict::Fail,
         provisional: false,
         failures: vec![
             Failure {
@@ -169,6 +177,10 @@ pub fn itu() -> RuleSetResult {
                 ),
                 interpretations: vec!["motion-counts-as-flashing".to_owned()],
                 rests_on_interpretation: false,
+                rests_on: vec![],
+                removed_under_lenient_readings: false,
+                lenient_readings_evaluated: vec![],
+                lenient_readings_not_evaluated: vec!["flash-area-per-pixel".to_owned()],
                 pattern: None,
                 balanced_transitions: balanced(2_400_000, 1_464_000),
             },
@@ -186,8 +198,12 @@ pub fn itu() -> RuleSetResult {
                     number(0.25),
                     Comparison::MoreThan,
                 ),
-                interpretations: vec!["saturated-red".to_owned()],
+                interpretations: vec![],
                 rests_on_interpretation: true,
+                rests_on: vec!["saturated-red".to_owned()],
+                removed_under_lenient_readings: true,
+                lenient_readings_evaluated: vec!["saturated-red".to_owned()],
+                lenient_readings_not_evaluated: vec![],
                 pattern: None,
                 balanced_transitions: None,
             },
@@ -243,6 +259,7 @@ pub fn wcag() -> RuleSetResult {
         kind: RuleSetKind::Standard,
         analysis_version: 1,
         verdict: Verdict::Fail,
+        verdict_under_lenient_readings: Verdict::Fail,
         provisional: false,
         failures: vec![Failure {
             kind: FailureKind::LuminanceFlash,
@@ -265,6 +282,10 @@ pub fn wcag() -> RuleSetResult {
             ),
             interpretations: vec![],
             rests_on_interpretation: false,
+            rests_on: vec![],
+            removed_under_lenient_readings: false,
+            lenient_readings_evaluated: vec![],
+            lenient_readings_not_evaluated: vec![],
             pattern: None,
             // Under an eighth, so the failure names no interpretation.
             balanced_transitions: balanced(390_000, 7_800),
@@ -299,6 +320,7 @@ pub fn nhk() -> RuleSetResult {
         kind: RuleSetKind::Standard,
         analysis_version: 1,
         verdict: Verdict::Pass,
+        verdict_under_lenient_readings: Verdict::Pass,
         provisional: false,
         failures: vec![],
         warnings: vec![Warning {
@@ -361,6 +383,10 @@ fn nhk_failure(limit: Limit, start: u64, end: u64, measurements: Vec<Measurement
         area: whole_frame_over_a_quarter(),
         interpretations: vec![],
         rests_on_interpretation: false,
+        rests_on: vec![],
+        removed_under_lenient_readings: false,
+        lenient_readings_evaluated: vec![],
+        lenient_readings_not_evaluated: vec![],
         pattern: None,
         balanced_transitions: None,
     }
@@ -397,6 +423,7 @@ pub fn nhk_failing() -> RuleSetResult {
     };
     RuleSetResult {
         verdict: Verdict::Fail,
+        verdict_under_lenient_readings: Verdict::Fail,
         failures: vec![
             nhk_failure(
                 Limit::RelaxedStrength {
@@ -447,6 +474,7 @@ pub fn iso() -> RuleSetResult {
         kind: RuleSetKind::Standard,
         analysis_version: 1,
         verdict: Verdict::Pass,
+        verdict_under_lenient_readings: Verdict::Pass,
         provisional: true,
         failures: vec![],
         warnings: vec![Warning {
@@ -540,6 +568,10 @@ pub fn itu_pattern() -> RuleSetResult {
             area: Area::whole_frame(916_480, frame_pixels(), number(0.4), Comparison::MoreThan),
             interpretations: vec![],
             rests_on_interpretation: false,
+            rests_on: vec![],
+            removed_under_lenient_readings: false,
+            lenient_readings_evaluated: vec![],
+            lenient_readings_not_evaluated: vec![],
             pattern: Some(PatternFound {
                 onset: time(0, 30),
                 shortest_period: StripePeriod {

@@ -46,7 +46,7 @@ fn json_to_standard_output_replaces_the_summary() {
     assert_eq!(output.status.code(), Some(1), "{}", stderr(&output));
     assert_eq!(stderr(&output), "");
     let report = json(&output);
-    assert_eq!(report["schema_version"], "2.2");
+    assert_eq!(report["schema_version"], "2.3");
     assert_eq!(schema_errors(&report), Vec::<String>::new());
     assert_eq!(report["video"]["width"], 64);
     assert_eq!(report["video"]["height"], 36);
@@ -500,6 +500,8 @@ fn every_verdict_lists_zero_stuffing_that_was_left_out() {
             .iter()
             .find(|interpretation| interpretation["id"] == "zero-stuffing-left-out")
             .unwrap_or_else(|| panic!("{} lacks zero-stuffing-left-out", entry["id"]));
+        // The other reading refuses the file, which psecheck does not evaluate.
+        assert_eq!(left_out["lenient_reading"], "not_evaluated");
         assert!(
             left_out["title"].as_str().expect("a title").starts_with(
                 "The zero bytes after the last slice of 1 picture of the MPEG-1 stream were read \
@@ -507,6 +509,26 @@ fn every_verdict_lists_zero_stuffing_that_was_left_out() {
             ),
             "{left_out}"
         );
+    }
+}
+
+#[test]
+fn a_second_video_stream_has_no_lenient_reading() {
+    // Another stream is another video, not another reading of this one.
+    let output = psecheck([
+        "--json".as_ref(),
+        "-".as_ref(),
+        fixture("two-video-streams.mkv").as_os_str(),
+    ]);
+
+    for entry in json(&output)["rule_sets"].as_array().expect("a list") {
+        let stream = entry["interpretations"]
+            .as_array()
+            .expect("a list of interpretations")
+            .iter()
+            .find(|interpretation| interpretation["id"] == "one-of-several-video-streams")
+            .unwrap_or_else(|| panic!("{} lacks one-of-several-video-streams", entry["id"]));
+        assert_eq!(stream["lenient_reading"], "none");
     }
 }
 

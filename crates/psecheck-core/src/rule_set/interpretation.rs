@@ -4,6 +4,24 @@
 //! without saying how to measure it. Each one here names the decision record
 //! that settles it. A verdict lists the ones it relied on.
 
+use super::{AreaLimit, Comparison, Region};
+
+/// The fewest frames between successive leading edges that Ofcom's Guidance
+/// Notes, Section 2, Annex 1 (issue of 18 July 2017), paragraph 3.1.1,
+/// accept, taken as frames of the video in the lenient reading of
+/// `nine-frames-are-360-ms`.
+const OFCOM_LEADING_EDGES_FRAMES_APART: u32 = 9;
+
+/// "Most of the screen" of rule 3 of the NHK/JBA guideline, revision of
+/// 1 April 2020, read as more than half of the frame, the lenient reading
+/// of `nhk-jba-pattern-numbers-from-itu-r` that ADR 0093 names.
+const MORE_THAN_HALF_OF_THE_FRAME: AreaLimit = AreaLimit {
+    region: Region::WholeFrame,
+    numerator: 1,
+    denominator: 2,
+    comparison: Comparison::MoreThan,
+};
+
 /// When a verdict relies on an interpretation.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[non_exhaustive]
@@ -58,6 +76,167 @@ pub struct Interpretation {
     pub record: &'static str,
     /// When a verdict relies on it.
     pub relied_on: ReliedOn,
+    /// What psecheck knows of its lenient reading. The table of
+    /// `docs/adr/0165-a-failure-says-which-interpretations-it-rests-on.md`
+    /// lists every interpretation with this class, and a test holds the two
+    /// together.
+    pub lenient: Lenient,
+    /// The findings it can decide.
+    pub applies_to: Findings,
+}
+
+/// What psecheck knows of the lenient reading of an interpretation: the
+/// other reading of the gap under which fewer videos fail. Decided in
+/// `docs/adr/0165-a-failure-says-which-interpretations-it-rests-on.md`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Lenient {
+    /// psecheck evaluates the lenient reading exactly, on the same frames,
+    /// and each failure says whether it rests on it.
+    Evaluated(LenientReading),
+    /// The reading psecheck applies is already the more lenient one, as the
+    /// interpretation's record decided, so no failure rests on it.
+    AppliedIsLenient,
+    /// Evaluating the lenient reading would run a stage of the analysis a
+    /// second time, so psecheck does not.
+    NeedsASecondStage(Stage),
+    /// No reading can be tested that fails fewer videos: the readings weighed
+    /// fail more on some videos and less on others, or there is none.
+    NoLenientReading,
+}
+
+/// A stage of the analysis that a lenient reading would run a second time.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Stage {
+    /// The light of each pixel, from its code values.
+    Photometry,
+    /// The transitions of each pixel.
+    TransitionDetection,
+    /// The runs of each pixel and the flash area they add up to.
+    Counting,
+    /// The search for the densest window of the flash area, or for the
+    /// windows a synchrony gate admits through.
+    WindowSearch,
+    /// The pattern check: the scan for stripes, the tiles, the time on
+    /// screen and the motion classes.
+    PatternCheck,
+}
+
+/// A lenient reading psecheck evaluates.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LenientReading {
+    /// Successive runs of a pixel in one direction, its leading edges, that
+    /// are each at least `frames` frames of the video apart within the
+    /// counting window are acceptable, however many there are.
+    LeadingEdgesFramesApart {
+        /// The fewest frames between two leading edges.
+        frames: u32,
+    },
+    /// A pixel's last direction never expires: a transition in the direction
+    /// of the pixel's last one continues its run however long ago that was.
+    DirectionNeverExpires,
+    /// The rule set has no red flash rule.
+    NoRedRule,
+    /// The rule set has no pattern rule unless its text states the pattern
+    /// limits in the rule itself.
+    PatternRuleLeftOut,
+    /// A pattern fails only over `area`, of the frame, whether it changes or
+    /// stands still.
+    PatternOverMostOfTheFrame {
+        /// The area a pattern must be over.
+        area: AreaLimit,
+    },
+    /// A pattern over the limits of a recommendation is a warning, not a
+    /// failure.
+    PatternBreachIsAWarning,
+    /// The changing tiles of a pattern do not count toward the limit of a
+    /// stationary pattern.
+    ChangingTilesApart,
+    /// A relaxed tier whose ring of a pixel was full of runs of the second
+    /// in which flashing first needed the tier dates the flashing from the
+    /// oldest of those runs, not from the first frame of the second.
+    DurationFromTheOldestRun,
+}
+
+impl LenientReading {
+    /// Its place in a [`Readings`].
+    const fn bit(self) -> u8 {
+        1 << match self {
+            Self::LeadingEdgesFramesApart { .. } => 0,
+            Self::DirectionNeverExpires => 1,
+            Self::NoRedRule => 2,
+            Self::PatternRuleLeftOut => 3,
+            Self::PatternOverMostOfTheFrame { .. } => 4,
+            Self::PatternBreachIsAWarning => 5,
+            Self::ChangingTilesApart => 6,
+            Self::DurationFromTheOldestRun => 7,
+        }
+    }
+}
+
+/// A set of lenient readings.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Readings(u8);
+
+impl Readings {
+    /// No reading.
+    pub const NONE: Self = Self(0);
+
+    /// Whether the set holds `reading`.
+    #[must_use]
+    pub const fn contains(self, reading: LenientReading) -> bool {
+        self.0 & reading.bit() != 0
+    }
+
+    /// The set with `reading` added.
+    #[must_use]
+    pub const fn with(self, reading: LenientReading) -> Self {
+        Self(self.0 | reading.bit())
+    }
+
+    /// The readings of both sets.
+    #[must_use]
+    pub const fn union(self, other: Self) -> Self {
+        Self(self.0 | other.0)
+    }
+
+    /// The readings both sets hold.
+    #[must_use]
+    pub const fn intersection(self, other: Self) -> Self {
+        Self(self.0 & other.0)
+    }
+}
+
+/// The kinds of finding an interpretation can decide.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Findings(u8);
+
+impl Findings {
+    /// Failures for luminance flashes.
+    pub const LUMINANCE_FLASHES: Self = Self(1);
+    /// Failures for red flashes.
+    pub const RED_FLASHES: Self = Self(2);
+    /// Failures for scene changes.
+    pub const SCENE_CHANGES: Self = Self(4);
+    /// Failures for regular patterns.
+    pub const PATTERNS: Self = Self(8);
+    /// Every kind of flash failure.
+    pub const FLASHES: Self = Self::LUMINANCE_FLASHES.union(Self::RED_FLASHES);
+    /// Every kind of failure.
+    pub const EVERY_FAILURE: Self = Self::FLASHES
+        .union(Self::SCENE_CHANGES)
+        .union(Self::PATTERNS);
+
+    /// The kinds of both.
+    #[must_use]
+    pub const fn union(self, other: Self) -> Self {
+        Self(self.0 | other.0)
+    }
+
+    /// Whether this holds every kind of `other`.
+    #[must_use]
+    pub const fn contains(self, other: Self) -> bool {
+        self.0 & other.0 == other.0
+    }
 }
 
 /// What is known about a limit whose number has little published evidence
@@ -87,6 +266,8 @@ pub(super) const SRGB_CONTENT_ON_A_200_CD_M2_SCREEN: Interpretation = Interpreta
     summary: "sRGB content is measured with the sRGB transfer function on a screen with white at 200 cd/m2.",
     record: "docs/adr/0042-photometric-model-per-standard-and-content-type.md",
     relied_on: ReliedOn::SrgbContent,
+    lenient: Lenient::NeedsASecondStage(Stage::Photometry),
+    applies_to: Findings::EVERY_FAILURE,
 };
 
 pub(super) const SDR_VIDEO_ON_A_BT1886_DISPLAY: Interpretation = Interpretation {
@@ -94,6 +275,8 @@ pub(super) const SDR_VIDEO_ON_A_BT1886_DISPLAY: Interpretation = Interpretation 
     summary: "SDR video is measured on the BT.1886 display of ITU-R BT.1702-3 Annex 2 Table 1, with white at 200 cd/m2 and black at 0.",
     record: "docs/adr/0042-photometric-model-per-standard-and-content-type.md",
     relied_on: ReliedOn::SdrVideoContent,
+    lenient: Lenient::NeedsASecondStage(Stage::Photometry),
+    applies_to: Findings::EVERY_FAILURE,
 };
 
 pub(super) const SDR_VIDEO_ON_THE_OFCOM_TABLE: Interpretation = Interpretation {
@@ -101,6 +284,8 @@ pub(super) const SDR_VIDEO_ON_THE_OFCOM_TABLE: Interpretation = Interpretation {
     summary: "SDR video is measured with a curve fitted to the voltage table of the Ofcom Guidance Notes, Section 2, Annex 1.",
     record: "docs/adr/0042-photometric-model-per-standard-and-content-type.md",
     relied_on: ReliedOn::SdrVideoContent,
+    lenient: Lenient::NeedsASecondStage(Stage::Photometry),
+    applies_to: Findings::EVERY_FAILURE,
 };
 
 pub(super) const PQ_AT_ITS_ABSOLUTE_LUMINANCE: Interpretation = Interpretation {
@@ -108,6 +293,8 @@ pub(super) const PQ_AT_ITS_ABSOLUTE_LUMINANCE: Interpretation = Interpretation {
     summary: "PQ content is measured at the luminance the PQ curve of ITU-R BT.2100 codes, up to 10,000 cd/m2, with no tone mapping and with its HDR metadata ignored.",
     record: "docs/adr/0090-hdr-signals-end-at-their-nominal-peak-and-ignore-their-metadata.md",
     relied_on: ReliedOn::PqContent,
+    lenient: Lenient::NeedsASecondStage(Stage::Photometry),
+    applies_to: Findings::EVERY_FAILURE,
 };
 
 pub(super) const HLG_ON_A_1000_CD_M2_DISPLAY: Interpretation = Interpretation {
@@ -115,6 +302,8 @@ pub(super) const HLG_ON_A_1000_CD_M2_DISPLAY: Interpretation = Interpretation {
     summary: "HLG content is measured on the ITU-R BT.2100 reference display with its peak at 1,000 cd/m2, black at 0 and a system gamma of 1.2 on the luminance of each pixel.",
     record: "docs/adr/0090-hdr-signals-end-at-their-nominal-peak-and-ignore-their-metadata.md",
     relied_on: ReliedOn::HlgContent,
+    lenient: Lenient::NeedsASecondStage(Stage::Photometry),
+    applies_to: Findings::EVERY_FAILURE,
 };
 
 pub(super) const NO_HDR_RULE_SO_THE_SDR_LIMITS_APPLY: Interpretation = Interpretation {
@@ -122,6 +311,8 @@ pub(super) const NO_HDR_RULE_SO_THE_SDR_LIMITS_APPLY: Interpretation = Interpret
     summary: "The text has no rule for HDR content, so its SDR limits apply to the displayed luminance: a change of 20 cd/m2 or more with the darker state below 160 cd/m2, and no transition between two brighter states.",
     record: "docs/adr/0042-photometric-model-per-standard-and-content-type.md",
     relied_on: ReliedOn::HdrContent,
+    lenient: Lenient::NoLenientReading,
+    applies_to: Findings::FLASHES.union(Findings::PATTERNS),
 };
 
 pub(super) const HDR_LIMITS_OF_THE_UNDERSTANDING_PAGE: Interpretation = Interpretation {
@@ -129,6 +320,8 @@ pub(super) const HDR_LIMITS_OF_THE_UNDERSTANDING_PAGE: Interpretation = Interpre
     summary: "HDR content gets the limits the Understanding page for 2.3.1 takes from ITU-R BT.1702: a change of 20 cd/m2 or more with the darker state below 160 cd/m2, and above that a Michelson contrast of 1/17 or greater, as the page words it.",
     record: "docs/adr/0042-photometric-model-per-standard-and-content-type.md",
     relied_on: ReliedOn::HdrContent,
+    lenient: Lenient::NeedsASecondStage(Stage::TransitionDetection),
+    applies_to: Findings::LUMINANCE_FLASHES,
 };
 
 pub(super) const TRANSITION_WITHIN_66_MS: Interpretation = Interpretation {
@@ -136,6 +329,8 @@ pub(super) const TRANSITION_WITHIN_66_MS: Interpretation = Interpretation {
     summary: "A transition is a new high or low of a pixel that reaches the critical difference within 66 ms.",
     record: "docs/adr/0043-a-transition-reaches-the-critical-difference-within-66-ms.md",
     relied_on: ReliedOn::Always,
+    lenient: Lenient::NeedsASecondStage(Stage::TransitionDetection),
+    applies_to: Findings::FLASHES.union(Findings::SCENE_CHANGES),
 };
 
 pub(super) const CONSECUTIVE_FRAMES_ARE_ALWAYS_COMPARED: Interpretation = Interpretation {
@@ -143,6 +338,8 @@ pub(super) const CONSECUTIVE_FRAMES_ARE_ALWAYS_COMPARED: Interpretation = Interp
     summary: "A frame is compared with the frame before it however far apart the two are, so a change between two consecutive frames counts at any frame rate.",
     record: "docs/adr/0064-the-frame-before-is-always-inside-the-lookback.md",
     relied_on: ReliedOn::FrameGapAboveLookback,
+    lenient: Lenient::NeedsASecondStage(Stage::TransitionDetection),
+    applies_to: Findings::FLASHES.union(Findings::SCENE_CHANGES),
 };
 
 pub(super) const RUNS_IN_A_HALF_OPEN_SECOND: Interpretation = Interpretation {
@@ -150,6 +347,8 @@ pub(super) const RUNS_IN_A_HALF_OPEN_SECOND: Interpretation = Interpretation {
     summary: "Consecutive transitions in one direction, each less than one second after the one before, count once, at the time of the first, and a transition exactly one second after another is outside its second.",
     record: "docs/adr/0157-a-pixels-last-direction-expires-after-the-counting-window.md",
     relied_on: ReliedOn::Always,
+    lenient: Lenient::Evaluated(LenientReading::DirectionNeverExpires),
+    applies_to: Findings::FLASHES.union(Findings::SCENE_CHANGES),
 };
 
 pub(super) const PACING_FOLLOWS_FROM_THE_COUNT: Interpretation = Interpretation {
@@ -157,6 +356,8 @@ pub(super) const PACING_FOLLOWS_FROM_THE_COUNT: Interpretation = Interpretation 
     summary: "The allowance for flashes whose leading edges are far enough apart has no test of its own, because such flashes never exceed the count on exact frame times.",
     record: "docs/adr/0157-a-pixels-last-direction-expires-after-the-counting-window.md",
     relied_on: ReliedOn::Always,
+    lenient: Lenient::AppliedIsLenient,
+    applies_to: Findings::FLASHES,
 };
 
 pub(super) const NINE_FRAMES_ARE_360_MS: Interpretation = Interpretation {
@@ -164,6 +365,10 @@ pub(super) const NINE_FRAMES_ARE_360_MS: Interpretation = Interpretation {
     summary: "Ofcom's allowance for flashes whose leading edges are 9 frames apart is read as the 360 ms of ITU-R, 9 frames at 25 frames per second, and the runs are counted on timestamps, so at 30 frames per second flashes 9 frames (300 ms) apart fail once seven runs fall within one second.",
     record: "docs/adr/0157-a-pixels-last-direction-expires-after-the-counting-window.md",
     relied_on: ReliedOn::Always,
+    lenient: Lenient::Evaluated(LenientReading::LeadingEdgesFramesApart {
+        frames: OFCOM_LEADING_EDGES_FRAMES_APART,
+    }),
+    applies_to: Findings::FLASHES,
 };
 
 pub(super) const GUIDELINE_1_DECIDES_THE_BRIGHT_IMAGE_BOUNDARY: Interpretation = Interpretation {
@@ -171,6 +376,8 @@ pub(super) const GUIDELINE_1_DECIDES_THE_BRIGHT_IMAGE_BOUNDARY: Interpretation =
     summary: "From a darker image of 160 cd/m2 on, a transition of PQ or HLG content needs a Michelson contrast of more than 1/17, as Annex 1 Guideline 1 says, not the 1/17 or more of the note under Figure 3 of Annex 2, and SDR content has no transition there.",
     record: "docs/adr/0052-itu-r-guideline-1-wording-decides-the-hdr-flash-boundary.md",
     relied_on: ReliedOn::Always,
+    lenient: Lenient::AppliedIsLenient,
+    applies_to: Findings::LUMINANCE_FLASHES.union(Findings::PATTERNS),
 };
 
 pub(super) const FLASH_AREA_IS_COUNTED_PER_PIXEL: Interpretation = Interpretation {
@@ -178,6 +385,8 @@ pub(super) const FLASH_AREA_IS_COUNTED_PER_PIXEL: Interpretation = Interpretatio
     summary: "The flash area is the pixels that each saw more transitions within one second than the limit, whether or not they changed at the same time.",
     record: "docs/adr/0045-flash-area-is-the-pixels-that-each-exceed-the-limit.md",
     relied_on: ReliedOn::Always,
+    lenient: Lenient::NeedsASecondStage(Stage::Counting),
+    applies_to: Findings::FLASHES,
 };
 
 /// The note of step 4 of the four-step procedure on a failure that can come
@@ -190,6 +399,8 @@ pub(crate) const MOTION_COUNTS_AS_FLASHING: Interpretation = Interpretation {
     summary: "Transitions are balanced where about as many pixels turned brighter as darker in the same frame. Motion makes such transitions, and so do lights that are lit in turn and noise. psecheck counts all of them as flashing. The still frames of the HTML report show which it is.",
     record: "docs/adr/0140-motion-stays-in-the-flash-count.md",
     relied_on: ReliedOn::ManyTransitionsBalanced,
+    lenient: Lenient::NoLenientReading,
+    applies_to: Findings::LUMINANCE_FLASHES,
 };
 
 pub(super) const THE_WHOLE_FRAME_IS_ANALYSED: Interpretation = Interpretation {
@@ -197,6 +408,8 @@ pub(super) const THE_WHOLE_FRAME_IS_ANALYSED: Interpretation = Interpretation {
     summary: "The displayed screen area is the whole frame, with no border trimmed for overscan.",
     record: "docs/adr/0036-analyse-the-whole-frame.md",
     relied_on: ReliedOn::Always,
+    lenient: Lenient::NoLenientReading,
+    applies_to: Findings::EVERY_FAILURE,
 };
 
 pub(super) const FAST_FLASHES_MERGE: Interpretation = Interpretation {
@@ -204,6 +417,8 @@ pub(super) const FAST_FLASHES_MERGE: Interpretation = Interpretation {
     summary: "Flashes at 65 per second or faster merge into two transitions and count together with slower flashes around them.",
     record: "docs/adr/0047-fast-flashes-merge-under-iso-and-the-trace-proposal.md",
     relied_on: ReliedOn::FastFlashesMerged,
+    lenient: Lenient::NeedsASecondStage(Stage::Counting),
+    applies_to: Findings::FLASHES,
 };
 
 pub(super) const RED_FLASH_BY_THE_ISO_DEFINITION: Interpretation = Interpretation {
@@ -211,6 +426,8 @@ pub(super) const RED_FLASH_BY_THE_ISO_DEFINITION: Interpretation = Interpretatio
     summary: "A transition to or from a saturated red is measured as ISO 9241-391 defines it: a red share of at least 0.8 against a colour more than 0.2 away on the CIE 1976 u'v' diagram, within the count and area limits of luminance flashes.",
     record: "docs/adr/0016-iso-red-flash-definition-for-broadcast-standards.md",
     relied_on: ReliedOn::Always,
+    lenient: Lenient::Evaluated(LenientReading::NoRedRule),
+    applies_to: Findings::RED_FLASHES,
 };
 
 pub(super) const RED_ON_LINEAR_LIGHT_COUNTED_APART: Interpretation = Interpretation {
@@ -218,6 +435,8 @@ pub(super) const RED_ON_LINEAR_LIGHT_COUNTED_APART: Interpretation = Interpretat
     summary: "The red share and the chromaticity come from linear light in the content's own primaries, and red flashes are counted apart from luminance flashes.",
     record: "docs/adr/0048-red-flashes-use-linear-light-and-count-apart-from-luminance.md",
     relied_on: ReliedOn::Always,
+    lenient: Lenient::NeedsASecondStage(Stage::TransitionDetection),
+    applies_to: Findings::RED_FLASHES,
 };
 
 pub(super) const RED_AGAINST_BLACK_COUNTS: Interpretation = Interpretation {
@@ -225,6 +444,8 @@ pub(super) const RED_AGAINST_BLACK_COUNTS: Interpretation = Interpretation {
     summary: "Black has no chromaticity, so a change between a saturated red and black is a red transition whatever the colours.",
     record: "docs/adr/0048-red-flashes-use-linear-light-and-count-apart-from-luminance.md",
     relied_on: ReliedOn::RedAgainstBlack,
+    lenient: Lenient::NeedsASecondStage(Stage::TransitionDetection),
+    applies_to: Findings::RED_FLASHES,
 };
 
 pub(super) const FAST_FLASHES_WITHIN_15_MS_MERGE: Interpretation = Interpretation {
@@ -232,6 +453,8 @@ pub(super) const FAST_FLASHES_WITHIN_15_MS_MERGE: Interpretation = Interpretatio
     summary: "A transition 15 ms or less after the newest counted one in the same direction adds no transition and takes that one's place, so fast flashes count as two transitions together with slower flashes around them.",
     record: "docs/adr/0047-fast-flashes-merge-under-iso-and-the-trace-proposal.md",
     relied_on: ReliedOn::FastFlashesMerged,
+    lenient: Lenient::NeedsASecondStage(Stage::Counting),
+    applies_to: Findings::FLASHES,
 };
 
 pub(super) const TRANSITIONS_PASS_A_SYNCHRONY_GATE: Interpretation = Interpretation {
@@ -239,6 +462,8 @@ pub(super) const TRANSITIONS_PASS_A_SYNCHRONY_GATE: Interpretation = Interpretat
     summary: "A transition counts at its pixel when the pixels that change in the same direction within 20 ms of it reach the area threshold in some window around that pixel, and the video fails when any pixel then counts more transitions within one second than the limit.",
     record: "docs/adr/0046-trace-2024-admits-transitions-through-a-synchrony-gate.md",
     relied_on: ReliedOn::Always,
+    lenient: Lenient::NeedsASecondStage(Stage::WindowSearch),
+    applies_to: Findings::FLASHES,
 };
 
 pub(super) const WINDOW_SCALES_WITH_THE_FRAME: Interpretation = Interpretation {
@@ -246,6 +471,8 @@ pub(super) const WINDOW_SCALES_WITH_THE_FRAME: Interpretation = Interpretation {
     summary: "Without a stated viewing condition the video is taken to fill a display of 1920 by 1080 CSS pixels: the window of the area limit is scaled to the frame and rounded down, and every position of it is measured.",
     record: "docs/adr/0049-flash-area-windows-scale-with-the-frame.md",
     relied_on: ReliedOn::DefaultViewingCondition,
+    lenient: Lenient::NeedsASecondStage(Stage::WindowSearch),
+    applies_to: Findings::FLASHES,
 };
 
 pub(super) const TEN_DEGREE_FIELD_AS_A_SQUARE: Interpretation = Interpretation {
@@ -253,6 +480,8 @@ pub(super) const TEN_DEGREE_FIELD_AS_A_SQUARE: Interpretation = Interpretation {
     summary: "With a stated viewing condition the window of the area limit is a square with the pixel area of a circle of 10 degrees, seen head-on at the stated distance on the stated screen, which the video fills as far as its shape allows.",
     record: "docs/adr/0070-a-stated-viewing-condition-is-a-screen-in-millimetres-seen-head-on.md",
     relied_on: ReliedOn::StatedViewingCondition,
+    lenient: Lenient::NeedsASecondStage(Stage::WindowSearch),
+    applies_to: Findings::FLASHES,
 };
 
 pub(super) const FINE_BALANCED_PATTERNS_DO_NOT_COUNT: Interpretation = Interpretation {
@@ -260,6 +489,8 @@ pub(super) const FINE_BALANCED_PATTERNS_DO_NOT_COUNT: Interpretation = Interpret
     summary: "A transition did not count because it lies in no square of 0.1 degree that changes in one direction and the rising and falling transitions within 0.2 degree around it differ by a quarter of their number or less. The limit of a quarter has no published source: with every transition counted the verdict could be a fail.",
     record: "docs/adr/0055-wcag-fine-balanced-patterns-by-a-block-and-balance-test.md",
     relied_on: ReliedOn::FinePatternDropped,
+    lenient: Lenient::AppliedIsLenient,
+    applies_to: Findings::LUMINANCE_FLASHES,
 };
 
 pub(super) const PERCENTAGES_ARE_SHARES_OF_THE_SDR_PEAK: Interpretation = Interpretation {
@@ -267,6 +498,10 @@ pub(super) const PERCENTAGES_ARE_SHARES_OF_THE_SDR_PEAK: Interpretation = Interp
     summary: "On SDR content the 10 and 20 percent of the guideline are 20 and 40 cd/m2, shares of the 200 cd/m2 peak of its note 1 and the numbers of its own reading for HDR content, with no condition on the darker state.",
     record: "docs/adr/0050-nhk-jba-limits-in-candela-with-a-relaxed-tier-and-scene-changes.md",
     relied_on: ReliedOn::SdrContent,
+    lenient: Lenient::NeedsASecondStage(Stage::TransitionDetection),
+    applies_to: Findings::LUMINANCE_FLASHES
+        .union(Findings::SCENE_CHANGES)
+        .union(Findings::PATTERNS),
 };
 
 pub(super) const HDR_READING_FOR_PQ_AND_HLG_CONTENT: Interpretation = Interpretation {
@@ -274,6 +509,10 @@ pub(super) const HDR_READING_FOR_PQ_AND_HLG_CONTENT: Interpretation = Interpreta
     summary: "PQ and HLG content gets the guideline's reading for HDR content, whatever its brightest region: with a darker state below 160 cd/m2 a transition is a change of 20 cd/m2 or more and a strong change is one above 40 cd/m2, and from 160 cd/m2 on they are changes above 1/8 and above 1/4 of the darker state.",
     record: "docs/adr/0050-nhk-jba-limits-in-candela-with-a-relaxed-tier-and-scene-changes.md",
     relied_on: ReliedOn::HdrContent,
+    lenient: Lenient::AppliedIsLenient,
+    applies_to: Findings::LUMINANCE_FLASHES
+        .union(Findings::SCENE_CHANGES)
+        .union(Findings::PATTERNS),
 };
 
 pub(super) const RELAXED_TIER_ABOVE_THREE_FLASHES: Interpretation = Interpretation {
@@ -281,6 +520,8 @@ pub(super) const RELAXED_TIER_ABOVE_THREE_FLASHES: Interpretation = Interpretati
     summary: "More than 3 flashes within one second on more than a quarter of the frame pass only while no more than a quarter of the frame has more than 5 flashes within one second, no more than a quarter has a run of transitions above 40 cd/m2 or, on HDR content with a darker state of 160 cd/m2 or more, above a quarter of the darker state, and the flashing lasts no more than 2 seconds from the first transition of its first second to its latest.",
     record: "docs/adr/0050-nhk-jba-limits-in-candela-with-a-relaxed-tier-and-scene-changes.md",
     relied_on: ReliedOn::RelaxedTier,
+    lenient: Lenient::AppliedIsLenient,
+    applies_to: Findings::LUMINANCE_FLASHES,
 };
 
 pub(super) const RELAXED_DURATION_FROM_THE_START_OF_THE_SECOND: Interpretation = Interpretation {
@@ -288,6 +529,8 @@ pub(super) const RELAXED_DURATION_FROM_THE_START_OF_THE_SECOND: Interpretation =
     summary: "Where a pixel had more than 11 transitions within the second in which flashing first exceeded 3 flashes on more than a quarter of the frame, the 2 seconds of the relaxed tier run from the first frame of that second.",
     record: "docs/adr/0086-a-relaxed-tier-measures-strength-and-duration-from-the-run-rings.md",
     relied_on: ReliedOn::RelaxedDurationFromTheStartOfTheSecond,
+    lenient: Lenient::Evaluated(LenientReading::DurationFromTheOldestRun),
+    applies_to: Findings::LUMINANCE_FLASHES,
 };
 
 pub(super) const SCENE_CHANGE_ON_MOST_OF_THE_FRAME: Interpretation = Interpretation {
@@ -295,6 +538,8 @@ pub(super) const SCENE_CHANGE_ON_MOST_OF_THE_FRAME: Interpretation = Interpretat
     summary: "A scene change is a frame in which at least 80% of the pixels have a transition above 40 cd/m2 or, on HDR content with a darker state of 160 cd/m2 or more, above a quarter of the darker state, and scene changes are counted like the transitions of one pixel: consecutive ones in the same direction count once.",
     record: "docs/adr/0050-nhk-jba-limits-in-candela-with-a-relaxed-tier-and-scene-changes.md",
     relied_on: ReliedOn::Always,
+    lenient: Lenient::NeedsASecondStage(Stage::TransitionDetection),
+    applies_to: Findings::SCENE_CHANGES,
 };
 
 pub(super) const RED_HAS_NO_RELAXED_TIER: Interpretation = Interpretation {
@@ -302,6 +547,8 @@ pub(super) const RED_HAS_NO_RELAXED_TIER: Interpretation = Interpretation {
     summary: "Red flashes fail above 3 within one second on more than a quarter of the frame, with no relaxed tier, because the guideline asks for particular care with red.",
     record: "docs/adr/0016-iso-red-flash-definition-for-broadcast-standards.md",
     relied_on: ReliedOn::Always,
+    lenient: Lenient::NeedsASecondStage(Stage::Counting),
+    applies_to: Findings::RED_FLASHES,
 };
 // The interpretations of the pattern check, in the order of the table "Interpretations and what
 // decided them" in docs/architecture/pattern-model.md.
@@ -323,6 +570,8 @@ pub(super) const FOUR_RULE_SETS_JUDGE_PATTERNS: Interpretation = Interpretation 
     summary: "ITU-R, Ofcom, ISO and NHK/JBA judge regular patterns: their texts have a pattern rule.",
     record: ADR_0093,
     relied_on: ReliedOn::Always,
+    lenient: Lenient::Evaluated(LenientReading::PatternRuleLeftOut),
+    applies_to: Findings::PATTERNS,
 };
 
 pub(super) const NHK_JBA_PATTERN_NUMBERS_FROM_ITU_R: Interpretation = Interpretation {
@@ -330,6 +579,10 @@ pub(super) const NHK_JBA_PATTERN_NUMBERS_FROM_ITU_R: Interpretation = Interpreta
     summary: "Rule 3 asks that regular patterns not take up most of the screen and gives no numbers, so ITU-R's apply: more than 5 stripe pairs over more than 40% of the frame for a stationary pattern and more than 25% for a changing one.",
     record: ADR_0093,
     relied_on: ReliedOn::Always,
+    lenient: Lenient::Evaluated(LenientReading::PatternOverMostOfTheFrame {
+        area: MORE_THAN_HALF_OF_THE_FRAME,
+    }),
+    applies_to: Findings::PATTERNS,
 };
 
 pub(super) const PATTERN_RECOMMENDATION_IS_A_FAILURE: Interpretation = Interpretation {
@@ -337,6 +590,8 @@ pub(super) const PATTERN_RECOMMENDATION_IS_A_FAILURE: Interpretation = Interpret
     summary: "A pattern over the limits of 5.3.1, which is a recommendation, is a failure, and the failure says that the clause is a recommendation.",
     record: ADR_0093,
     relied_on: ReliedOn::Always,
+    lenient: Lenient::Evaluated(LenientReading::PatternBreachIsAWarning),
+    applies_to: Findings::PATTERNS,
 };
 
 pub(super) const STRIPES_DIFFER_BY_THE_FLASH_CRITICAL_DIFFERENCE: Interpretation = Interpretation {
@@ -344,6 +599,8 @@ pub(super) const STRIPES_DIFFER_BY_THE_FLASH_CRITICAL_DIFFERENCE: Interpretation
     summary: "Two neighbouring stripes count when their luminances differ by the rule set's critical difference for a flash.",
     record: ADR_0094,
     relied_on: ReliedOn::Always,
+    lenient: Lenient::NeedsASecondStage(Stage::PatternCheck),
+    applies_to: Findings::PATTERNS,
 };
 
 pub(super) const EVERY_EDGE_NEEDS_THE_CRITICAL_DIFFERENCE: Interpretation = Interpretation {
@@ -351,6 +608,8 @@ pub(super) const EVERY_EDGE_NEEDS_THE_CRITICAL_DIFFERENCE: Interpretation = Inte
     summary: "Every edge of a pattern must reach the critical difference on its own, and the stripes of one pattern need not have equal luminance.",
     record: ADR_0094,
     relied_on: ReliedOn::Always,
+    lenient: Lenient::NeedsASecondStage(Stage::PatternCheck),
+    applies_to: Findings::PATTERNS,
 };
 
 pub(super) const CLEARLY_DISCERNIBLE_IS_DIFFERENCE_AND_BAND: Interpretation = Interpretation {
@@ -358,6 +617,8 @@ pub(super) const CLEARLY_DISCERNIBLE_IS_DIFFERENCE_AND_BAND: Interpretation = In
     summary: "A stripe is clearly discernible when it differs critically from its neighbours and its width lies in the band of 0.41 to 18.5 cycles per degree.",
     record: ADR_0094,
     relied_on: ReliedOn::Always,
+    lenient: Lenient::NeedsASecondStage(Stage::PatternCheck),
+    applies_to: Findings::PATTERNS,
 };
 
 pub(super) const PATTERN_BAND_0_41_TO_18_5_CYCLES_PER_DEGREE: Interpretation = Interpretation {
@@ -365,6 +626,8 @@ pub(super) const PATTERN_BAND_0_41_TO_18_5_CYCLES_PER_DEGREE: Interpretation = I
     summary: "Stripe pairs count between 0.41 and 18.5 cycles per degree of the viewer's vision, where the risk curve of Wilkins, Emmett and Harding (2005) is above zero, all with the same weight.",
     record: ADR_0095,
     relied_on: ReliedOn::Always,
+    lenient: Lenient::NeedsASecondStage(Stage::PatternCheck),
+    applies_to: Findings::PATTERNS,
 };
 
 pub(super) const PATTERN_DEFAULT_VIEWING_DISTANCE: Interpretation = Interpretation {
@@ -372,6 +635,8 @@ pub(super) const PATTERN_DEFAULT_VIEWING_DISTANCE: Interpretation = Interpretati
     summary: "Without a stated viewing condition the video fills a 1920 x 1080 display seen from 3.2 picture heights, which turns pixels into degrees for the pattern band.",
     record: "docs/adr/0022-pattern-viewing-distance-default.md",
     relied_on: ReliedOn::DefaultViewingCondition,
+    lenient: Lenient::NeedsASecondStage(Stage::PatternCheck),
+    applies_to: Findings::PATTERNS,
 };
 
 pub(super) const PATTERN_BAND_ENDS_WIDENED: Interpretation = Interpretation {
@@ -379,6 +644,8 @@ pub(super) const PATTERN_BAND_ENDS_WIDENED: Interpretation = Interpretation {
     summary: "The ends of the band are widened by up to 8.6% for stripes at an angle to the scan lines and for the rounding of the period, so no stripe inside the band is missed.",
     record: ADR_0095,
     relied_on: ReliedOn::Always,
+    lenient: Lenient::NeedsASecondStage(Stage::PatternCheck),
+    applies_to: Findings::PATTERNS,
 };
 
 pub(super) const PATTERNS_ARE_CHAINS_OF_EDGES: Interpretation = Interpretation {
@@ -386,6 +653,8 @@ pub(super) const PATTERNS_ARE_CHAINS_OF_EDGES: Interpretation = Interpretation {
     summary: "A pattern is a chain of edges of similar spacing along rows, columns or a diagonal, and its pairs are the edges of the chain counted in twos.",
     record: ADR_0096,
     relied_on: ReliedOn::Always,
+    lenient: Lenient::NoLenientReading,
+    applies_to: Findings::PATTERNS,
 };
 
 pub(super) const PERIODS_MAY_DIFFER_BY_3_8: Interpretation = Interpretation {
@@ -393,6 +662,8 @@ pub(super) const PERIODS_MAY_DIFFER_BY_3_8: Interpretation = Interpretation {
     summary: "Neighbouring periods of one chain may differ by one sample or by 3/8 of the longer one.",
     record: ADR_0096,
     relied_on: ReliedOn::Always,
+    lenient: Lenient::NeedsASecondStage(Stage::PatternCheck),
+    applies_to: Findings::PATTERNS,
 };
 
 pub(super) const ANY_STRIPES_COUNT: Interpretation = Interpretation {
@@ -400,6 +671,8 @@ pub(super) const ANY_STRIPES_COUNT: Interpretation = Interpretation {
     summary: "k stripes on a plain surround are k pairs, curved stripes count along a straight line, and every duty cycle and profile counts.",
     record: ADR_0096,
     relied_on: ReliedOn::Always,
+    lenient: Lenient::NeedsASecondStage(Stage::PatternCheck),
+    applies_to: Findings::PATTERNS,
 };
 
 pub(super) const STRIPES_CONTINUE_ON_THE_NEXT_LINE: Interpretation = Interpretation {
@@ -407,6 +680,8 @@ pub(super) const STRIPES_CONTINUE_ON_THE_NEXT_LINE: Interpretation = Interpretat
     summary: "Stripes count in a tile where 7/10 of the pixels with a chain have a neighbour across the stripe with a chain of the same polarity, which noise does not have.",
     record: ADR_0096,
     relied_on: ReliedOn::Always,
+    lenient: Lenient::NeedsASecondStage(Stage::PatternCheck),
+    applies_to: Findings::PATTERNS,
 };
 
 pub(super) const A_STRIPE_THE_FRAME_EDGE_CUTS_COUNTS: Interpretation = Interpretation {
@@ -414,6 +689,8 @@ pub(super) const A_STRIPE_THE_FRAME_EDGE_CUTS_COUNTS: Interpretation = Interpret
     summary: "A stripe that the frame's edge cuts counts as a stripe when it is no wider than the next stripe of its sense and its period is similar to the next one.",
     record: ADR_0096,
     relied_on: ReliedOn::Always,
+    lenient: Lenient::NeedsASecondStage(Stage::PatternCheck),
+    applies_to: Findings::PATTERNS,
 };
 
 pub(super) const NO_KIND_OF_PICTURE_IS_EXEMPT: Interpretation = Interpretation {
@@ -421,6 +698,8 @@ pub(super) const NO_KIND_OF_PICTURE_IS_EXEMPT: Interpretation = Interpretation {
     summary: "Fences, blinds, brick and striped cloth count like any other pattern when they meet the limits, because the texts name no exception.",
     record: ADR_0096,
     relied_on: ReliedOn::Always,
+    lenient: Lenient::NoLenientReading,
+    applies_to: Findings::PATTERNS,
 };
 
 pub(super) const CHECKERBOARDS_ARE_NOT_COUNTED: Interpretation = Interpretation {
@@ -428,6 +707,8 @@ pub(super) const CHECKERBOARDS_ARE_NOT_COUNTED: Interpretation = Interpretation 
     summary: "Checkerboards are not counted, as ISO 9241-391 says in a note to 5.3.1.",
     record: ADR_0097,
     relied_on: ReliedOn::Always,
+    lenient: Lenient::AppliedIsLenient,
+    applies_to: Findings::PATTERNS,
 };
 
 pub(super) const A_CHECKERBOARD_HAS_CROSSING_CHAINS: Interpretation = Interpretation {
@@ -435,6 +716,8 @@ pub(super) const A_CHECKERBOARD_HAS_CROSSING_CHAINS: Interpretation = Interpreta
     summary: "A tile is a checkerboard when half of its pixels with a chain have chains of close period along rows and columns, and half along both diagonals.",
     record: ADR_0097,
     relied_on: ReliedOn::Always,
+    lenient: Lenient::NeedsASecondStage(Stage::PatternCheck),
+    applies_to: Findings::PATTERNS,
 };
 
 pub(super) const A_PATTERN_COUNTS_AFTER_HALF_A_SECOND: Interpretation = Interpretation {
@@ -442,6 +725,8 @@ pub(super) const A_PATTERN_COUNTS_AFTER_HALF_A_SECOND: Interpretation = Interpre
     summary: "A pattern counts once it has been on screen for 0.5 s, the time ISO 9241-391 states in 5.3.1.",
     record: ADR_0098,
     relied_on: ReliedOn::Always,
+    lenient: Lenient::NeedsASecondStage(Stage::PatternCheck),
+    applies_to: Findings::PATTERNS,
 };
 
 pub(super) const A_SHORT_ABSENCE_MAKES_A_FLASHING_PATTERN: Interpretation = Interpretation {
@@ -449,6 +734,8 @@ pub(super) const A_SHORT_ABSENCE_MAKES_A_FLASHING_PATTERN: Interpretation = Inte
     summary: "A pattern that is gone for less than 0.5 s keeps its time on screen, and its return makes it a flashing pattern, which is a changing one.",
     record: ADR_0098,
     relied_on: ReliedOn::Always,
+    lenient: Lenient::NeedsASecondStage(Stage::PatternCheck),
+    applies_to: Findings::PATTERNS,
 };
 
 pub(super) const PATTERN_AREA_IS_ONE_CONNECTED_PATTERN: Interpretation = Interpretation {
@@ -456,6 +743,8 @@ pub(super) const PATTERN_AREA_IS_ONE_CONNECTED_PATTERN: Interpretation = Interpr
     summary: "The area limit applies to the pixels of each connected pattern as a share of the whole frame, and separate patterns are not added up.",
     record: ADR_0099,
     relied_on: ReliedOn::Always,
+    lenient: Lenient::AppliedIsLenient,
+    applies_to: Findings::PATTERNS,
 };
 
 pub(super) const PATTERNS_ARE_ONE_WHEN_TILES_TOUCH: Interpretation = Interpretation {
@@ -463,6 +752,8 @@ pub(super) const PATTERNS_ARE_ONE_WHEN_TILES_TOUCH: Interpretation = Interpretat
     summary: "Pattern pixels belong to one pattern when their tiles, 16 pixels a side at 1920 x 1080, share a side.",
     record: ADR_0099,
     relied_on: ReliedOn::Always,
+    lenient: Lenient::NeedsASecondStage(Stage::PatternCheck),
+    applies_to: Findings::PATTERNS,
 };
 
 pub(super) const MOTION_CLASSES_FROM_POLARITY_FLIPS: Interpretation = Interpretation {
@@ -470,6 +761,8 @@ pub(super) const MOTION_CLASSES_FROM_POLARITY_FLIPS: Interpretation = Interpreta
     summary: "A tile is changing, flowing or stationary by the light-dark flips of its pattern pixels within 0.5 s, and a drift slower than about half a period per second is stationary.",
     record: ADR_0100,
     relied_on: ReliedOn::Always,
+    lenient: Lenient::NeedsASecondStage(Stage::PatternCheck),
+    applies_to: Findings::PATTERNS,
 };
 
 pub(super) const CHANGING_TILES_COUNT_TOWARD_THE_STATIONARY_LIMIT: Interpretation =
@@ -478,6 +771,8 @@ pub(super) const CHANGING_TILES_COUNT_TOWARD_THE_STATIONARY_LIMIT: Interpretatio
         summary: "The pixels of a pattern's changing tiles count toward the 40% limit of a stationary pattern together with its stationary tiles.",
         record: ADR_0100,
         relied_on: ReliedOn::Always,
+        lenient: Lenient::Evaluated(LenientReading::ChangingTilesApart),
+        applies_to: Findings::PATTERNS,
     };
 
 /// The interpretations of a pattern rule whose text states neither the time on screen nor the

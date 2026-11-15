@@ -223,6 +223,8 @@ pub const NHK_JBA_2020: RuleSet = RuleSet {
         flowing_exempt: true,
         // The text is silent on checkerboards; ISO's note decides by step 1a.
         checkerboards_exempt: true,
+        // Rule 3 gives no number, and ITU-R's apply by step 1a.
+        limits_in_the_rule: false,
         interpretations: &[
             FOUR_RULE_SETS_JUDGE_PATTERNS,
             NHK_JBA_PATTERN_NUMBERS_FROM_ITU_R,

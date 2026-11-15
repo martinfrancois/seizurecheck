@@ -15,8 +15,8 @@ use std::fmt;
 use std::num::{NonZeroU32, NonZeroU64};
 
 use psecheck_core::analysis::{
-    Analysis, BalancedTransitions, Bounds, Failure, FrameTime, Limit, RuleSetResult, Verdict,
-    Warning, WarningKind, Window,
+    Analysis, BalancedTransitions, Bounds, Failure, FrameTime, LenientOutcome, Limit,
+    RuleSetResult, Verdict, Warning, WarningKind, Window,
 };
 use psecheck_core::colour::{ColourDescription, Matrix, Primaries, Range, Transfer};
 use psecheck_core::frame::{FrameFormat, TimeBase, Timestamp};
@@ -25,8 +25,8 @@ use psecheck_core::pattern::{
 };
 use psecheck_core::photometry::{HLG_PEAK_CD_M2, PQ_PEAK_CD_M2, PhotometricModel, SDR_WHITE_CD_M2};
 use psecheck_core::rule_set::{
-    AreaLimit, AreaTest, Comparison, ExtendedFlashing, FlashKind, Interval, PatternRule, RULE_SETS,
-    Region, RelaxedTier, RuleSet, SceneChangeRule,
+    AreaLimit, AreaTest, Comparison, ExtendedFlashing, Findings, FlashKind, Interval, Lenient,
+    PatternRule, RULE_SETS, Region, RelaxedTier, RuleSet, SceneChangeRule,
 };
 use psecheck_core::time_range::Seconds;
 use psecheck_core::viewing_condition::{
@@ -167,6 +167,10 @@ pub fn entries(
 /// against.
 struct Mapping<'a> {
     rule_set: &'a RuleSet,
+    /// The core's result, which says which interpretations a failure rests on.
+    result: &'a RuleSetResult,
+    /// The decoder's interpretations, which can decide every failure.
+    decoder: &'a [report::Interpretation],
     window: Option<Window>,
     transfer: Transfer,
     frame: NonZeroU32,
@@ -182,6 +186,8 @@ fn entry(
     let rule_set = &result.rule_set;
     let mapping = Mapping {
         rule_set,
+        result,
+        decoder,
         window: result.window,
         transfer: format.colour.transfer,
         frame: frame_pixels(format)?,
@@ -216,6 +222,7 @@ fn entry(
             id: interpretation.id.to_owned(),
             title: interpretation.summary.to_owned(),
             record: interpretation.record.to_owned(),
+            lenient_reading: lenient_reading(rule_set.lenient_of(interpretation)),
         })
         .chain(decoder.iter().cloned())
         .collect();
@@ -229,10 +236,8 @@ fn entry(
             report::RuleSetKind::Standard
         },
         analysis_version: rule_set.analysis_version,
-        verdict: match result.verdict {
-            Verdict::Pass => report::Verdict::Pass,
-            Verdict::Fail => report::Verdict::Fail,
-        },
+        verdict: verdict(result.verdict),
+        verdict_under_lenient_readings: verdict(result.verdict_under_lenient_readings),
         provisional: rule_set.provisional,
         failures,
         warnings,
@@ -254,6 +259,41 @@ fn entry(
         edition: rule_set.edition,
         stills,
     })
+}
+
+/// What the lenient readings do to one failure, in the report's fields.
+struct LenientFields {
+    rests_on_interpretation: bool,
+    rests_on: Vec<String>,
+    removed_under_lenient_readings: bool,
+    lenient_readings_evaluated: Vec<String>,
+    lenient_readings_not_evaluated: Vec<String>,
+}
+
+/// The identifiers of `interpretations`.
+fn ids<'a>(
+    interpretations: impl Iterator<Item = &'a psecheck_core::rule_set::Interpretation>,
+) -> Vec<String> {
+    interpretations
+        .map(|interpretation| interpretation.id.to_owned())
+        .collect()
+}
+
+fn verdict(verdict: Verdict) -> report::Verdict {
+    match verdict {
+        Verdict::Pass => report::Verdict::Pass,
+        Verdict::Fail => report::Verdict::Fail,
+    }
+}
+
+/// The class of an interpretation's lenient reading, as the report names it.
+fn lenient_reading(lenient: Lenient) -> report::LenientReading {
+    match lenient {
+        Lenient::Evaluated(_) => report::LenientReading::Evaluated,
+        Lenient::AppliedIsLenient => report::LenientReading::Applied,
+        Lenient::NeedsASecondStage(_) => report::LenientReading::NotEvaluated,
+        Lenient::NoLenientReading => report::LenientReading::None,
+    }
 }
 
 /// The count stretches of the flash and scene change failures. The core keeps the count only
@@ -558,23 +598,28 @@ impl Mapping<'_> {
                 )));
             }
         };
+        let lenient = self.lenient(failure.lenient, failure.findings());
         Ok(report::Failure {
             kind,
             clause: failure.clause.to_owned(),
             recommendation: false,
+            rests_on_interpretation: lenient.rests_on_interpretation,
+            rests_on: lenient.rests_on,
+            removed_under_lenient_readings: lenient.removed_under_lenient_readings,
+            lenient_readings_evaluated: lenient.lenient_readings_evaluated,
+            lenient_readings_not_evaluated: lenient.lenient_readings_not_evaluated,
             limit,
             start: self.clock.time(failure.start.timestamp)?,
             end: self.clock.time(failure.end.timestamp)?,
             measurements,
             area,
-            // The core does not say yet which failure rests on an interpretation alone. The
-            // one it names here describes what the failure was measured to hold, and whether
-            // the video would pass without it is not known.
+            // The one the core names here describes what the failure was measured to hold:
+            // whether the video would pass without it is not known, see
+            // `docs/adr/0165-a-failure-says-which-interpretations-it-rests-on.md`.
             interpretations: failure
                 .interpretations()
                 .map(|interpretation| interpretation.id.to_owned())
                 .collect(),
-            rests_on_interpretation: false,
             pattern: None,
             balanced_transitions: failure
                 .balanced_transitions
@@ -798,6 +843,31 @@ impl Mapping<'_> {
         })
     }
 
+    /// What the lenient readings do to a failure of `kind` with the outcome `outcome`, in the
+    /// report's fields. The decoder's interpretations can decide every failure, and psecheck
+    /// evaluates none of their lenient readings.
+    fn lenient(&self, outcome: LenientOutcome, kind: Findings) -> LenientFields {
+        let rests_on = ids(self.result.rests_on(outcome));
+        let not_evaluated = ids(self.result.not_evaluated_for(kind))
+            .into_iter()
+            .chain(
+                self.decoder
+                    .iter()
+                    .filter(|interpretation| {
+                        interpretation.lenient_reading == report::LenientReading::NotEvaluated
+                    })
+                    .map(|interpretation| interpretation.id.clone()),
+            )
+            .collect();
+        LenientFields {
+            rests_on_interpretation: !rests_on.is_empty(),
+            rests_on,
+            removed_under_lenient_readings: outcome.removed_together,
+            lenient_readings_evaluated: ids(self.result.evaluated_for(kind)),
+            lenient_readings_not_evaluated: not_evaluated,
+        }
+    }
+
     fn pattern_failure(
         &self,
         rule: &PatternRule,
@@ -825,10 +895,16 @@ impl Mapping<'_> {
         let area =
             self.whole_frame_area(&area_limit, failure.area_pixels, failure.region_pixels)?;
         let even_pixels = self.pixels(failure.even_pixels, failure.area_pixels)?;
+        let lenient = self.lenient(failure.lenient, Findings::PATTERNS);
         Ok(report::Failure {
             kind,
             clause: failure.clause.to_owned(),
             recommendation: failure.recommendation,
+            rests_on_interpretation: lenient.rests_on_interpretation,
+            rests_on: lenient.rests_on,
+            removed_under_lenient_readings: lenient.removed_under_lenient_readings,
+            lenient_readings_evaluated: lenient.lenient_readings_evaluated,
+            lenient_readings_not_evaluated: lenient.lenient_readings_not_evaluated,
             limit: report::Limit::PatternArea,
             start: self.clock.time(failure.start.timestamp)?,
             end: self.clock.time(failure.end.timestamp)?,
@@ -842,7 +918,6 @@ impl Mapping<'_> {
             }],
             area,
             interpretations: Vec::new(),
-            rests_on_interpretation: false,
             pattern: Some(report::PatternFound {
                 onset: self.clock.time(failure.onset.timestamp)?,
                 shortest_period: stripe_period(failure.shortest_period)?,
@@ -1088,6 +1163,11 @@ mod tests {
         ("RuleSetResult", "verdict", "the verdict"),
         (
             "RuleSetResult",
+            "verdict_under_lenient_readings",
+            "the verdict under the lenient readings",
+        ),
+        (
+            "RuleSetResult",
             "failures",
             "the failures and the count stretches",
         ),
@@ -1138,6 +1218,21 @@ mod tests {
             "Failure",
             "balanced_transitions",
             "the balanced transitions, and the interpretation a failure names from the share ADR 0158 gives",
+        ),
+        (
+            "Failure",
+            "lenient",
+            "the interpretations the failure rests on and whether the lenient readings remove it",
+        ),
+        (
+            "LenientOutcome",
+            "rests_on",
+            "the interpretations the failure rests on alone",
+        ),
+        (
+            "LenientOutcome",
+            "removed_together",
+            "whether the lenient readings together remove the failure",
         ),
         (
             "BalancedTransitions",
@@ -1200,6 +1295,11 @@ mod tests {
         ("PatternFailure", "shortest_period", "the shortest period"),
         ("PatternFailure", "longest_period", "the longest period"),
         ("PatternFailure", "even_pixels", "the even pixels"),
+        (
+            "PatternFailure",
+            "lenient",
+            "the interpretations the failure rests on and whether the lenient readings remove it",
+        ),
         ("PatternWarning", "kind", "the warning's kind"),
         ("PatternWarning", "start", "the start time"),
         ("PatternWarning", "end", "the end time"),
@@ -1448,6 +1548,11 @@ mod tests {
         ),
         (
             "PatternRule",
+            "limits_in_the_rule",
+            "left out: it decides whether leaving the rule out is a lenient reading",
+        ),
+        (
+            "PatternRule",
             "interpretations",
             "left out: the result lists the ones relied on",
         ),
@@ -1480,6 +1585,16 @@ mod tests {
             "Interpretation",
             "relied_on",
             "left out: the core lists only the ones relied on",
+        ),
+        (
+            "Interpretation",
+            "lenient",
+            "the class of its lenient reading, through RuleSet::lenient_of",
+        ),
+        (
+            "Interpretation",
+            "applies_to",
+            "which failures list it as evaluated or not evaluated",
         ),
         ("FrameFormat", "width", "the video's width"),
         ("FrameFormat", "height", "the video's height"),
@@ -1876,6 +1991,15 @@ mod tests {
             ],
         ),
         ("FlashKind", &["Luminance", "Red"]),
+        (
+            "Lenient",
+            &[
+                "Evaluated",
+                "AppliedIsLenient",
+                "NeedsASecondStage",
+                "NoLenientReading",
+            ],
+        ),
         ("AreaTest", &["FlashArea", "EachTransition"]),
         ("Region", &["WholeFrame", "Window"]),
         ("Comparison", &["MoreThan", "OrMore"]),

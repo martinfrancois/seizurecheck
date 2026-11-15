@@ -4,7 +4,7 @@ mod support;
 
 use base64::Engine as _;
 use psecheck_report::{
-    CountStretch, Curve, FailureKind, PhotometricModel, Report, ReportError, Still,
+    CountStretch, Curve, FailureKind, PhotometricModel, Report, ReportError, Still, Verdict,
     ViewingCondition,
 };
 use support::{
@@ -159,9 +159,61 @@ fn shows_each_failure_with_its_clause() {
 #[test]
 fn marks_a_failure_that_rests_on_an_interpretation_alone() {
     assert!(html().contains(
-        "This failure rests on an interpretation alone: Saturated red has a red share of at least \
-         0.8. Under the lenient reading the video would pass here."
+        "<p class=\"rests-on\">This failure rests on saturated-red alone: under its lenient \
+         reading, psecheck would not report it.</p>"
     ));
+}
+
+#[test]
+fn a_failure_that_remains_names_the_lenient_readings_psecheck_does_not_evaluate() {
+    // So that nobody reads it as a failure that rests on no interpretation.
+    assert!(html().contains(
+        "<p class=\"rests-on\">psecheck evaluates no lenient reading for this kind of failure. \
+         psecheck does not evaluate the lenient readings of flash-area-per-pixel, so the failure \
+         can still rest on one of them.</p>"
+    ));
+    let mut rule_set = itu();
+    let failure = &mut rule_set.failures[0];
+    failure.lenient_readings_evaluated = vec!["saturated-red".to_owned()];
+    assert_eq!(
+        failure.lenient_readings_in_words(),
+        "This failure remains under every lenient reading psecheck evaluates for it: \
+         saturated-red. psecheck does not evaluate the lenient readings of flash-area-per-pixel, \
+         so the failure can still rest on one of them."
+    );
+}
+
+#[test]
+fn a_failure_that_lenient_readings_remove_only_together_rests_on_none_alone() {
+    let mut failure = itu().failures.remove(1);
+    failure.rests_on_interpretation = false;
+    failure.rests_on = vec![];
+    failure.lenient_readings_evaluated = vec!["saturated-red".to_owned(), "other".to_owned()];
+    assert_eq!(
+        failure.lenient_readings_in_words(),
+        "No interpretation alone removes this failure, but psecheck would not report it under \
+         the lenient readings it evaluates for it read together: saturated-red, other."
+    );
+}
+
+#[test]
+fn says_whether_a_failing_video_would_pass_under_the_lenient_readings_psecheck_evaluates() {
+    // The luminance flash failure remains under them.
+    assert!(html().contains(
+        "The video would still fail under the lenient readings psecheck evaluates for this rule \
+         set."
+    ));
+    let mut rule_set = itu();
+    rule_set.verdict_under_lenient_readings = Verdict::Pass;
+    assert_eq!(
+        rule_set.verdict_under_lenient_readings_in_words(),
+        Some(
+            "The video would pass under the lenient readings psecheck evaluates for this rule \
+             set. The verdict is the one of the readings psecheck applies."
+        )
+    );
+    // A pass says nothing more.
+    assert_eq!(nhk().verdict_under_lenient_readings_in_words(), None);
 }
 
 #[test]
@@ -445,6 +497,7 @@ fn checked_in_example_matches_the_template() {
 fn never_calls_a_video_safe() {
     let mut passing = itu();
     passing.verdict = psecheck_report::Verdict::Pass;
+    passing.verdict_under_lenient_readings = psecheck_report::Verdict::Pass;
     passing.failures.clear();
     let passing = Report::new(
         "0.1.0",
@@ -468,7 +521,7 @@ fn shows_the_versions_and_the_fingerprint() {
     let html = html();
 
     assert!(html.contains("psecheck 0.1.0"));
-    assert!(html.contains("JSON schema version 2.2"));
+    assert!(html.contains("JSON schema version 2.3"));
     assert!(html.contains("analysis version 3"));
     assert!(html.contains("000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f"));
     assert!(html.contains("1,048,576 bytes"));
@@ -737,6 +790,7 @@ fn gives_no_limit_line_for_the_flash_limit_or_a_pattern_area() {
 fn says_when_the_clause_of_a_failure_is_a_recommendation() {
     let mut recommended = iso();
     recommended.verdict = psecheck_report::Verdict::Fail;
+    recommended.verdict_under_lenient_readings = psecheck_report::Verdict::Fail;
     recommended.failures = itu_pattern().failures;
     recommended.failures[0].clause = "5.3.1".to_owned();
     recommended.failures[0].recommendation = true;

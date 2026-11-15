@@ -13,7 +13,7 @@ use crate::ReportError;
 /// The version of the JSON report's schema, `MAJOR.MINOR`. A breaking change raises the major
 /// number and an addition the minor number; the rule is in
 /// `docs/adr/0060-json-report-is-a-versioned-contract-with-a-generated-schema.md`.
-pub const SCHEMA_VERSION: &str = "2.2";
+pub const SCHEMA_VERSION: &str = "2.3";
 
 /// The report of one analysis of one video file: one entry per analysed rule set, and no verdict
 /// across rule sets.
@@ -45,10 +45,12 @@ impl Report {
     ///
     /// Returns a [`ReportError`] when the input file's name holds a directory, a verdict
     /// contradicts its failures, a span ends before it starts, a failure or warning relies on an
-    /// interpretation its rule set does not list, a failure rests on an interpretation alone but
-    /// names none, a failure's limit or findings do not fit its kind, two stretches of one kind
-    /// overlap, a rule set gives two count limits with one kind and effect, or a rule set appears
-    /// twice.
+    /// interpretation its rule set does not list, a failure says it rests on an interpretation
+    /// alone without naming one or names one without saying so, a failure rests on or lists a
+    /// lenient reading that its interpretation's `lenient_reading` contradicts, the verdict under
+    /// the lenient readings contradicts the failures, a failure's limit or findings do not fit its
+    /// kind, two stretches of one kind overlap, a rule set gives two count limits with one kind
+    /// and effect, or a rule set appears twice.
     pub fn new(
         tool_version: impl Into<String>,
         input: InputFile,
@@ -276,6 +278,13 @@ pub struct RuleSetResult {
     pub analysis_version: u32,
     /// Pass or fail against this rule set. A fail lists at least one failure; a pass lists none.
     pub verdict: Verdict,
+    /// The verdict with the lenient readings psecheck evaluates for this rule set, of the
+    /// interpretations the verdict relied on, read together: pass when psecheck would report
+    /// none of the failures then, so when each has `removed_under_lenient_readings`. The
+    /// readings psecheck does not evaluate stay as applied, so a pass here says that the video
+    /// would pass under the lenient readings psecheck evaluates, and no more. `verdict` stays the verdict of the readings psecheck
+    /// applies. Added in schema version 2.3.
+    pub verdict_under_lenient_readings: Verdict,
     /// True for a provisional verdict: one against a standard whose published text psecheck has
     /// not read.
     pub provisional: bool,
@@ -313,6 +322,62 @@ pub struct RuleSetResult {
 }
 
 impl RuleSetResult {
+    /// Checks that the lenient readings of each failure fit the classes of the interpretations
+    /// and that the verdict under them fits the failures.
+    fn check_lenient_readings(&self) -> Result<(), ReportError> {
+        let removed = self
+            .failures
+            .iter()
+            .all(|failure| failure.removed_under_lenient_readings);
+        let expected = if self.verdict == Verdict::Fail && !removed {
+            Verdict::Fail
+        } else {
+            Verdict::Pass
+        };
+        if self.verdict_under_lenient_readings != expected {
+            return Err(ReportError::LenientVerdictContradictsFailures {
+                rule_set: self.id.clone(),
+            });
+        }
+        let class = |id: &String| {
+            self.interpretations
+                .iter()
+                .find(|listed| &listed.id == id)
+                .map(|listed| listed.lenient_reading)
+        };
+        for failure in &self.failures {
+            let named = failure
+                .lenient_readings_evaluated
+                .iter()
+                .map(|id| (id, LenientReading::Evaluated))
+                .chain(
+                    failure
+                        .lenient_readings_not_evaluated
+                        .iter()
+                        .map(|id| (id, LenientReading::NotEvaluated)),
+                );
+            for (id, expected) in named {
+                if class(id) != Some(expected) {
+                    return Err(ReportError::LenientReadingContradictsClass {
+                        rule_set: self.id.clone(),
+                        interpretation: id.clone(),
+                    });
+                }
+            }
+            if let Some(id) = failure
+                .rests_on
+                .iter()
+                .find(|id| !failure.lenient_readings_evaluated.contains(id))
+            {
+                return Err(ReportError::LenientReadingContradictsClass {
+                    rule_set: self.id.clone(),
+                    interpretation: id.clone(),
+                });
+            }
+        }
+        Ok(())
+    }
+
     /// The start and end of every failure, warning and stretch of the transition count.
     fn spans(&self) -> impl Iterator<Item = (Time, Time)> + '_ {
         self.failures
@@ -340,7 +405,7 @@ impl RuleSetResult {
         if self
             .failures
             .iter()
-            .any(|failure| failure.rests_on_interpretation && failure.interpretations.is_empty())
+            .any(|failure| failure.rests_on_interpretation == failure.rests_on.is_empty())
         {
             return Err(ReportError::RestsOnNoInterpretation {
                 rule_set: self.id.clone(),
@@ -389,7 +454,14 @@ impl RuleSetResult {
         let relied_on = self
             .failures
             .iter()
-            .flat_map(|failure| &failure.interpretations)
+            .flat_map(|failure| {
+                failure
+                    .interpretations
+                    .iter()
+                    .chain(&failure.rests_on)
+                    .chain(&failure.lenient_readings_evaluated)
+                    .chain(&failure.lenient_readings_not_evaluated)
+            })
             .chain(
                 self.warnings
                     .iter()
@@ -407,7 +479,7 @@ impl RuleSetResult {
                 });
             }
         }
-        Ok(())
+        self.check_lenient_readings()
     }
 
     /// Whether two stretches of one kind overlap, which would give two counts at one time.
@@ -543,11 +615,27 @@ pub struct Failure {
     pub measurements: Vec<Measurement>,
     /// The flash area, or the pattern's area, at the failure's peak.
     pub area: Area,
-    /// Identifiers of the interpretations this failure relied on.
+    /// Identifiers of the interpretations this failure relied on besides those its rule set
+    /// relies on for every failure.
     pub interpretations: Vec<String>,
-    /// True when the failure exists only because of an interpretation: under the lenient
-    /// reading the video would not fail here. Such a failure names at least one interpretation.
+    /// True when the failure rests on an interpretation alone: `rests_on` names at least one.
+    /// Always false before schema version 2.3.
     pub rests_on_interpretation: bool,
+    /// Identifiers of the interpretations this failure rests on alone: under the lenient reading
+    /// of any one of them, psecheck would not report the failure. Each is in
+    /// `lenient_readings_evaluated`. Added in schema version 2.3.
+    pub rests_on: Vec<String>,
+    /// True when psecheck would not report this failure with every interpretation of
+    /// `lenient_readings_evaluated` read leniently together. Added in schema version 2.3.
+    pub removed_under_lenient_readings: bool,
+    /// Identifiers of the interpretations the verdict relied on that can decide this kind of
+    /// failure and whose lenient reading psecheck evaluates. Added in schema version 2.3.
+    pub lenient_readings_evaluated: Vec<String>,
+    /// Identifiers of the interpretations the verdict relied on that can decide this kind of
+    /// failure and whose lenient reading psecheck does not evaluate, because it needs another
+    /// pass of a stage of the analysis. The failure can rest on one of them. Added in schema
+    /// version 2.3.
+    pub lenient_readings_not_evaluated: Vec<String>,
     /// What the pattern check found in the largest failing pattern, so a reader can see what was
     /// found. Present on a pattern failure and null on any other. Added in schema version 2.1.
     pub pattern: Option<PatternFound>,
@@ -966,6 +1054,30 @@ pub struct Interpretation {
     pub title: String,
     /// Path of the decision record in the psecheck repository.
     pub record: String,
+    /// What psecheck does with the interpretation's lenient reading under this rule set. Added
+    /// in schema version 2.3.
+    pub lenient_reading: LenientReading,
+}
+
+/// What psecheck does with the lenient reading of an interpretation: the reading of the text
+/// under which the fewest videos fail. The reasons are in
+/// `docs/adr/0165-a-failure-says-which-interpretations-it-rests-on.md`. Added in schema version
+/// 2.3.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum LenientReading {
+    /// psecheck evaluates the lenient reading exactly, and each failure says whether it rests on
+    /// it.
+    Evaluated,
+    /// The reading psecheck applies is already the lenient one.
+    Applied,
+    /// psecheck does not evaluate the lenient reading, because it needs another pass of a stage
+    /// of the analysis, or the file decoded again.
+    NotEvaluated,
+    /// There is no lenient reading to test: no reading psecheck can measure fails fewer videos.
+    /// The readings weighed fail more videos of one kind and fewer of another, or there is no
+    /// other reading.
+    None,
 }
 
 /// A stretch of time in which a rule set's transition count was constant and above zero.

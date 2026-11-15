@@ -165,6 +165,19 @@ A named, documented choice of a measurable value where a standard bans something
 how to measure it. A verdict lists every interpretation it relied on.
 _Avoid_: Assumption, heuristic, default, working value
 
+**Lenient reading**:
+The reading of a standard's text, for one interpretation, under which the fewest videos fail. The
+verdict keeps the reading psecheck applies. psecheck evaluates some lenient readings exactly and
+names the ones it does not evaluate. For a rule set the video fails, the report says whether it
+would pass under the lenient readings psecheck evaluates. That is no second verdict: the video
+keeps one verdict per standard.
+_Avoid_: Loose reading, relaxed reading, benefit of the doubt, lenient verdict
+
+**Rests on**:
+A failure rests on an interpretation when its lenient reading alone removes the failure: under it,
+psecheck would not report the failure.
+_Avoid_: Depends on, caused by
+
 **Placed frame**:
 A frame whose stored time is not after the time of the frame before and that the decoder places
 one frame after the frame before instead, by the decoding times the file gives. A verdict lists

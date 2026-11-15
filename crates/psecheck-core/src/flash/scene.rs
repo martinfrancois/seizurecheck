@@ -5,7 +5,7 @@
 //! `docs/adr/0050-nhk-jba-limits-in-candela-with-a-relaxed-tier-and-scene-changes.md`.
 
 use super::clock::FrameNumber;
-use super::counting::Counter;
+use super::counting::{Counter, RunReadings};
 use super::detection::Direction;
 use crate::bands::Bands;
 use crate::rule_set::{SceneChangeRule, StrengthLimit};
@@ -27,7 +27,7 @@ impl SceneChanges {
         Self {
             rule,
             strength,
-            counter: Counter::new(1, 1, &[rule.run_limit]),
+            counter: Counter::new(1, 1, &[rule.run_limit], None),
         }
     }
 
@@ -79,11 +79,20 @@ impl SceneChanges {
     /// the frames from `window_from` on, the oldest frame inside the
     /// counting window.
     pub(crate) fn are_over_the_limit(&self, window_from: FrameNumber) -> bool {
+        self.are_over_the_limit_under(window_from, RunReadings::default())
+    }
+
+    /// [`Self::are_over_the_limit`] under `readings`.
+    pub(crate) fn are_over_the_limit_under(
+        &self,
+        window_from: FrameNumber,
+        readings: RunReadings,
+    ) -> bool {
         let runs = usize::try_from(self.rule.run_limit).expect("a count fits in usize") + 1;
         self.counter
             .flash_area(runs, window_from, &whole_frame())
-            .bounds
-            .is_some()
+            .pixels_under(readings)
+            > 0
     }
 }
 

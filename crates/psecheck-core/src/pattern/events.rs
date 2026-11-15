@@ -12,9 +12,9 @@ use super::timeline::Timeline;
 use super::{
     PatternFailure, PatternKind, PatternResult, PatternWarning, PatternWarningKind, StripePeriod,
 };
-use crate::analysis::FrameTime;
+use crate::analysis::{FrameTime, LenientOutcome};
 use crate::flash::counting::Bounds;
-use crate::rule_set::{AreaLimit, PatternRule};
+use crate::rule_set::{AreaLimit, LenientReading, PatternRule, Readings};
 
 /// What was found at one frame of a span.
 #[derive(Clone, Copy, Debug)]
@@ -26,6 +26,8 @@ struct Sighting {
     split: (u64, u64),
     /// The limit the pixels are over.
     limit: AreaLimit,
+    /// What the lenient readings do to a failure at this frame.
+    lenient: LenientOutcome,
 }
 
 /// An unbroken span of frames, numbered from 1. All its frames decide whether it raises a
@@ -49,6 +51,8 @@ struct Reported {
     /// The frame with the most pixels, and what it held.
     largest: Sighting,
     bounds: Option<Bounds>,
+    /// What the lenient readings do to a failure of these frames.
+    lenient: LenientOutcome,
 }
 
 /// The spans of one kind of event.
@@ -80,6 +84,7 @@ impl Spans {
                     end: number,
                     largest: sighting,
                     bounds: sighting.bounds,
+                    lenient: sighting.lenient,
                 },
                 |shown| shown.with(number, sighting),
             ));
@@ -113,6 +118,7 @@ impl Reported {
             end: number,
             largest,
             bounds,
+            lenient: self.lenient.and(sighting.lenient),
             ..self
         }
     }
@@ -130,13 +136,16 @@ pub(crate) struct PatternRuleState {
     flowing: Spans,
     uncounted: Spans,
     short: Spans,
+    /// The lenient readings the rule set evaluates.
+    evaluated: Vec<LenientReading>,
 }
 
 impl PatternRuleState {
-    pub(crate) fn new(rule: PatternRule, detector: usize) -> Self {
+    pub(crate) fn new(rule: PatternRule, detector: usize, evaluated: Vec<LenientReading>) -> Self {
         Self {
             rule,
             detector,
+            evaluated,
             stationary: Spans::default(),
             changing: Spans::default(),
             add_up: Spans::default(),
@@ -144,6 +153,27 @@ impl PatternRuleState {
             uncounted: Spans::default(),
             short: Spans::default(),
         }
+    }
+
+    /// The reading of most of the frame that the rule set evaluates, with the area a pattern must
+    /// be over under it.
+    fn over_most(&self) -> Option<(LenientReading, AreaLimit)> {
+        self.evaluated
+            .iter()
+            .copied()
+            .find_map(|reading| match reading {
+                LenientReading::PatternOverMostOfTheFrame { area } => Some((reading, area)),
+                _ => None,
+            })
+    }
+
+    /// What the lenient readings the rule set evaluates do to a frame whose patterns of one kind
+    /// are over the limit under the combinations of [`PatternReadings`] as `over_under` says.
+    fn lenient(&self, over_under: [bool; PatternReadings::COUNT]) -> LenientOutcome {
+        let over_most = self.over_most().map(|(reading, _)| reading);
+        LenientOutcome::of_frame(&self.evaluated, |readings| {
+            PatternReadings::breaks(readings, over_under, over_most)
+        })
     }
 
     /// Takes the patterns of the next frame. `reported` tells whether the result reports it.
@@ -167,15 +197,11 @@ impl PatternRuleState {
             &[Class::Stationary, Class::Changing, Class::Flowing]
         };
         let changing_classes: &[Class] = &[Class::Changing];
-        let sum = |counts: &[PixelStats; 3], classes: &[Class]| {
-            classes
-                .iter()
-                .fold(PixelStats::default(), |mut sum, &class| {
-                    sum.add(&counts[class_index(class)]);
-                    sum
-                })
-        };
+        let over_most = self.over_most();
         let mut over = [None::<Sighting>, None];
+        // Per kind, whether a pattern is over under each combination of the
+        // lenient readings of the area, see [`PatternReadings`].
+        let mut over_under = [[false; PatternReadings::COUNT]; 2];
         let mut totals = [0_u64, 0];
         let mut flowing: Option<Sighting> = None;
         let mut on_screen = 0;
@@ -186,18 +212,28 @@ impl PatternRuleState {
                 .sum::<u64>();
             let kinds = [
                 (
-                    sum(&pattern.counts[stationary_at], stationary_classes),
+                    sum_of(&pattern.counts[stationary_at], stationary_classes),
                     self.rule.stationary_area,
                 ),
                 (
-                    sum(&pattern.counts[changing_at], changing_classes),
+                    sum_of(&pattern.counts[changing_at], changing_classes),
                     self.rule.changing_area,
                 ),
+            ];
+            let apart = [
+                sum_of(&pattern.counts[stationary_at], &[Class::Stationary]).pixels,
+                kinds[1].0.pixels,
             ];
             for (kind, (stats, limit)) in kinds.into_iter().enumerate() {
                 totals[kind] += stats.pixels;
                 if limit.is_exceeded(stats.pixels, frame_pixels) {
                     over[kind] = Some(combine(over[kind], stats, pattern.bounds, limit));
+                    let most = over_most.map(|(_, area)| area);
+                    let pixels = (stats.pixels, apart[kind]);
+                    let this = PatternReadings::over_under(pixels, limit, most, frame_pixels);
+                    for (any, this) in over_under[kind].iter_mut().zip(this) {
+                        *any |= this;
+                    }
                 }
             }
             let flow = pattern.counts[changing_at][class_index(Class::Flowing)];
@@ -207,6 +243,11 @@ impl PatternRuleState {
             }
         }
         let number = measured.number;
+        for (sighting, over_under) in over.iter_mut().zip(over_under) {
+            if let Some(sighting) = sighting {
+                sighting.lenient = self.lenient(over_under);
+            }
+        }
         self.stationary.track(number, over[0], reported);
         self.changing.track(number, over[1], reported);
         let add_up = over
@@ -356,6 +397,89 @@ impl PatternRuleState {
     }
 }
 
+/// A combination of the lenient readings that change which patterns are
+/// over an area limit.
+#[derive(Clone, Copy, Debug)]
+struct PatternReadings {
+    /// The changing tiles do not count toward the stationary limit.
+    changing_tiles_apart: bool,
+    /// A pattern counts only over most of the frame.
+    over_most_of_the_frame: bool,
+}
+
+impl PatternReadings {
+    /// How many combinations there are.
+    const COUNT: usize = 4;
+
+    /// Every combination, in the order of [`Self::index`].
+    const ALL: [Self; Self::COUNT] = [
+        Self {
+            changing_tiles_apart: false,
+            over_most_of_the_frame: false,
+        },
+        Self {
+            changing_tiles_apart: true,
+            over_most_of_the_frame: false,
+        },
+        Self {
+            changing_tiles_apart: false,
+            over_most_of_the_frame: true,
+        },
+        Self {
+            changing_tiles_apart: true,
+            over_most_of_the_frame: true,
+        },
+    ];
+
+    fn index(self) -> usize {
+        usize::from(self.changing_tiles_apart) | usize::from(self.over_most_of_the_frame) << 1
+    }
+
+    /// Whether a pattern is over `limit` under each combination, in the order of
+    /// [`Self::index`]. `pixels` holds its pixels with its changing tiles and without them, and
+    /// `over_most` the area of most of the frame where the rule set evaluates that reading.
+    fn over_under(
+        pixels: (u64, u64),
+        limit: AreaLimit,
+        over_most: Option<AreaLimit>,
+        frame_pixels: u64,
+    ) -> [bool; PatternReadings::COUNT] {
+        Self::ALL.map(|readings| {
+            let pixels = if readings.changing_tiles_apart {
+                pixels.1
+            } else {
+                pixels.0
+            };
+            let most = over_most
+                .filter(|_| readings.over_most_of_the_frame)
+                .is_none_or(|area| area.is_exceeded(pixels, frame_pixels));
+            most && limit.is_exceeded(pixels, frame_pixels)
+        })
+    }
+
+    /// Whether a frame whose patterns are over under the combinations as
+    /// `over_under` says still fails under `readings`, where `over_most` is
+    /// the reading of most of the frame the rule set evaluates. A pattern
+    /// breach that is read as a warning, or a rule left out, fails at no
+    /// frame.
+    fn breaks(
+        readings: Readings,
+        over_under: [bool; PatternReadings::COUNT],
+        over_most: Option<LenientReading>,
+    ) -> bool {
+        if readings.contains(LenientReading::PatternBreachIsAWarning)
+            || readings.contains(LenientReading::PatternRuleLeftOut)
+        {
+            return false;
+        }
+        let combination = Self {
+            changing_tiles_apart: readings.contains(LenientReading::ChangingTilesApart),
+            over_most_of_the_frame: over_most.is_some_and(|reading| readings.contains(reading)),
+        };
+        over_under[combination.index()]
+    }
+}
+
 /// Which spans of a warning are raised.
 #[derive(Clone, Copy, Debug)]
 enum Keep {
@@ -391,6 +515,7 @@ fn failure(
         shortest_period: period(shown.largest.stats.shortest, band),
         longest_period: period(shown.largest.stats.longest, band),
         even_pixels: shown.largest.stats.even,
+        lenient: shown.lenient,
     }
 }
 
@@ -416,6 +541,16 @@ fn warning(
     }
 }
 
+/// The statistics of the tiles of `classes` in `counts`, added up.
+fn sum_of(counts: &[PixelStats; 3], classes: &[Class]) -> PixelStats {
+    classes
+        .iter()
+        .fold(PixelStats::default(), |mut sum, &class| {
+            sum.add(&counts[class_index(class)]);
+            sum
+        })
+}
+
 /// A sighting with no pattern behind it.
 fn plain(pixels: u64, split: (u64, u64), limit: AreaLimit) -> Sighting {
     Sighting {
@@ -424,6 +559,7 @@ fn plain(pixels: u64, split: (u64, u64), limit: AreaLimit) -> Sighting {
         stats: PixelStats::default(),
         split,
         limit,
+        lenient: LenientOutcome::REMAINS,
     }
 }
 
@@ -442,6 +578,7 @@ fn combine(
             stats,
             split: (0, 0),
             limit,
+            lenient: LenientOutcome::REMAINS,
         },
     };
     found.bounds = Some(
@@ -472,5 +609,34 @@ fn period(sixteenths: u16, band: &Band) -> StripePeriod {
     StripePeriod {
         sixteenths_of_a_pixel: u32::from(sixteenths),
         millicycles_per_degree: millicycles,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::rule_set::NHK_JBA_2020;
+
+    #[test]
+    fn a_pattern_over_half_of_the_frame_only_with_its_changing_tiles_needs_both_readings() {
+        // Under NHK/JBA: 45% of the frame in stationary tiles and 10% in changing ones, as one
+        // pattern. With the changing tiles it is over half of the frame, without them it is still
+        // over ITU-R's 40%. Only both readings together take it under its limit.
+        let over_most = NHK_JBA_2020
+            .evaluated()
+            .map(|(_, reading)| reading)
+            .find(|reading| matches!(reading, LenientReading::PatternOverMostOfTheFrame { .. }));
+        let apart = Readings::NONE.with(LenientReading::ChangingTilesApart);
+        let most = Readings::NONE.with(over_most.expect("NHK/JBA evaluates most of the frame"));
+        let over_under = [true, true, true, false];
+        let breaks = |readings| PatternReadings::breaks(readings, over_under, over_most);
+        assert!(breaks(Readings::NONE));
+        assert!(breaks(apart));
+        assert!(breaks(most));
+        assert!(!breaks(apart.union(most)));
+        // Leaving the rule out removes it alone.
+        assert!(!breaks(
+            Readings::NONE.with(LenientReading::PatternRuleLeftOut)
+        ));
     }
 }

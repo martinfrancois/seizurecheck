@@ -446,3 +446,49 @@ of SDR video on 8 threads, the steps of the pattern detector that run after the 
 pixels) hold 9% of the samples of all threads. Spread over 8 threads, that is about half the time
 of a frame. A routine of the C library that copies or fills memory holds another 12%; the profile
 does not say who calls it.
+
+### The lenient readings
+
+[ADR 0165](adr/0165-a-failure-says-which-interpretations-it-rests-on.md) has the analysis work out
+which lenient readings remove each failure. Its cost, against `main` at cd6c5bd, all six rule sets
+at 1920 by 1080 on one thread.
+
+The time per frame was no use for this comparison. Other work moved the load average of the
+machine between 3 and 80 while it ran, and `cargo xtask benchmark` gave the same build 10% apart
+from one run to the next. The figures below are instructions instead, which the load does not
+change: `perf stat -e cpu_atom/instructions/u` in the `psecheck-perf-profile` container, the
+process pinned to the efficiency cores with `taskset -c 8-23` so that one kind of core counts all
+of it, once with 40 frames and once with 10, and the difference divided by 30. That leaves out
+setting up and drawing the frames.
+
+| Content | Picture | `main`, instructions per frame | With the lenient readings | Change |
+| --- | --- | --- | --- | --- |
+| sRGB | still | 1,770.8 million | 1,770.8 million | 0.0% |
+| SDR video | pan | 6,402.5 million | 6,424.3 million | +0.3% |
+| sRGB | noise | 8,100.5 million | 8,300.7 million | +2.5% |
+| sRGB | flashing | 4,369.6 million | 4,649.5 million | +6.4% |
+| PQ 10 bit | flashing red | 7,460.3 million | 7,997.4 million | +7.2% |
+
+The flashing pictures change every pixel at every frame, the worst case for this work. An
+instruction profile of the sRGB flashing picture, taken when Ofcom kept one close pair per pixel
+and the cost was 5.6%, put 3.9 points in the counting stage that Ofcom reads: at each transition it
+looks up the pixel's previous run in the same direction and keeps the pair when it is closer than
+9 frames ([`nine-frames-are-360-ms`](adr/0165-a-failure-says-which-interpretations-it-rests-on.md)).
+Most of the rest is the count of the pixels over the limit under each reading. Keeping a pair per
+direction, so that a pixel whose rises or whose falls are 9 frames apart passes, added 0.8 points
+on the flashing picture and 0.6 on the red one.
+
+Three changes are in and measured. A frame at which no reading can change a count skips the counts
+under the readings, and so does the relaxed tier's pass: with one pair per pixel, they took the
+sRGB flashing picture from +7.2% to +5.6% and the PQ red one from +7.5% to +6.6%. With a pair per
+direction, testing the older of the two pairs once instead of each in turn took them from +7.2% to
++6.4% and from +8.1% to +7.2%. A separate loop for the rings that keep no leading
+edges changed nothing and was dropped.
+
+Memory: each counting stage Ofcom reads, for luminance and for red flashes, holds 8 bytes more per
+pixel once it has seen a transition, and the relaxed tier of NHK/JBA 1 byte. `analysis_speed` with
+ITU-R and Ofcom on sRGB, against ITU-R alone, adds 0.4 MB on the flashing picture and 3.9 MB on
+noise on `main` at cd6c5bd, and 19.5 MB and 33.1 MB with the lenient readings: 19.1 MB and 29.2 MB
+more, where one and both stages see transitions. With all six rule sets the peak grew by 17 to
+42 MB, 2 to 5%: sRGB flashing from 623 to 643 MB, flashing red from 829 to 871 MB, noise from 780
+to 822 MB.

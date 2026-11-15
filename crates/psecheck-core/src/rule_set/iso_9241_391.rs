@@ -142,6 +142,8 @@ pub const ISO_9241_391: RuleSet = RuleSet {
         flowing_exempt: true,
         // Note 2 to 5.3.1: checkerboards are not counted.
         checkerboards_exempt: true,
+        // 5.3.1 states its stripe pairs and areas.
+        limits_in_the_rule: true,
         interpretations: &[
             FOUR_RULE_SETS_JUDGE_PATTERNS,
             PATTERN_RECOMMENDATION_IS_A_FAILURE,

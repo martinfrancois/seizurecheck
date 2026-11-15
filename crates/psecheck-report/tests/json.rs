@@ -149,6 +149,7 @@ fn records_a_stated_viewing_condition() {
 fn gives_the_count_limits_of_a_passing_rule_set() {
     let mut rule_set = itu();
     rule_set.verdict = Verdict::Pass;
+    rule_set.verdict_under_lenient_readings = Verdict::Pass;
     rule_set.failures.clear();
     let report = Report::new(
         "0.1.0",
@@ -358,10 +359,107 @@ fn refuses_a_failure_that_rests_on_no_interpretation() {
     );
 }
 
+/// The error of a report with `rule_set` alone.
+fn refused(rule_set: psecheck_report::RuleSetResult) -> ReportError {
+    Report::new(
+        "0.1.0",
+        input(),
+        video(),
+        default_viewing_condition(),
+        Vec::new(),
+        vec![rule_set],
+    )
+    .expect_err("a report that contradicts itself")
+}
+
+#[test]
+fn refuses_a_failure_that_names_an_interpretation_it_rests_on_without_saying_so() {
+    let mut rule_set = itu();
+    rule_set.failures[1].rests_on_interpretation = false;
+    assert_eq!(
+        refused(rule_set),
+        ReportError::RestsOnNoInterpretation {
+            rule_set: "itu-r-bt1702-3".to_owned()
+        }
+    );
+}
+
+#[test]
+fn refuses_a_failure_that_rests_on_a_reading_psecheck_does_not_evaluate() {
+    let mut rule_set = itu();
+    rule_set.failures[1].rests_on = vec!["flash-area-per-pixel".to_owned()];
+    assert_eq!(
+        refused(rule_set),
+        ReportError::LenientReadingContradictsClass {
+            rule_set: "itu-r-bt1702-3".to_owned(),
+            interpretation: "flash-area-per-pixel".to_owned()
+        }
+    );
+    // Nor may a failure list it as evaluated.
+    let mut rule_set = itu();
+    rule_set.failures[0].lenient_readings_evaluated = vec!["flash-area-per-pixel".to_owned()];
+    assert_eq!(
+        refused(rule_set),
+        ReportError::LenientReadingContradictsClass {
+            rule_set: "itu-r-bt1702-3".to_owned(),
+            interpretation: "flash-area-per-pixel".to_owned()
+        }
+    );
+}
+
+#[test]
+fn refuses_a_verdict_under_the_lenient_readings_that_contradicts_the_failures() {
+    // The luminance flash failure remains under them.
+    let mut rule_set = itu();
+    rule_set.verdict_under_lenient_readings = Verdict::Pass;
+    assert_eq!(
+        refused(rule_set),
+        ReportError::LenientVerdictContradictsFailures {
+            rule_set: "itu-r-bt1702-3".to_owned()
+        }
+    );
+    let mut rule_set = itu();
+    rule_set.failures[0].removed_under_lenient_readings = true;
+    assert_eq!(
+        refused(rule_set),
+        ReportError::LenientVerdictContradictsFailures {
+            rule_set: "itu-r-bt1702-3".to_owned()
+        }
+    );
+}
+
+#[test]
+fn a_failure_says_what_the_lenient_readings_do_to_it() {
+    let value = json_value(&example());
+    let rule_set = &value["rule_sets"][0];
+    assert_eq!(rule_set["verdict_under_lenient_readings"], "fail");
+    let red = &rule_set["failures"][1];
+    assert_eq!(red["rests_on_interpretation"], true);
+    assert_eq!(red["rests_on"], serde_json::json!(["saturated-red"]));
+    assert_eq!(red["removed_under_lenient_readings"], true);
+    assert_eq!(
+        red["lenient_readings_evaluated"],
+        serde_json::json!(["saturated-red"])
+    );
+    assert_eq!(
+        rule_set["failures"][0]["lenient_readings_not_evaluated"],
+        serde_json::json!(["flash-area-per-pixel"])
+    );
+    assert_eq!(
+        rule_set["interpretations"][2]["lenient_reading"],
+        "evaluated"
+    );
+    assert_eq!(
+        rule_set["interpretations"][0]["lenient_reading"],
+        "not_evaluated"
+    );
+}
+
 #[test]
 fn gives_each_rule_set_its_own_verdict_when_they_disagree() {
     let mut itu_passes = itu();
     itu_passes.verdict = Verdict::Pass;
+    itu_passes.verdict_under_lenient_readings = Verdict::Pass;
     itu_passes.failures.clear();
     let report = Report::new(
         "0.1.0",
@@ -385,6 +483,7 @@ fn gives_each_rule_set_its_own_verdict_when_they_disagree() {
 fn reports_extended_flashing_as_a_warning_beside_a_pass() {
     let mut rule_set = itu();
     rule_set.verdict = Verdict::Pass;
+    rule_set.verdict_under_lenient_readings = Verdict::Pass;
     rule_set.failures.clear();
     rule_set.warnings = vec![Warning {
         kind: WarningKind::ExtendedFlashing,
@@ -634,6 +733,7 @@ fn a_number_is_finite() {
 fn never_calls_a_video_safe() {
     let mut passing = itu();
     passing.verdict = Verdict::Pass;
+    passing.verdict_under_lenient_readings = Verdict::Pass;
     passing.failures.clear();
     let report = Report::new(
         "0.1.0",
@@ -760,7 +860,7 @@ fn a_window_past_the_edge_of_the_frame_keeps_the_whole_window_as_its_region() {
 fn a_report_of_the_whole_file_has_no_time_range() {
     let value = json_value(&example());
 
-    assert_eq!(value["schema_version"], "2.2");
+    assert_eq!(value["schema_version"], "2.3");
     assert!(value["time_range"].is_null());
     assert_eq!(value["video"]["duration"]["seconds"], 10);
 }
@@ -911,6 +1011,7 @@ fn gives_the_count_above_which_the_relaxed_tier_applies() {
 fn says_whether_the_clause_of_a_failure_is_a_recommendation() {
     let mut recommended = iso();
     recommended.verdict = Verdict::Fail;
+    recommended.verdict_under_lenient_readings = Verdict::Fail;
     recommended.failures = itu_pattern().failures;
     recommended.failures[0].clause = "5.3.1".to_owned();
     recommended.failures[0].recommendation = true;

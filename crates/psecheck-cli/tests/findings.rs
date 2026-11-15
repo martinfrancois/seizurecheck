@@ -591,6 +591,106 @@ const MOTION_COUNTS_AS_FLASHING: &str = "Transitions are balanced where about as
      that are lit in turn and noise. psecheck counts all of them as flashing. The still frames of \
      the HTML report show which it is.";
 
+/// Six flashes of the whole frame, two frames each at 30 frames per second, their leading edges
+/// `apart` frames apart, in an animated PNG.
+fn flashes_apart(directory: &Path, apart: usize) -> PathBuf {
+    let path = directory.join(format!("{apart}-frames-apart.apng"));
+    let lit: Vec<usize> = (0..6)
+        .flat_map(|flash| [2 + apart * flash, 3 + apart * flash])
+        .collect();
+    let frames: Vec<Picture> = (0..100)
+        .map(|frame| whole(if lit.contains(&frame) { WHITE } else { BLACK }))
+        .collect();
+    write_apng(&path, 30, frames.iter());
+    path
+}
+
+#[test]
+fn a_failure_that_rests_on_an_interpretation_alone_says_so_in_every_report() {
+    let directory = scratch("a_failure_that_rests_on_an_interpretation_alone");
+    // Ofcom's 9 frames are read as 360 ms, so flashes 300 ms apart fail; read as 9 frames of the
+    // video, they would pass.
+    let path = flashes_apart(&directory, 9);
+
+    let (code, report, html, summary) = run(&directory, &path, &["--standard", "ofcom-annex-1"]);
+
+    assert_eq!(code, Some(1), "{summary}");
+    let entry = rule_set(&report, "ofcom-annex-1");
+    assert_eq!(entry["verdict"], "fail");
+    assert_eq!(entry["verdict_under_lenient_readings"], "pass");
+    let failure = &entry["failures"][0];
+    assert_eq!(failure["rests_on_interpretation"], true, "{failure}");
+    assert_eq!(
+        failure["rests_on"],
+        serde_json::json!(["nine-frames-are-360-ms"])
+    );
+    assert_eq!(failure["removed_under_lenient_readings"], true);
+    let listed = entry["interpretations"]
+        .as_array()
+        .expect("a list")
+        .iter()
+        .find(|interpretation| interpretation["id"] == "nine-frames-are-360-ms")
+        .unwrap_or_else(|| panic!("the rule set does not list the interpretation: {entry}"));
+    assert_eq!(listed["lenient_reading"], "evaluated");
+    let rests_on = "This failure rests on nine-frames-are-360-ms alone: under its lenient \
+                    reading, psecheck would not report it.";
+    let would_pass = "The video would pass under the lenient readings psecheck evaluates for this \
+                      rule set.";
+    assert!(html.contains(rests_on), "{html}");
+    assert!(html.contains(would_pass), "{html}");
+    let under = lines_under(&summary, "Ofcom");
+    assert!(
+        under.iter().any(|line| line.trim_start() == rests_on),
+        "{summary}"
+    );
+    assert!(
+        under
+            .iter()
+            .any(|line| line.trim_start().starts_with(would_pass)),
+        "{summary}"
+    );
+}
+
+#[test]
+fn a_failure_that_remains_names_the_decoders_interpretations_it_can_still_rest_on() {
+    let directory = scratch("a_failure_that_remains_names_the_decoders_interpretations");
+    // 8 frames apart are less than 9 frames under either reading of Ofcom's allowance. The
+    // decoder repeats an animated image as a loop, a reading psecheck does not evaluate.
+    let path = flashes_apart(&directory, 8);
+
+    let (code, report, html, summary) = run(&directory, &path, &["--standard", "ofcom-annex-1"]);
+
+    assert_eq!(code, Some(1), "{summary}");
+    let entry = rule_set(&report, "ofcom-annex-1");
+    assert_eq!(entry["verdict_under_lenient_readings"], "fail");
+    let failure = &entry["failures"][0];
+    assert_eq!(failure["rests_on"], serde_json::json!([]), "{failure}");
+    assert_eq!(failure["removed_under_lenient_readings"], false);
+    let not_evaluated = failure["lenient_readings_not_evaluated"]
+        .as_array()
+        .expect("a list");
+    assert!(
+        not_evaluated.contains(&serde_json::json!("animated-image-repeated-as-a-loop")),
+        "{failure}"
+    );
+    let listed = entry["interpretations"]
+        .as_array()
+        .expect("a list")
+        .iter()
+        .find(|interpretation| interpretation["id"] == "animated-image-repeated-as-a-loop")
+        .unwrap_or_else(|| panic!("the rule set does not list the interpretation: {entry}"));
+    assert_eq!(listed["lenient_reading"], "not_evaluated");
+    let names_it = "so the failure can still rest on one of them.";
+    assert!(html.contains("animated-image-repeated-as-a-loop"), "{html}");
+    assert!(html.contains(names_it), "{html}");
+    assert!(
+        lines_under(&summary, "Ofcom").iter().any(|line| {
+            line.contains("animated-image-repeated-as-a-loop") && line.ends_with(names_it)
+        }),
+        "{summary}"
+    );
+}
+
 #[test]
 fn a_failure_whose_transitions_are_balanced_says_so_in_every_report() {
     let directory = scratch("a_failure_whose_transitions_are_balanced");

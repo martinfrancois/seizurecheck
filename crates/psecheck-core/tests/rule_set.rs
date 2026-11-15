@@ -7,9 +7,10 @@ use psecheck_core::colour::Transfer;
 use psecheck_core::photometry::{Chromaticity, SdrVideoDisplay};
 use psecheck_core::rule_set::{
     Admission, AreaLimit, AreaTest, BalanceLimit, COUNTING_WINDOW, ChromaticityDistance,
-    Comparison, FinePatternTest, ISO_9241_391, ITU_R_BT1702_3, Interval, MichelsonContrast,
-    NHK_JBA_2020, OFCOM_ANNEX_1, RULE_SETS, Region, RuleSet, RuleSetId, ShareOfTheDarkerState,
-    StrengthLimit, TRACE_2024, TRANSITION_LOOKBACK, VisualAngle, WCAG_2_3_1,
+    Comparison, FinePatternTest, ISO_9241_391, ITU_R_BT1702_3, Interval, Lenient,
+    MichelsonContrast, NHK_JBA_2020, OFCOM_ANNEX_1, RULE_SETS, Region, RuleSet, RuleSetId,
+    ShareOfTheDarkerState, Stage, StrengthLimit, TRACE_2024, TRANSITION_LOOKBACK, VisualAngle,
+    WCAG_2_3_1,
 };
 
 /// The three rule sets with the limits of ITU-R BT.1702 on the whole frame:
@@ -837,4 +838,105 @@ fn only_the_trace_rule_set_is_a_proposal() {
         .map(|rule_set| rule_set.id.is_proposal())
         .collect();
     assert_eq!(proposals, [false, false, false, false, true, false]);
+}
+
+/// The record that gives every interpretation the class of its lenient reading.
+const LENIENT_READINGS_RECORD: &str =
+    "docs/adr/0165-a-failure-says-which-interpretations-it-rests-on.md";
+
+/// The class of a lenient reading in the words of the record's table.
+fn class_in_words(lenient: Lenient) -> String {
+    match lenient {
+        Lenient::Evaluated(_) => "evaluated exactly".to_owned(),
+        Lenient::AppliedIsLenient => "applied reading is the lenient one".to_owned(),
+        Lenient::NoLenientReading => "no reading to test".to_owned(),
+        Lenient::NeedsASecondStage(stage) => {
+            let stage = match stage {
+                Stage::Photometry => "photometry",
+                Stage::TransitionDetection => "transition detection",
+                Stage::Counting => "count",
+                Stage::WindowSearch => "window search",
+                Stage::PatternCheck => "pattern check",
+            };
+            format!("not evaluated: needs a second {stage}")
+        }
+    }
+}
+
+/// The name of a rule set in the record's table.
+fn short_name(id: RuleSetId) -> &'static str {
+    match id {
+        RuleSetId::ItuRBt1702 => "ITU-R",
+        RuleSetId::OfcomAnnex1 => "Ofcom",
+        RuleSetId::Wcag2_3_1 => "WCAG",
+        RuleSetId::Iso9241_391 => "ISO",
+        RuleSetId::Trace2024 => "Trace",
+        RuleSetId::NhkJba => "NHK/JBA",
+        other => panic!(
+            "a rule set the record's table does not name: {}",
+            other.as_str()
+        ),
+    }
+}
+
+/// One row of the table: an interpretation, the class of its lenient reading, the file name
+/// of its record, and the rule sets it has that class under, in the order of `RULE_SETS`.
+type ClassRow = (String, String, String, Vec<String>);
+
+#[test]
+fn the_record_gives_every_interpretation_the_class_the_code_gives_it() {
+    let mut from_code: Vec<ClassRow> = Vec::new();
+    for rule_set in RULE_SETS {
+        for interpretation in rule_set.all_interpretations() {
+            let class = class_in_words(rule_set.lenient_of(interpretation));
+            let record = interpretation
+                .record
+                .rsplit('/')
+                .next()
+                .expect("a path")
+                .to_owned();
+            let name = short_name(rule_set.id).to_owned();
+            match from_code
+                .iter_mut()
+                .find(|(id, listed, _, _)| *id == interpretation.id && *listed == class)
+            {
+                Some((_, _, _, sets)) => sets.push(name),
+                None => from_code.push((interpretation.id.to_owned(), class, record, vec![name])),
+            }
+        }
+    }
+    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../..")
+        .join(LENIENT_READINGS_RECORD);
+    let record = std::fs::read_to_string(path).expect("the record is readable");
+    let from_record: Vec<ClassRow> = record
+        .lines()
+        .filter(|line| line.starts_with("| `"))
+        .map(|line| {
+            let cells: Vec<&str> = line.trim_matches('|').split(" | ").map(str::trim).collect();
+            let [id, _, _, class, source, sets] = cells[..] else {
+                panic!("a row of six cells: {line}");
+            };
+            let file = source
+                .split_once("](")
+                .and_then(|(_, rest)| rest.strip_suffix(')'))
+                .unwrap_or_else(|| panic!("a link to the record: {line}"));
+            (
+                id.trim_matches('`').to_owned(),
+                class.to_owned(),
+                file.to_owned(),
+                sets.split(", ").map(str::to_owned).collect(),
+            )
+        })
+        .collect();
+    let sorted = |mut rows: Vec<ClassRow>| {
+        rows.sort();
+        rows
+    };
+    assert_eq!(
+        sorted(from_record),
+        sorted(from_code),
+        "the table of {LENIENT_READINGS_RECORD} and the classes in the code differ. Each \
+         interpretation needs a class in the code and a row per class in the table."
+    );
 }

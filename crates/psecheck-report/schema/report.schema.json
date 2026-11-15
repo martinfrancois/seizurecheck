@@ -24,7 +24,7 @@
     "schema_version": {
       "description": "The version of this schema, MAJOR.MINOR. The major number goes up with a breaking change, the minor number with an addition.",
       "type": "string",
-      "const": "2.2"
+      "const": "2.3"
     },
     "time_range": {
       "description": "The part of the file the verdicts cover, or null when they cover the whole file. Added in\nschema version 2.0.",
@@ -365,7 +365,7 @@
           "$ref": "#/$defs/Time"
         },
         "interpretations": {
-          "description": "Identifiers of the interpretations this failure relied on.",
+          "description": "Identifiers of the interpretations this failure relied on besides those its rule set\nrelies on for every failure.",
           "type": "array",
           "items": {
             "type": "string"
@@ -374,6 +374,20 @@
         "kind": {
           "description": "What failed.",
           "$ref": "#/$defs/FailureKind"
+        },
+        "lenient_readings_evaluated": {
+          "description": "Identifiers of the interpretations the verdict relied on that can decide this kind of\nfailure and whose lenient reading psecheck evaluates. Added in schema version 2.3.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "lenient_readings_not_evaluated": {
+          "description": "Identifiers of the interpretations the verdict relied on that can decide this kind of\nfailure and whose lenient reading psecheck does not evaluate, because it needs another\npass of a stage of the analysis. The failure can rest on one of them. Added in schema\nversion 2.3.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
         },
         "limit": {
           "description": "The limit of the clause that the video broke. Added in schema version 2.1.",
@@ -401,8 +415,19 @@
           "description": "True when the clause is a recommendation, as ISO 9241-391 5.3.1 is: the text says the\ncontent should stay within it, and psecheck reports a breach as a failure. Added in schema\nversion 2.1.",
           "type": "boolean"
         },
+        "removed_under_lenient_readings": {
+          "description": "True when psecheck would not report this failure with every interpretation of\n`lenient_readings_evaluated` read leniently together. Added in schema version 2.3.",
+          "type": "boolean"
+        },
+        "rests_on": {
+          "description": "Identifiers of the interpretations this failure rests on alone: under the lenient reading\nof any one of them, psecheck would not report the failure. Each is in\n`lenient_readings_evaluated`. Added in schema version 2.3.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
         "rests_on_interpretation": {
-          "description": "True when the failure exists only because of an interpretation: under the lenient\nreading the video would not fail here. Such a failure names at least one interpretation.",
+          "description": "True when the failure rests on an interpretation alone: `rests_on` names at least one.\nAlways false before schema version 2.3.",
           "type": "boolean"
         },
         "start": {
@@ -420,7 +445,11 @@
         "measurements",
         "area",
         "interpretations",
-        "rests_on_interpretation"
+        "rests_on_interpretation",
+        "rests_on",
+        "removed_under_lenient_readings",
+        "lenient_readings_evaluated",
+        "lenient_readings_not_evaluated"
       ]
     },
     "FailureKind": {
@@ -486,6 +515,10 @@
           "description": "Stable identifier.",
           "type": "string"
         },
+        "lenient_reading": {
+          "description": "What psecheck does with the interpretation's lenient reading under this rule set. Added\nin schema version 2.3.",
+          "$ref": "#/$defs/LenientReading"
+        },
         "record": {
           "description": "Path of the decision record in the psecheck repository.",
           "type": "string"
@@ -498,7 +531,33 @@
       "required": [
         "id",
         "title",
-        "record"
+        "record",
+        "lenient_reading"
+      ]
+    },
+    "LenientReading": {
+      "description": "What psecheck does with the lenient reading of an interpretation: the reading of the text\nunder which the fewest videos fail. The reasons are in\n`docs/adr/0165-a-failure-says-which-interpretations-it-rests-on.md`. Added in schema version\n2.3.",
+      "oneOf": [
+        {
+          "description": "psecheck evaluates the lenient reading exactly, and each failure says whether it rests on\nit.",
+          "type": "string",
+          "const": "evaluated"
+        },
+        {
+          "description": "The reading psecheck applies is already the lenient one.",
+          "type": "string",
+          "const": "applied"
+        },
+        {
+          "description": "psecheck does not evaluate the lenient reading, because it needs another pass of a stage\nof the analysis, or the file decoded again.",
+          "type": "string",
+          "const": "not_evaluated"
+        },
+        {
+          "description": "There is no lenient reading to test: no reading psecheck can measure fails fewer videos.\nThe readings weighed fail more videos of one kind and fewer of another, or there is no\nother reading.",
+          "type": "string",
+          "const": "none"
+        }
       ]
     },
     "Limit": {
@@ -849,6 +908,10 @@
           "description": "Pass or fail against this rule set. A fail lists at least one failure; a pass lists none.",
           "$ref": "#/$defs/Verdict"
         },
+        "verdict_under_lenient_readings": {
+          "description": "The verdict with the lenient readings psecheck evaluates for this rule set, of the\ninterpretations the verdict relied on, read together: pass when psecheck would report\nnone of the failures then, so when each has `removed_under_lenient_readings`. The\nreadings psecheck does not evaluate stay as applied, so a pass here says that the video\nwould pass under the lenient readings psecheck evaluates, and no more. `verdict` stays the verdict of the readings psecheck\napplies. Added in schema version 2.3.",
+          "$ref": "#/$defs/Verdict"
+        },
         "warnings": {
           "description": "Findings that don't change the verdict.",
           "type": "array",
@@ -874,6 +937,7 @@
         "kind",
         "analysis_version",
         "verdict",
+        "verdict_under_lenient_readings",
         "provisional",
         "failures",
         "warnings",

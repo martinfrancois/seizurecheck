@@ -1,6 +1,7 @@
 //! The plain-text summary on standard output: one line per rule set with its verdict, its
-//! photometric model and each failure and warning under it, then what the verdicts rest
-//! on. Measurements, areas, times, kinds, models and the viewing condition are in the words of
+//! photometric model, whether it would pass under the lenient readings psecheck evaluates, and
+//! each failure with the interpretations it rests on and each warning under it, then what the
+//! verdicts rest on. Measurements, areas, times, kinds, models and the viewing condition are in the words of
 //! the HTML report, so both say the same thing. A verdict is the word "pass" or "fail", so the
 //! summary reads the same without colour.
 
@@ -55,6 +56,9 @@ pub fn text(entries: &[Entry], context: &Context<'_>, colour: bool) -> String {
             "  Light measured with {}.",
             result.photometric_model.in_words()
         );
+        if let Some(lenient) = result.verdict_under_lenient_readings_in_words() {
+            let _ = writeln!(text, "  {lenient}");
+        }
         for failure in &result.failures {
             let measurements: Vec<String> = failure
                 .limit_in_words()
@@ -85,6 +89,7 @@ pub fn text(entries: &[Entry], context: &Context<'_>, colour: bool) -> String {
                     .recommendation_in_words()
                     .map_or_else(String::new, |words| format!(". {words}")),
             );
+            let _ = writeln!(text, "    {}", failure.lenient_readings_in_words());
         }
         for warning in &result.warnings {
             let _ = writeln!(text, "  Warning: {}", warning.in_words());

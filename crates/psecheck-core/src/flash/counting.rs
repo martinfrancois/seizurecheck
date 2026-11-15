@@ -17,9 +17,9 @@ use super::detection::Direction;
 use crate::bands::Bands;
 
 /// One run, or a pixel's last transition: the frame of the run's first member
-/// or of the transition, and its direction, packed into 32
-/// bits so that a ring place costs four bytes per pixel. The memory per pixel
-/// is measured in
+/// or of the transition, its direction, and whether it started after a pause,
+/// packed into 32 bits so that a ring place costs four bytes per pixel. The
+/// memory per pixel is measured in
 /// `docs/adr/0065-run-rings-hold-frame-numbers-in-one-plane-per-ring-place.md`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct Run(u32);
@@ -31,19 +31,49 @@ impl Run {
 
     const FALLING_BIT: u32 = 1;
 
+    /// Set on a run that a transition started only because the pixel's last
+    /// direction had expired: its last transition had this run's direction
+    /// and lay before the counting window. Under the lenient reading of
+    /// `runs-in-a-half-open-second` that transition continues the run
+    /// before, so the run is not counted, see
+    /// `docs/adr/0165-a-failure-says-which-interpretations-it-rests-on.md`.
+    const AFTER_A_PAUSE_BIT: u32 = 2;
+
+    /// The bits below the frame number.
+    const FLAG_BITS: u32 = 2;
+
     fn new(frame: FrameNumber, direction: Direction) -> Self {
+        Self::packed(frame, direction, false)
+    }
+
+    /// A run that started after a pause, as [`Self::AFTER_A_PAUSE_BIT`] says.
+    fn after_a_pause(frame: FrameNumber, direction: Direction) -> Self {
+        Self::packed(frame, direction, true)
+    }
+
+    fn packed(frame: FrameNumber, direction: Direction, after_a_pause: bool) -> Self {
         debug_assert!((1..=LAST_FRAME_NUMBER).contains(&frame));
-        let bit = match direction {
+        let falling = match direction {
             Direction::Rising => 0,
             Direction::Falling => Self::FALLING_BIT,
         };
-        Self(frame << 1 | bit)
+        let pause = if after_a_pause {
+            Self::AFTER_A_PAUSE_BIT
+        } else {
+            0
+        };
+        Self(frame << Self::FLAG_BITS | pause | falling)
     }
 
     /// The frame of the run's first member, or of the transition for a pixel's
     /// last transition, or 0 for an empty place.
     fn frame(self) -> FrameNumber {
-        self.0 >> 1
+        self.0 >> Self::FLAG_BITS
+    }
+
+    /// Whether the run started after a pause.
+    fn started_after_a_pause(self) -> bool {
+        self.0 & Self::AFTER_A_PAUSE_BIT != 0
     }
 
     fn has_direction(self, direction: Direction) -> bool {
@@ -88,6 +118,54 @@ impl Bounds {
     }
 }
 
+/// The lenient readings of a pixel's runs that change which pixels are over
+/// a limit, as `docs/adr/0165-a-failure-says-which-interpretations-it-rests-on.md`
+/// decides them. The default is the reading psecheck applies.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct RunReadings {
+    /// A run that started after a pause is no run: its first transition
+    /// continues the run before.
+    pub(crate) direction_never_expires: bool,
+    /// A pixel whose successive runs in one direction within the counting
+    /// window are each far enough apart, as the counter's leading edges say,
+    /// is not over the limit.
+    pub(crate) leading_edges_apart: bool,
+}
+
+impl RunReadings {
+    /// How many combinations there are.
+    pub(crate) const COUNT: usize = 4;
+
+    /// Every combination, the reading psecheck applies first, in the order
+    /// of [`Self::index`].
+    pub(crate) const ALL: [Self; Self::COUNT] = [
+        Self {
+            direction_never_expires: false,
+            leading_edges_apart: false,
+        },
+        Self {
+            direction_never_expires: true,
+            leading_edges_apart: false,
+        },
+        Self {
+            direction_never_expires: false,
+            leading_edges_apart: true,
+        },
+        Self {
+            direction_never_expires: true,
+            leading_edges_apart: true,
+        },
+    ];
+
+    /// The lenient reading of the direction alone.
+    pub(crate) const WITHOUT_PAUSES: Self = Self::ALL[1];
+
+    /// The place of the combination in [`Self::ALL`].
+    pub(crate) const fn index(self) -> usize {
+        self.direction_never_expires as usize + 2 * self.leading_edges_apart as usize
+    }
+}
+
 /// The flash area at one frame: the pixels whose count exceeds the limit.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) struct FlashArea {
@@ -95,24 +173,46 @@ pub(crate) struct FlashArea {
     pub(crate) pixels: u64,
     /// The smallest rectangle around them, when there are any.
     pub(crate) bounds: Option<Bounds>,
+    /// How many of them are over the limit under each combination of
+    /// [`RunReadings`], in its order. The first is `pixels`.
+    pub(crate) under: [u64; RunReadings::COUNT],
 }
 
 impl FlashArea {
-    /// Adds the pixel at `column` and `row`.
+    /// Adds the pixel at `column` and `row`. Its count under each
+    /// combination of readings is [`Self::count_under`]'s.
     pub(crate) fn include(&mut self, column: u32, row: u32) {
         let pixel = Bounds::of_pixel(column, row);
         self.pixels += 1;
         self.bounds = Some(self.bounds.map_or(pixel, |bounds| bounds.union(pixel)));
     }
 
+    /// Counts a pixel under each combination of readings that `kept` says
+    /// it is over the limit under.
+    pub(crate) fn count_under(&mut self, kept: [bool; RunReadings::COUNT]) {
+        for (under, kept) in self.under.iter_mut().zip(kept) {
+            *under += u64::from(kept);
+        }
+    }
+
+    /// How many pixels are over the limit under `readings`.
+    pub(crate) fn pixels_under(&self, readings: RunReadings) -> u64 {
+        self.under[readings.index()]
+    }
+
     /// The flash area of the pixels of both areas, which share no pixel.
     fn join(self, other: Self) -> Self {
+        let mut under = self.under;
+        for (under, other) in under.iter_mut().zip(other.under) {
+            *under += other;
+        }
         Self {
             pixels: self.pixels + other.pixels,
             bounds: match (self.bounds, other.bounds) {
                 (Some(bounds), Some(other)) => Some(bounds.union(other)),
                 (bounds, other) => bounds.or(other),
             },
+            under,
         }
     }
 }
@@ -154,6 +254,31 @@ pub(crate) struct Counter {
     merged: bool,
     /// The ring places that answer the limits the rings were made for.
     asked: Vec<AskedPlace>,
+    /// The newest frame of any run that started after a pause. While it is
+    /// older than the counting window, no pixel's count changes under the
+    /// lenient reading of the direction, and no pixel needs a look.
+    newest_after_a_pause: FrameNumber,
+    /// The leading edges of each pixel, for a rule set whose lenient reading
+    /// accepts leading edges far enough apart.
+    edges: Option<LeadingEdges>,
+}
+
+/// The newest two successive runs of a pixel in each direction that are
+/// closer than a number of frames, for the lenient reading of
+/// `nine-frames-are-360-ms`, see
+/// `docs/adr/0165-a-failure-says-which-interpretations-it-rests-on.md`. A
+/// flash's leading edge can be its rise or its fall, so the lenient reading
+/// accepts a pixel whose runs in either direction are far enough apart.
+#[derive(Clone, Debug)]
+struct LeadingEdges {
+    /// Two runs fewer frames apart than this are close.
+    frames: u32,
+    /// Per pixel and direction, in the order of [`Direction::index`], the
+    /// older run of the newest close pair, or [`Run::NONE`]. Runs alternate
+    /// within a counting window, so a pair found later has the newer older
+    /// run: when this run is older than the window, no close pair in its
+    /// direction lies within it. Empty with `places`.
+    close: Vec<[Run; 2]>,
 }
 
 /// A ring place that tells whether a pixel has more runs than one limit.
@@ -168,12 +293,19 @@ struct AskedPlace {
 
 impl Counter {
     /// Rings for a frame of `pixels` pixels in rows of `width` that can tell
-    /// when a pixel has more runs than each of `limits`.
+    /// when a pixel has more runs than each of `limits`, and, when
+    /// `leading_edges` names a number of frames, which pixels have two
+    /// successive runs in one direction fewer frames apart.
     ///
     /// # Panics
     ///
     /// When `limits` is empty.
-    pub(crate) fn new(width: u32, pixels: usize, limits: &[u32]) -> Self {
+    pub(crate) fn new(
+        width: u32,
+        pixels: usize,
+        limits: &[u32],
+        leading_edges: Option<u32>,
+    ) -> Self {
         // A pixel has more runs than a limit when the place that many runs
         // back holds one, so a limit is also the index of its place.
         let mut places: Vec<usize> = limits
@@ -194,7 +326,18 @@ impl Counter {
                 .into_iter()
                 .map(|place| AskedPlace { place, newest: 0 })
                 .collect(),
+            newest_after_a_pause: 0,
+            edges: leading_edges.map(|frames| LeadingEdges {
+                frames,
+                close: Vec::new(),
+            }),
         }
+    }
+
+    /// The same rings, without the leading edges.
+    pub(crate) fn without_leading_edges(mut self) -> Self {
+        self.edges = None;
+        self
     }
 
     /// Whether any run merged into an earlier one as a fast flash.
@@ -211,6 +354,8 @@ impl Counter {
     /// on the counting window before it and on nothing older. Without the
     /// test of the frame, a change minutes earlier decides a count, see
     /// `docs/adr/0157-a-pixels-last-direction-expires-after-the-counting-window.md`.
+    /// Such a run is marked, so that the lenient reading of ADR 0165 can
+    /// leave it out.
     ///
     /// `merge_from` is the oldest frame within the merge interval of `now`,
     /// when the rule has one: a run that starts while the newest run of the
@@ -218,6 +363,11 @@ impl Counter {
     /// earlier one, as the pixel's newest run. So a burst of fast flashes
     /// counts as two transitions for as long as it lasts, see
     /// `docs/adr/0047-fast-flashes-merge-under-iso-and-the-trace-proposal.md`.
+    ///
+    /// # Panics
+    ///
+    /// When the rings keep leading edges and the rule merges fast flashes:
+    /// a merge would reorder the runs the edges are read from.
     pub(crate) fn record(
         &mut self,
         transitions: &[Option<Direction>],
@@ -227,18 +377,30 @@ impl Counter {
         bands: &Bands,
     ) {
         assert_eq!(transitions.len(), self.pixels, "one transition per pixel");
+        assert!(
+            self.edges.is_none() || merge_from.is_none(),
+            "leading edges are kept only where no run merges"
+        );
         if self.places.is_empty() {
             if transitions.iter().all(Option::is_none) {
                 return;
             }
             self.places = vec![vec![Run::NONE; self.pixels]; self.ring];
             self.last = vec![Run::NONE; self.pixels];
+            if let Some(edges) = &mut self.edges {
+                edges.close = vec![[Run::NONE; 2]; self.pixels];
+            }
         }
         let mut planes: Vec<_> = self
             .places
             .iter_mut()
             .map(|plane| bands.of_mut(plane))
             .collect();
+        let edge_frames = self.edges.as_ref().map(|edges| edges.frames);
+        let mut close = self
+            .edges
+            .as_mut()
+            .map(|edges| bands.of_mut(&mut edges.close));
         let jobs = bands
             .of_mut(&mut self.last)
             .zip(bands.of(transitions))
@@ -248,17 +410,23 @@ impl Counter {
                     .map(|plane| plane.next().expect("each plane has every band"))
                     .collect(),
                 last,
+                close: close
+                    .as_mut()
+                    .map(|close| close.next().expect("the edges have every band")),
                 transitions,
             })
             .collect();
         let asked: Vec<usize> = self.asked.iter().map(|asked| asked.place).collect();
         let recorded = bands.run(jobs, |band| {
-            band.record(now, window_from, merge_from, &asked)
+            band.record(now, window_from, merge_from, edge_frames, &asked)
         });
         // A merge anywhere and the newest frame anywhere: the order of the
         // bands does not matter, and it is kept all the same.
         for of_band in recorded {
             self.merged |= of_band.merged;
+            if of_band.after_a_pause {
+                self.newest_after_a_pause = now;
+            }
             for (asked, newest) in self.asked.iter_mut().zip(of_band.newest) {
                 asked.newest = asked.newest.max(newest);
             }
@@ -269,6 +437,30 @@ impl Counter {
     /// place 0 holds the newest run, or 0 when the ring has no run there.
     pub(crate) fn run_frame(&self, pixel: usize, place: usize) -> FrameNumber {
         self.places[place][pixel].frame()
+    }
+
+    /// Whether the run at `place` of the ring of `pixel` counts under
+    /// `readings`: it is no run that started after a pause, when the
+    /// direction never expires.
+    pub(crate) fn run_counts_under(
+        &self,
+        pixel: usize,
+        place: usize,
+        readings: RunReadings,
+    ) -> bool {
+        !(readings.direction_never_expires && self.started_after_a_pause(pixel, place))
+    }
+
+    /// Whether the run at `place` of the ring of `pixel` started after a
+    /// pause.
+    pub(crate) fn started_after_a_pause(&self, pixel: usize, place: usize) -> bool {
+        self.places[place][pixel].started_after_a_pause()
+    }
+
+    /// Whether a run that started after a pause can be inside the counting
+    /// window that starts at `window_from`.
+    pub(crate) fn pauses_matter(&self, window_from: FrameNumber) -> bool {
+        self.newest_after_a_pause >= window_from
     }
 
     /// The ring place that tells whether a pixel has `runs` runs.
@@ -284,6 +476,14 @@ impl Counter {
             .expect("a limit the rings were made for")
     }
 
+    /// Whether the lenient readings of ADR 0165 can tell any pixel apart
+    /// from the reading psecheck applies at a frame whose counting window
+    /// starts at `window_from`: some run that started after a pause is inside
+    /// the window, or the rings keep leading edges.
+    fn readings_matter(&self, window_from: FrameNumber) -> bool {
+        self.pauses_matter(window_from) || self.edges.is_some()
+    }
+
     /// Calls `visit` with the index, the column and the row of every pixel
     /// that has at least `runs` runs among the frames from `window_from` on,
     /// the oldest frame inside the counting window, in row order.
@@ -295,18 +495,24 @@ impl Counter {
         &self,
         runs: usize,
         window_from: FrameNumber,
-        visit: impl FnMut(usize, u32, u32),
+        mut visit: impl FnMut(usize, u32, u32),
     ) {
         let asked = self.asked_place(runs);
         if asked.newest < window_from {
             return;
         }
         let width = usize::try_from(self.width).expect("a width fits in usize");
-        visit_runs_from(&self.places[asked.place], width, 0, window_from, visit);
+        visit_runs_from(
+            &self.places[asked.place],
+            width,
+            0,
+            window_from,
+            |pixel, column, row, _| visit(pixel, column, row),
+        );
     }
 
     /// For every pixel in row order, whether it has at least `runs` runs
-    /// among the frames from `window_from` on.
+    /// among the frames from `window_from` on, under `readings`.
     ///
     /// # Panics
     ///
@@ -315,11 +521,21 @@ impl Counter {
         &self,
         runs: usize,
         window_from: FrameNumber,
+        readings: RunReadings,
     ) -> impl Iterator<Item = bool> + '_ {
         let place = runs.checked_sub(1).expect("at least one run");
+        // The reading applied keeps every pixel with the runs.
+        let close = self.edges.as_ref().map(|edges| edges.close.as_slice());
+        let lenient = readings != RunReadings::default();
         self.places[place]
             .iter()
-            .map(move |run| run.frame() >= window_from)
+            .enumerate()
+            .map(move |(pixel, &run)| {
+                run.frame() >= window_from
+                    && (!lenient
+                        || kept_under(run, close.map(|close| close[pixel]), window_from)
+                            [readings.index()])
+            })
     }
 
     /// Which pixels have at least `runs` runs among the frames from
@@ -337,7 +553,8 @@ impl Counter {
     }
 
     /// The pixels with at least `runs` runs among the frames from
-    /// `window_from` on: the flash area of a rule that allows one run less.
+    /// `window_from` on: the flash area of a rule that allows one run less,
+    /// with how many of them are over under each combination of readings.
     ///
     /// # Panics
     ///
@@ -348,25 +565,75 @@ impl Counter {
         window_from: FrameNumber,
         bands: &Bands,
     ) -> FlashArea {
+        self.area_of(runs, window_from, bands, true)
+    }
+
+    /// [`Self::flash_area`] for a caller that reads no lenient reading: its
+    /// counts under each combination of readings are the pixels under the
+    /// readings psecheck applies.
+    pub(crate) fn flash_area_as_applied(
+        &self,
+        runs: usize,
+        window_from: FrameNumber,
+        bands: &Bands,
+    ) -> FlashArea {
+        self.area_of(runs, window_from, bands, false)
+    }
+
+    /// [`Self::flash_area`], with the counts under the lenient readings only
+    /// when `count_under_readings` asks for them.
+    fn area_of(
+        &self,
+        runs: usize,
+        window_from: FrameNumber,
+        bands: &Bands,
+        count_under_readings: bool,
+    ) -> FlashArea {
         let asked = self.asked_place(runs);
         if asked.newest < window_from {
             return FlashArea::default();
         }
         let width = usize::try_from(self.width).expect("a width fits in usize");
         assert_eq!(bands.width(), width, "bands of frames as wide as the rings");
-        let jobs = bands.of(&self.places[asked.place]).enumerate().collect();
-        let areas = bands.run(jobs, |(index, runs_of_band)| {
+        let close = self.edges.as_ref().map(|edges| edges.close.as_slice());
+        let jobs = bands
+            .of(&self.places[asked.place])
+            .enumerate()
+            .map(|(index, runs_of_band)| {
+                let close = close.map(|close| bands.of(close).nth(index).expect("every band"));
+                (index, runs_of_band, close)
+            })
+            .collect();
+        let readings_matter = count_under_readings && self.readings_matter(window_from);
+        let areas = bands.run(jobs, |(index, runs_of_band, close)| {
             let mut area = FlashArea::default();
             let first_row = Bands::first_row(index);
-            visit_runs_from(
-                runs_of_band,
-                width,
-                first_row,
-                window_from,
-                |_, column, row| {
-                    area.include(column, row);
-                },
-            );
+            // Two loops, so that a frame whose readings change nothing pays
+            // nothing for them.
+            if readings_matter {
+                visit_runs_from(
+                    runs_of_band,
+                    width,
+                    first_row,
+                    window_from,
+                    |pixel, column, row, run| {
+                        let kept = kept_under(run, close.map(|close| close[pixel]), window_from);
+                        area.include(column, row);
+                        area.count_under(kept);
+                    },
+                );
+            } else {
+                visit_runs_from(
+                    runs_of_band,
+                    width,
+                    first_row,
+                    window_from,
+                    |_, column, row, _| {
+                        area.include(column, row);
+                    },
+                );
+                area.under = [area.pixels; RunReadings::COUNT];
+            }
             area
         });
         // Pixel counts add up and rectangles join the same way in any order;
@@ -383,36 +650,94 @@ impl Counter {
     /// A ring keeps no more runs than it has places. A pixel whose places
     /// all hold runs from `window_from` on may have had older ones inside
     /// the window, so its flashing is dated from `window_from` itself, which
-    /// is never later than it began.
-    pub(crate) fn flashing_since(&self, runs: usize, window_from: FrameNumber) -> Option<Since> {
+    /// is never later than it began, or, when `from_the_oldest_run`, from the
+    /// oldest run of its ring, the lenient reading of
+    /// `relaxed-duration-from-the-start-of-the-second`.
+    ///
+    /// Under `readings`, a pixel counts when it has the runs under them, and
+    /// a run that does not count under them is not its oldest.
+    pub(crate) fn flashing_since(
+        &self,
+        runs: usize,
+        window_from: FrameNumber,
+        readings: RunReadings,
+        from_the_oldest_run: bool,
+    ) -> Option<Since> {
         let mut since: Option<Since> = None;
+        let place = runs - 1;
         self.for_each_with_runs(runs, window_from, |pixel, _, _| {
-            let oldest = self.oldest_run_from(pixel, runs - 1, window_from);
+            if !self.run_counts_under(pixel, place, readings) {
+                return;
+            }
+            let oldest = self.oldest_run_from(pixel, place, window_from, readings);
+            let dated = match oldest {
+                Some(frame) => frame,
+                None if from_the_oldest_run => self.run_frame(pixel, self.ring - 1),
+                None => window_from,
+            };
             let since = since.get_or_insert(Since {
-                frame: oldest.unwrap_or(window_from),
+                frame: dated,
                 ring_was_full: false,
             });
-            since.frame = since.frame.min(oldest.unwrap_or(window_from));
+            since.frame = since.frame.min(dated);
             since.ring_was_full |= oldest.is_none();
         });
         since
     }
 
-    /// The first frame of the oldest run from `window_from` on in the ring
-    /// of `pixel`, whose run at `place` is such a run. `None` when the ring
-    /// is full of them.
+    /// The first frame of the oldest run from `window_from` on that counts
+    /// under `readings` in the ring of `pixel`, whose run at `place` is such
+    /// a run. `None` when the ring is full of them.
     fn oldest_run_from(
         &self,
         pixel: usize,
         place: usize,
         window_from: FrameNumber,
+        readings: RunReadings,
     ) -> Option<FrameNumber> {
-        self.places[place..]
+        let older = self.places[place..]
             .iter()
-            .map(|plane| plane[pixel].frame())
-            .position(|frame| frame < window_from)
-            .map(|older| self.places[place + older - 1][pixel].frame())
+            .position(|plane| plane[pixel].frame() < window_from);
+        let oldest = older.map_or(self.ring - 1, |older| place + older - 1);
+        // A run that started after a pause is the oldest in any counting
+        // window it is in, because the pixel had no transition in the second
+        // before it, so no older run of the window was dropped. Under the
+        // lenient reading it is no run, and the one after it is the oldest.
+        if !self.run_counts_under(pixel, oldest, readings) {
+            return Some(self.run_frame(pixel, oldest - 1));
+        }
+        older.map(|_| self.run_frame(pixel, oldest))
     }
+}
+
+/// Whether a pixel whose run `run` at the place of a limit is inside the
+/// counting window from `window_from` is over the limit under each
+/// combination of [`RunReadings`], in its order. `close` holds the older run
+/// of the pixel's newest close pair in each direction, when the rings keep
+/// leading edges; without them, no pixel is exempt for its edges. With them,
+/// a pixel stays over the limit only when both directions have a close pair
+/// inside the window.
+///
+/// A run that started after a pause is the oldest of its counting window, so
+/// under the lenient reading of the direction the pixel has one run less in
+/// the window exactly when the run at the place is such a run. A close pair
+/// whose older run is such a run then does not count either.
+fn kept_under(
+    run: Run,
+    close: Option<[Run; 2]>,
+    window_from: FrameNumber,
+) -> [bool; RunReadings::COUNT] {
+    let without_pause = !run.started_after_a_pause();
+    let (edges, edges_without_pause) = close.map_or((true, without_pause), |[rising, falling]| {
+        let both_in_window = rising.frame().min(falling.frame()) >= window_from;
+        let either_after_a_pause =
+            rising.started_after_a_pause() || falling.started_after_a_pause();
+        (
+            both_in_window,
+            without_pause && both_in_window && !either_after_a_pause,
+        )
+    });
+    [true, without_pause, edges, edges_without_pause]
 }
 
 /// For each pixel of a frame, or of some of its rows, whether it has at least
@@ -450,25 +775,26 @@ impl<'a> WithRuns<'a> {
     }
 }
 
-/// Calls `visit` with the index in `runs`, the column and the row of every
-/// run of `runs` from `window_from` on, in row order. `runs` is one ring
-/// place of whole rows of `width` pixels, the first of them row `first_row`.
+/// Calls `visit` with the index in `runs`, the column, the row and the run of
+/// every run of `runs` from `window_from` on, in row order. `runs` is one
+/// ring place of whole rows of `width` pixels, the first of them row
+/// `first_row`.
 fn visit_runs_from(
     runs: &[Run],
     width: usize,
     first_row: usize,
     window_from: FrameNumber,
-    mut visit: impl FnMut(usize, u32, u32),
+    mut visit: impl FnMut(usize, u32, u32, Run),
 ) {
     let mut pixel = 0;
     for (row, runs_of_row) in (first_row..).zip(runs.chunks_exact(width)) {
         let row = u32::try_from(row).expect("a row fits in 32 bits");
-        for (column, run) in (0_u32..).zip(runs_of_row) {
+        for (column, &run) in (0_u32..).zip(runs_of_row) {
             // The places of a ring are in the order of their frames, so when
             // the run at this place is inside the window, all the newer ones
             // are.
             if run.frame() >= window_from {
-                visit(pixel, column, row);
+                visit(pixel, column, row, run);
             }
             pixel += 1;
         }
@@ -481,6 +807,9 @@ struct RingBand<'a> {
     /// One slice per ring place, as in [`Counter`].
     places: Vec<&'a mut [Run]>,
     last: &'a mut [Run],
+    /// The older runs of the newest close pairs in each direction, when the
+    /// rings keep leading edges.
+    close: Option<&'a mut [[Run; 2]]>,
     transitions: &'a [Option<Direction>],
 }
 
@@ -488,33 +817,57 @@ struct RingBand<'a> {
 struct Recorded {
     /// Whether any run merged into an earlier one.
     merged: bool,
+    /// Whether any run started after a pause.
+    after_a_pause: bool,
     /// The newest frame of any run that reached each asked place.
     newest: Vec<FrameNumber>,
 }
 
 impl RingBand<'_> {
     /// Records the transitions of frame `now` as [`Counter::record`] says,
-    /// for the ring places `asked`.
+    /// for the ring places `asked`. Two runs in one direction fewer than
+    /// `edge_frames` apart are a close pair, when that is given.
     fn record(
         mut self,
         now: FrameNumber,
         window_from: FrameNumber,
         merge_from: Option<FrameNumber>,
+        edge_frames: Option<u32>,
         asked: &[usize],
     ) -> Recorded {
         let mut recorded = Recorded {
             merged: false,
+            after_a_pause: false,
             newest: vec![0; asked.len()],
         };
         for (pixel, transition) in self.transitions.iter().enumerate() {
             let Some(direction) = *transition else {
                 continue;
             };
-            let run = Run::new(now, direction);
-            let last = core::mem::replace(&mut self.last[pixel], run);
-            if last.has_direction(direction) && last.frame() >= window_from {
+            let last = core::mem::replace(&mut self.last[pixel], Run::new(now, direction));
+            let same_direction = last.has_direction(direction);
+            if same_direction && last.frame() >= window_from {
                 // The same run goes on. It was counted at its first member.
                 continue;
+            }
+            // A transition in the direction of the pixel's last one starts a
+            // run only because that one is older than the counting window.
+            let run = if same_direction {
+                recorded.after_a_pause = true;
+                Run::after_a_pause(now, direction)
+            } else {
+                Run::new(now, direction)
+            };
+            if let (Some(frames), Some(close)) = (edge_frames, self.close.as_deref_mut()) {
+                let previous = self
+                    .places
+                    .iter()
+                    .map(|plane| plane[pixel])
+                    .find(|earlier| earlier.has_direction(direction));
+                if let Some(previous) = previous.filter(|previous| now - previous.frame() < frames)
+                {
+                    close[pixel][direction.index()] = previous;
+                }
             }
             let merged_into =
                 merge_from.and_then(|from| self.place_to_merge_into(pixel, direction, from));
@@ -553,6 +906,25 @@ impl RingBand<'_> {
         let mut moving = run;
         for plane in &mut self.places[..=dropped] {
             moving = core::mem::replace(&mut plane[pixel], moving);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_run_at_the_last_frame_number_keeps_its_frame_direction_and_mark() {
+        for direction in [Direction::Rising, Direction::Falling] {
+            let run = Run::after_a_pause(LAST_FRAME_NUMBER, direction);
+            assert_eq!(run.frame(), LAST_FRAME_NUMBER);
+            assert!(run.started_after_a_pause());
+            assert!(run.has_direction(direction));
+            let run = Run::new(LAST_FRAME_NUMBER, direction);
+            assert_eq!(run.frame(), LAST_FRAME_NUMBER);
+            assert!(!run.started_after_a_pause());
+            assert!(run.has_direction(direction));
         }
     }
 }

@@ -91,6 +91,9 @@ pub struct PatternFailure {
     pub longest_period: StripePeriod,
     /// How many of those pixels lie on a chain whose periods are all within 1/8 of each other.
     pub even_pixels: u64,
+    /// What the lenient readings the rule set evaluates do to the failure, see
+    /// `docs/adr/0165-a-failure-says-which-interpretations-it-rests-on.md`.
+    pub lenient: crate::analysis::LenientOutcome,
 }
 
 /// What a pattern warning is about. A warning never changes a verdict.

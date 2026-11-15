@@ -160,7 +160,7 @@ dl.about dd { margin: 0; }
 <li>{{ failure.area }}</li>
 {% for found in failure.found %}<li>{{ found }}</li>{% endfor %}
 </ul>
-{% if let Some(rests_on) = failure.rests_on %}<p class="rests-on">{{ rests_on }}</p>{% endif %}
+<p class="rests-on">{{ failure.lenient }}</p>
 {% if let Some(relies_on) = failure.relies_on %}<p class="relies-on">{{ relies_on }}</p>{% endif %}
 {% if !failure.stills.is_empty() %}
 <div class="stills">

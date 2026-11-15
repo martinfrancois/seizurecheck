@@ -8,6 +8,10 @@ informed: [martinfrancois, Future maintainers and coding agents working on this 
 
 # The report says where the core's result is incomplete
 
+Narrowed by [ADR 0165](0165-a-failure-says-which-interpretations-it-rests-on.md): a failure now
+says which interpretations it rests on and whether the lenient readings psecheck evaluates remove
+it, so `rests_on_interpretation` is no longer always false.
+
 [ADR 0148](0148-the-mapping-matches-the-cores-enums-without-a-wildcard-arm.md) replaces the bullet
 on `#[non_exhaustive]` enums, and
 [ADR 0147](0147-the-command-offers-every-rule-set-and-a-failure-names-its-limit.md) fills

@@ -16,8 +16,12 @@ use crate::rule_set::Interval;
 /// keeps 0 for "no run".
 pub(crate) type FrameNumber = u32;
 
-/// The highest frame number a run can store next to its direction.
-pub(crate) const LAST_FRAME_NUMBER: FrameNumber = u32::MAX >> 1;
+/// The highest frame number a run can store next to its direction and the
+/// mark of a run that started after a pause, 2^30 - 1: more than 99 days at
+/// 120 frames per second. A later frame ends the analysis with
+/// [`ClockError::TooManyFrames`], see
+/// `docs/adr/0165-a-failure-says-which-interpretations-it-rests-on.md`.
+pub(crate) const LAST_FRAME_NUMBER: FrameNumber = u32::MAX >> 2;
 
 /// Whether a frame exactly as old as a span is inside the span.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -150,5 +154,41 @@ impl Clock {
             Edge::Inside => age <= limit,
             Edge::Outside => age < limit,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A clock whose newest frame is `number`, shown at `pts` thirtieths of
+    /// a second.
+    fn clock_at(number: FrameNumber, pts: i64) -> Clock {
+        let mut clock = Clock::new(Interval::fraction(1, 1));
+        clock.time_base = Some(TimeBase::new(1, 30).expect("a time base"));
+        clock.recent.push_back((number, pts));
+        clock
+    }
+
+    fn at(pts: i64) -> Timestamp {
+        Timestamp {
+            pts,
+            time_base: TimeBase::new(1, 30).expect("a time base"),
+        }
+    }
+
+    #[test]
+    fn the_last_frame_number_is_the_highest_a_run_stores() {
+        // 2^30 - 1.
+        assert_eq!(LAST_FRAME_NUMBER, 1_073_741_823);
+        let mut clock = clock_at(LAST_FRAME_NUMBER - 1, 100);
+        assert_eq!(clock.advance(at(101)), Ok(LAST_FRAME_NUMBER));
+    }
+
+    #[test]
+    fn a_frame_after_the_last_frame_number_ends_the_analysis() {
+        // Its number would be 2^30, which needs the bit of a run's mark.
+        let mut clock = clock_at(LAST_FRAME_NUMBER, 100);
+        assert_eq!(clock.advance(at(101)), Err(ClockError::TooManyFrames));
     }
 }

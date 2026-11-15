@@ -16,8 +16,8 @@ use base64::Engine as _;
 
 use crate::ReportError;
 use crate::model::{
-    Area, Failure, FailureKind, Measurement, PhotometricModel, Report, Time, TimeRange,
-    ViewingCondition, Warning, Window,
+    Area, Failure, FailureKind, Measurement, PhotometricModel, Report, RuleSetResult, Time,
+    TimeRange, ViewingCondition, Warning, Window,
 };
 
 /// A still frame from a failure, decoded by the caller. The report never decodes video.
@@ -174,10 +174,27 @@ impl Failure {
         view::balanced_transitions(self)
     }
 
+    /// Which interpretations the failure rests on in the words of the HTML report, for example
+    /// "This failure rests on nine-frames-are-360-ms alone: under its lenient reading, psecheck
+    /// would not report it."
+    #[must_use]
+    pub fn lenient_readings_in_words(&self) -> String {
+        view::lenient_readings(self)
+    }
+
     /// What the HTML report says of a failure whose clause is a recommendation, or `None`.
     #[must_use]
     pub fn recommendation_in_words(&self) -> Option<&'static str> {
         self.recommendation.then_some(view::RECOMMENDATION)
+    }
+}
+
+impl RuleSetResult {
+    /// The verdict under the lenient readings psecheck evaluates in the words of the HTML
+    /// report, or `None` for a pass.
+    #[must_use]
+    pub fn verdict_under_lenient_readings_in_words(&self) -> Option<&'static str> {
+        view::verdict_under_lenient_readings(self)
     }
 }
 

@@ -138,6 +138,8 @@ pub const ITU_R_BT1702_3: RuleSet = RuleSet {
         flowing_exempt: true,
         // The texts are silent on checkerboards; ISO's note decides by step 1a.
         checkerboards_exempt: true,
+        // The numbers come from the informative Attachment 1 to Annex 1.
+        limits_in_the_rule: false,
         interpretations: PATTERN_INTERPRETATIONS,
     }),
     extended_flashing: Some(ExtendedFlashing::of_clause("Annex 1, Guideline 1")),

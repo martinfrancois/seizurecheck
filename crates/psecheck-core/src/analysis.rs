@@ -28,7 +28,7 @@ use crate::conversion::rgb_row_into;
 use crate::flash::admission::{FinePatternFilter, FrameSize, Scratch, SynchronyGate};
 use crate::flash::balance::Boxes;
 use crate::flash::clock::{Clock, ClockError, Edge, FrameNumber};
-use crate::flash::counting::{Counter, FlashArea};
+use crate::flash::counting::{Counter, FlashArea, RunReadings};
 use crate::flash::detection::{Direction, detect, detect_with_origins};
 use crate::flash::extended::{ExtendedFlashingState, Near};
 use crate::flash::history::History;
@@ -42,8 +42,9 @@ use crate::pattern::{
 use crate::photometry::{Photometer, PhotometricModel};
 use crate::rule_set::{
     Admission, AreaLimit, AreaTest, COUNTING_WINDOW, ChromaticityDistance, CriticalDifference,
-    ExtendedFlashing, FlashKind, FlashRule, Interpretation, Interval, MOTION_COUNTS_AS_FLASHING,
-    PatternRule, Region, RelaxedTier, ReliedOn, RuleSet, RuleSetId, SceneChangeRule, StrengthLimit,
+    ExtendedFlashing, Findings, FlashKind, FlashRule, Interpretation, Interval, Lenient,
+    LenientReading, MOTION_COUNTS_AS_FLASHING, PatternRule, Readings, Region, RelaxedTier,
+    ReliedOn, RuleSet, RuleSetId, SceneChangeRule, StrengthLimit,
 };
 use crate::time_range::{Limits, Margins, Place, TimeRange};
 use crate::viewing_condition::ViewingCondition;
@@ -179,9 +180,76 @@ pub struct Failure {
     /// of the failure, see
     /// `docs/adr/0158-a-luminance-flash-failure-says-how-many-of-its-transitions-balance.md`.
     pub balanced_transitions: Option<BalancedTransitions>,
+    /// What the lenient readings the rule set evaluates do to the failure.
+    pub lenient: LenientOutcome,
+}
+
+/// What the lenient readings a rule set evaluates do to one failure. A
+/// reading removes a failure when no frame of the failure breaks its limit
+/// under that reading. Decided in
+/// `docs/adr/0165-a-failure-says-which-interpretations-it-rests-on.md`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct LenientOutcome {
+    /// The readings that each remove the failure when read leniently alone.
+    /// [`RuleSetResult::rests_on`] names their interpretations.
+    pub rests_on: Readings,
+    /// Whether the failure is removed when the readings the rule set
+    /// evaluates, of the interpretations the verdict relied on, are read
+    /// leniently together.
+    pub removed_together: bool,
+}
+
+impl LenientOutcome {
+    /// The outcome of a frame that breaks its limit under every reading.
+    pub(crate) const REMAINS: Self = Self {
+        rests_on: Readings::NONE,
+        removed_together: false,
+    };
+
+    /// The outcome of a span that holds the frames of both: a reading
+    /// removes it only when it removes every frame.
+    pub(crate) fn and(self, other: Self) -> Self {
+        Self {
+            rests_on: self.rests_on.intersection(other.rests_on),
+            removed_together: self.removed_together && other.removed_together,
+        }
+    }
+
+    /// The outcome of one frame of a failure: under each reading of
+    /// `evaluated` alone and under all of them together, whether the frame
+    /// still breaks its limit, as `breaks` says for a set of readings.
+    pub(crate) fn of_frame(
+        evaluated: &[LenientReading],
+        mut breaks: impl FnMut(Readings) -> bool,
+    ) -> Self {
+        let all = evaluated
+            .iter()
+            .fold(Readings::NONE, |all, &reading| all.with(reading));
+        let rests_on = evaluated.iter().fold(Readings::NONE, |rests_on, &reading| {
+            if breaks(Readings::NONE.with(reading)) {
+                rests_on
+            } else {
+                rests_on.with(reading)
+            }
+        });
+        Self {
+            rests_on,
+            removed_together: !breaks(all),
+        }
+    }
 }
 
 impl Failure {
+    /// The kind of finding the failure is.
+    #[must_use]
+    pub fn findings(&self) -> Findings {
+        match (self.limit, self.kind) {
+            (Limit::SceneChanges, _) => Findings::SCENE_CHANGES,
+            (_, FlashKind::Luminance) => Findings::LUMINANCE_FLASHES,
+            (_, FlashKind::Red) => Findings::RED_FLASHES,
+        }
+    }
+
     /// The interpretations the failure names besides those its rule set
     /// relies on for every failure: that motion counts as flashing, when
     /// enough of its transitions are balanced, as
@@ -198,6 +266,7 @@ impl Failure {
     /// Makes the span one frame longer, by what `newest` holds for that
     /// frame.
     fn extend_by(&mut self, newest: Self) {
+        self.lenient = self.lenient.and(newest.lenient);
         self.end = newest.end;
         self.limit = newest.limit;
         self.bounds = self.bounds.union(newest.bounds);
@@ -257,6 +326,13 @@ pub struct RuleSetResult {
     pub rule_set: RuleSet,
     /// Fail when the result holds any failure or pattern failure, else pass.
     pub verdict: Verdict,
+    /// The verdict with the lenient readings psecheck evaluates for the rule
+    /// set, of the interpretations the verdict relied on, read together: Pass
+    /// when each failure and pattern failure is gone then. Readings psecheck
+    /// does not evaluate stay as applied, so a pass here is a pass under the
+    /// evaluated readings only,
+    /// see `docs/adr/0165-a-failure-says-which-interpretations-it-rests-on.md`.
+    pub verdict_under_lenient_readings: Verdict,
     /// The flash and scene change failures in the order they began. Where
     /// several begin at the same frame, the flash limit of luminance flashes
     /// comes first, then the limits of a relaxed tier in the order flashes,
@@ -293,6 +369,51 @@ pub struct Analysis {
     pub viewing_condition: ViewingCondition,
     /// One result per selected rule set, in the order they were selected.
     pub results: Vec<RuleSetResult>,
+}
+
+impl RuleSetResult {
+    /// The interpretations of the rule set whose lenient reading alone
+    /// removes the finding with the outcome `lenient`.
+    pub fn rests_on(
+        &self,
+        lenient: LenientOutcome,
+    ) -> impl Iterator<Item = &'static Interpretation> + use<> {
+        self.rule_set
+            .evaluated()
+            .filter(move |&(_, reading)| lenient.rests_on.contains(reading))
+            .map(|(interpretation, _)| interpretation)
+    }
+
+    /// The interpretations the verdict relied on that can decide a finding
+    /// of `kind` and whose lenient reading psecheck evaluates.
+    pub fn evaluated_for(&self, kind: Findings) -> impl Iterator<Item = &Interpretation> {
+        self.relied_on_for(kind).filter(|interpretation| {
+            matches!(
+                self.rule_set.lenient_of(interpretation),
+                Lenient::Evaluated(_)
+            )
+        })
+    }
+
+    /// The interpretations the verdict relied on that can decide a finding
+    /// of `kind` and have a lenient reading that psecheck does not evaluate,
+    /// because it needs a second stage.
+    pub fn not_evaluated_for(&self, kind: Findings) -> impl Iterator<Item = &Interpretation> {
+        self.relied_on_for(kind).filter(|interpretation| {
+            matches!(
+                self.rule_set.lenient_of(interpretation),
+                Lenient::NeedsASecondStage(_)
+            )
+        })
+    }
+
+    /// The interpretations the verdict relied on that can decide a finding
+    /// of `kind`.
+    fn relied_on_for(&self, kind: Findings) -> impl Iterator<Item = &Interpretation> {
+        self.interpretations
+            .iter()
+            .filter(move |interpretation| interpretation.applies_to.contains(kind))
+    }
 }
 
 impl Analysis {
@@ -657,6 +778,9 @@ struct CountingStage {
     /// the transition limit itself, and the one of a relaxed tier. Sorted,
     /// each once.
     limits: Vec<u32>,
+    /// The fewest frames between leading edges that a rule set counting
+    /// here reads leniently, when one does.
+    leading_edges: Option<u32>,
     merge_interval: Option<Interval>,
     admission: AdmissionRule,
     admitter: Admitter,
@@ -806,8 +930,14 @@ struct Judged {
 
 impl Judged {
     /// A failure of this one frame for a limit that is measured on the
-    /// whole frame.
-    fn failure(self, found: Found, area_pixels: u64, bounds: Bounds) -> Failure {
+    /// whole frame, with what the lenient readings do to it.
+    fn failure(
+        self,
+        found: Found,
+        area_pixels: u64,
+        bounds: Bounds,
+        lenient: LenientOutcome,
+    ) -> Failure {
         found.failure(
             self.at,
             OverTheLimit {
@@ -817,6 +947,7 @@ impl Judged {
             },
             self.frame_pixels,
             self.balanced,
+            lenient,
         )
     }
 
@@ -839,14 +970,16 @@ struct Found {
 
 impl Found {
     /// A failure of the one frame at `at`, where `over` breaks the limit as
-    /// a share of `region_pixels` and `balanced` of the frame's transitions
-    /// in the flash area are balanced.
+    /// a share of `region_pixels`, `balanced` of the frame's transitions in
+    /// the flash area are balanced, and `lenient` says what the lenient
+    /// readings do to it.
     fn failure(
         self,
         at: FrameTime,
         over: OverTheLimit,
         region_pixels: u64,
         balanced: Option<BalancedTransitions>,
+        lenient: LenientOutcome,
     ) -> Failure {
         Failure {
             kind: self.kind,
@@ -860,6 +993,7 @@ impl Found {
             bounds: over.bounds,
             window: over.window,
             balanced_transitions: balanced,
+            lenient,
         }
     }
 }
@@ -1009,6 +1143,65 @@ struct TierUse {
     broke_a_limit: bool,
 }
 
+/// One unbroken span of frames in which the flash area is over the area
+/// limit of a rule set with a relaxed tier, under a combination of lenient
+/// readings: its flashing dates the same way as a [`TierUse`] does.
+#[derive(Clone, Copy, Debug)]
+struct LenientTierUse {
+    since: Timestamp,
+    until: Timestamp,
+}
+
+/// A combination of the lenient readings that change a relaxed tier: of the
+/// direction, and of the date of flashing from a full ring.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct TierReadings {
+    direction_never_expires: bool,
+    from_the_oldest_run: bool,
+}
+
+impl TierReadings {
+    /// The combinations other than the reading applied, in the order of
+    /// [`TierState::lenient`].
+    const LENIENT: [Self; 3] = [
+        Self {
+            direction_never_expires: true,
+            from_the_oldest_run: false,
+        },
+        Self {
+            direction_never_expires: false,
+            from_the_oldest_run: true,
+        },
+        Self {
+            direction_never_expires: true,
+            from_the_oldest_run: true,
+        },
+    ];
+
+    fn of(readings: Readings) -> Self {
+        Self {
+            direction_never_expires: readings.contains(LenientReading::DirectionNeverExpires),
+            from_the_oldest_run: readings.contains(LenientReading::DurationFromTheOldestRun),
+        }
+    }
+
+    fn pixels(self) -> RunReadings {
+        RunReadings {
+            direction_never_expires: self.direction_never_expires,
+            leading_edges_apart: false,
+        }
+    }
+}
+
+/// Which limits of a relaxed tier one frame breaks under one combination of
+/// readings.
+#[derive(Clone, Copy, Debug, Default)]
+struct TierBreaks {
+    flashes: bool,
+    strength: bool,
+    duration: bool,
+}
+
 /// The relaxed tier of one rule set, with what was found so far.
 #[derive(Debug)]
 struct TierState {
@@ -1026,10 +1219,20 @@ struct TierState {
     strength: Spans,
     duration: Spans,
     warnings: Vec<Warning>,
+    /// The use of the tier that includes the newest frame under each
+    /// combination of [`TierReadings::LENIENT`], in its order.
+    lenient: [Option<LenientTierUse>; TierReadings::LENIENT.len()],
+    /// The lenient readings the rule set evaluates.
+    evaluated: Vec<LenientReading>,
 }
 
 impl TierState {
-    fn new(tier: RelaxedTier, strength: StrengthLimit, pixels: usize) -> Self {
+    fn new(
+        tier: RelaxedTier,
+        strength: StrengthLimit,
+        pixels: usize,
+        evaluated: Vec<LenientReading>,
+    ) -> Self {
         Self {
             tier,
             strengths: RunStrengths::new(pixels, strength),
@@ -1040,6 +1243,8 @@ impl TierState {
             strength: Spans::default(),
             duration: Spans::default(),
             warnings: Vec::new(),
+            lenient: [None; TierReadings::LENIENT.len()],
+            evaluated,
         }
     }
 
@@ -1079,6 +1284,8 @@ impl TierState {
             for spans in [&mut self.flashes, &mut self.strength, &mut self.duration] {
                 spans.track(None);
             }
+            // A lenient reading has no more pixels over the limit.
+            self.lenient = [None; TierReadings::LENIENT.len()];
             return;
         };
         self.decided = true;
@@ -1090,7 +1297,7 @@ impl TierState {
             Some(tier_use) => tier_use,
             open @ None => {
                 let since = counter
-                    .flashing_since(entry_runs, window_from)
+                    .flashing_since(entry_runs, window_from, RunReadings::default(), false)
                     .expect("the flash area has a pixel");
                 self.dated_from_a_full_ring |= since.ring_was_full;
                 open.insert(TierUse {
@@ -1104,20 +1311,8 @@ impl TierState {
                 })
             }
         };
-        let reported = gate.reports(newest.at);
-        if reported {
-            let warning = tier_use.warning.get_or_insert(Warning {
-                kind: WarningKind::RelaxedTier,
-                clause: self.tier.clause,
-                start: newest.at,
-                end: newest.at,
-                area_pixels: area.pixels,
-                region_pixels: newest.frame_pixels,
-                bounds,
-            });
-            warning.end = newest.at;
-            warning.area_pixels = warning.area_pixels.max(area.pixels);
-            warning.bounds = warning.bounds.union(bounds);
+        if gate.reports(newest.at) {
+            tier_use.warn(self.tier.clause, newest, area.pixels, bounds);
         }
         if flashing.run_started {
             tier_use.until = newest.at;
@@ -1133,11 +1328,16 @@ impl TierState {
         let fast = counter.flash_area(runs_over(self.tier.transition_limit()), window_from, bands);
         let too_fast = newest.over(fast, rule.area).map(|bounds| {
             let found = found(Limit::RelaxedFlashes, self.tier.transition_limit() + 1);
-            newest.failure(found, fast.pixels, bounds)
+            newest.failure(found, fast.pixels, bounds, LenientOutcome::REMAINS)
         });
         let too_strong = newest.over(flashing.strong, rule.area).map(|bounds| {
             let found = found(Limit::RelaxedStrength, entry_transitions);
-            newest.failure(found, flashing.strong.pixels, bounds)
+            newest.failure(
+                found,
+                flashing.strong.pixels,
+                bounds,
+                LenientOutcome::REMAINS,
+            )
         });
         let (since, until) = (tier_use.since, tier_use.until);
         let too_long = clock
@@ -1148,13 +1348,195 @@ impl TierState {
                     since: gate.clip(since),
                     until: gate.clip(until),
                 };
-                newest.failure(found(limit, entry_transitions), area.pixels, bounds)
+                newest.failure(
+                    found(limit, entry_transitions),
+                    area.pixels,
+                    bounds,
+                    LenientOutcome::REMAINS,
+                )
             });
         tier_use.broke_a_limit |= too_fast.is_some() || too_strong.is_some() || too_long.is_some();
+        let breaks = self.track_lenient(
+            &LenientInputs {
+                rule,
+                counter,
+                area,
+                fast,
+                strong: flashing.strong,
+                run_started: flashing.run_started,
+                run_started_without_pauses: flashing.run_started_without_pauses,
+                clock,
+                newest,
+            },
+            entry_runs,
+        );
+        let too_fast = self.with_lenient(too_fast, &breaks, |breaks| breaks.flashes);
+        let too_strong = self.with_lenient(too_strong, &breaks, |breaks| breaks.strength);
+        let too_long = self.with_lenient(too_long, &breaks, |breaks| breaks.duration);
         self.flashes.track(gate.pass(too_fast));
         self.strength.track(gate.pass(too_strong));
         self.duration.track(gate.pass(too_long));
     }
+
+    /// The spans of the tier's failures, in the order of its limits, and its
+    /// warnings, once every frame is tracked.
+    ///
+    /// When no use of the tier was dated from a full ring, the verdict does
+    /// not rely on `relaxed-duration-from-the-start-of-the-second`, so the
+    /// failures are read together without its lenient reading, even where
+    /// it would change a use under the lenient reading of the direction.
+    /// Without it, the direction is the only reading that changes the tier,
+    /// and a failure is gone together exactly when that one alone removes it.
+    fn into_spans(self) -> (Vec<Spans>, Vec<Warning>) {
+        const _: () = assert!(
+            TierReadings::LENIENT.len() == 3,
+            "two readings change the tier: a third needs its own place here"
+        );
+        let mut spans = vec![self.flashes, self.strength, self.duration];
+        if !self.dated_from_a_full_ring {
+            let failures = spans
+                .iter_mut()
+                .flat_map(|spans| spans.closed.iter_mut().chain(spans.open.as_mut()));
+            for failure in failures {
+                failure.lenient.removed_together = failure
+                    .lenient
+                    .rests_on
+                    .contains(LenientReading::DirectionNeverExpires);
+            }
+        }
+        (spans, self.warnings)
+    }
+
+    /// Takes the newest frame, whose flash area is over the area limit, into
+    /// the uses of the tier under each combination of
+    /// [`TierReadings::LENIENT`], and says which limits it breaks under each.
+    fn track_lenient(
+        &mut self,
+        inputs: &LenientInputs<'_>,
+        entry_runs: usize,
+    ) -> [TierBreaks; TierReadings::LENIENT.len()] {
+        let &LenientInputs {
+            rule,
+            counter,
+            area,
+            fast,
+            strong,
+            run_started,
+            run_started_without_pauses,
+            clock,
+            newest,
+        } = inputs;
+        let mut breaks = [TierBreaks::default(); TierReadings::LENIENT.len()];
+        for (index, readings) in TierReadings::LENIENT.into_iter().enumerate() {
+            let pixels = readings.pixels();
+            let is_over = |area: FlashArea| {
+                rule.area
+                    .is_exceeded(area.pixels_under(pixels), newest.frame_pixels)
+            };
+            if !is_over(area) {
+                self.lenient[index] = None;
+                continue;
+            }
+            let tier_use = match &mut self.lenient[index] {
+                Some(tier_use) => tier_use,
+                open @ None => {
+                    let since = counter
+                        .flashing_since(
+                            entry_runs,
+                            newest.window_from,
+                            pixels,
+                            readings.from_the_oldest_run,
+                        )
+                        .expect("the flash area has a pixel");
+                    open.insert(LenientTierUse {
+                        since: clock.timestamp_of(since.frame),
+                        until: newest.at.timestamp,
+                    })
+                }
+            };
+            let started = if readings.direction_never_expires {
+                run_started_without_pauses
+            } else {
+                run_started
+            };
+            if started {
+                tier_use.until = newest.at.timestamp;
+            }
+            breaks[index] = TierBreaks {
+                flashes: is_over(fast),
+                strength: is_over(strong),
+                duration: clock.is_longer_apart(tier_use.since, tier_use.until, self.tier.longest),
+            };
+        }
+        breaks
+    }
+
+    /// `failure` with what the lenient readings the rule set evaluates do to
+    /// it. `limit` picks, from what [`TierState::track_lenient`] found under
+    /// each combination of [`TierReadings::LENIENT`], whether the frame
+    /// breaks the limit of the failure.
+    fn with_lenient(
+        &self,
+        failure: Option<Failure>,
+        breaks: &[TierBreaks; TierReadings::LENIENT.len()],
+        limit: fn(TierBreaks) -> bool,
+    ) -> Option<Failure> {
+        let still_breaks = |readings: Readings| {
+            let combination = TierReadings::of(readings);
+            if combination == TierReadings::of(Readings::NONE) {
+                return true;
+            }
+            let index = TierReadings::LENIENT
+                .iter()
+                .position(|&lenient| lenient == combination)
+                .expect("every combination of the tier's readings");
+            limit(breaks[index])
+        };
+        failure.map(|failure| Failure {
+            lenient: LenientOutcome::of_frame(&self.evaluated, still_breaks),
+            ..failure
+        })
+    }
+}
+
+impl TierUse {
+    /// Takes the newest frame, which is reported, into the warning of the
+    /// use, which it starts when it has none.
+    fn warn(&mut self, clause: &'static str, newest: Judged, area_pixels: u64, bounds: Bounds) {
+        let warning = self.warning.get_or_insert(Warning {
+            kind: WarningKind::RelaxedTier,
+            clause,
+            start: newest.at,
+            end: newest.at,
+            area_pixels,
+            region_pixels: newest.frame_pixels,
+            bounds,
+        });
+        warning.end = newest.at;
+        warning.area_pixels = warning.area_pixels.max(area_pixels);
+        warning.bounds = warning.bounds.union(bounds);
+    }
+}
+
+/// What the uses of a relaxed tier under lenient readings take from one
+/// frame.
+#[derive(Clone, Copy)]
+struct LenientInputs<'a> {
+    rule: &'a FlashRule,
+    counter: &'a Counter,
+    /// The pixels over the flash limit, which may use the tier.
+    area: FlashArea,
+    /// The pixels over the tier's flash limit.
+    fast: FlashArea,
+    /// The pixels over the flash limit with a strong run.
+    strong: FlashArea,
+    /// Whether a pixel over the flash limit started a run at this frame.
+    run_started: bool,
+    /// The same under the lenient reading of the direction, with the runs
+    /// that count under it.
+    run_started_without_pauses: bool,
+    clock: &'a Clock,
+    newest: Judged,
 }
 
 /// The scene changes of one rule set, with the failures found so far.
@@ -1216,6 +1598,9 @@ struct RuleState {
     pattern: Option<PatternRuleState>,
     /// Its warning for extended flashing, when the text names it.
     extended: Option<ExtendedFlashingState>,
+    /// The lenient readings it evaluates, each once, see
+    /// `docs/adr/0165-a-failure-says-which-interpretations-it-rests-on.md`.
+    evaluated: Vec<LenientReading>,
 }
 
 /// A flash area that breaks a rule set's limits at one frame.
@@ -1230,6 +1615,75 @@ impl RuleState {
     /// The pixels of the region the area limit is a share of.
     fn region_pixels(&self, frame_pixels: u64) -> u64 {
         self.window.map_or(frame_pixels, Window::pixels)
+    }
+
+    /// What the lenient readings the rule set evaluates do to a failure of
+    /// `kind` at a frame whose flash area `area`, with at least `runs` runs
+    /// in `counter`, breaks the flash limit under the reading psecheck
+    /// applies.
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "the inputs of `over_under` and the failure's kind; a struct would be built for this call alone"
+    )]
+    fn lenient_flash_failure(
+        &self,
+        kind: FlashKind,
+        area: FlashArea,
+        runs: usize,
+        counter: &Counter,
+        arrival: &Arrival,
+        frame: FrameSize,
+        scratch: &mut Scratch,
+    ) -> LenientOutcome {
+        LenientOutcome::of_frame(&self.evaluated, |readings| {
+            if kind == FlashKind::Red && readings.contains(LenientReading::NoRedRule) {
+                return false;
+            }
+            let pixels = run_readings(readings);
+            // The same pixels break the limit as under the reading applied.
+            if area.pixels_under(pixels) == area.pixels {
+                return true;
+            }
+            self.over_under(area, pixels, runs, counter, arrival, frame, scratch)
+        })
+    }
+
+    /// Whether the pixels of `area` that are over the limit under `pixels`
+    /// break the area limit, where they are fewer than under the reading
+    /// applied.
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "the inputs of `measure` and the readings; a struct would be built for this call alone"
+    )]
+    fn over_under(
+        &self,
+        area: FlashArea,
+        pixels: RunReadings,
+        runs: usize,
+        counter: &Counter,
+        arrival: &Arrival,
+        frame: FrameSize,
+        scratch: &mut Scratch,
+    ) -> bool {
+        let flash = &self.rule_set.luminance_flash;
+        let kept = area.pixels_under(pixels);
+        match (flash.area_test(), self.window) {
+            (AreaTest::EachTransition, _) => kept > 0,
+            (AreaTest::FlashArea, None) => flash.area.is_exceeded(kept, frame_pixels(frame)),
+            (AreaTest::FlashArea, Some(window)) => {
+                if !flash.area.is_exceeded(kept, window.pixels()) {
+                    return false;
+                }
+                let set = &mut scratch.set;
+                set.fill(
+                    frame.width,
+                    frame.height,
+                    counter.has_runs(runs, arrival.window_from, pixels),
+                );
+                let (densest, _) = set.densest_window(window.width, window.height);
+                flash.area.is_exceeded(u64::from(densest), window.pixels())
+            }
+        }
     }
 
     /// Whether the flash area `area` of a frame breaks the limits, and with
@@ -1269,7 +1723,7 @@ impl RuleState {
                 set.fill(
                     frame.width,
                     frame.height,
-                    counter.has_runs(runs, arrival.window_from),
+                    counter.has_runs(runs, arrival.window_from, RunReadings::default()),
                 );
                 let (pixels, place) = set.densest_window(window.width, window.height);
                 flash
@@ -1307,7 +1761,8 @@ impl RuleState {
         else {
             return;
         };
-        let area = counter.flash_area(runs, arrival.window_from, bands);
+        // A warning rests on no lenient reading.
+        let area = counter.flash_area_as_applied(runs, arrival.window_from, bands);
         let near = self
             .measure(area, runs, counter, arrival, frame, scratch)
             .map(|over| Near {
@@ -1346,6 +1801,16 @@ fn in_order(
     tier_warnings.extend(extended.into_iter().flat_map(ExtendedFlashingState::finish));
     tier_warnings.sort_by_key(|warning| warning.start.frame);
     tier_warnings
+}
+
+/// The lenient readings of `readings` that change which pixels are over a
+/// limit.
+fn run_readings(readings: Readings) -> RunReadings {
+    RunReadings {
+        direction_never_expires: readings.contains(LenientReading::DirectionNeverExpires),
+        leading_edges_apart: readings
+            .contains(LenientReading::LeadingEdgesFramesApart { frames: 0 }),
+    }
 }
 
 /// How many runs within the counting window put a pixel over
@@ -1472,75 +1937,90 @@ impl Analyzer {
         // condition only, so one serves every detector.
         let band = Band::new(viewing_condition, format.width, format.height);
         for rule_set in rule_sets {
-            let transfer = format.colour.transfer;
-            let model = PhotometricModel::for_content(transfer, rule_set.sdr_video_display);
-            let photometry = analyzer.photometry_stage(model, pixels);
-            // A red flash is counted within the limits of the luminance
-            // flash, see
-            // docs/adr/0068-a-red-flash-rule-holds-what-differs-from-the-luminance-rule.md
-            let rule = &rule_set.luminance_flash;
-            let red_rule = &rule_set.red_flash;
-            let critical_difference = rule.critical_difference_for(transfer);
-            let detection =
-                analyzer.detection_stage(photometry, critical_difference, rule.lookback);
-            // A relaxed tier and scene changes ask how strong a transition
-            // is.
-            analyzer.detections[detection].measures_origins |=
-                rule_set.relaxed_tier.is_some() || rule_set.scene_change.is_some();
-            let red_detection = analyzer.red_detection_stage(
-                photometry,
-                red_rule.chromaticity_distance,
-                rule.lookback,
-            );
-            let admission = AdmissionRule::of(rule, viewing_condition, &format);
-            // Red flashes have no tier and no warning for extended flashing.
-            let kinds = [
-                (
-                    FlashKind::Luminance,
-                    rule.clause,
-                    Detection::Luminance(detection),
-                    luminance_limits_asked(rule_set),
-                ),
-                (
-                    FlashKind::Red,
-                    red_rule.clause,
-                    Detection::Red(red_detection),
-                    [rule.transition_limit(), 0],
-                ),
-            ]
-            .map(|(kind, clause, detection, asked)| {
-                let counting = analyzer.counting_stage(detection, rule, asked, admission, pixels);
-                KindState::new(kind, clause, counting)
-            });
-            let pattern = rule_set.pattern.map(|pattern| {
-                analyzer.pattern_rule(pattern, photometry, critical_difference, band, pixels)
-            });
-            let window = window_of(rule.area.region, viewing_condition, &format);
-            let region = window.map_or(frame_pixels(frame), Window::pixels);
-            analyzer.rules.push(RuleState {
-                rule_set: *rule_set,
-                photometric_model: model,
-                detection,
-                red_detection,
-                window,
-                kinds,
-                tier: rule_set
-                    .relaxed_tier
-                    .map(|tier| TierState::new(tier, tier.strength_for(transfer), pixels)),
-                scene: rule_set.scene_change.map(|rule| SceneState {
-                    rule,
-                    changes: SceneChanges::new(rule, rule.strength_for(transfer)),
-                    spans: Spans::default(),
-                    largest: 0,
-                }),
-                pattern,
-                extended: rule_set
-                    .extended_flashing
-                    .map(|rule| ExtendedFlashingState::new(rule, region)),
-            });
+            analyzer.add_rule_set(rule_set, band, pixels);
         }
         analyzer.stand_in_for_merging_stages();
         Ok(analyzer)
+    }
+
+    /// Adds `rule_set` with the stages it reads, sharing those another rule
+    /// set added before asked for. `band` serves every pattern detector.
+    fn add_rule_set(&mut self, rule_set: &RuleSet, band: Band, pixels: usize) {
+        let transfer = self.format.colour.transfer;
+        let model = PhotometricModel::for_content(transfer, rule_set.sdr_video_display);
+        let photometry = self.photometry_stage(model, pixels);
+        // A red flash is counted within the limits of the luminance
+        // flash, see
+        // docs/adr/0068-a-red-flash-rule-holds-what-differs-from-the-luminance-rule.md
+        let rule = &rule_set.luminance_flash;
+        let red_rule = &rule_set.red_flash;
+        let critical_difference = rule.critical_difference_for(transfer);
+        let detection = self.detection_stage(photometry, critical_difference, rule.lookback);
+        // A relaxed tier and scene changes ask how strong a transition
+        // is.
+        self.detections[detection].measures_origins |=
+            rule_set.relaxed_tier.is_some() || rule_set.scene_change.is_some();
+        let red_detection =
+            self.red_detection_stage(photometry, red_rule.chromaticity_distance, rule.lookback);
+        let admission = AdmissionRule::of(rule, self.viewing_condition, &self.format);
+        // Red flashes have no tier and no warning for extended flashing.
+        let kinds = [
+            (
+                FlashKind::Luminance,
+                rule.clause,
+                Detection::Luminance(detection),
+                luminance_limits_asked(rule_set),
+            ),
+            (
+                FlashKind::Red,
+                red_rule.clause,
+                Detection::Red(red_detection),
+                [rule.transition_limit(), 0],
+            ),
+        ]
+        .map(|(kind, clause, detection, asked)| {
+            let counting = self.counting_stage(
+                detection,
+                rule,
+                asked,
+                admission,
+                rule_set.leading_edges_frames_apart(),
+                pixels,
+            );
+            KindState::new(kind, clause, counting)
+        });
+        let evaluated: Vec<LenientReading> =
+            rule_set.evaluated().map(|(_, reading)| reading).collect();
+        let pattern = rule_set.pattern.map(|pattern| {
+            let detector =
+                self.pattern_detector_for(pattern, photometry, critical_difference, band, pixels);
+            PatternRuleState::new(pattern, detector, evaluated.clone())
+        });
+        let window = window_of(rule.area.region, self.viewing_condition, &self.format);
+        let region = window.map_or(frame_pixels(self.frame), Window::pixels);
+        self.rules.push(RuleState {
+            rule_set: *rule_set,
+            photometric_model: model,
+            detection,
+            red_detection,
+            window,
+            kinds,
+            tier: rule_set.relaxed_tier.map(|tier| {
+                let strength = tier.strength_for(transfer);
+                TierState::new(tier, strength, pixels, evaluated.clone())
+            }),
+            scene: rule_set.scene_change.map(|rule| SceneState {
+                rule,
+                changes: SceneChanges::new(rule, rule.strength_for(transfer)),
+                spans: Spans::default(),
+                largest: 0,
+            }),
+            pattern,
+            extended: rule_set
+                .extended_flashing
+                .map(|rule| ExtendedFlashingState::new(rule, region)),
+            evaluated,
+        });
     }
 
     /// Splits the work on each frame over `threads` threads, which the
@@ -1587,16 +2067,16 @@ impl Analyzer {
         self.photometries.len() - 1
     }
 
-    /// The state of `pattern` on the pattern detector it reads, which
-    /// counts the pairs the rule asks about.
-    fn pattern_rule(
+    /// The index of the pattern detector `pattern` reads, which counts the
+    /// pairs the rule asks about.
+    fn pattern_detector_for(
         &mut self,
         pattern: PatternRule,
         photometry: usize,
         critical_difference: CriticalDifference,
         band: Band,
         pixels: usize,
-    ) -> PatternRuleState {
+    ) -> usize {
         let key = DetectorKey {
             photometry,
             critical_difference,
@@ -1607,7 +2087,7 @@ impl Analyzer {
         let detector = self.pattern_detector(key, band, pixels);
         self.patterns[detector].ask_for(pattern.stationary_pairs);
         self.patterns[detector].ask_for(pattern.changing_pairs);
-        PatternRuleState::new(pattern, detector)
+        detector
     }
 
     /// The index of the pattern detector with `key`, added when no rule set
@@ -1678,13 +2158,16 @@ impl Analyzer {
     /// The index of the counting stage that counts the transitions of
     /// `detection` within the limits of `rule` and under `admission`, in
     /// rings that can also tell when a pixel has more runs than each limit
-    /// of `asked` above 0, added when no rule set before asked for it.
+    /// of `asked` above 0, added when no rule set before asked for it. With
+    /// `leading_edges`, the rings also keep the close leading edges of that
+    /// many frames.
     fn counting_stage(
         &mut self,
         detection: Detection,
         rule: &FlashRule,
         asked: [u32; 2],
         admission: AdmissionRule,
+        leading_edges: Option<u32>,
         pixels: usize,
     ) -> usize {
         let transition_limit = rule.transition_limit();
@@ -1698,11 +2181,29 @@ impl Analyzer {
             // smaller ring, so one ring serves every limit of every rule set
             // that counts here. The rings are still empty here.
             let stage = &mut self.countings[index];
+            let mut changed = false;
             for limit in asked.into_iter().filter(|&limit| limit > 0) {
                 if let Err(at) = stage.limits.binary_search(&limit) {
                     stage.limits.insert(at, limit);
-                    stage.counter = Counter::new(self.format.width, pixels, &stage.limits);
+                    changed = true;
                 }
+            }
+            // The close leading edges change no count, so the rule sets
+            // that read them share the stage with those that do not.
+            if let Some(frames) = leading_edges {
+                assert!(
+                    stage.leading_edges.is_none_or(|stage| stage == frames),
+                    "one number of frames between leading edges per stage"
+                );
+                changed |= stage.leading_edges.replace(frames).is_none();
+            }
+            if changed {
+                stage.counter = Counter::new(
+                    self.format.width,
+                    pixels,
+                    &stage.limits,
+                    stage.leading_edges,
+                );
             }
             return index;
         }
@@ -1728,8 +2229,9 @@ impl Analyzer {
             },
             admitted: Vec::new(),
             waiting: None,
-            counter: Counter::new(self.format.width, pixels, &limits),
+            counter: Counter::new(self.format.width, pixels, &limits, leading_edges),
             limits,
+            leading_edges,
             stand_in: None,
         });
         self.countings.len() - 1
@@ -2091,10 +2593,15 @@ impl Analyzer {
                 transitions: scene.rule.run_limit + 1,
             };
             let area = scene.track_area(newest.window_from, taking_part.flatten());
-            scene.spans.track(
-                self.gate
-                    .pass(area.map(|area| newest.failure(found, area, whole_frame))),
-            );
+            let lenient = |pixels| {
+                let lenient = LenientOutcome::of_frame(&rule.evaluated, |readings| {
+                    scene
+                        .changes
+                        .are_over_the_limit_under(newest.window_from, run_readings(readings))
+                });
+                newest.failure(found, pixels, whole_frame, lenient)
+            };
+            scene.spans.track(self.gate.pass(area.map(lenient)));
         }
     }
 
@@ -2143,7 +2650,9 @@ impl Analyzer {
                 continue;
             }
             let stand_in = &self.countings[stand_in];
-            let (counter, admitter) = (stand_in.counter.clone(), stand_in.admitter.clone());
+            // A stage that merges fast flashes keeps no close leading edges.
+            let counter = stand_in.counter.clone().without_leading_edges();
+            let admitter = stand_in.admitter.clone();
             let stage = &mut self.countings[index];
             stage.counter = counter;
             stage.admitter = admitter;
@@ -2236,16 +2745,28 @@ impl Analyzer {
                             transitions: flash.transition_limit() + 1,
                         };
                         let region_pixels = rule.region_pixels(frame_pixels);
+                        let runs = runs_over(flash.transition_limit());
                         let failure = rule
                             .measure(
                                 area,
-                                runs_over(flash.transition_limit()),
+                                runs,
                                 &stage.counter,
                                 &arrival,
                                 self.frame,
                                 &mut self.scratch,
                             )
-                            .map(|over| found.failure(arrival.at, over, region_pixels, balanced));
+                            .map(|over| {
+                                let lenient = rule.lenient_flash_failure(
+                                    state.kind,
+                                    area,
+                                    runs,
+                                    &stage.counter,
+                                    &arrival,
+                                    self.frame,
+                                    &mut self.scratch,
+                                );
+                                found.failure(arrival.at, over, region_pixels, balanced, lenient)
+                            });
                         rule.kinds[kind].spans.track(gate.pass(failure));
                     }
                 }
@@ -2349,12 +2870,8 @@ impl Analyzer {
                 if let Some(tier) = &mut tier {
                     tier.close();
                 }
-                let (tier_spans, tier_warnings) = tier.map_or_else(Default::default, |tier| {
-                    (
-                        vec![tier.flashes, tier.strength, tier.duration],
-                        tier.warnings,
-                    )
-                });
+                let (tier_spans, tier_warnings) =
+                    tier.map_or_else(Default::default, TierState::into_spans);
                 let warnings = in_order(tier_warnings, rule.extended);
                 let scene = rule.scene.map(|scene| scene.spans);
                 let mut failures: Vec<Failure> = core::iter::once(luminance)
@@ -2373,6 +2890,10 @@ impl Analyzer {
                 RuleSetResult {
                     rule_set: rule.rule_set,
                     verdict: verdict(&failures, pattern.as_ref()),
+                    verdict_under_lenient_readings: verdict_under_lenient_readings(
+                        &failures,
+                        pattern.as_ref(),
+                    ),
                     failures,
                     warnings,
                     pattern,
@@ -2397,6 +2918,28 @@ fn verdict(failures: &[Failure], pattern: Option<&PatternResult>) -> Verdict {
         Verdict::Pass
     } else {
         Verdict::Fail
+    }
+}
+
+/// Pass when every failure and pattern failure is gone under the lenient
+/// readings evaluated together, else fail.
+fn verdict_under_lenient_readings(
+    failures: &[Failure],
+    pattern: Option<&PatternResult>,
+) -> Verdict {
+    let remains = failures
+        .iter()
+        .map(|failure| failure.lenient)
+        .chain(
+            pattern
+                .into_iter()
+                .flat_map(|pattern| pattern.failures.iter().map(|failure| failure.lenient)),
+        )
+        .any(|lenient| !lenient.removed_together);
+    if remains {
+        Verdict::Fail
+    } else {
+        Verdict::Pass
     }
 }
 

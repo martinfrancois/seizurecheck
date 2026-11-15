@@ -1,5 +1,5 @@
 {
-  "schema_version": "2.2",
+  "schema_version": "2.3",
   "tool_version": "0.1.0",
   "input": {
     "name": "clip.mp4",
@@ -38,6 +38,7 @@
       "kind": "standard",
       "analysis_version": 3,
       "verdict": "fail",
+      "verdict_under_lenient_readings": "fail",
       "provisional": false,
       "failures": [
         {
@@ -80,6 +81,12 @@
             "motion-counts-as-flashing"
           ],
           "rests_on_interpretation": false,
+          "rests_on": [],
+          "removed_under_lenient_readings": false,
+          "lenient_readings_evaluated": [],
+          "lenient_readings_not_evaluated": [
+            "flash-area-per-pixel"
+          ],
           "pattern": null,
           "balanced_transitions": {
             "transitions": 2400000,
@@ -123,10 +130,16 @@
             "limit": 0.25,
             "comparison": "more_than"
           },
-          "interpretations": [
+          "interpretations": [],
+          "rests_on_interpretation": true,
+          "rests_on": [
             "saturated-red"
           ],
-          "rests_on_interpretation": true,
+          "removed_under_lenient_readings": true,
+          "lenient_readings_evaluated": [
+            "saturated-red"
+          ],
+          "lenient_readings_not_evaluated": [],
           "pattern": null,
           "balanced_transitions": null
         }
@@ -136,17 +149,20 @@
         {
           "id": "flash-area-per-pixel",
           "title": "Flash area is the pixels that each exceed the limit",
-          "record": "docs/adr/0045-flash-area-is-the-pixels-that-each-exceed-the-limit.md"
+          "record": "docs/adr/0045-flash-area-is-the-pixels-that-each-exceed-the-limit.md",
+          "lenient_reading": "not_evaluated"
         },
         {
           "id": "motion-counts-as-flashing",
           "title": "Transitions are balanced where about as many pixels turned brighter as darker in the same frame. Motion makes such transitions, and so do lights that are lit in turn and noise. psecheck counts all of them as flashing. The still frames of the HTML report show which it is.",
-          "record": "docs/adr/0140-motion-stays-in-the-flash-count.md"
+          "record": "docs/adr/0140-motion-stays-in-the-flash-count.md",
+          "lenient_reading": "none"
         },
         {
           "id": "saturated-red",
           "title": "Saturated red has a red share of at least 0.8",
-          "record": "docs/adr/0016-iso-red-flash-definition-for-broadcast-standards.md"
+          "record": "docs/adr/0016-iso-red-flash-definition-for-broadcast-standards.md",
+          "lenient_reading": "evaluated"
         }
       ],
       "transition_counts": [
@@ -212,6 +228,7 @@
       "kind": "standard",
       "analysis_version": 1,
       "verdict": "fail",
+      "verdict_under_lenient_readings": "fail",
       "provisional": false,
       "failures": [
         {
@@ -256,6 +273,10 @@
           },
           "interpretations": [],
           "rests_on_interpretation": false,
+          "rests_on": [],
+          "removed_under_lenient_readings": false,
+          "lenient_readings_evaluated": [],
+          "lenient_readings_not_evaluated": [],
           "pattern": null,
           "balanced_transitions": {
             "transitions": 390000,
@@ -318,6 +339,7 @@
       "kind": "standard",
       "analysis_version": 1,
       "verdict": "pass",
+      "verdict_under_lenient_readings": "pass",
       "provisional": false,
       "failures": [],
       "warnings": [

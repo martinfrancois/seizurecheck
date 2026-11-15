@@ -122,13 +122,13 @@ dl.about dd { margin: 0; }
 <li>
 <p><span class="verdict fail">Fails</span> <a class="name" href="#rule-set-itu-r-bt1702-3">ITU-R BT.1702-3</a></p>
 <p>Luminance flashes: 8 transitions in one second (the limit is 6; more than 6 fails), over 25.2% of the frame (the limit is 25%; more than 25% fails), from 0:02.23 to 0:03.50. 1 more failure below.</p>
-
+<p class="note">The video would still fail under the lenient readings psecheck evaluates for this rule set.</p>
 </li>
 
 <li>
 <p><span class="verdict fail">Fails</span> <a class="name" href="#rule-set-wcag-2-3-1">WCAG 2.2 Success Criterion 2.3.1</a></p>
 <p>Luminance flashes: 8 transitions in one second (the limit is 6; more than 6 fails), over 25.7% of a 341 x 256 pixel window at column 800, row 400 (the limit is 25%; more than 25% fails), from 0:02.23 to 0:03.50.</p>
-<p class="note">The text has no pattern rule, so this verdict says nothing about patterns.</p>
+<p class="note">The text has no pattern rule, so this verdict says nothing about patterns.</p><p class="note">The video would still fail under the lenient readings psecheck evaluates for this rule set.</p>
 </li>
 
 <li>
@@ -150,7 +150,7 @@ dl.about dd { margin: 0; }
 <header>
 <h2 id="rule-set-itu-r-bt1702-3-heading">ITU-R BT.1702-3</h2>
 <p><span class="verdict fail">Fails</span> <span class="note">analysis version 3</span></p>
-
+<p class="note">The video would still fail under the lenient readings psecheck evaluates for this rule set.</p>
 
 <p>Light measured with a BT.1886 display, white at 200 cd/m2.</p>
 </header>
@@ -166,7 +166,7 @@ dl.about dd { margin: 0; }
 <li>Flash area: 25.2% of the frame (the limit is 25%; more than 25% fails)</li>
 
 </ul>
-
+<p class="rests-on">psecheck evaluates no lenient reading for this kind of failure. psecheck does not evaluate the lenient readings of flash-area-per-pixel, so the failure can still rest on one of them.</p>
 <p class="relies-on">61% of the transitions of this failure are balanced. Transitions are balanced where about as many pixels turned brighter as darker in the same frame. Motion makes such transitions, and so do lights that are lit in turn and noise. psecheck counts all of them as flashing. The still frames of the HTML report show which it is.</p>
 
 <div class="stills">
@@ -192,7 +192,7 @@ dl.about dd { margin: 0; }
 <li>Flash area: 50% of the frame (the limit is 25%; more than 25% fails)</li>
 
 </ul>
-<p class="rests-on">This failure rests on an interpretation alone: Saturated red has a red share of at least 0.8. Under the lenient reading the video would pass here.</p>
+<p class="rests-on">This failure rests on saturated-red alone: under its lenient reading, psecheck would not report it.</p>
 
 
 </article>
@@ -246,7 +246,7 @@ dl.about dd { margin: 0; }
 <header>
 <h2 id="rule-set-wcag-2-3-1-heading">WCAG 2.2 Success Criterion 2.3.1</h2>
 <p><span class="verdict fail">Fails</span> <span class="note">analysis version 1</span></p>
-<p class="note">The text has no pattern rule, so this verdict says nothing about patterns.</p>
+<p class="note">The text has no pattern rule, so this verdict says nothing about patterns.</p><p class="note">The video would still fail under the lenient readings psecheck evaluates for this rule set.</p>
 <p>Window of the area limit: 341 x 256 pixels of the frame.</p>
 <p>Light measured with the sRGB curve, white at 200 cd/m2.</p>
 </header>
@@ -262,7 +262,7 @@ dl.about dd { margin: 0; }
 <li>Flash area: 25.7% of a 341 x 256 pixel window at column 800, row 400 (the limit is 25%; more than 25% fails)</li>
 
 </ul>
-
+<p class="rests-on">psecheck evaluates no lenient reading for this kind of failure.</p>
 
 
 <div class="stills">
@@ -379,7 +379,7 @@ dl.about dd { margin: 0; }
 <dt>Colour</dt><dd>primaries bt709, transfer bt709, matrix bt709, limited range</dd>
 <dt>Viewing condition</dt><dd>default: a 1920 x 1080 CSS-pixel display that the video fills, with patterns seen from 3.2 picture heights</dd>
 <dt>Written by</dt><dd>psecheck 0.1.0</dd>
-<dt>Report format</dt><dd>JSON schema version 2.2</dd>
+<dt>Report format</dt><dd>JSON schema version 2.3</dd>
 
 </dl>
 </section>

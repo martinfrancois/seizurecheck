@@ -8,6 +8,10 @@ informed: [martinfrancois, Future maintainers and coding agents working on this 
 
 # Run rings hold frame numbers in one plane per ring place
 
+Narrowed by [ADR 0165](0165-a-failure-says-which-interpretations-it-rests-on.md): a run also
+marks whether it started after a pause, so the frame number is shifted left by two and the highest
+is 2^30 - 1, more than 99 days at 120 frames per second.
+
 ## Context and Problem Statement
 
 Counting keeps, for every pixel, the direction of its last transition and its newest runs, each

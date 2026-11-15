@@ -6,7 +6,7 @@
 //! `docs/adr/0086-a-relaxed-tier-measures-strength-and-duration-from-the-run-rings.md`.
 
 use super::clock::FrameNumber;
-use super::counting::{Counter, FlashArea};
+use super::counting::{Counter, FlashArea, RunReadings};
 use super::detection::Direction;
 use crate::rule_set::StrengthLimit;
 
@@ -18,6 +18,10 @@ pub(crate) struct Flashing {
     pub(crate) strong: FlashArea,
     /// Whether any of the pixels started a run at this frame.
     pub(crate) run_started: bool,
+    /// The same under the lenient reading of the direction, where a run
+    /// that started after a pause is no run, see
+    /// `docs/adr/0165-a-failure-says-which-interpretations-it-rests-on.md`.
+    pub(crate) run_started_without_pauses: bool,
 }
 
 /// How strong the newest runs of every pixel are, against one limit.
@@ -29,6 +33,10 @@ pub(crate) struct RunStrengths {
     /// Per pixel, the first frame of its newest run that is stronger than
     /// the limit, or 0 when it has had none.
     strong: Vec<FrameNumber>,
+    /// Per pixel, whether that run started after a pause. The ring can drop
+    /// the run while it is still inside the counting window, so this is kept
+    /// with the frame.
+    strong_after_a_pause: Vec<bool>,
 }
 
 impl RunStrengths {
@@ -38,6 +46,7 @@ impl RunStrengths {
             limit,
             before: vec![0; pixels],
             strong: vec![0; pixels],
+            strong_after_a_pause: vec![false; pixels],
         }
     }
 
@@ -67,6 +76,7 @@ impl RunStrengths {
             let brighter = before.max(luminance[pixel]);
             if self.limit.is_exceeded(darker, brighter) {
                 self.strong[pixel] = run;
+                self.strong_after_a_pause[pixel] = counter.started_after_a_pause(pixel, 0);
             }
         }
     }
@@ -83,12 +93,46 @@ impl RunStrengths {
         let mut flashing = Flashing {
             strong: FlashArea::default(),
             run_started: false,
+            run_started_without_pauses: false,
         };
+        if !counter.pauses_matter(window_from) {
+            // Without a pause inside the window every reading has the same
+            // runs.
+            counter.for_each_with_runs(runs, window_from, |pixel, column, row| {
+                flashing.run_started |= counter.run_frame(pixel, 0) == now;
+                if self.strong[pixel] >= window_from {
+                    flashing.strong.include(column, row);
+                }
+            });
+            flashing.run_started_without_pauses = flashing.run_started;
+            flashing.strong.under = [flashing.strong.pixels; RunReadings::COUNT];
+            return flashing;
+        }
+        let place = runs - 1;
         counter.for_each_with_runs(runs, window_from, |pixel, column, row| {
-            if self.strong[pixel] >= window_from {
+            let started = counter.run_frame(pixel, 0) == now;
+            flashing.run_started |= started;
+            let has_runs_without_pauses =
+                counter.run_counts_under(pixel, place, RunReadings::WITHOUT_PAUSES);
+            flashing.run_started_without_pauses |= started
+                && has_runs_without_pauses
+                && counter.run_counts_under(pixel, 0, RunReadings::WITHOUT_PAUSES);
+            let strong = self.strong[pixel];
+            if strong >= window_from {
+                // A strong run that started after a pause is no run under the
+                // lenient reading: its members continue a run older than the
+                // window, which is no strong run of the window. A newer
+                // strong run would have taken its place here.
+                let strong_without_pauses =
+                    has_runs_without_pauses && !self.strong_after_a_pause[pixel];
                 flashing.strong.include(column, row);
+                flashing.strong.count_under([
+                    true,
+                    strong_without_pauses,
+                    true,
+                    strong_without_pauses,
+                ]);
             }
-            flashing.run_started |= counter.run_frame(pixel, 0) == now;
         });
         flashing
     }

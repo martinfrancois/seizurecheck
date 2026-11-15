@@ -115,8 +115,9 @@ struct FailureView {
     area: String,
     /// What the pattern check found, for a pattern failure.
     found: Vec<String>,
-    rests_on: Option<String>,
-    /// What the failure relies on without resting on it alone.
+    /// Which interpretations the failure rests on, as [`lenient_readings`] says.
+    lenient: String,
+    /// What the failure relies on besides what its rule set relies on for every failure.
     relies_on: Option<String>,
     stills: Vec<StillView>,
 }
@@ -313,6 +314,7 @@ fn notes(rule_set: &RuleSetResult) -> Vec<&'static str> {
     if !rule_set.pattern_rule {
         notes.push("The text has no pattern rule, so this verdict says nothing about patterns.");
     }
+    notes.extend(verdict_under_lenient_readings(rule_set));
     notes
 }
 
@@ -687,13 +689,6 @@ fn failure_view(
                 .map(|interpretation| interpretation.title.as_str())
         })
         .collect();
-    let rests_on = failure.rests_on_interpretation.then(|| {
-        format!(
-            "This failure rests on an interpretation alone: {}. Under the lenient reading the \
-             video would pass here.",
-            titles.join("; ")
-        )
-    });
     FailureView {
         heading: format!(
             "{}, {} to {}",
@@ -707,7 +702,7 @@ fn failure_view(
         measurements: failure.measurements.iter().map(measurement).collect(),
         area: labelled_area(failure),
         found: failure.pattern_found_in_words(),
-        rests_on,
+        lenient: lenient_readings(failure),
         relies_on: relies_on(failure, &titles),
         stills: stills
             .iter()
@@ -719,11 +714,66 @@ fn failure_view(
     }
 }
 
-/// What the report says under a failure that names interpretations without resting on them
-/// alone: how many of its transitions are balanced, where it has the numbers, and then what each
-/// interpretation says, by its title.
+/// What the report says of the lenient readings of a failure: which interpretations it rests on
+/// alone, or whether the lenient readings psecheck evaluates remove it only together, or that it
+/// remains under all of them. A failure that remains names the interpretations whose lenient
+/// reading psecheck does not evaluate, so that nobody reads it as a failure that rests on no
+/// interpretation. Interpretations go by their identifiers, which the list of the rule set's
+/// interpretations gives with their titles.
+pub(crate) fn lenient_readings(failure: &Failure) -> String {
+    let evaluated = failure.lenient_readings_evaluated.join(", ");
+    let found = match failure.rests_on.as_slice() {
+        [id] => format!(
+            "This failure rests on {id} alone: under its lenient reading, psecheck would not \
+             report it."
+        ),
+        [] if failure.removed_under_lenient_readings => format!(
+            "No interpretation alone removes this failure, but psecheck would not report it \
+             under the lenient readings it evaluates for it read together: {evaluated}."
+        ),
+        [] if failure.lenient_readings_evaluated.is_empty() => {
+            "psecheck evaluates no lenient reading for this kind of failure.".to_owned()
+        }
+        [] => format!(
+            "This failure remains under every lenient reading psecheck evaluates for it: \
+             {evaluated}."
+        ),
+        ids => format!(
+            "This failure rests on each of {} alone: under the lenient reading of any one of \
+             them, psecheck would not report it.",
+            ids.join(", ")
+        ),
+    };
+    if failure.removed_under_lenient_readings || failure.lenient_readings_not_evaluated.is_empty() {
+        return found;
+    }
+    format!(
+        "{found} psecheck does not evaluate the lenient readings of {}, so the failure can still \
+         rest on one of them.",
+        failure.lenient_readings_not_evaluated.join(", ")
+    )
+}
+
+/// What the report says of the verdict under the lenient readings, for a rule set the video
+/// fails.
+pub(crate) fn verdict_under_lenient_readings(rule_set: &RuleSetResult) -> Option<&'static str> {
+    (rule_set.verdict == Verdict::Fail).then_some(match rule_set.verdict_under_lenient_readings {
+        Verdict::Pass => {
+            "The video would pass under the lenient readings psecheck evaluates for this rule \
+             set. The verdict is the one of the readings psecheck applies."
+        }
+        Verdict::Fail => {
+            "The video would still fail under the lenient readings psecheck evaluates for this \
+             rule set."
+        }
+    })
+}
+
+/// What the report says under a failure that names interpretations of its own: how many of its
+/// transitions are balanced, where it has the numbers, and then what each interpretation says,
+/// by its title.
 fn relies_on(failure: &Failure, titles: &[&str]) -> Option<String> {
-    if failure.rests_on_interpretation || titles.is_empty() {
+    if titles.is_empty() {
         return None;
     }
     let balanced = balanced_transitions(failure).map(|words| format!("{words}."));

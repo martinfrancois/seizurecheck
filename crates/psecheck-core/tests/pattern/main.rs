@@ -8,6 +8,7 @@
 //! values as literals.
 
 mod frame_rates;
+mod lenient_readings;
 mod motion;
 mod photometry;
 mod rule_sets;

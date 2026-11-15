@@ -4,7 +4,7 @@
 
 use psecheck_core::frame::FieldOrder;
 use psecheck_decode::{Notes, Options, VideoInfo};
-use psecheck_report::{Interpretation, Time};
+use psecheck_report::{Interpretation, LenientReading, Time};
 
 use crate::mapping::Clock;
 
@@ -107,15 +107,22 @@ pub fn interpretations(
             "docs/adr/0080-an-error-in-ffmpegs-log-ends-the-decoding.md",
         ));
     }
-    if info.video_streams > 1 {
-        found.push(interpretation(
+    found.extend(one_of_several_streams(info));
+    found.extend(picture_as_stored(info));
+    found
+}
+
+/// The stream analysed, when the file has more than one video stream.
+fn one_of_several_streams(info: &VideoInfo) -> Option<Interpretation> {
+    (info.video_streams > 1).then(|| Interpretation {
+        // Another stream is another video, not another reading of this one.
+        lenient_reading: LenientReading::None,
+        ..interpretation(
             "one-of-several-video-streams",
             several_streams(info),
             "docs/adr/0082-the-video-stream-is-the-one-ffmpeg-picks.md",
-        ));
-    }
-    found.extend(picture_as_stored(info));
-    found
+        )
+    })
 }
 
 /// The frames whose stored time did not rise and that the decoding times placed, with where they
@@ -214,11 +221,15 @@ fn several_streams(info: &VideoInfo) -> String {
     )
 }
 
+/// An interpretation of the decoder. It decides which pictures the analysis reads, so its
+/// lenient reading needs the file decoded again, which psecheck does not do, see
+/// `docs/adr/0165-a-failure-says-which-interpretations-it-rests-on.md`.
 fn interpretation(id: &str, title: String, record: &str) -> Interpretation {
     Interpretation {
         id: id.to_owned(),
         title,
         record: record.to_owned(),
+        lenient_reading: LenientReading::NotEvaluated,
     }
 }
 

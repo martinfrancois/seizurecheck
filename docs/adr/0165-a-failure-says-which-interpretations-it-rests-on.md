@@ -1,0 +1,267 @@
+---
+status: accepted
+date: 2026-11-15
+decision-makers: ["implementing coding agent; the owner delegated interpretations to the four-step interpretation procedure on 2026-11-13, and the coordinator chose the option on 2026-11-15"]
+consulted: []
+informed: [martinfrancois, Future maintainers and coding agents working on this repository]
+---
+
+# A failure says which interpretations it rests on
+
+## Context and Problem Statement
+
+Step 4 of the [four-step procedure](0015-four-step-procedure-for-interpretations.md) asks that a
+report says where a verdict rests on an open reading. The lenient reading of an interpretation is
+the reading of the text under which the fewest videos fail. Until now no failure said whether it
+rests on one: [ADR 0110](0110-the-report-says-where-the-cores-result-is-incomplete.md) left
+`rests_on_interpretation` false, because the core listed interpretations per rule set and not per
+failure ([issue 34](https://github.com/martinfrancois/psecheck/issues/34)).
+
+psecheck applies 54 interpretations across its six rule sets. For some, the lenient reading can be
+told from what the stages already hold: a run that started only because the pixel's last direction
+had expired, the leading edges of a pixel, the kind of a failure. For others it needs a stage to run
+a second time with other numbers, which would double its cost. Which lenient readings does
+psecheck evaluate, how exactly, and what may the report claim about the others?
+
+## Decision Drivers
+
+* The verdict stays the one of the readings psecheck applies
+  ([ADR 0007](0007-definite-verdict-per-standard-and-version.md)). The lenient readings add fields
+  and change no verdict, failure, count or area.
+* The report never claims more than was evaluated. A failure that remains under every evaluated
+  reading must not read as one that rests on no interpretation.
+* A failure rests on a reading only when that reading alone removes it, computed exactly, never
+  estimated.
+* At most 5% more time and 10% more memory at 1920 by 1080 with all six rule sets.
+* One source in the code for each interpretation's class, and a test that keeps this record and the
+  code the same.
+
+## Considered Options
+
+* Evaluate the readings the stages can tell apart, and name the rest
+* Run a second stage for every lenient reading
+* Name every interpretation a failure relied on, without evaluating
+
+## Decision Outcome
+
+Chosen option: "Evaluate the readings the stages can tell apart, and name the rest", because it
+gives an exact answer for eight readings, at a cost within the drivers but on the flashing
+pictures, and names the readings it
+does not evaluate where a failure remains, so a report claims nothing it did not measure.
+
+Each interpretation has one of four classes, in its constant in
+`crates/psecheck-core/src/rule_set/interpretation.rs`:
+
+* Evaluated exactly. Each failure says whether it rests on it.
+* Applied reading is the lenient one. The record named in the table decided the reading, and the
+  other reading would fail more videos.
+* Not evaluated: it needs a second run of a stage, which the table names. Option B, a second stage
+  behind an option that is off by default, is
+  [issue 94](https://github.com/martinfrancois/psecheck/issues/94).
+* No reading to test: the text leaves no other reading that psecheck could measure.
+
+`RuleSet::lenient_of` gives the class of an interpretation under a rule set. It is the
+interpretation's own class, but for `four-rule-sets-judge-patterns`: leaving the pattern rule out
+is a lenient reading only where the rule's numbers come from outside its text, ITU-R and NHK/JBA.
+
+A failure is a span of frames. A lenient reading removes it when no frame of the span breaks the
+limit under that reading. The failure rests on the readings that each remove it alone, and it says
+whether the evaluated readings of the interpretations the verdict relied on remove it together.
+The rule set says whether every failure is gone under them together: the verdict under the
+lenient readings.
+
+The eight evaluated readings and how the stages tell them apart:
+
+* `runs-in-a-half-open-second`: a run that a transition started only because the pixel's last
+  direction had expired carries a mark in its ring place. Such a run is always the oldest of any
+  counting window that holds it, so the lenient count is the count without it. The mark takes one
+  bit of the frame number, so the highest frame number is 2^30 - 1, more than 99 days at 120 frames
+  per second. A later frame ends the analysis with no verdict and exit code 2.
+* `nine-frames-are-360-ms`: each counting stage Ofcom reads, one for luminance and one for red
+  flashes, keeps per pixel and direction the older run of the newest pair of runs in that
+  direction less than 9 frames apart, 8 bytes per pixel from the first transition the stage sees.
+  A flash's leading edge can be its rise or its fall, so a pixel over the count passes when one of
+  its directions has no such pair inside the counting window.
+* `red-flash-by-the-iso-definition`: a red flash failure goes, under ITU-R, Ofcom and NHK/JBA.
+* `relaxed-duration-from-the-start-of-the-second`: the relaxed tier keeps a second use of the tier
+  per combination with the direction reading, dated from the oldest run of a full ring. When no
+  use was dated from a full ring, the verdict does not rely on this interpretation, and a failure
+  of the tier is gone together only when the direction reading alone removes it.
+* `four-rule-sets-judge-patterns`, `pattern-recommendation-is-a-failure`,
+  `nhk-jba-pattern-numbers-from-itu-r` and `changing-tiles-count-toward-the-stationary-limit`:
+  the pattern rule holds each pattern against its limit under each combination of the two area
+  readings, more than half of the frame and the changing tiles apart. Leaving the rule out and a
+  breach as a warning remove every pattern failure.
+
+The report says, per failure, in the HTML report and the summary:
+
+* "This failure rests on `<id>` alone: under its lenient reading, psecheck would not report it."
+  "alone" is said only when one reading by itself removes the failure.
+* "No interpretation alone removes this failure, but psecheck would not report it under the lenient
+  readings it evaluates for it read together: `<ids>`."
+* "This failure rests on each of `<ids>` alone: under the lenient reading of any one of them,
+  psecheck would not report it."
+* "This failure remains under every lenient reading psecheck evaluates for it: `<ids>`.", or for a
+  kind of failure no evaluated reading can decide, "psecheck evaluates no lenient reading for this
+  kind of failure."
+
+A failure that remains then gets "psecheck does not evaluate the lenient readings of `<ids>`, so
+the failure can still rest on one of them." That sentence names the interpretations of the rule
+set that can decide this kind of failure, that the verdict relied on, and whose lenient reading is
+not evaluated, with the decoder's.
+
+Per rule set the video fails: "The video would pass under the lenient readings psecheck evaluates
+for this rule set." or "The video would still fail under the lenient readings psecheck evaluates
+for this rule set." Never a bare "would pass".
+
+The JSON report, schema version 2.3, adds `verdict_under_lenient_readings` to a rule set, and
+`rests_on`, `removed_under_lenient_readings`, `lenient_readings_evaluated` and
+`lenient_readings_not_evaluated` to a failure. `rests_on_interpretation` is true when `rests_on`
+names one. Each interpretation gets `lenient_reading`: `evaluated`, `applied`, `not_evaluated` or
+`none`. The report refuses a failure that rests on a reading the list does not class as evaluated,
+and a verdict under the lenient readings that contradicts the failures.
+
+`motion-counts-as-flashing` is outside the mechanism. Its lenient reading would take motion out of
+the count, and psecheck can't tell motion from flashing: the two readings measured for that were
+not adopted ([ADR 0140](0140-motion-stays-in-the-flash-count.md),
+[ADR 0156](0156-a-shift-test-with-a-return-test-is-not-adopted-either.md)). So it has no reading to
+test, and a failure keeps the note of
+[ADR 0158](0158-a-luminance-flash-failure-says-how-many-of-its-transitions-balance.md) on its
+balanced transitions instead.
+
+The decoder's interpretations, which the command adds to a rule set's list, decide which pictures
+the analysis reads, so their lenient readings need the file decoded again or read another way: they
+are not evaluated,
+and every failure that remains names them. `one-of-several-video-streams` has no reading to test,
+because another stream is another video.
+
+The new fields change no line the result digests pin, which name their fields one by one, so the
+digests and the analysis versions of
+[ADR 0032](0032-tool-version-and-analysis-version-per-standard.md) stay as they are.
+
+### Consequences
+
+* Good, because a reader sees per failure which open reading decides it, and per rule set whether
+  the evaluated readings would pass the video.
+* Good, because a failure that remains under them names the readings psecheck does not evaluate,
+  so nobody reads it as resting on no interpretation.
+* Bad, because 34 of the readings are not evaluated, among them every reading of the photometry and
+  the pattern scan, so a failure can rest on one of them unseen until
+  [issue 94](https://github.com/martinfrancois/psecheck/issues/94) is done.
+* Bad, because the flashing pictures, where every pixel changes at every frame, take 6.4 and 7.2%
+  more instructions per frame, over the 5% of the drivers. The coordinating agent, to which the
+  owner delegated the choice, accepted this on 2026-11-15: the still, pan and noise pictures stay
+  within the drivers, the reading that costs most, Ofcom's nine frames, is the one an audit found
+  deciding a failure, and the close pair per direction, 0.8 and 0.6 points of it, is what a
+  correct claim costs, since a leading edge can be a rise or a fall.
+  [Issue 100](https://github.com/martinfrancois/psecheck/issues/100) has a way to save part of it.
+* Bad, because a file with more than 2^30 - 1 frames gives no verdict.
+* Neutral, because each counting stage Ofcom reads holds 8 bytes more per pixel once it sees a
+  transition.
+
+### Confirmation
+
+`the_record_gives_every_interpretation_the_class_the_code_gives_it` in
+`crates/psecheck-core/tests/rule_set.rs` reads the table below and fails when it and the code
+differ, also when an interpretation is missing from the table. The tests in
+`crates/psecheck-core/tests/flash/lenient_readings.rs` and
+`crates/psecheck-core/tests/pattern/lenient_readings.rs` give, per evaluated reading, a video that
+fails as applied and passes under the reading, one that fails under both, and a pair case where
+one exists. `a_failure_under_both_readings_lists_the_readings_not_evaluated` pins the readings a
+remaining failure names.
+
+## Pros and Cons of the Options
+
+### Evaluate the readings the stages can tell apart, and name the rest
+
+The stages keep what tells the lenient readings apart where that is cheap, and the report names
+the readings it does not evaluate.
+
+* Good, because the answer is exact where it is given.
+* Good, because it stays within the cost the drivers allow, but on pictures where every pixel
+  changes at every frame.
+* Bad, because most readings stay unevaluated.
+
+### Run a second stage for every lenient reading
+
+Every lenient reading runs its stage again with its own numbers.
+
+* Good, because every failure would say what it rests on.
+* Bad, because a second photometry, transition detection or pattern check doubles the cost of the
+  stage, and some readings change several stages at once.
+
+### Name every interpretation a failure relied on, without evaluating
+
+Each failure lists the interpretations of its kind, with no lenient evaluation.
+
+* Good, because it costs nothing.
+* Bad, because it says nothing about which reading decides the failure, which step 4 asks for.
+
+## More Information
+
+The table gives every interpretation, the reading psecheck applies, its lenient reading, the
+class, the record that decided it and the rule sets it has that class under.
+`four-rule-sets-judge-patterns` has a row per class.
+
+| Interpretation | Applied reading | Lenient reading | Class | Source | Rule sets |
+| --- | --- | --- | --- | --- | --- |
+| `srgb-content-on-a-200-cd-m2-screen` | sRGB curve on a screen with white at 200 cd/m2 | a dimmer screen, such as the 80 cd/m2 of the sRGB standard, which turns the same code values into smaller changes | not evaluated: needs a second photometry | [ADR 0042](0042-photometric-model-per-standard-and-content-type.md) | ITU-R, Ofcom, ISO, NHK/JBA |
+| `sdr-video-on-a-bt1886-display` | BT.1886 display, white at 200 cd/m2, black at 0 | a dimmer display or a raised black | not evaluated: needs a second photometry | [ADR 0042](0042-photometric-model-per-standard-and-content-type.md) | ITU-R, WCAG, NHK/JBA |
+| `sdr-video-on-the-ofcom-table` | curve fitted to the voltage table of the Ofcom Guidance Notes | a dimmer display than the table's | not evaluated: needs a second photometry | [ADR 0042](0042-photometric-model-per-standard-and-content-type.md) | Ofcom, ISO |
+| `pq-at-its-absolute-luminance` | the luminance the PQ curve codes, with no tone mapping | the content tone mapped to the peak of a real display | not evaluated: needs a second photometry | [ADR 0090](0090-hdr-signals-end-at-their-nominal-peak-and-ignore-their-metadata.md) | ITU-R, Ofcom, WCAG, ISO, Trace, NHK/JBA |
+| `hlg-on-a-1000-cd-m2-display` | the BT.2100 reference display with its peak at 1,000 cd/m2 | a dimmer HLG display | not evaluated: needs a second photometry | [ADR 0090](0090-hdr-signals-end-at-their-nominal-peak-and-ignore-their-metadata.md) | ITU-R, Ofcom, WCAG, ISO, Trace, NHK/JBA |
+| `no-hdr-rule-so-the-sdr-limits-apply` | the SDR limits apply to the displayed luminance of HDR content | none: the limits are in displayed luminance and exempt no content | no reading to test | [ADR 0042](0042-photometric-model-per-standard-and-content-type.md) | Ofcom, ISO |
+| `hdr-limits-of-the-understanding-page` | from 160 cd/m2 on, a Michelson contrast of 1/17 or greater | more than 1/17, as Guideline 1 of ITU-R words it | not evaluated: needs a second transition detection | [ADR 0042](0042-photometric-model-per-standard-and-content-type.md) | WCAG |
+| `transition-within-66-ms` | a new high or low that reaches the critical difference within 66 ms | a shorter time to reach it, which finds fewer transitions | not evaluated: needs a second transition detection | [ADR 0043](0043-a-transition-reaches-the-critical-difference-within-66-ms.md) | ITU-R, Ofcom, WCAG, ISO, Trace, NHK/JBA |
+| `consecutive-frames-are-always-compared` | two consecutive frames are compared however far apart they are | frames further apart than 66 ms are not compared | not evaluated: needs a second transition detection | [ADR 0064](0064-the-frame-before-is-always-inside-the-lookback.md) | ITU-R, Ofcom, WCAG, ISO, Trace, NHK/JBA |
+| `runs-in-a-half-open-second` | a transition in the direction of the last one, a second or more later, starts a run | the last direction never expires: that transition continues the run before | evaluated exactly | [ADR 0157](0157-a-pixels-last-direction-expires-after-the-counting-window.md) | ITU-R, Ofcom, WCAG, ISO, Trace, NHK/JBA |
+| `pacing-follows-from-the-count` | the allowance for flashes far enough apart has no test of its own | the same: such flashes never exceed the count | applied reading is the lenient one | [ADR 0157](0157-a-pixels-last-direction-expires-after-the-counting-window.md) | ITU-R, Ofcom |
+| `nine-frames-are-360-ms` | the 9 frames are 360 ms, 9 frames at 25 frames per second | 9 frames of the video: a pixel whose leading edges in one direction are each 9 frames apart passes at any frame rate | evaluated exactly | [ADR 0157](0157-a-pixels-last-direction-expires-after-the-counting-window.md) | Ofcom |
+| `guideline-1-decides-the-bright-image-boundary` | from 160 cd/m2 on, a Michelson contrast of more than 1/17 | the same: the 1/17 or more of the note under Figure 3 finds more | applied reading is the lenient one | [ADR 0052](0052-itu-r-guideline-1-wording-decides-the-hdr-flash-boundary.md) | ITU-R |
+| `flash-area-is-counted-per-pixel` | the pixels that each saw too many transitions within one second, at any time in it | only pixels that changed at the same time, which needs another count | not evaluated: needs a second count | [ADR 0045](0045-flash-area-is-the-pixels-that-each-exceed-the-limit.md) | ITU-R, Ofcom, WCAG, ISO, NHK/JBA |
+| `motion-counts-as-flashing` | motion counts as flashing | outside the mechanism, see below | no reading to test | [ADR 0140](0140-motion-stays-in-the-flash-count.md) | ITU-R, Ofcom, WCAG, ISO, Trace, NHK/JBA |
+| `the-whole-frame-is-analysed` | the whole frame, with no border trimmed for overscan | none: the texts name the screen, and a trimmed border is no reading of them | no reading to test | [ADR 0036](0036-analyse-the-whole-frame.md) | ITU-R, Ofcom, ISO, NHK/JBA |
+| `fast-flashes-merge` | flashes at 65 per second or faster merge into two transitions | fast flashes left out, or counted apart from the slower ones | not evaluated: needs a second count | [ADR 0047](0047-fast-flashes-merge-under-iso-and-the-trace-proposal.md) | ISO |
+| `red-flash-by-the-iso-definition` | ISO's red flash definition, within the limits of luminance flashes | no red flash fails: the text has no red limit of its own | evaluated exactly | [ADR 0016](0016-iso-red-flash-definition-for-broadcast-standards.md) | ITU-R, Ofcom, NHK/JBA |
+| `red-on-linear-light-counted-apart` | red share and chromaticity from linear light, red flashes counted apart | red measured another way, or counted together with luminance flashes | not evaluated: needs a second transition detection | [ADR 0048](0048-red-flashes-use-linear-light-and-count-apart-from-luminance.md) | ITU-R, Ofcom, WCAG, ISO, Trace, NHK/JBA |
+| `red-against-black-counts` | a change between saturated red and black is a red transition | black, which has no chromaticity, gives no red transition | not evaluated: needs a second transition detection | [ADR 0048](0048-red-flashes-use-linear-light-and-count-apart-from-luminance.md) | ITU-R, Ofcom, WCAG, ISO, Trace, NHK/JBA |
+| `fast-flashes-within-15-ms-merge` | a transition 15 ms or less after the last counted one takes its place | a longer merge interval | not evaluated: needs a second count | [ADR 0047](0047-fast-flashes-merge-under-iso-and-the-trace-proposal.md) | Trace |
+| `transitions-pass-a-synchrony-gate` | a transition counts when changes in its direction within 20 ms fill the area in a window | a stricter gate | not evaluated: needs a second window search | [ADR 0046](0046-trace-2024-admits-transitions-through-a-synchrony-gate.md) | Trace |
+| `window-scales-with-the-frame` | the window scaled to a display of 1920 by 1080 CSS pixels | a window that covers more of the frame, as on a smaller display | not evaluated: needs a second window search | [ADR 0049](0049-flash-area-windows-scale-with-the-frame.md) | WCAG, Trace |
+| `ten-degree-field-as-a-square` | a square with the area of a circle of 10 degrees | a larger window | not evaluated: needs a second window search | [ADR 0070](0070-a-stated-viewing-condition-is-a-screen-in-millimetres-seen-head-on.md) | WCAG, Trace |
+| `fine-balanced-patterns-do-not-count` | a transition in a fine balanced pattern does not count | the same: counting it would fail more | applied reading is the lenient one | [ADR 0055](0055-wcag-fine-balanced-patterns-by-a-block-and-balance-test.md) | WCAG |
+| `percentages-are-shares-of-the-sdr-peak` | 10 and 20 percent are 20 and 40 cd/m2 | shares of a brighter peak, which give larger differences | not evaluated: needs a second transition detection | [ADR 0050](0050-nhk-jba-limits-in-candela-with-a-relaxed-tier-and-scene-changes.md) | NHK/JBA |
+| `hdr-reading-for-pq-and-hlg-content` | the guideline's HDR reading for all PQ and HLG content | the same: the SDR reading finds more | applied reading is the lenient one | [ADR 0050](0050-nhk-jba-limits-in-candela-with-a-relaxed-tier-and-scene-changes.md) | NHK/JBA |
+| `relaxed-tier-above-three-flashes` | more than 3 flashes pass within the relaxed tier | the same: without the tier more fail | applied reading is the lenient one | [ADR 0050](0050-nhk-jba-limits-in-candela-with-a-relaxed-tier-and-scene-changes.md) | NHK/JBA |
+| `relaxed-duration-from-the-start-of-the-second` | a full ring dates the flashing from the first frame of its second | the flashing begins with the oldest run the ring holds | evaluated exactly | [ADR 0086](0086-a-relaxed-tier-measures-strength-and-duration-from-the-run-rings.md) | NHK/JBA |
+| `scene-change-on-most-of-the-frame` | 80% of the pixels with a strong transition, counted like one pixel | a larger share of the frame | not evaluated: needs a second transition detection | [ADR 0050](0050-nhk-jba-limits-in-candela-with-a-relaxed-tier-and-scene-changes.md) | NHK/JBA |
+| `red-has-no-relaxed-tier` | red flashes fail above 3 within one second | the relaxed tier for red flashes too | not evaluated: needs a second count | [ADR 0016](0016-iso-red-flash-definition-for-broadcast-standards.md) | NHK/JBA |
+| `four-rule-sets-judge-patterns` | the pattern rule applies with numbers from outside its text | the rule gives no numbers, so no pattern fails | evaluated exactly | [ADR 0093](0093-four-rule-sets-judge-regular-patterns-with-itu-r-numbers-for-nhk-jba.md) | ITU-R, NHK/JBA |
+| `four-rule-sets-judge-patterns` | the pattern rule applies | none: the text states the limits | no reading to test | [ADR 0093](0093-four-rule-sets-judge-regular-patterns-with-itu-r-numbers-for-nhk-jba.md) | Ofcom, ISO |
+| `nhk-jba-pattern-numbers-from-itu-r` | ITU-R's 40% and 25% of the frame | most of the screen: more than half of the frame | evaluated exactly | [ADR 0093](0093-four-rule-sets-judge-regular-patterns-with-itu-r-numbers-for-nhk-jba.md) | NHK/JBA |
+| `pattern-recommendation-is-a-failure` | a breach of 5.3.1 is a failure | a breach is a warning, because 5.3.1 is a recommendation | evaluated exactly | [ADR 0093](0093-four-rule-sets-judge-regular-patterns-with-itu-r-numbers-for-nhk-jba.md) | ISO |
+| `stripes-differ-by-the-flash-critical-difference` | stripes differ by the flash critical difference | a larger difference | not evaluated: needs a second pattern check | [ADR 0094](0094-stripes-count-when-they-differ-by-the-flash-critical-difference.md) | ITU-R, Ofcom, ISO, NHK/JBA |
+| `every-edge-needs-the-critical-difference` | every edge reaches the critical difference on its own | stripes of equal luminance as well | not evaluated: needs a second pattern check | [ADR 0094](0094-stripes-count-when-they-differ-by-the-flash-critical-difference.md) | ITU-R, Ofcom, ISO, NHK/JBA |
+| `clearly-discernible-is-difference-and-band` | critical difference and the band | a larger difference or a narrower band | not evaluated: needs a second pattern check | [ADR 0094](0094-stripes-count-when-they-differ-by-the-flash-critical-difference.md) | ITU-R, Ofcom, ISO, NHK/JBA |
+| `pattern-band-0-41-to-18-5-cycles-per-degree` | 0.41 to 18.5 cycles per degree | a narrower band | not evaluated: needs a second pattern check | [ADR 0095](0095-pattern-band-of-0-41-to-18-5-cycles-per-degree.md) | ITU-R, Ofcom, ISO, NHK/JBA |
+| `pattern-default-viewing-distance` | 3.2 picture heights | another distance, which moves stripes out of the band | not evaluated: needs a second pattern check | [ADR 0022](0022-pattern-viewing-distance-default.md) | ITU-R, Ofcom, ISO, NHK/JBA |
+| `pattern-band-ends-widened` | band ends widened by up to 8.6% | band ends not widened | not evaluated: needs a second pattern check | [ADR 0095](0095-pattern-band-of-0-41-to-18-5-cycles-per-degree.md) | ITU-R, Ofcom, ISO, NHK/JBA |
+| `patterns-are-chains-of-edges` | chains of edges of similar spacing | none: the texts give no other measurable definition | no reading to test | [ADR 0096](0096-find-patterns-by-chains-of-edges-along-scan-lines.md) | ITU-R, Ofcom, ISO, NHK/JBA |
+| `periods-may-differ-by-3-8` | neighbouring periods differ by one sample or 3/8 | a smaller difference | not evaluated: needs a second pattern check | [ADR 0096](0096-find-patterns-by-chains-of-edges-along-scan-lines.md) | ITU-R, Ofcom, ISO, NHK/JBA |
+| `any-stripes-count` | any stripes count, k stripes on a plain surround are k pairs | only even stripes count | not evaluated: needs a second pattern check | [ADR 0096](0096-find-patterns-by-chains-of-edges-along-scan-lines.md) | ITU-R, Ofcom, ISO, NHK/JBA |
+| `stripes-continue-on-the-next-line` | 7/10 of the pixels with a chain continue on the next line | a higher share | not evaluated: needs a second pattern check | [ADR 0096](0096-find-patterns-by-chains-of-edges-along-scan-lines.md) | ITU-R, Ofcom, ISO, NHK/JBA |
+| `a-stripe-the-frame-edge-cuts-counts` | a stripe the frame edge cuts counts | it does not count | not evaluated: needs a second pattern check | [ADR 0096](0096-find-patterns-by-chains-of-edges-along-scan-lines.md) | ITU-R, Ofcom, ISO, NHK/JBA |
+| `no-kind-of-picture-is-exempt` | fences, blinds, brick and cloth count | none: the texts name no exception | no reading to test | [ADR 0096](0096-find-patterns-by-chains-of-edges-along-scan-lines.md) | ITU-R, Ofcom, ISO, NHK/JBA |
+| `checkerboards-are-not-counted` | checkerboards are not counted | the same: counting them would fail more | applied reading is the lenient one | [ADR 0097](0097-checkerboards-are-not-counted.md) | ITU-R, Ofcom, NHK/JBA |
+| `a-checkerboard-has-crossing-chains` | half the chains along rows and columns, half along both diagonals | a looser test that finds more checkerboards | not evaluated: needs a second pattern check | [ADR 0097](0097-checkerboards-are-not-counted.md) | ITU-R, Ofcom, ISO, NHK/JBA |
+| `a-pattern-counts-after-half-a-second` | a pattern counts after 0.5 s on screen | a longer time on screen | not evaluated: needs a second pattern check | [ADR 0098](0098-a-pattern-counts-once-it-has-been-on-screen-for-half-a-second.md) | ITU-R, Ofcom, NHK/JBA |
+| `a-short-absence-makes-a-flashing-pattern` | a gap under 0.5 s keeps the time on screen | a gap starts the time on screen again | not evaluated: needs a second pattern check | [ADR 0098](0098-a-pattern-counts-once-it-has-been-on-screen-for-half-a-second.md) | ITU-R, Ofcom, ISO, NHK/JBA |
+| `pattern-area-is-one-connected-pattern` | each connected pattern on its own | the same: adding them up would fail more | applied reading is the lenient one | [ADR 0099](0099-pattern-area-is-the-pixels-of-one-connected-pattern.md) | ITU-R, Ofcom, ISO, NHK/JBA |
+| `patterns-are-one-when-tiles-touch` | one pattern where tiles share a side | smaller tiles, which split patterns | not evaluated: needs a second pattern check | [ADR 0099](0099-pattern-area-is-the-pixels-of-one-connected-pattern.md) | ITU-R, Ofcom, ISO, NHK/JBA |
+| `motion-classes-from-polarity-flips` | tile classes by light-dark flips within 0.5 s | a stricter test for changing tiles | not evaluated: needs a second pattern check | [ADR 0100](0100-pattern-motion-classes-from-polarity-flips.md) | ITU-R, Ofcom, ISO, NHK/JBA |
+| `changing-tiles-count-toward-the-stationary-limit` | changing tiles count toward the stationary limit | they count toward the changing limit alone | evaluated exactly | [ADR 0100](0100-pattern-motion-classes-from-polarity-flips.md) | ITU-R, Ofcom, ISO, NHK/JBA |
+
+The cost is in [`docs/performance.md`](../performance.md#the-lenient-readings): no more
+instructions per frame on a still picture, 0.3% more on a pan, and 6.4 to 7.2% more on the
+flashing pictures, where every pixel changes at every frame. Each counting stage Ofcom reads holds
+8 bytes more per pixel.

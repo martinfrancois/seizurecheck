@@ -41,6 +41,7 @@ so a new rate or kind of content is added in one place.
 | Flash area: a quarter of the frame and one pixel more | 30 and 25: one frame's pixels | not timed | every kind at 25 |
 | WCAG and Trace windows | 30 and 25: one frame's pixels | not timed | every kind at 25 |
 | Red flash count | every rate | yes | every kind |
+| Ofcom's 9 frames read leniently as frames of the video: 9 frames apart and 8 | every rate | yes | sRGB: frames, which the content can't move |
 | Red share of 0.8 and chromaticity distance of 0.2 | 30 and 25: two frames' colour | not timed | sRGB at both; PQ and HLG at 25 |
 | Red flash area | 30 and 25 | not timed | every kind at 25 |
 | Fast flashes merged at 1/65 s (ISO) and 15 ms (Trace) | 120, 129, 130, 144, 240; at 60 and below transitions in one direction are 33 ms apart or more | yes | sRGB |

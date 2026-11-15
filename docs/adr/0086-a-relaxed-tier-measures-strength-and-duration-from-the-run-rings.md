@@ -8,6 +8,10 @@ informed: [martinfrancois, Future maintainers and coding agents working on this 
 
 # A relaxed tier measures strength and duration from the run rings
 
+Narrowed by [ADR 0165](0165-a-failure-says-which-interpretations-it-rests-on.md): the tier also
+keeps, per pixel, whether its newest strong run started after a pause, one byte more, so that the
+lenient reading of the direction is exact once the ring has dropped that run.
+
 ## Context and Problem Statement
 
 [ADR 0050](0050-nhk-jba-limits-in-candela-with-a-relaxed-tier-and-scene-changes.md) reads rule

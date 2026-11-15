@@ -19,6 +19,7 @@ mod fine_patterns;
 mod frame_rates;
 mod generated_digest;
 mod hdr;
+mod lenient_readings;
 mod luminance;
 mod motion_acceptance;
 mod moving_flashes;

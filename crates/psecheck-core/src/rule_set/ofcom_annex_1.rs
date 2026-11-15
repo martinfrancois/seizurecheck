@@ -125,6 +125,8 @@ pub const OFCOM_ANNEX_1: RuleSet = RuleSet {
         flowing_exempt: true,
         // The text is silent on checkerboards; ISO's note decides by step 1a.
         checkerboards_exempt: true,
+        // Paragraphs 5 and 5.1 state the stripe pairs and areas.
+        limits_in_the_rule: true,
         interpretations: PATTERN_INTERPRETATIONS,
     }),
     extended_flashing: Some(ExtendedFlashing::of_clause("Annex 1, paragraph 2")),

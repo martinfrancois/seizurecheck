@@ -136,34 +136,6 @@ count ends before it starts.
 - **WHEN** a failure starts at 3 s and ends at 2 s
 - **THEN** no report is written and the error names the rule set
 
-### Requirement: Interpretations relied on
-
-Each rule set's entry SHALL list every interpretation its verdict relied on, with its
-identifier, a title and its record, and the report SHALL refuse a failure or warning that names
-one its entry lacks. The command SHALL mark no failure as resting on an interpretation alone
-until the analysis says which do (ADR 0110). Issue 34 will change this. Refer to ADR 0014.
-
-#### Scenario: A failure rests on an interpretation alone
-
-- **WHEN** the report is given a red flash failure of ITU-R BT.1702-3 that names the saturated red
-  interpretation and is marked as resting on an interpretation alone
-- **THEN** the report writes both
-
-#### Scenario: A failure names an interpretation the rule set does not list
-
-- **WHEN** a failure or a warning names an interpretation that its rule set's entry does not list
-- **THEN** no report is written and the error names the rule set and the interpretation
-
-#### Scenario: A failure rests on an interpretation it does not name
-
-- **WHEN** a failure is marked as resting on an interpretation alone and names none
-- **THEN** no report is written and the error names the rule set
-
-#### Scenario: The command marks no failure as resting on an interpretation
-
-- **WHEN** the command writes a report with a failure
-- **THEN** the failure is not marked as resting on an interpretation alone
-
 ### Requirement: Warnings are apart from the verdict
 
 Each rule set's entry SHALL list its warnings apart from its failures, such as extended flashing,
@@ -800,3 +772,56 @@ other build. Refer to ADR 0161
 
 - **WHEN** the program is built without `cargo xtask dist`
 - **THEN** the HTML report links its records under `blob/main/docs/adr/`
+
+### Requirement: Interpretations relied on and their lenient readings
+
+Each rule set's entry SHALL list every interpretation its verdict relied on, with its
+identifier, a title, its record and whether its lenient reading is evaluated, applied, not
+evaluated or not there to test. The report SHALL refuse a failure or warning that names one its
+entry lacks. Refer to ADR 0014 and ADR 0165.
+
+#### Scenario: A failure names an interpretation the rule set does not list
+
+- **WHEN** a failure or a warning names an interpretation that its rule set's entry does not list
+- **THEN** no report is written and the error names the rule set and the interpretation
+
+#### Scenario: A failure rests on a reading that is not evaluated
+
+- **WHEN** a failure rests on an interpretation that its entry does not class as evaluated
+- **THEN** no report is written and the error names the rule set and the interpretation
+
+### Requirement: A failure says what the lenient readings do to it
+
+Each failure SHALL give the interpretations it rests on, whether the lenient readings remove it
+together, and the readings evaluated and not evaluated for it. Each rule set SHALL give its verdict
+under the lenient readings. Refer to ADR 0165.
+
+#### Scenario: A failure rests on an interpretation alone
+
+- **WHEN** the report is given a red flash failure of ITU-R BT.1702-3 that rests on the saturated
+  red interpretation
+- **THEN** the report writes that the failure rests on it alone, and the HTML report says that
+  under its lenient reading psecheck would not report it
+
+#### Scenario: A failure marked as resting on no interpretation it names
+
+- **WHEN** a failure's `rests_on_interpretation` disagrees with its `rests_on`
+- **THEN** no report is written and the error names the rule set
+
+#### Scenario: A verdict under the lenient readings against the failures
+
+- **WHEN** a rule set's verdict under the lenient readings is a pass and one of its failures
+  remains under them, or it is a fail and every failure is removed
+- **THEN** no report is written and the error names the rule set
+
+#### Scenario: A failure that remains
+
+- **WHEN** a failure remains under every evaluated reading
+- **THEN** the HTML report names the readings psecheck does not evaluate for it and says the
+  failure can still rest on one of them
+
+#### Scenario: A rule set under the lenient readings
+
+- **WHEN** a rule set fails and every failure is removed under the lenient readings
+- **THEN** the HTML report says the video would pass under the lenient readings psecheck
+  evaluates for this rule set, and that the verdict is the one of the readings psecheck applies

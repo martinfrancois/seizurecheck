@@ -27,7 +27,9 @@ use crate::photometry::{
 };
 
 pub(crate) use interpretation::MOTION_COUNTS_AS_FLASHING;
-pub use interpretation::{EvidenceNote, Interpretation, ReliedOn};
+pub use interpretation::{
+    EvidenceNote, Findings, Interpretation, Lenient, LenientReading, Readings, ReliedOn, Stage,
+};
 pub use iso_9241_391::ISO_9241_391;
 pub use itu_r_bt1702::ITU_R_BT1702_3;
 pub use nhk_jba::NHK_JBA_2020;
@@ -776,6 +778,11 @@ pub struct PatternRule {
     pub flowing_exempt: bool,
     /// Whether checkerboards are not counted.
     pub checkerboards_exempt: bool,
+    /// Whether the rule itself states its limits, as Ofcom's paragraph 5 and ISO 9241-391 5.3.1
+    /// do. Under the lenient reading of `four-rule-sets-judge-patterns` a rule set whose limits
+    /// come from elsewhere, an informative attachment or another standard, judges no pattern,
+    /// see `docs/adr/0093-four-rule-sets-judge-regular-patterns-with-itu-r-numbers-for-nhk-jba.md`.
+    pub limits_in_the_rule: bool,
     /// The interpretations a pattern verdict under this rule can rely on.
     pub interpretations: &'static [Interpretation],
 }
@@ -815,4 +822,68 @@ pub struct RuleSet {
     pub extended_flashing: Option<ExtendedFlashing>,
     /// The interpretations a verdict under this rule set can rely on.
     pub interpretations: &'static [Interpretation],
+}
+
+impl RuleSet {
+    /// Every interpretation of the rule set and of its pattern rule.
+    pub fn all_interpretations(&self) -> impl Iterator<Item = &'static Interpretation> + use<> {
+        let pattern = self
+            .pattern
+            .map_or(&[][..], |pattern| pattern.interpretations);
+        self.interpretations.iter().chain(pattern)
+    }
+
+    /// The class of the lenient reading of `interpretation` under this rule
+    /// set, see `docs/adr/0165-a-failure-says-which-interpretations-it-rests-on.md`.
+    /// It is the interpretation's own, but for leaving the pattern rule out:
+    /// a rule set whose text states the pattern limits has no such reading.
+    #[must_use]
+    pub fn lenient_of(&self, interpretation: &Interpretation) -> Lenient {
+        match interpretation.lenient {
+            Lenient::Evaluated(LenientReading::PatternRuleLeftOut)
+                if self
+                    .pattern
+                    .is_some_and(|pattern| pattern.limits_in_the_rule) =>
+            {
+                Lenient::NoLenientReading
+            }
+            lenient @ (Lenient::Evaluated(_)
+            | Lenient::AppliedIsLenient
+            | Lenient::NeedsASecondStage(_)
+            | Lenient::NoLenientReading) => lenient,
+        }
+    }
+
+    /// The interpretations whose lenient reading psecheck evaluates for this
+    /// rule set, each with that reading.
+    pub fn evaluated(
+        &self,
+    ) -> impl Iterator<Item = (&'static Interpretation, LenientReading)> + use<> {
+        let rule_set = *self;
+        self.all_interpretations()
+            .filter_map(
+                move |interpretation| match rule_set.lenient_of(interpretation) {
+                    Lenient::Evaluated(reading) => Some((interpretation, reading)),
+                    Lenient::AppliedIsLenient
+                    | Lenient::NeedsASecondStage(_)
+                    | Lenient::NoLenientReading => None,
+                },
+            )
+    }
+
+    /// The fewest frames between leading edges that the lenient reading of
+    /// one of its interpretations accepts, when it has such a reading.
+    #[must_use]
+    pub fn leading_edges_frames_apart(&self) -> Option<u32> {
+        self.evaluated().find_map(|(_, reading)| match reading {
+            LenientReading::LeadingEdgesFramesApart { frames } => Some(frames),
+            LenientReading::DirectionNeverExpires
+            | LenientReading::NoRedRule
+            | LenientReading::PatternRuleLeftOut
+            | LenientReading::PatternOverMostOfTheFrame { .. }
+            | LenientReading::PatternBreachIsAWarning
+            | LenientReading::ChangingTilesApart
+            | LenientReading::DurationFromTheOldestRun => None,
+        })
+    }
 }
