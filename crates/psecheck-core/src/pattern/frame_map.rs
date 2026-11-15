@@ -5,6 +5,7 @@
 //! the stripes, so the map of a frame depends on that frame alone.
 
 use core::cmp::{Ordering, Reverse};
+use core::ops::Range;
 
 use super::band::{CHAIN_PERIOD_UNITS, PERIOD_UNITS};
 use super::scan::{Chains, DIRECTIONS, Direction, LEAST_PAIRS};
@@ -119,6 +120,14 @@ impl Tiles {
     pub(crate) fn of(self, column: usize, row: usize) -> usize {
         (row / self.side) * self.columns + column / self.side
     }
+
+    /// The tiles that hold the `rows` rows from row `first_row` on, in order. `rows` is at least
+    /// one.
+    pub(crate) fn of_rows(self, first_row: usize, rows: usize) -> Range<usize> {
+        let first = first_row / self.side * self.columns;
+        let end = (first_row + rows - 1) / self.side * self.columns + self.columns;
+        first..end
+    }
 }
 
 /// The pixels of a frame that the coherence or the checkerboard test dropped although their
@@ -165,33 +174,45 @@ struct TileTests {
     continued_from: [u64; NEIGHBOURS.len()],
 }
 
-/// The tile tests of the rows of tiles that one band of rows reaches.
-struct BandTests {
+/// A value per tile for the rows of tiles that one band of rows reaches. A step on the bands
+/// fills one per band from the band's own pixels.
+#[derive(Clone)]
+pub(crate) struct BandTiles<T> {
+    tiles: Tiles,
     /// The index of the band's first tile.
     first: usize,
-    tests: Vec<TileTests>,
+    values: Vec<T>,
 }
 
-impl BandTests {
-    /// No counts yet for the band of `rows` rows from row `first_row`.
-    fn new(tiles: Tiles, first_row: usize, rows: usize) -> Self {
-        let first_tile_row = first_row / tiles.side;
-        let last_tile_row = (first_row + rows - 1) / tiles.side;
+impl<T: Clone + Default> BandTiles<T> {
+    /// Default values for the tiles that hold the `rows` rows from row `first_row` on.
+    pub(crate) fn new(tiles: Tiles, first_row: usize, rows: usize) -> Self {
+        let reached = tiles.of_rows(first_row, rows);
         Self {
-            first: first_tile_row * tiles.columns,
-            tests: vec![TileTests::default(); (last_tile_row - first_tile_row + 1) * tiles.columns],
+            tiles,
+            first: reached.start,
+            values: vec![T::default(); reached.len()],
         }
     }
 
-    /// The counts of the tile that holds the pixel at `column` and `row`.
-    fn of(&mut self, tiles: Tiles, column: usize, row: usize) -> &mut TileTests {
-        &mut self.tests[tiles.of(column, row) - self.first]
+    /// The value of the tile that holds the pixel at `column` and `row`.
+    pub(crate) fn of(&mut self, column: usize, row: usize) -> &mut T {
+        &mut self.values[self.tiles.of(column, row) - self.first]
+    }
+
+    /// Adds the values to `sums`, which holds a value per tile of the frame, with `add`. A tile
+    /// can lie in several bands; called on the bands in their order, never in the order the
+    /// threads finished, it gives the same sums on any number of threads.
+    pub(crate) fn add_into(&self, sums: &mut [T], add: impl Fn(&mut T, &T)) {
+        for (sum, value) in sums[self.first..].iter_mut().zip(&self.values) {
+            add(sum, value);
+        }
     }
 }
 
 impl TileTests {
     /// Adds the counts of `other` to these.
-    fn add(&mut self, other: Self) {
+    fn add(&mut self, other: &Self) {
         self.strong += other.strong;
         self.agreeing += other.agreeing;
         for (sum, other) in self.continued_from.iter_mut().zip(other.continued_from) {
@@ -252,7 +273,7 @@ pub(crate) fn build(
     let height = out.len() / width;
     let of_bands = bands.map(out, |first, of_band| {
         let first_row = first / width;
-        let mut tests = BandTests::new(tiles, first_row, of_band.len() / width);
+        let mut tests = BandTiles::new(tiles, first_row, of_band.len() / width);
         for (row, of_row) in (first_row..).zip(of_band.chunks_exact_mut(width)) {
             for (column, map) in of_row.iter_mut().enumerate() {
                 *map = map_pixel(
@@ -269,10 +290,8 @@ pub(crate) fn build(
         tests
     });
     let mut tests = vec![TileTests::default(); tiles.count()];
-    for of_band in of_bands {
-        for (sum, of_band) in tests[of_band.first..].iter_mut().zip(of_band.tests) {
-            sum.add(of_band);
-        }
+    for of_band in &of_bands {
+        of_band.add_into(&mut tests, TileTests::add);
     }
     let kept: Vec<(bool, bool)> = tests
         .iter()
@@ -394,7 +413,7 @@ fn role(tile: usize, tests: &[TileTests], kept: &[(bool, bool)], tiles: Tiles) -
         .neighbours(tile)
         .filter(|&(_, neighbour)| {
             let mut block = own;
-            block.add(tests[neighbour]);
+            block.add(&tests[neighbour]);
             kept[neighbour] == (true, false) && tests[neighbour].fine > 0 && coherent(&block)
         })
         .min_by_key(|&(index, _)| Reverse(own.continued_from[index]))
@@ -413,7 +432,7 @@ fn map_pixel(
     (column, row): (usize, usize),
     tiles: Tiles,
     rule: MapRule,
-    tests: &mut BandTests,
+    tests: &mut BandTiles<TileTests>,
 ) -> MapPixel {
     let samples = DIRECTIONS.map(|direction| chains.at(direction, column, row));
     let strong = samples.map(|sample| sample.pairs >= rule.strong_pairs);
@@ -446,7 +465,7 @@ fn map_pixel(
         to_end: chain.to_end,
         period: chain.period,
     };
-    let tile = tests.of(tiles, column, row);
+    let tile = tests.of(column, row);
     tile.strong += 1;
     tile.fine += u64::from(fine);
     // The pixel `(dx, dy)` away when it is in the frame and its chain agrees with this one.

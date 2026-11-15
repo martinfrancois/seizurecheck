@@ -144,19 +144,27 @@ impl PatternDetector {
         // An absence counts as a gap while the frame after the last showing started less than
         // the time on screen ago.
         let gap_from = timeline.oldest_within(number, self.key.time_on_screen);
-        for (pixel, map) in self.map.iter().enumerate() {
-            self.returned[pixel] = false;
-            if map.pairs == 0 {
-                continue;
+        // Each pixel reads and writes only its own entries, so each band writes its own pixels.
+        let jobs = bands
+            .of(&self.map)
+            .zip(bands.of_mut(&mut self.first))
+            .zip(bands.of_mut(&mut self.last))
+            .zip(bands.of_mut(&mut self.returned))
+            .collect();
+        bands.run(jobs, |(((map, first), last), returned)| {
+            for (((map, first), last), returned) in map.iter().zip(first).zip(last).zip(returned) {
+                *returned = false;
+                if map.pairs == 0 {
+                    continue;
+                }
+                let gap = *last != 0 && *last + 1 >= gap_from;
+                *returned = gap && *last + 1 != number;
+                if !gap {
+                    *first = number;
+                }
+                *last = number;
             }
-            let last = self.last[pixel];
-            let gap = last != 0 && last + 1 >= gap_from;
-            self.returned[pixel] = gap && last + 1 != number;
-            if !gap {
-                self.first[pixel] = number;
-            }
-            self.last[pixel] = number;
-        }
+        });
         let window_from = timeline.oldest_within(number, super::motion::WINDOW);
         self.motion.push(
             number,
@@ -171,8 +179,13 @@ impl PatternDetector {
     }
 
     /// Measures the patterns of the frame scanned last, which ended at `end` in ticks of the
-    /// timeline. `None` when no frame waits.
-    pub(crate) fn measure(&mut self, end: i128, timeline: &Timeline) -> Option<Measured<'_>> {
+    /// timeline, on the threads of `bands`. `None` when no frame waits.
+    pub(crate) fn measure(
+        &mut self,
+        end: i128,
+        timeline: &Timeline,
+        bands: &Bands,
+    ) -> Option<Measured<'_>> {
         let pending = self.pending.take()?;
         let on_screen_from = timeline.newest_before(end, self.key.time_on_screen);
         area::find(
@@ -184,6 +197,7 @@ impl PatternDetector {
             self.width,
             self.tiles,
             &self.pairs,
+            bands,
             &mut self.area,
             &mut self.found,
         );

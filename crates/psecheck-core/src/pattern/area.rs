@@ -5,8 +5,9 @@
 //! searched in row order and sums are added in tile order, so the result does not depend on how
 //! the frame was scanned.
 
-use super::frame_map::{MapPixel, OPPOSITE, SIDES, TileRole, Tiles};
+use super::frame_map::{BandTiles, MapPixel, OPPOSITE, SIDES, TileRole, Tiles};
 use super::motion::Class;
+use crate::bands::Bands;
 use crate::flash::counting::Bounds;
 
 /// What the counted pixels of a set of tiles hold, at one pair count.
@@ -100,6 +101,9 @@ pub(crate) struct AreaScratch {
 /// is on screen when it became one at frame `on_screen_from` or before, as `first` holds.
 /// `pairs` are the pair counts asked for, the fewest first: a pattern tile has a pixel with the
 /// fewest. `roles` says which tiles join into patterns and which are the edge of one.
+///
+/// The pixels are summed on the threads of `bands`, band by band, and the sums of the bands add
+/// up in the order of the bands, so the result is the same on any number of threads.
 #[expect(
     clippy::too_many_arguments,
     reason = "one stage with its inputs; a struct for them would be built for this call alone"
@@ -113,6 +117,7 @@ pub(crate) fn find(
     width: usize,
     tiles: Tiles,
     pairs: &[u8],
+    bands: &Bands,
     scratch: &mut AreaScratch,
     out: &mut FramePatterns,
 ) {
@@ -122,20 +127,16 @@ pub(crate) fn find(
         counts.resize(tiles.count(), PixelStats::default());
     }
     out.patterns.clear();
+    let jobs = bands.of(map).zip(bands.of(first)).enumerate().collect();
+    let of_bands = bands.run(jobs, |(band, (map, first))| {
+        let first_row = Bands::first_row(band);
+        BandStats::of(map, first, first_row, on_screen_from, width, tiles, pairs)
+    });
     out.not_on_screen = 0;
-    for (pixel, (&map, &first)) in map.iter().zip(first).enumerate() {
-        if map.pairs == 0 {
-            continue;
-        }
-        if first > on_screen_from {
-            out.not_on_screen += 1;
-            continue;
-        }
-        let tile = tiles.of(pixel % width, pixel / width);
-        for (&least, counts) in pairs.iter().zip(&mut scratch.tiles) {
-            if map.pairs >= least {
-                counts[tile].add_pixel(map, first);
-            }
+    for of_band in &of_bands {
+        out.not_on_screen += of_band.not_on_screen;
+        for (counts, of_band_counts) in scratch.tiles.iter_mut().zip(&of_band.tiles) {
+            of_band_counts.add_into(counts, PixelStats::add);
         }
     }
     let Some(base) = scratch.tiles.first() else {
@@ -180,6 +181,50 @@ pub(crate) fn find(
     }
 }
 
+/// The sums of the tiles that one band of rows reaches.
+struct BandStats {
+    /// Per pair count.
+    tiles: Vec<BandTiles<PixelStats>>,
+    /// Pattern pixels of the band that are not on screen yet.
+    not_on_screen: u64,
+}
+
+impl BandStats {
+    /// Sums the pattern pixels of the band that starts at row `first_row`, whose map is `map`
+    /// and whose frames of becoming pattern pixels are `first`, as [`find`] does for the frame.
+    fn of(
+        map: &[MapPixel],
+        first: &[u32],
+        first_row: usize,
+        on_screen_from: u32,
+        width: usize,
+        tiles: Tiles,
+        pairs: &[u8],
+    ) -> Self {
+        let rows = map.len() / width;
+        let mut stats = Self {
+            tiles: vec![BandTiles::new(tiles, first_row, rows); pairs.len()],
+            not_on_screen: 0,
+        };
+        for (offset, (&map, &first)) in map.iter().zip(first).enumerate() {
+            if map.pairs == 0 {
+                continue;
+            }
+            if first > on_screen_from {
+                stats.not_on_screen += 1;
+                continue;
+            }
+            let (column, row) = (offset % width, first_row + offset / width);
+            for (&least, counts) in pairs.iter().zip(&mut stats.tiles) {
+                if map.pairs >= least {
+                    counts.of(column, row).add_pixel(map, first);
+                }
+            }
+        }
+        stats
+    }
+}
+
 /// Whether a tile of role `from` takes its neighbour of role `to`, which is entry `index` of
 /// its neighbours, into its pattern. Pattern tiles join where they share a side. An edge tile
 /// joins only the pattern tile it is the edge of, so that it never joins two patterns into one,
@@ -214,7 +259,10 @@ fn tile_bounds(tile: usize, tiles: Tiles, width: usize, height: usize) -> Bounds
 
 #[cfg(test)]
 mod tests {
+    use core::num::NonZeroUsize;
+
     use super::{AreaScratch, FramePatterns, Pattern, find};
+    use crate::bands::Bands;
     use crate::flash::counting::Bounds;
     use crate::pattern::frame_map::{MapPixel, TileRole, Tiles};
     use crate::pattern::motion::Class;
@@ -257,10 +305,74 @@ mod tests {
             width,
             tiles,
             &[6, 9],
+            &Bands::new(width),
             &mut AreaScratch::default(),
             &mut out,
         );
         out
+    }
+
+    #[test]
+    fn the_patterns_are_the_same_on_any_number_of_threads() {
+        // 40 rows make two whole bands and one of 8 rows. Rows 0 to 5 of every 9 hold pattern
+        // pixels, so tiles of 3 pixels make a pattern of two tile rows every 9 rows, crossing the
+        // edges of the bands, and tiles of 20 pixels, taller than a band, make one pattern.
+        let (width, height): (usize, usize) = (24, 40);
+        let on_screen_from = 3;
+        let map: Vec<MapPixel> = (0..width * height)
+            .map(|pixel| {
+                let pairs = if (pixel / width) % 9 < 6 && !pixel.is_multiple_of(7) {
+                    u8::try_from(6 + pixel % 5).expect("below 11")
+                } else {
+                    0
+                };
+                MapPixel::with_pairs(pairs)
+            })
+            .collect();
+        let firsts: Vec<u32> = (0..width * height)
+            .map(|pixel| u32::try_from(1 + pixel % 4).expect("below 5"))
+            .collect();
+        // Per pattern its first row and its pattern pixels on screen, worked out from the frame
+        // above apart from the code.
+        let expected = [
+            (3, vec![(0, 92), (9, 92), (18, 92), (27, 93), (36, 62)]),
+            (20, vec![(0, 431)]),
+        ];
+        for (side, patterns) in expected {
+            let tiles = Tiles::new(side, width, height);
+            let classes = vec![Class::Stationary; tiles.count()];
+            let roles = vec![TileRole::Pattern; tiles.count()];
+            let found = |threads: usize| {
+                let threads = NonZeroUsize::new(threads).expect("at least one thread");
+                let bands = Bands::with_threads(width, threads).expect("threads");
+                let mut out = FramePatterns::default();
+                find(
+                    &map,
+                    &firsts,
+                    on_screen_from,
+                    &classes,
+                    &roles,
+                    width,
+                    tiles,
+                    &[6, 9],
+                    &bands,
+                    &mut AreaScratch::default(),
+                    &mut out,
+                );
+                out
+            };
+            let on_one = found(1);
+            let found_patterns: Vec<(u32, u64)> = on_one
+                .patterns
+                .iter()
+                .map(|pattern| (pattern.bounds.top, pattern.counts[0][0].pixels))
+                .collect();
+            assert_eq!(found_patterns, patterns, "tiles of {side}");
+            assert_eq!(on_one.not_on_screen, 143, "tiles of {side}");
+            for threads in [2, 3, 16] {
+                assert_eq!(found(threads), on_one, "tiles of {side}, {threads} threads");
+            }
+        }
     }
 
     #[test]

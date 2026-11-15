@@ -2815,6 +2815,7 @@ impl Analyzer {
             i128::from(timestamp.pts),
             frame_pixels,
             self.gate,
+            &self.bands,
         );
         let number = timeline.frames();
         for detector in &mut self.patterns {
@@ -2851,6 +2852,7 @@ impl Analyzer {
                 timeline.end_of_newest(),
                 frame_pixels,
                 self.gate,
+                &self.bands,
             );
         }
         let patterns = &self.patterns;
@@ -2981,7 +2983,8 @@ fn finish_pattern(
 
 /// Measures the patterns of the frame each detector scanned last, which
 /// ended at `end` in ticks of the timeline, and hands them to the rule sets
-/// that read the detector, with whether `gate` reports the frame.
+/// that read the detector, with whether `gate` reports the frame. The
+/// pixels are measured on the threads of `bands`.
 fn measure_patterns(
     detectors: &mut [PatternDetector],
     rules: &mut [RuleState],
@@ -2989,9 +2992,10 @@ fn measure_patterns(
     end: i128,
     frame_pixels: u64,
     gate: Gate,
+    bands: &Bands,
 ) {
     for (index, detector) in detectors.iter_mut().enumerate() {
-        let Some(measured) = detector.measure(end, timeline) else {
+        let Some(measured) = detector.measure(end, timeline, bands) else {
             continue;
         };
         let reported = gate.reports(FrameTime {
