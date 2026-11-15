@@ -14,21 +14,35 @@ use psecheck_core::rule_set::{
     FlashKind, ISO_9241_391, ITU_R_BT1702_3, OFCOM_ANNEX_1, RULE_SETS, RuleSet, TRACE_2024,
     WCAG_2_3_1,
 };
-use psecheck_testgen::ColourEncoding;
+use psecheck_testgen::{ColourEncoding, FRAME_RATES, FrameRate, PAL};
 
 use crate::support::{
-    ALL_FAIL, ALL_PASS, BLACK, BROADCAST, Fail, GREY, Pass, RED, Video, WHITE, all_fail_for,
-    analyse, broadcast_verdicts, interpretation_ids, kinds_under, repeated, toggling,
+    ALL_FAIL, ALL_PASS, AT_MILLISECONDS, BLACK, BROADCAST, CONTENTS, Content, Fail, GREY, Pass,
+    RED, Video, WHITE, all_fail_for, analyse, broadcast_verdicts, changing_at_milliseconds,
+    interpretation_ids, kinds_at_milliseconds, kinds_under, repeated, toggling,
+    verdicts_at_milliseconds,
 };
 
 const THIRTY: (u32, u32) = (30, 1);
 
 /// (25, 134, 134) is 37.96 cd/m2 and 0.3165 from the red primary.
-const CYAN: [u16; 3] = [25, 134, 134];
+pub const CYAN: [u16; 3] = [25, 134, 134];
 
 /// (204, 78, 78) has a red share of 0.7985, so it is no saturated red. It is
 /// 37.67 cd/m2 and 0.1115 from the red primary.
-const NEARLY_RED: [u16; 3] = [204, 78, 78];
+pub const NEARLY_RED: [u16; 3] = [204, 78, 78];
+
+/// (205, 78, 78) has a red share of 0.8003 and is 37.96 cd/m2. The cyan is
+/// 0.2058 away and as bright, so only the colour changes.
+pub const JUST_RED: [u16; 3] = [205, 78, 78];
+
+/// (197, 96, 37), red share 0.8047, and (194, 66, 217): a squared distance
+/// of 171,798,692 units, 40.74 and 40.75 cd/m2.
+pub const JUST_OVER_0_2: ([u16; 3], [u16; 3]) = ([197, 96, 37], [194, 66, 217]);
+
+/// (210, 96, 56), red share 0.8046, and (197, 73, 230): a squared distance
+/// of 171,798,688 units, 44.71 and 44.70 cd/m2.
+pub const JUST_UNDER_0_2: ([u16; 3], [u16; 3]) = ([210, 96, 56], [197, 73, 230]);
 
 /// Seven changes between two colours within a quarter of a second, over the
 /// whole frame. The video fails when the change is a transition.
@@ -39,13 +53,28 @@ fn flashing(bit_depth: u8, first: [u16; 3], other: [u16; 3]) -> Video {
     }
 }
 
+#[test]
+fn the_red_share_and_the_distance_hold_at_25_frames_per_second() {
+    // A red transition compares the colours of two frames, so the frame rate
+    // cannot move these limits. The colours are those of the tests below.
+    let at_25 = |first, other| {
+        Video {
+            frame_rate: PAL.pair(),
+            ..flashing(8, first, other)
+        }
+        .verdicts()
+    };
+    assert_eq!(at_25(JUST_RED, CYAN), ALL_FAIL);
+    assert_eq!(at_25(NEARLY_RED, CYAN), ALL_PASS);
+    assert_eq!(at_25(JUST_OVER_0_2.0, JUST_OVER_0_2.1), ALL_FAIL);
+    assert_eq!(at_25(JUST_UNDER_0_2.0, JUST_UNDER_0_2.1), ALL_PASS);
+}
+
 // The red share.
 
 #[test]
 fn a_red_share_just_above_0_8_is_a_saturated_red() {
-    // (205, 78, 78) has a red share of 0.8003 and is 37.96 cd/m2. The cyan
-    // is 0.2058 away and as bright, so only the colour changes.
-    let video = flashing(8, [205, 78, 78], CYAN);
+    let video = flashing(8, JUST_RED, CYAN);
     assert_eq!(video.verdicts(), ALL_FAIL);
     assert_eq!(video.kinds(), all_fail_for(&[Red]));
 }
@@ -82,21 +111,16 @@ fn a_red_share_one_code_value_below_0_8_is_no_saturated_red() {
 
 #[test]
 fn a_distance_just_above_0_2_is_a_red_transition() {
-    // (197, 96, 37), red share 0.8047, and (194, 66, 217): a squared
-    // distance of 171,798,692 units, 40.74 and 40.75 cd/m2.
-    let video = flashing(8, [197, 96, 37], [194, 66, 217]);
+    let (red, other) = JUST_OVER_0_2;
+    let video = flashing(8, red, other);
     assert_eq!(video.verdicts(), ALL_FAIL);
     assert_eq!(video.kinds(), all_fail_for(&[Red]));
 }
 
 #[test]
 fn a_distance_just_below_0_2_is_no_red_transition() {
-    // (210, 96, 56), red share 0.8046, and (197, 73, 230): a squared
-    // distance of 171,798,688 units, 44.71 and 44.70 cd/m2.
-    assert_eq!(
-        flashing(8, [210, 96, 56], [197, 73, 230]).verdicts(),
-        ALL_PASS
-    );
+    let (red, other) = JUST_UNDER_0_2;
+    assert_eq!(flashing(8, red, other).verdicts(), ALL_PASS);
 }
 
 /// The kinds of flash `rule_set` fails for with a chromaticity distance of
@@ -181,11 +205,72 @@ fn a_seventh_red_transition_exactly_one_second_after_the_first_passes() {
     assert_eq!(Video::full_frame(THIRTY, colours).verdicts(), ALL_PASS);
 }
 
+/// Red transitions of `content` over the whole frame at the frames of
+/// `changes`, and then still frames for more than two seconds.
+fn red_changing_at(content: Content, frame_rate: FrameRate, changes: &[usize]) -> Video {
+    let frames = changes.last().expect("a change") + 3 * frame_rate.one_second;
+    let colours = toggling(content.against_red, content.red, changes, frames);
+    Video::of(content, frame_rate.pair(), colours)
+}
+
 #[test]
-fn a_seventh_red_transition_one_frame_inside_the_second_fails() {
-    // The first at frame 5, the seventh at frame 34: 29 frames apart.
-    let colours = toggling(GREY, RED, &[5, 10, 15, 20, 25, 30, 34], 72);
-    assert_eq!(Video::full_frame(THIRTY, colours).verdicts(), ALL_FAIL);
+fn six_red_transitions_in_a_row_pass_and_seven_fail_at_every_frame_rate() {
+    for content in CONTENTS {
+        for frame_rate in FRAME_RATES {
+            let at = format!("{content:?} at {frame_rate:?}");
+            let six = red_changing_at(content, frame_rate, &[2, 3, 4, 5, 6, 7]);
+            assert_eq!(six.verdicts(), ALL_PASS, "{at}");
+            let seven = red_changing_at(content, frame_rate, &[2, 3, 4, 5, 6, 7, 8]);
+            assert_eq!(seven.kinds(), all_fail_for(&[Red]), "{at}");
+        }
+    }
+}
+
+#[test]
+fn seven_red_transitions_spanning_one_second_pass_and_one_frame_less_fail() {
+    for content in CONTENTS {
+        for frame_rate in FRAME_RATES {
+            let at = format!("{content:?} at {frame_rate:?}");
+            let spanning =
+                |span: usize| red_changing_at(content, frame_rate, &[2, 3, 4, 5, 6, 7, 2 + span]);
+            assert_eq!(spanning(frame_rate.one_second).verdicts(), ALL_PASS, "{at}");
+            assert_eq!(
+                spanning(frame_rate.one_second - 1).kinds(),
+                all_fail_for(&[Red]),
+                "{at}"
+            );
+        }
+    }
+}
+
+#[test]
+fn at_variable_frame_times_the_seventh_red_transition_one_second_after_the_first_passes() {
+    for content in CONTENTS {
+        let seven_ending_at = |last: i64| {
+            let (colours, times) = changing_at_milliseconds(
+                (content.against_red, content.red),
+                &[100, 150, 233, 250, 317, 400, last],
+                &[],
+                3_000,
+            );
+            (
+                Video::of(content, AT_MILLISECONDS, colours).definition(),
+                times,
+            )
+        };
+        let (passing, times) = seven_ending_at(1_100);
+        assert_eq!(
+            verdicts_at_milliseconds(&passing, &times),
+            ALL_PASS,
+            "{content:?}"
+        );
+        let (failing, times) = seven_ending_at(1_099);
+        assert_eq!(
+            kinds_at_milliseconds(&failing, &times),
+            all_fail_for(&[Red]),
+            "{content:?}"
+        );
+    }
 }
 
 #[test]
@@ -238,6 +323,31 @@ fn a_red_flash_area_one_pixel_above_a_quarter_of_the_frame_fails() {
     let video = red_flashing_area(17);
     assert_eq!(video.verdicts(), ALL_FAIL);
     assert_eq!(video.kinds(), all_fail_for(&[Red]));
+}
+
+#[test]
+fn a_red_flash_area_of_a_quarter_passes_and_one_pixel_more_fails_at_25_frames_per_second() {
+    // A count of pixels at one frame, as for the luminance flash area in
+    // `area.rs`: the frame rate can't move it, and this checks it at 25
+    // frames per second on every kind of content.
+    for content in CONTENTS {
+        let flashing = |area_pixels| {
+            let colours = toggling(content.against_red, content.red, &[2, 3, 4, 5, 6, 7, 8], 12);
+            Video {
+                width: 8,
+                height: 8,
+                area_pixels,
+                background: content.against_red,
+                ..Video::of(content, PAL.pair(), colours)
+            }
+        };
+        assert_eq!(
+            broadcast_verdicts(&flashing(16).definition()),
+            [Pass; 3],
+            "{content:?}"
+        );
+        assert_eq!(flashing(17).kinds(), all_fail_for(&[Red]), "{content:?}");
+    }
 }
 
 // Red and luminance, each with a count of its own.

@@ -2,12 +2,13 @@
 //! second on more than a quarter of the frame fail, whatever their strength.
 
 use super::{Broken, EIGHT_BY_EIGHT, Found, THIRTY, found_in, found_on, result, video};
+use crate::red::{CYAN, JUST_OVER_0_2, JUST_RED, JUST_UNDER_0_2, NEARLY_RED};
 use crate::support::{RED, grey, toggling};
 
 /// A saturated red of 8-bit sRGB and a colour just more than 0.2 away from
-/// it on the u'v' diagram, 171,798,692 square units of 1/65,536. The two
-/// differ by 0.01 cd/m2, so no change between them is a luminance transition.
-const RED_AT_EQUAL_LUMINANCE: ([u16; 3], [u16; 3]) = ([197, 96, 37], [194, 66, 217]);
+/// it on the u'v' diagram. The two differ by 0.01 cd/m2, so no change
+/// between them is a luminance transition.
+const RED_AT_EQUAL_LUMINANCE: ([u16; 3], [u16; 3]) = JUST_OVER_0_2;
 
 /// The first `area_pixels` pixels of an eight by eight frame change between
 /// the two colours at the frames of `changes`.
@@ -63,4 +64,23 @@ fn red_flashes_that_the_relaxed_tier_would_allow_as_luminance_flashes_still_fail
     assert_eq!(found_in(&result), Found::Broke(vec![Broken::RedFlashes]));
     // The luminance flashes of the same pixels pass through the tier.
     assert_eq!(result.warnings.len(), 1);
+}
+
+#[test]
+fn a_saturated_red_and_the_distance_from_it_are_those_of_the_other_rule_sets() {
+    // The share of 0.8 and the distance of 0.2 on both sides, with the
+    // colours of `red.rs`: seven changes within a quarter of a second.
+    let flashing = |(first, other): ([u16; 3], [u16; 3])| {
+        found_on(
+            THIRTY,
+            EIGHT_BY_EIGHT,
+            64,
+            toggling(first, other, &[2, 3, 4, 5, 6, 7, 8], 40),
+        )
+    };
+    let fails = Found::Broke(vec![Broken::RedFlashes]);
+    assert_eq!(flashing((JUST_RED, CYAN)), fails);
+    assert_eq!(flashing((NEARLY_RED, CYAN)), Found::Nothing);
+    assert_eq!(flashing(JUST_OVER_0_2), fails);
+    assert_eq!(flashing(JUST_UNDER_0_2), Found::Nothing);
 }

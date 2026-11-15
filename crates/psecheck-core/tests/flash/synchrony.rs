@@ -9,11 +9,12 @@
 
 use psecheck_core::analysis::{Bounds, Verdict};
 use psecheck_core::rule_set::{Region, RuleSetId, TRACE_2024};
-use psecheck_testgen::VideoDefinition;
+use psecheck_testgen::{FRAME_RATES, VideoDefinition, variable_frame_times};
 
 use crate::support::{
-    ALL_FAIL, BLACK, BOTH_FAIL, Fail, ONLY_WCAG_FAILS, Pass, Video, WHITE, WITHOUT_A_TIER,
-    WindowedVerdicts, analyse, in_block, layered, mask, toggling, verdicts, windowed_verdicts,
+    ALL_FAIL, AT_MILLISECONDS, BLACK, BOTH_FAIL, Fail, ONLY_WCAG_FAILS, Pass, Video, WHITE,
+    WINDOWED, WITHOUT_A_TIER, WindowedVerdicts, analyse, in_block, layered, mask, toggling,
+    verdicts, verdicts_of_at_milliseconds, windowed_verdicts,
 };
 
 /// The frames at which the first of two areas changes: seven transitions,
@@ -32,25 +33,141 @@ pub fn two_areas_between(
     colours: [([u16; 3], [u16; 3]); 2],
     second_pixels: u32,
 ) -> VideoDefinition {
-    let first = mask(1920, 1080, |column, row| {
-        in_block((600, 400), 416, 21_632, column, row)
-    });
-    let second = mask(1920, 1080, |column, row| {
-        in_block((600, 500), 416, second_pixels, column, row)
-    });
     let later: Vec<usize> = changes.iter().map(|change| change + late).collect();
     let frames = later.last().expect("at least one change") + 6;
+    two_areas_at_scale(
+        1,
+        frame_rate,
+        [changes, &later],
+        frames,
+        colours,
+        second_pixels,
+    )
+}
+
+/// The same two areas in a frame of 1920 by 1080 pixels divided by
+/// `divisor`, where every length of them and of the window is divided by it
+/// too. The first area changes at the frames of `changes[0]` and the second
+/// at those of `changes[1]`, in a video of `frames` frames.
+fn two_areas_at_scale(
+    divisor: u32,
+    frame_rate: (u32, u32),
+    changes: [&[usize]; 2],
+    frames: usize,
+    colours: [([u16; 3], [u16; 3]); 2],
+    second_pixels: u32,
+) -> VideoDefinition {
+    let (width, height) = (1920 / divisor, 1080 / divisor);
+    let row = 416 / divisor;
+    let first_pixels = 21_632 / (divisor * divisor);
+    let first = mask(width, height, |column, row_index| {
+        in_block(
+            (600 / divisor, 400 / divisor),
+            row,
+            first_pixels,
+            column,
+            row_index,
+        )
+    });
+    let second = mask(width, height, |column, row_index| {
+        in_block(
+            (600 / divisor, 500 / divisor),
+            row,
+            second_pixels,
+            column,
+            row_index,
+        )
+    });
     let [(first_starts, first_other), (second_starts, second_other)] = colours;
     layered(
         frame_rate,
         vec![
-            (first, toggling(first_starts, first_other, changes, frames)),
+            (
+                first,
+                toggling(first_starts, first_other, changes[0], frames),
+            ),
             (
                 second,
-                toggling(second_starts, second_other, &later, frames),
+                toggling(second_starts, second_other, changes[1], frames),
             ),
         ],
     )
+}
+
+// 480 by 270, a quarter of 1920 by 1080 each way: the Trace window is 104
+// by 104 pixels, a quarter of it 2,704, and the two areas have 1,352 pixels
+// each, 13 rows of 104. The WCAG window is 85 by 64 pixels, a quarter of it
+// 1,360, so WCAG fails both halves in step or out of it.
+
+/// Two halves of a quarter of the window in a frame of 480 by 270, the
+/// second `late` frames after the first.
+fn two_small_halves(frame_rate: (u32, u32), late: usize) -> WindowedVerdicts {
+    let later: Vec<usize> = CHANGES.iter().map(|change| change + late).collect();
+    let frames = later.last().expect("at least one change") + 6;
+    windowed_verdicts(&two_areas_at_scale(
+        4,
+        frame_rate,
+        [&CHANGES, &later],
+        frames,
+        [(BLACK, WHITE), (BLACK, WHITE)],
+        1_352,
+    ))
+}
+
+#[test]
+fn up_to_20_ms_late_is_in_step_and_one_frame_more_is_not_at_every_frame_rate() {
+    // A frame is 41.7 ms at 24 and at 24,000/1,001, 40 ms at 25 and
+    // 33.4 ms at 30,000/1,001 frames per second: one frame late is out of
+    // step. At 50 a frame is exactly 20 ms and at 60 16.7 ms, and two frames
+    // are 40 and 33.3 ms. The gate compares the times of two areas'
+    // transitions, not their light, so the content stays 8-bit sRGB.
+    for frame_rate in FRAME_RATES {
+        let late = frame_rate.within_20_ms;
+        assert_eq!(
+            two_small_halves(frame_rate.pair(), late),
+            BOTH_FAIL,
+            "{frame_rate:?}"
+        );
+        assert_eq!(
+            two_small_halves(frame_rate.pair(), late + 1),
+            ONLY_WCAG_FAILS,
+            "{frame_rate:?}"
+        );
+    }
+}
+
+#[test]
+fn at_variable_frame_times_20_ms_late_is_in_step_and_21_ms_is_not() {
+    // The first half changes every 100 ms from 100 ms on, the second the
+    // given milliseconds later. The frames between come 17, 33 and 50 ms
+    // apart.
+    let late_by = |late: i64| {
+        let first: Vec<i64> = (1..=7).map(|change| change * 100).collect();
+        let second: Vec<i64> = first.iter().map(|change| change + late).collect();
+        let at: Vec<i64> = first.iter().chain(&second).copied().collect();
+        let times = variable_frame_times(&at, 2_000);
+        let frames_at = |changes: &[i64]| -> Vec<usize> {
+            changes
+                .iter()
+                .map(|change| {
+                    times
+                        .binary_search(change)
+                        .expect("a frame at every change")
+                })
+                .collect()
+        };
+        let definition = two_areas_at_scale(
+            4,
+            AT_MILLISECONDS,
+            [&frames_at(&first), &frames_at(&second)],
+            times.len(),
+            [(BLACK, WHITE), (BLACK, WHITE)],
+            1_352,
+        );
+        verdicts_of_at_milliseconds(&definition, &times, &WINDOWED)
+    };
+    assert_eq!(late_by(20), BOTH_FAIL);
+    assert_eq!(late_by(21), ONLY_WCAG_FAILS);
 }
 
 /// Such areas that change between black and white at the frames of
@@ -86,28 +203,9 @@ fn two_areas_in_step_add_up_to_a_quarter_of_the_window() {
 }
 
 #[test]
-fn at_30_frames_per_second_one_frame_late_is_out_of_step() {
-    // A frame is 33.3 ms.
-    assert_eq!(two_halves((30, 1), 1), ONLY_WCAG_FAILS);
-}
-
-#[test]
-fn exactly_20_ms_late_is_in_step() {
-    // At 50 frames per second a frame is exactly 20 ms.
-    assert_eq!(two_halves((50, 1), 1), BOTH_FAIL);
-}
-
-#[test]
 fn just_over_20_ms_late_is_out_of_step() {
     // At 49 frames per second a frame is 20.4 ms.
     assert_eq!(two_halves((49, 1), 1), ONLY_WCAG_FAILS);
-}
-
-#[test]
-fn at_60_frames_per_second_one_frame_late_is_in_step_and_two_are_not() {
-    // One frame is 16.7 ms and two are 33.3 ms.
-    assert_eq!(two_halves((60, 1), 1), BOTH_FAIL);
-    assert_eq!(two_halves((60, 1), 2), ONLY_WCAG_FAILS);
 }
 
 #[test]

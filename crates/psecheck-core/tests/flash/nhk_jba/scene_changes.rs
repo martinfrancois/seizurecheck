@@ -5,8 +5,10 @@
 //! Four changes of a pixel are two flashes, which rule 1 allows, so every
 //! failure here comes from rule 2 unless a test says otherwise.
 
+use psecheck_testgen::PAL;
+
 use super::{Broken, Found, THIRTY, areas, found, found_on, steps, video};
-use crate::support::{BLACK, WHITE, grey, toggling};
+use crate::support::{BLACK, CONTENTS, Video, WHITE, grey, the_same_at_30_and_25, toggling};
 
 /// Ten by ten pixels: each pixel is one percent of the frame.
 const TEN_BY_TEN: (u32, u32) = (10, 10);
@@ -80,18 +82,46 @@ fn a_frame_without_an_exact_80_percent_is_measured_in_whole_pixels() {
     assert_eq!(cuts_on((7, 7), 40), BROKE_RULE_2());
 }
 
+#[test]
+fn eighty_percent_of_the_frame_hold_at_25_frames_per_second_on_every_kind_of_content() {
+    // The share is a count of pixels at one frame, so the frame rate can't
+    // move it; the tests above decide it, and this checks it at 25 frames
+    // per second on every kind of content.
+    for content in CONTENTS {
+        let cuts = |area_pixels| {
+            let colours = toggling(content.black, content.bright, &[2, 4, 6, 8], 72);
+            found(
+                &Video {
+                    width: 10,
+                    height: 10,
+                    area_pixels,
+                    ..Video::of(content, PAL.pair(), colours)
+                }
+                .definition(),
+            )
+        };
+        assert_eq!(cuts(79), Found::Nothing, "{content:?}");
+        assert_eq!(cuts(80), BROKE_RULE_2(), "{content:?}");
+    }
+}
+
 // The strength: a transition above 40 cd/m2.
 
 /// Four changes between two colours within a second, over the whole frame.
+///
+/// A scene change compares the light of two frames, so the frame rate cannot
+/// move the limit.
 fn cuts_between(bit_depth: u8, darker: [u16; 3], brighter: [u16; 3]) -> Found {
-    let mut video = video(
-        THIRTY,
-        TEN_BY_TEN,
-        100,
-        toggling(darker, brighter, &[2, 4, 6, 8], 72),
-    );
-    video.bit_depth = bit_depth;
-    found(&video.definition())
+    the_same_at_30_and_25(|frame_rate| {
+        let mut video = video(
+            frame_rate,
+            TEN_BY_TEN,
+            100,
+            toggling(darker, brighter, &[2, 4, 6, 8], 72),
+        );
+        video.bit_depth = bit_depth;
+        found(&video.definition())
+    })
 }
 
 #[test]

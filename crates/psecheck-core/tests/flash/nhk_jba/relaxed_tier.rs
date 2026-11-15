@@ -7,12 +7,15 @@
 //! here, so that rule 2 on scene changes finds nothing.
 
 use psecheck_core::analysis::Limit;
+use psecheck_testgen::PAL;
 
 use super::{
     Broken, EIGHT_BY_EIGHT, Found, GENTLE_BRIGHT, GENTLE_DARK, THIRTY, areas, areas_at, found,
     found_in, found_on, result, steps, video,
 };
-use crate::support::{BLACK, WHITE, grey, repeated, toggling};
+use crate::support::{
+    BLACK, CONTENTS, Video, WHITE, grey, repeated, the_same_at_30_and_25, toggling,
+};
 
 /// The whole frame changes between the two gentle greys at the frames of
 /// `changes`.
@@ -62,6 +65,37 @@ fn the_relaxed_tier_is_needed_on_more_than_a_quarter_of_the_frame() {
         found_on(THIRTY, EIGHT_BY_EIGHT, 17, colours),
         Found::RelaxedTier
     );
+}
+
+#[test]
+fn the_area_of_the_relaxed_tier_holds_at_25_frames_per_second_on_every_kind_of_content() {
+    // The area is a count of pixels at one frame, so the frame rate can't
+    // move its limit; the test above decides it, and this checks it at 25
+    // frames per second on every kind of content, for luminance and red.
+    for content in CONTENTS {
+        let flashing = |(first, other): ([u16; 3], [u16; 3]), area_pixels| {
+            let colours = toggling(first, other, &[2, 3, 4, 5, 6, 7, 8], 40);
+            found(
+                &Video {
+                    width: 8,
+                    height: 8,
+                    area_pixels,
+                    background: first,
+                    ..Video::of(content, PAL.pair(), colours)
+                }
+                .definition(),
+            )
+        };
+        let gentle = (content.black, content.gentle);
+        assert_eq!(flashing(gentle, 16), Found::Nothing, "{content:?}");
+        assert_eq!(flashing(gentle, 17), Found::RelaxedTier, "{content:?}");
+        assert_eq!(flashing(content.red(), 16), Found::Nothing, "{content:?}");
+        assert_eq!(
+            flashing(content.red(), 17),
+            Found::Broke(vec![Broken::RedFlashes]),
+            "{content:?}"
+        );
+    }
 }
 
 // The first limit of the tier: at most 5 flashes, which are 10 transitions,
@@ -132,15 +166,20 @@ fn more_than_five_flashes_on_a_quarter_of_the_frame_are_no_finding() {
 
 /// Seven changes between two colours within a quarter of a second, on
 /// `area_pixels` pixels of an eight by eight frame.
+///
+/// The strength of a run is the change of light it makes, so the frame rate
+/// cannot move the limit.
 fn flashing(bit_depth: u8, area_pixels: usize, darker: [u16; 3], brighter: [u16; 3]) -> Found {
-    let mut video = video(
-        THIRTY,
-        EIGHT_BY_EIGHT,
-        area_pixels,
-        toggling(darker, brighter, &[2, 3, 4, 5, 6, 7, 8], 40),
-    );
-    video.bit_depth = bit_depth;
-    found(&video.definition())
+    the_same_at_30_and_25(|frame_rate| {
+        let mut video = video(
+            frame_rate,
+            EIGHT_BY_EIGHT,
+            area_pixels,
+            toggling(darker, brighter, &[2, 3, 4, 5, 6, 7, 8], 40),
+        );
+        video.bit_depth = bit_depth;
+        found(&video.definition())
+    })
 }
 
 #[test]

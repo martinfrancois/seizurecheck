@@ -1,210 +1,393 @@
-//! The one-second window, the two seconds of the relaxed tier and the 66 ms
-//! lookback at 24, 30,000/1,001 and 60 frames per second. All are measured
-//! on exact frame times, so the same rule gives another number of frames at
-//! each rate.
+//! The one-second window of rule 1, of its relaxed tier, of red flashes and
+//! of scene changes, and the two seconds of the relaxed tier, at every rate
+//! of `FRAME_RATES`, on every kind of content of `CONTENTS`, and at variable
+//! frame times; and the 66 ms lookback, at every rate and at variable frame
+//! times on 8-bit sRGB. All are measured on exact frame times, so the same
+//! rule gives another number of frames at each rate.
 
-use super::{Broken, EIGHT_BY_EIGHT, Found, GENTLE_BRIGHT, GENTLE_DARK, THIRTY, found_on};
-use crate::support::{BLACK, WHITE, grey, repeated, toggling};
+use psecheck_testgen::{FRAME_RATES, FrameRate};
 
-const TWENTY_FOUR: (u32, u32) = (24, 1);
-const NTSC: (u32, u32) = (30_000, 1_001);
-const SIXTY: (u32, u32) = (60, 1);
+use super::{
+    Broken, EIGHT_BY_EIGHT, Found, found, found_in, found_on, result_at_milliseconds, video,
+};
+use crate::support::{
+    AT_MILLISECONDS, CONTENTS, Content, Video, changing_at_milliseconds, grey, repeated, toggling,
+};
 
-/// Gentle transitions of the whole frame at the frames of `changes`.
-fn gentle(frame_rate: (u32, u32), changes: &[usize]) -> Found {
-    let frames = changes.last().expect("a change") + 150;
-    found_on(
-        frame_rate,
-        (4, 4),
-        16,
-        toggling(GENTLE_DARK, GENTLE_BRIGHT, changes, frames),
+/// What the rule set finds when the whole of a four by four frame of
+/// `content` changes between the two `colours` at the frames of `changes`,
+/// and then stays still for three seconds.
+fn changing_at(
+    content: Content,
+    frame_rate: FrameRate,
+    colours: ([u16; 3], [u16; 3]),
+    changes: &[usize],
+) -> Found {
+    let frames = changes.last().expect("a change") + 3 * frame_rate.one_second;
+    let (first, other) = colours;
+    found(
+        &Video::of(
+            content,
+            frame_rate.pair(),
+            toggling(first, other, changes, frames),
+        )
+        .definition(),
     )
 }
 
-/// Seven transitions, the first at frame 2 and the seventh `span` frames
-/// later.
-fn seven_transitions_spanning(frame_rate: (u32, u32), span: usize) -> Found {
-    gentle(frame_rate, &[2, 3, 4, 5, 6, 7, 2 + span])
+/// Changes between black and the gentle level, which are transitions of a
+/// strength the relaxed tier allows.
+fn gentle(content: Content) -> ([u16; 3], [u16; 3]) {
+    (content.black, content.gentle)
+}
+
+/// Changes between black and the bright level, which are scene changes.
+fn cuts(content: Content) -> ([u16; 3], [u16; 3]) {
+    (content.black, content.bright)
+}
+
+/// Red transitions.
+fn red(content: Content) -> ([u16; 3], [u16; 3]) {
+    (content.against_red, content.red)
+}
+
+/// `count` changes in a row from frame 2 on, and `count` changes of which
+/// the last comes `span` frames after the first, at every rate and on every
+/// kind of content. The first three of each list must give `fewer`, the
+/// last three `more`.
+fn on_both_sides(
+    colours: fn(Content) -> ([u16; 3], [u16; 3]),
+    count: usize,
+    fewer: &Found,
+    more: &Found,
+) {
+    for content in CONTENTS {
+        for frame_rate in FRAME_RATES {
+            let at = format!("{content:?} at {frame_rate:?}");
+            let in_a_row = |count: usize| -> Vec<usize> { (2..2 + count).collect() };
+            let spanning = |span: usize| -> Vec<usize> {
+                let mut changes = in_a_row(count - 1);
+                changes.push(2 + span);
+                changes
+            };
+            let found =
+                |changes: &[usize]| changing_at(content, frame_rate, colours(content), changes);
+            assert_eq!(
+                &found(&in_a_row(count - 1)),
+                fewer,
+                "{} in a row, {at}",
+                count - 1
+            );
+            assert_eq!(&found(&in_a_row(count)), more, "{count} in a row, {at}");
+            assert_eq!(
+                &found(&spanning(frame_rate.one_second)),
+                fewer,
+                "spanning a second, {at}"
+            );
+            assert_eq!(
+                &found(&spanning(frame_rate.one_second - 1)),
+                more,
+                "spanning one frame less, {at}"
+            );
+        }
+    }
 }
 
 #[test]
-fn seven_transitions_spanning_exactly_one_second_are_no_finding() {
-    assert_eq!(seven_transitions_spanning(TWENTY_FOUR, 24), Found::Nothing);
-    assert_eq!(seven_transitions_spanning(SIXTY, 60), Found::Nothing);
+fn more_than_three_flashes_within_a_second_need_the_relaxed_tier_at_every_frame_rate() {
+    on_both_sides(gentle, 7, &Found::Nothing, &Found::RelaxedTier);
 }
 
 #[test]
-fn seven_transitions_spanning_one_frame_less_than_a_second_need_the_relaxed_tier() {
-    assert_eq!(
-        seven_transitions_spanning(TWENTY_FOUR, 23),
-        Found::RelaxedTier
+fn more_than_five_flashes_within_a_second_break_the_relaxed_tier_at_every_frame_rate() {
+    on_both_sides(
+        gentle,
+        11,
+        &Found::RelaxedTier,
+        &Found::Broke(vec![Broken::RelaxedFlashes]),
     );
-    assert_eq!(seven_transitions_spanning(SIXTY, 59), Found::RelaxedTier);
 }
 
 #[test]
-fn thirty_frames_at_30000_over_1001_are_longer_than_a_second() {
-    // 30 frames last 1.001 s, 29 frames 0.9676 s.
-    assert_eq!(seven_transitions_spanning(NTSC, 30), Found::Nothing);
-    assert_eq!(seven_transitions_spanning(NTSC, 29), Found::RelaxedTier);
-}
-
-/// Eleven transitions, the first at frame 2 and the eleventh `span` frames
-/// later.
-fn eleven_transitions_spanning(frame_rate: (u32, u32), span: usize) -> Found {
-    gentle(frame_rate, &[2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 2 + span])
-}
-
-#[test]
-fn eleven_transitions_spanning_exactly_one_second_stay_within_the_relaxed_tier() {
-    assert_eq!(
-        eleven_transitions_spanning(TWENTY_FOUR, 24),
-        Found::RelaxedTier
+fn more_than_three_red_flashes_within_a_second_fail_at_every_frame_rate() {
+    on_both_sides(
+        red,
+        7,
+        &Found::Nothing,
+        &Found::Broke(vec![Broken::RedFlashes]),
     );
-    assert_eq!(eleven_transitions_spanning(SIXTY, 60), Found::RelaxedTier);
-    // 30 frames at 30,000/1,001 last 1.001 s.
-    assert_eq!(eleven_transitions_spanning(NTSC, 30), Found::RelaxedTier);
 }
 
 #[test]
-fn eleven_transitions_spanning_one_frame_less_than_a_second_break_the_relaxed_tier() {
-    let broke = Found::Broke(vec![Broken::RelaxedFlashes]);
-    assert_eq!(eleven_transitions_spanning(TWENTY_FOUR, 23), broke);
-    assert_eq!(eleven_transitions_spanning(SIXTY, 59), broke);
-    assert_eq!(eleven_transitions_spanning(NTSC, 29), broke);
+fn more_than_three_scene_changes_within_a_second_fail_at_every_frame_rate() {
+    on_both_sides(
+        cuts,
+        4,
+        &Found::Nothing,
+        &Found::Broke(vec![Broken::SceneChanges]),
+    );
 }
 
 /// A gentle transition every `step` frames from frame `step` on, and a last
 /// one `span` frames after the first, at least `step` frames after the one
-/// before it.
-fn flashing_for(frame_rate: (u32, u32), step: usize, span: usize) -> Found {
+/// before it. The step puts 7 to 10 transitions within every second.
+fn flashing_for(content: Content, frame_rate: FrameRate, span: usize) -> Found {
+    let step = frame_rate.one_second.div_ceil(10);
     let last = step + span;
     let mut changes: Vec<usize> = (step..=last - step).step_by(step).collect();
     changes.push(last);
-    gentle(frame_rate, &changes)
+    changing_at(content, frame_rate, gentle(content), &changes)
 }
 
 #[test]
-fn two_seconds_are_48_frames_at_24_frames_per_second() {
-    // A transition every third frame is 8 in a second.
-    assert_eq!(flashing_for(TWENTY_FOUR, 3, 48), Found::RelaxedTier);
-    assert_eq!(
-        flashing_for(TWENTY_FOUR, 3, 49),
-        Found::Broke(vec![Broken::RelaxedDuration])
+fn flashing_for_two_seconds_stays_within_the_relaxed_tier_and_one_frame_more_breaks_it() {
+    for content in CONTENTS {
+        for frame_rate in FRAME_RATES {
+            let at = format!("{content:?} at {frame_rate:?}");
+            let span = frame_rate.two_seconds;
+            assert_eq!(
+                flashing_for(content, frame_rate, span),
+                Found::RelaxedTier,
+                "{at}"
+            );
+            assert_eq!(
+                flashing_for(content, frame_rate, span + 1),
+                Found::Broke(vec![Broken::RelaxedDuration]),
+                "{at}"
+            );
+        }
+    }
+}
+
+// Variable frame times: the frames between the changes come 17, 33 and 50 ms
+// apart, and a frame comes at each change.
+
+/// What the rule set finds when the whole of a four by four frame of
+/// `content` changes between the two `colours` at the milliseconds of
+/// `changes`.
+fn changing_at_milliseconds_of(
+    content: Content,
+    colours: ([u16; 3], [u16; 3]),
+    changes: &[i64],
+) -> Found {
+    let end = changes.last().expect("a change") + 3_000;
+    let (colours, times) = changing_at_milliseconds(colours, changes, &[], end);
+    found_in(&result_at_milliseconds(
+        &Video::of(content, AT_MILLISECONDS, colours).definition(),
+        &times,
+    ))
+}
+
+/// `count - 1` changes from 100 ms on, 50 ms apart and less, and a last one
+/// at 1,100 ms or 1 ms before it: one second after the first, or within it.
+fn last_at_one_second_or_within_it(
+    colours: fn(Content) -> ([u16; 3], [u16; 3]),
+    count: usize,
+    fewer: &Found,
+    more: &Found,
+) {
+    let first: [i64; 10] = [100, 117, 150, 200, 233, 250, 300, 317, 350, 400];
+    for content in CONTENTS {
+        let ending_at = |last: i64| {
+            let mut changes = first[..count - 1].to_vec();
+            changes.push(last);
+            changing_at_milliseconds_of(content, colours(content), &changes)
+        };
+        assert_eq!(&ending_at(1_100), fewer, "{content:?}");
+        assert_eq!(&ending_at(1_099), more, "{content:?}");
+    }
+}
+
+#[test]
+fn at_variable_frame_times_the_relaxed_tier_is_needed_within_one_second() {
+    last_at_one_second_or_within_it(gentle, 7, &Found::Nothing, &Found::RelaxedTier);
+}
+
+#[test]
+fn at_variable_frame_times_the_relaxed_tier_breaks_within_one_second() {
+    last_at_one_second_or_within_it(
+        gentle,
+        11,
+        &Found::RelaxedTier,
+        &Found::Broke(vec![Broken::RelaxedFlashes]),
     );
 }
 
 #[test]
-fn two_seconds_are_120_frames_at_60_frames_per_second() {
-    // A transition every sixth frame is 10 in a second.
-    assert_eq!(flashing_for(SIXTY, 6, 120), Found::RelaxedTier);
-    assert_eq!(
-        flashing_for(SIXTY, 6, 121),
-        Found::Broke(vec![Broken::RelaxedDuration])
+fn at_variable_frame_times_red_flashes_fail_within_one_second() {
+    last_at_one_second_or_within_it(
+        red,
+        7,
+        &Found::Nothing,
+        &Found::Broke(vec![Broken::RedFlashes]),
     );
 }
 
 #[test]
-fn sixty_frames_at_30000_over_1001_are_longer_than_two_seconds() {
-    // 59 frames last 1.9686 s, 60 frames 2.002 s.
-    assert_eq!(flashing_for(NTSC, 3, 59), Found::RelaxedTier);
-    assert_eq!(
-        flashing_for(NTSC, 3, 60),
-        Found::Broke(vec![Broken::RelaxedDuration])
+fn at_variable_frame_times_scene_changes_fail_within_one_second() {
+    last_at_one_second_or_within_it(
+        cuts,
+        4,
+        &Found::Nothing,
+        &Found::Broke(vec![Broken::SceneChanges]),
     );
 }
 
-/// Four changes of a ten by ten frame between black and white, the first at
-/// frame 2 and the fourth `span` frames later.
-fn four_scene_changes_spanning(frame_rate: (u32, u32), span: usize) -> Found {
-    found_on(
-        frame_rate,
-        (10, 10),
-        100,
-        toggling(BLACK, WHITE, &[2, 3, 4, 2 + span], span + 150),
-    )
-}
-
 #[test]
-fn four_scene_changes_spanning_exactly_one_second_pass() {
-    assert_eq!(four_scene_changes_spanning(TWENTY_FOUR, 24), Found::Nothing);
-    assert_eq!(four_scene_changes_spanning(SIXTY, 60), Found::Nothing);
-    // 30 frames at 30,000/1,001 last 1.001 s.
-    assert_eq!(four_scene_changes_spanning(NTSC, 30), Found::Nothing);
-}
-
-#[test]
-fn four_scene_changes_spanning_one_frame_less_than_a_second_fail() {
-    let broke = Found::Broke(vec![Broken::SceneChanges]);
-    assert_eq!(four_scene_changes_spanning(TWENTY_FOUR, 23), broke);
-    assert_eq!(four_scene_changes_spanning(SIXTY, 59), broke);
-    assert_eq!(four_scene_changes_spanning(NTSC, 29), broke);
+fn at_variable_frame_times_flashing_for_two_seconds_stays_within_the_relaxed_tier() {
+    // A gentle change every 100 ms from 100 ms on, ten in a second, and the
+    // last 2,000 ms after the first, or 2,001 ms.
+    for content in CONTENTS {
+        let flashing_until = |last: i64| {
+            let mut changes: Vec<i64> = (100..last - 50).step_by(100).collect();
+            changes.push(last);
+            changing_at_milliseconds_of(content, gentle(content), &changes)
+        };
+        assert_eq!(flashing_until(2_100), Found::RelaxedTier, "{content:?}");
+        assert_eq!(
+            flashing_until(2_101),
+            Found::Broke(vec![Broken::RelaxedDuration]),
+            "{content:?}"
+        );
+    }
 }
 
 // The lookback. 8-bit sRGB greys 0, 60, 100 and 127 are 0, 9.04, 25.49 and
-// 42.45 cd/m2. A rise from black over grey 100 to grey 127 takes two frames,
-// and so does a fall from grey 127 over grey 60 to black: 33.3 ms at 60
-// frames per second and 66.7 ms at 30.
+// 42.45 cd/m2. Grey 100 is 16.96 cd/m2 below grey 127, and grey 60 is 9.04
+// above black: neither step is a transition on its own. So a rise from black
+// over grey 100 to grey 127 is 42.45 cd/m2 strong when grey 127 comes within
+// the 66 ms of the black, and 25.49 when it comes later. At 24 to 30 frames
+// per second only the next frame is within 66 ms, so there the rise within
+// the lookback is a single step.
 
-/// Up in two steps and down in two steps, with a run every `run_every`
-/// frames, four times over.
-fn two_step_cycles(run_every: usize) -> Vec<[u16; 3]> {
-    let mut cycle = vec![grey(0), grey(100)];
-    cycle.resize(run_every + 1, grey(127));
-    cycle.push(grey(60));
+/// Up from black to grey 127 in `rise` frames, over grey 100 when `rise` is
+/// 2 or more, and down over grey 60 to black in one frame more than the
+/// lookback holds, so the fall is 33.41 cd/m2 strong. A run starts about ten
+/// times a second: every 3 frames at 24 to 30, 5 at 50 and 6 at 60 frames per
+/// second. Four times over.
+fn two_step_cycles(frame_rate: FrameRate, rise: usize) -> Vec<[u16; 3]> {
+    let run_every = frame_rate.one_second.div_ceil(10);
+    let mut cycle = vec![grey(0)];
+    cycle.resize(rise, grey(100));
+    cycle.resize(run_every, grey(127));
+    cycle.resize(run_every + frame_rate.within_66_ms, grey(60));
     cycle.resize(2 * run_every, grey(0));
     repeated(&cycle, 4)
 }
 
 #[test]
-fn at_60_frames_per_second_a_run_over_two_frames_is_measured_from_where_it_began() {
-    // The second step of each run is within 66 ms of the level before the
-    // first, 42.45 cd/m2 away: the run is above 40 cd/m2. A run starts every
-    // sixth frame, which is ten in a second.
-    assert_eq!(
-        found_on(SIXTY, EIGHT_BY_EIGHT, 32, two_step_cycles(6)),
-        Found::Broke(vec![Broken::RelaxedStrength])
-    );
+fn a_run_is_measured_from_where_it_began_within_66_ms_and_not_from_further_back() {
+    for frame_rate in FRAME_RATES {
+        let rising_in = |rise| {
+            found_on(
+                frame_rate.pair(),
+                EIGHT_BY_EIGHT,
+                32,
+                two_step_cycles(frame_rate, rise),
+            )
+        };
+        assert_eq!(
+            rising_in(frame_rate.within_66_ms),
+            Found::Broke(vec![Broken::RelaxedStrength]),
+            "{frame_rate:?}"
+        );
+        assert_eq!(
+            rising_in(frame_rate.within_66_ms + 1),
+            Found::RelaxedTier,
+            "{frame_rate:?}"
+        );
+    }
+}
+
+/// Six cycles `period` ms apart, each with black at its start, grey 100 at
+/// 33 ms and grey 127 at `top` ms, then the levels and times of `tail`, and
+/// a black frame at 3,000 ms. Each frame is shown from its time.
+fn rising_at_milliseconds(period: i64, top: i64, tail: &[(u16, i64)]) -> (Vec<[u16; 3]>, Vec<i64>) {
+    (0..6)
+        .flat_map(|cycle| {
+            [(0, 0), (100, 33), (127, top)]
+                .iter()
+                .chain(tail)
+                .map(move |&(level, after)| (grey(level), period * cycle + after))
+                .collect::<Vec<_>>()
+        })
+        .chain([(grey(0), 3_000)])
+        .unzip()
 }
 
 #[test]
-fn at_30_frames_per_second_the_second_step_comes_too_late_to_belong_to_the_run() {
-    // The second step is 16.96 cd/m2 up, or 9.04 down, from the frame before
-    // it, and the level before the first step is 66.7 ms old. So it is no
-    // transition, and the runs are 25.49 and 33.41 cd/m2 strong. A run
-    // starts every third frame.
-    assert_eq!(
-        found_on(THIRTY, EIGHT_BY_EIGHT, 32, two_step_cycles(3)),
-        Found::RelaxedTier
-    );
+fn at_variable_frame_times_a_run_over_66_ms_is_measured_from_where_it_began() {
+    // Every 200 ms the greys rise to grey 127 at 66 or 67 ms, and fall over
+    // grey 60 at 100 ms to black at 67 ms after grey 127, so the fall is
+    // 33.41 cd/m2 strong. At 66 ms grey 127 is within the lookback of the
+    // black and the rise is 42.45 cd/m2 strong; at 67 ms it is 25.49.
+    let rising_over = |top: i64| {
+        let (colours, times) = rising_at_milliseconds(200, top, &[(60, 100), (0, top + 67)]);
+        found_in(&result_at_milliseconds(
+            &video(AT_MILLISECONDS, EIGHT_BY_EIGHT, 32, colours).definition(),
+            &times,
+        ))
+    };
+    assert_eq!(rising_over(66), Found::Broke(vec![Broken::RelaxedStrength]));
+    assert_eq!(rising_over(67), Found::RelaxedTier);
 }
 
-/// A rise of the whole frame from black over grey 100 to grey 127 and a fall
-/// back to black in one step, once every `period` frames, six times over.
-fn two_step_cuts(period: usize) -> Vec<[u16; 3]> {
-    let mut cycle = vec![grey(0), grey(100), grey(127), grey(127), grey(127)];
+/// A rise of the whole frame from black to grey 127 in `rise` frames, over
+/// grey 100 when `rise` is 2 or more, three frames of grey 127 and a fall
+/// back to black in one step, about three times a second: every 8 frames at
+/// 24, 9 at 25, 10 at 30, 17 at 50 and 20 at 60 frames per second. Six times
+/// over.
+fn two_step_cuts(frame_rate: FrameRate, rise: usize) -> Vec<[u16; 3]> {
+    let period = frame_rate.one_second.div_ceil(3);
+    let mut cycle = vec![grey(0)];
+    cycle.resize(rise, grey(100));
+    cycle.resize(rise + 3, grey(127));
     cycle.resize(period, grey(0));
     repeated(&cycle, 6)
 }
 
 #[test]
-fn at_60_frames_per_second_a_scene_change_can_take_two_frames() {
-    // The second step up is 42.45 cd/m2 above the black 33.3 ms before it:
-    // a scene change. With the falls, six scene changes alternate within a
-    // second. Each pixel has six transitions in that second, which rule 1
-    // allows.
-    assert_eq!(
-        found_on(SIXTY, (10, 10), 100, two_step_cuts(20)),
-        Found::Broke(vec![Broken::SceneChanges])
-    );
+fn a_scene_change_can_take_frames_within_66_ms_and_no_more() {
+    // Each pixel has at most six transitions in a second, which rule 1
+    // allows. When grey 127 comes within 66 ms of the black, the rise is
+    // 42.45 cd/m2: a scene change, and six of them alternate within a
+    // second. One frame later, the first step is 25.49 cd/m2 and the second
+    // no transition, so only the falls are scene changes, all in one
+    // direction, which is one run.
+    for frame_rate in FRAME_RATES {
+        let rising_in = |rise| {
+            found_on(
+                frame_rate.pair(),
+                (10, 10),
+                100,
+                two_step_cuts(frame_rate, rise),
+            )
+        };
+        assert_eq!(
+            rising_in(frame_rate.within_66_ms),
+            Found::Broke(vec![Broken::SceneChanges]),
+            "{frame_rate:?}"
+        );
+        assert_eq!(
+            rising_in(frame_rate.within_66_ms + 1),
+            Found::Nothing,
+            "{frame_rate:?}"
+        );
+    }
 }
 
 #[test]
-fn at_30_frames_per_second_a_rise_over_two_frames_is_no_scene_change() {
-    // The first step is 25.49 cd/m2 and the second is no transition. Only
-    // the falls are scene changes, all in one direction, which is one run.
-    assert_eq!(
-        found_on(THIRTY, (10, 10), 100, two_step_cuts(20)),
-        Found::Nothing
-    );
+fn at_variable_frame_times_a_scene_change_can_take_66_ms_and_no_more() {
+    // Every 334 ms the whole frame rises to grey 127 at 66 or 67 ms and
+    // falls to black in one step at 150 ms. Any seven transitions span
+    // 1,002 ms, so no second holds more than six, which rule 1 allows.
+    let rising_over = |top: i64| {
+        let (colours, times) = rising_at_milliseconds(334, top, &[(0, 150)]);
+        found_in(&result_at_milliseconds(
+            &video(AT_MILLISECONDS, (10, 10), 100, colours).definition(),
+            &times,
+        ))
+    };
+    assert_eq!(rising_over(66), Found::Broke(vec![Broken::SceneChanges]));
+    assert_eq!(rising_over(67), Found::Nothing);
 }

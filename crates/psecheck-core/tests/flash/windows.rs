@@ -12,12 +12,12 @@
 use psecheck_core::analysis::{Bounds, Failure, FrameTime, Window};
 use psecheck_core::frame::{TimeBase, Timestamp};
 use psecheck_core::rule_set::{FlashKind, RuleSetId, TRACE_2024, WCAG_2_3_1};
-use psecheck_testgen::VideoDefinition;
+use psecheck_testgen::{PAL, VideoDefinition};
 
 use crate::support::{
-    BLACK, BOTH_FAIL, BOTH_PASS, Fail, ONLY_WCAG_FAILS, Pass, WHITE, WINDOWED, WindowedVerdicts,
-    analyse, block_showing, flashing_block, in_block, layered, mask, seven_transitions, toggling,
-    verdicts, windowed_verdicts,
+    BLACK, BOTH_FAIL, BOTH_PASS, CONTENTS, Fail, ONLY_WCAG_FAILS, Pass, WHITE, WINDOWED,
+    WindowedVerdicts, analyse, block_showing, flashing_block, in_block, in_content, layered, mask,
+    seven_transitions, toggling, verdicts, windowed_verdicts,
 };
 
 const ONLY_TRACE_FAILS: WindowedVerdicts = [Pass, Fail];
@@ -122,6 +122,36 @@ fn a_window_fits_against_the_last_column_and_row_of_the_frame() {
     assert_eq!(windowed_verdicts(&corner), ONLY_WCAG_FAILS);
     let corner = flashing_block(FULL_HD, (1_504, 976), 416, 43_264);
     assert_eq!(windowed_verdicts(&corner), BOTH_FAIL);
+}
+
+// 480 by 270, a quarter of 1920 by 1080 each way: the WCAG window is 85 by
+// 64 pixels and a quarter of it 1,360; the Trace window is 104 by 104 and a
+// quarter of it 2,704. A window's area limit is a count of pixels at one
+// frame, so the frame rate can't move it, and the content changes only which
+// changes are transitions. The tests at 30 frames per second decide the
+// limits; this one checks them at 25 on every kind of content, for
+// luminance and for red flashes.
+
+#[test]
+fn the_window_limits_hold_at_25_frames_per_second_on_every_kind_of_content() {
+    for content in CONTENTS {
+        for (kind, pair) in [("luminance", content.luminance()), ("red", content.red())] {
+            let at = format!("{kind} on {content:?}");
+            let block = |row_width, pixels| {
+                let (first, other) = pair;
+                let colours = toggling(first, other, &[2, 3, 4, 5, 6, 7, 8], 40);
+                let definition = block_showing((480, 270), (100, 100), row_width, pixels, colours);
+                windowed_verdicts(&in_content(definition, content, PAL.pair(), first))
+            };
+            // 16 rows of 85 pixels are 1,360.
+            assert_eq!(block(85, 1_360), BOTH_PASS, "{at}");
+            assert_eq!(block(85, 1_361), ONLY_WCAG_FAILS, "{at}");
+            // 26 rows of 104 pixels are 2,704. A WCAG window holds 85
+            // columns of them, 2,210 pixels.
+            assert_eq!(block(104, 2_704), BOTH_FAIL, "{at}");
+            assert_eq!(block(104, 2_703), ONLY_WCAG_FAILS, "{at}");
+        }
+    }
 }
 
 // 1280 by 720, two thirds of 1920 by 1080: the WCAG window is 227 by 170

@@ -2,10 +2,10 @@
 //! must be more than a quarter of the frame. `windows.rs` has the area limits
 //! of WCAG 2.3.1 and the Trace Center 2024 proposal.
 
-use psecheck_testgen::{ColourEncoding, Layer, Mask, Rational, VideoDefinition};
+use psecheck_testgen::{ColourEncoding, Layer, Mask, PAL, Rational, VideoDefinition};
 
 use crate::support::{
-    BLACK, BroadcastVerdicts, Fail, Pass, Video, WHITE, broadcast_verdicts, toggling,
+    BLACK, BroadcastVerdicts, CONTENTS, Fail, Pass, Video, WHITE, broadcast_verdicts, toggling,
 };
 
 const ALL_PASS: BroadcastVerdicts = [Pass; 3];
@@ -35,6 +35,29 @@ fn exactly_a_quarter_of_the_frame_passes() {
 #[test]
 fn one_pixel_more_than_a_quarter_of_the_frame_fails() {
     assert_eq!(flashing_area(8, 8, 17), ALL_FAIL);
+}
+
+// The flash area is a count of the pixels that each exceed the count limit
+// at one frame, so the frame rate can't move its limit, and the content
+// changes only which changes are transitions. The tests at 30 frames per
+// second decide it; this one checks it at 25 on every kind of content.
+
+#[test]
+fn a_quarter_of_the_frame_passes_and_one_pixel_more_fails_at_25_frames_per_second() {
+    for content in CONTENTS {
+        let flashing = |area_pixels| {
+            let colours = toggling(content.black, content.bright, &[2, 3, 4, 5, 6, 7, 8], 12);
+            let video = Video {
+                width: 8,
+                height: 8,
+                area_pixels,
+                ..Video::of(content, PAL.pair(), colours)
+            };
+            broadcast_verdicts(&video.definition())
+        };
+        assert_eq!(flashing(16), ALL_PASS, "{content:?}");
+        assert_eq!(flashing(17), ALL_FAIL, "{content:?}");
+    }
 }
 
 #[test]

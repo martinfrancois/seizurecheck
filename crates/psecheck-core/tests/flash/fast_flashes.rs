@@ -3,11 +3,17 @@
 //! Trace Center 2024 proposal merges transitions in the same direction that
 //! are 15 ms or less apart. The texts of ITU-R BT.1702-3, Ofcom and WCAG
 //! have no upper limit, so every one of their transitions counts.
+//!
+//! The tests run at 120 frames per second and above and at variable frame
+//! times, not over `FRAME_RATES`: at 60 frames per second and below,
+//! transitions in one direction are two frames apart, 33 ms or more, so none
+//! merge.
 
 use psecheck_core::rule_set::{ISO_9241_391, ITU_R_BT1702_3, TRACE_2024, WCAG_2_3_1};
 
 use crate::support::{
-    ALL_FAIL, BLACK, Fail, Pass, Verdicts, Video, WHITE, interpretation_ids, toggling,
+    ALL_FAIL, AT_MILLISECONDS, BLACK, Fail, Pass, Verdicts, Video, WHITE, interpretation_ids,
+    toggling, verdicts_at_milliseconds,
 };
 
 /// ISO 9241-391 and the Trace Center 2024 proposal merge the flashes and
@@ -51,6 +57,34 @@ fn at_240_frames_per_second_alternating_frames_merge_under_iso_and_trace() {
 #[test]
 fn at_120_frames_per_second_alternating_frames_are_60_flashes_and_all_count() {
     assert_eq!(alternating_frames(120).verdicts(), ALL_FAIL);
+}
+
+#[test]
+fn just_under_65_flashes_per_second_count_under_iso() {
+    // At 129 frames per second two frames are 15.50 ms, 64.5 flashes per
+    // second.
+    assert_eq!(alternating_frames(129).verdicts(), ALL_FAIL);
+}
+
+#[test]
+fn at_variable_frame_times_transitions_15_ms_apart_merge_and_16_ms_apart_count() {
+    // Bright and dark frames in turn for 1.5 s, with gaps of 7 ms and then
+    // `second` ms: transitions in the same direction are 7 + `second` ms
+    // apart.
+    let alternating = |second: i64| {
+        let times: Vec<i64> = (0..1_500)
+            .map(|frame: i64| frame / 2 * (7 + second) + frame % 2 * 7)
+            .take_while(|&time| time <= 1_500)
+            .collect();
+        let changes: Vec<usize> = (1..times.len()).collect();
+        let colours = toggling(BLACK, WHITE, &changes, times.len());
+        verdicts_at_milliseconds(
+            &Video::full_frame(AT_MILLISECONDS, colours).definition(),
+            &times,
+        )
+    };
+    assert_eq!(alternating(8), BOTH_MERGE);
+    assert_eq!(alternating(9), ALL_FAIL);
 }
 
 #[test]

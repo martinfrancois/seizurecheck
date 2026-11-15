@@ -3,14 +3,21 @@
 //! warning and leaves the verdict alone, see
 //! `docs/adr/0051-extended-flashing-warning-at-four-runs-for-80-percent-of-five-seconds.md`.
 //!
-//! Most videos here change every 7 frames at 30 frames per second, so once the first second has
-//! passed every second holds 4 or 5 runs: near the limit of 6, never over it. The tests sit on
-//! both sides of the 4 s, of the 5 s span, of the four runs and of the area limit.
+//! The tests sit on both sides of the 4 s, of the 5 s span, of the four runs and of the area
+//! limit. The times and the runs are counted, so the tests of the 4 s, the 5 s span and the four
+//! runs run at every rate of `FRAME_RATES`, on every kind of content, and once at variable frame
+//! times. The other tests change every 7 frames at 30 frames per second, so once the first
+//! second has passed every second holds 4 or 5 runs: near the limit of 6, never over it.
 
 use psecheck_core::analysis::{Analysis, Verdict, WarningKind};
 use psecheck_core::rule_set::{RULE_SETS, RuleSetId};
 
-use crate::support::{BLACK, WHITE, analyse, layered, mask, small_toggling, toggling};
+use psecheck_testgen::{FRAME_RATES, FrameRate, PAL};
+
+use crate::support::{
+    AT_MILLISECONDS, BLACK, CONTENTS, Content, Video, WHITE, analyse, analyse_at_milliseconds,
+    changing_at_milliseconds, layered, mask, small_toggling, toggling,
+};
 
 /// Frames per second of every video here.
 const FPS: usize = 30;
@@ -78,56 +85,243 @@ fn four_seconds_of_flashing_near_the_limit_draw_no_warning() {
     assert_eq!(warned(&near_the_limit(OVER_A_QUARTER, 119, 4)), []);
 }
 
-#[test]
-fn just_over_four_of_five_seconds_near_the_limit_draw_a_warning() {
-    // 121 frames near the limit: 4.03 s.
-    assert_eq!(warned(&near_the_limit(OVER_A_QUARTER, 140, 10)), BROADCAST);
+/// `area_pixels` of an 8 by 8 frame of `content` change between black and
+/// the bright level at the frames of `changes`, in a video of `frames`
+/// frames at `frame_rate`.
+fn changing_at(
+    area_pixels: usize,
+    content: Content,
+    frame_rate: FrameRate,
+    changes: &[usize],
+    frames: usize,
+) -> Analysis {
+    let video = Video {
+        width: 8,
+        height: 8,
+        area_pixels,
+        ..Video::of(
+            content,
+            frame_rate.pair(),
+            toggling(content.black, content.bright, changes, frames),
+        )
+    };
+    analyse(&video.definition(), &RULE_SETS)
+}
+
+/// Flashing on `area_pixels` near the limit for `near` frames in a video of
+/// `frames` frames.
+///
+/// The pixels change every `(one_second - 1) / 4` frames: 5 at 24, 6 at 25,
+/// 7 at 30, 12 at 50 and 14 at 60 frames per second. So every second holds
+/// four to six runs once the fourth has come, and the fourth comes at frame
+/// `4 * every`, inside the first second. The frames are near the limit from
+/// there until the fourth change from the end, at frame `x`, has been a
+/// second old: frame `x + one_second` is the first that is not, so
+/// `x + one_second - 4 * every` frames are near the limit. They end before
+/// frame `five_seconds - 1` when `near` is `four_seconds`, so a video one
+/// frame shorter than five seconds still holds them all.
+fn near_the_limit_at(
+    area_pixels: usize,
+    content: Content,
+    frame_rate: FrameRate,
+    near: usize,
+    frames: usize,
+) -> Analysis {
+    let every = (frame_rate.one_second - 1) / 4;
+    let x = near + 4 * every - frame_rate.one_second;
+    let changes: Vec<usize> = (every..x)
+        .step_by(every)
+        .chain((0..4).map(|change| x + change * every))
+        .collect();
+    changing_at(area_pixels, content, frame_rate, &changes, frames)
 }
 
 #[test]
-fn exactly_four_of_five_seconds_near_the_limit_draw_a_warning() {
-    // 120 frames near the limit, from frame 24 to frame 143: 4 s.
-    assert_eq!(
-        warned(&changing_every(6, OVER_A_QUARTER, 132, 10 * FPS)),
-        BROADCAST
-    );
+fn four_of_five_seconds_near_the_limit_draw_a_warning_and_one_frame_less_none() {
+    for content in CONTENTS {
+        for frame_rate in FRAME_RATES {
+            let at = format!("{content:?} at {frame_rate:?}");
+            let ten_seconds = 2 * frame_rate.five_seconds;
+            let near = |frames| {
+                warned(&near_the_limit_at(
+                    OVER_A_QUARTER,
+                    content,
+                    frame_rate,
+                    frames,
+                    ten_seconds,
+                ))
+            };
+            assert_eq!(near(frame_rate.four_seconds), BROADCAST, "{at}");
+            assert_eq!(near(frame_rate.four_seconds - 1), [], "{at}");
+        }
+    }
 }
 
 #[test]
-fn a_video_of_five_seconds_with_four_seconds_near_the_limit_draws_a_warning() {
-    assert_eq!(
-        warned(&changing_every(6, OVER_A_QUARTER, 132, 5 * FPS)),
-        BROADCAST
-    );
+fn a_video_of_five_seconds_has_a_span_to_warn_in_and_one_a_frame_shorter_none() {
+    for content in CONTENTS {
+        for frame_rate in FRAME_RATES {
+            let at = format!("{content:?} at {frame_rate:?}");
+            let lasting = |frames| {
+                warned(&near_the_limit_at(
+                    OVER_A_QUARTER,
+                    content,
+                    frame_rate,
+                    frame_rate.four_seconds,
+                    frames,
+                ))
+            };
+            assert_eq!(lasting(frame_rate.five_seconds), BROADCAST, "{at}");
+            assert_eq!(lasting(frame_rate.five_seconds - 1), [], "{at}");
+        }
+    }
 }
 
 #[test]
-fn a_video_just_shorter_than_five_seconds_draws_no_warning() {
-    // The same 4 s near the limit, but the video lasts 149 frames: 4.97 s.
-    assert_eq!(
-        warned(&changing_every(6, OVER_A_QUARTER, 132, 5 * FPS - 1)),
-        []
-    );
+fn three_runs_a_second_are_not_near_the_limit_at_any_frame_rate() {
+    // A change every third of a second, rounded up to whole frames, for ten
+    // seconds: no second holds four.
+    for content in CONTENTS {
+        for frame_rate in FRAME_RATES {
+            let every = frame_rate.one_second.div_ceil(3);
+            let ten_seconds = 2 * frame_rate.five_seconds;
+            let changes: Vec<usize> = (every..ten_seconds - every).step_by(every).collect();
+            assert_eq!(
+                warned(&changing_at(
+                    OVER_A_QUARTER,
+                    content,
+                    frame_rate,
+                    &changes,
+                    ten_seconds
+                )),
+                [],
+                "{content:?} at {frame_rate:?}"
+            );
+        }
+    }
 }
 
 #[test]
-fn three_runs_a_second_are_not_near_the_limit() {
-    // Every second holds exactly three changes, ten frames apart, for 10 s.
-    assert_eq!(
-        warned(&changing_every(10, OVER_A_QUARTER, 290, 10 * FPS)),
-        []
-    );
+fn at_variable_frame_times_four_of_five_seconds_near_the_limit_draw_a_warning() {
+    // A change every 250 ms from 250 ms on, the fourth at 1,000 ms. The
+    // fourth from the end comes at `x` and leaves the second at `x + 1,000`,
+    // where a frame begins: `x` ms near the limit. The frames between come
+    // 17, 33 and 50 ms apart.
+    for content in CONTENTS {
+        let near_for = |x: i64| {
+            let changes: Vec<i64> = (250..x)
+                .step_by(250)
+                .chain((0..4).map(|change| x + change * 250))
+                .collect();
+            let (colours, times) = changing_at_milliseconds(
+                (content.black, content.bright),
+                &changes,
+                &[x + 1_000],
+                10_000,
+            );
+            let video = Video {
+                width: 8,
+                height: 8,
+                area_pixels: OVER_A_QUARTER,
+                ..Video::of(content, AT_MILLISECONDS, colours)
+            };
+            warned(&analyse_at_milliseconds(
+                &video.definition(),
+                &times,
+                &RULE_SETS,
+            ))
+        };
+        assert_eq!(near_for(4_000), BROADCAST, "{content:?}");
+        assert_eq!(near_for(3_999), [], "{content:?}");
+    }
 }
 
 #[test]
-fn just_under_four_of_five_seconds_near_the_limit_draw_no_warning() {
-    // 114 frames near the limit: 3.8 s.
-    assert_eq!(warned(&near_the_limit(OVER_A_QUARTER, 133, 10)), []);
+fn at_variable_frame_times_three_runs_a_second_are_not_near_the_limit() {
+    // A change every 334 ms for ten seconds: four changes span 1,002 ms, so
+    // no second holds four. The frames between come 17, 33 and 50 ms apart.
+    for content in CONTENTS {
+        let changes: Vec<i64> = (334..10_000).step_by(334).collect();
+        let (colours, times) =
+            changing_at_milliseconds((content.black, content.bright), &changes, &[], 10_000);
+        let video = Video {
+            width: 8,
+            height: 8,
+            area_pixels: OVER_A_QUARTER,
+            ..Video::of(content, AT_MILLISECONDS, colours)
+        };
+        assert_eq!(
+            warned(&analyse_at_milliseconds(
+                &video.definition(),
+                &times,
+                &RULE_SETS
+            )),
+            [],
+            "{content:?}"
+        );
+    }
+}
+
+#[test]
+fn at_variable_frame_times_a_video_that_ends_at_five_seconds_has_a_span_to_warn_in() {
+    // A change every 200 ms from 200 ms on, so the frames from 800 ms to the
+    // end are near the limit. The last frame lasts as long as the time
+    // between the last two, so the video ends at `2 * last - before`. The
+    // frames before them come 17, 33 and 50 ms apart.
+    for content in CONTENTS {
+        let ending_at = |before: i64, last: i64| {
+            let changes: Vec<i64> = (200..4_900).step_by(200).collect();
+            let (colours, times) = changing_at_milliseconds(
+                (content.black, content.bright),
+                &changes,
+                &[before],
+                last,
+            );
+            assert_eq!(
+                times[times.len() - 2..],
+                [before, last],
+                "the last two frames"
+            );
+            let video = Video {
+                width: 8,
+                height: 8,
+                area_pixels: OVER_A_QUARTER,
+                ..Video::of(content, AT_MILLISECONDS, colours)
+            };
+            warned(&analyse_at_milliseconds(
+                &video.definition(),
+                &times,
+                &RULE_SETS,
+            ))
+        };
+        assert_eq!(ending_at(4_966, 4_983), BROADCAST, "{content:?}");
+        assert_eq!(ending_at(4_967, 4_983), [], "{content:?}");
+    }
 }
 
 #[test]
 fn six_seconds_near_the_limit_on_a_quarter_of_the_frame_draw_no_warning() {
     assert_eq!(warned(&near_the_limit(A_QUARTER, 175, 6)), []);
+}
+
+#[test]
+fn the_area_of_extended_flashing_holds_at_25_frames_per_second_on_every_kind_of_content() {
+    // The area is counted in one frame, so the frame rate cannot move the
+    // limit. Five of ten seconds near the limit: over a quarter of the frame
+    // they draw a warning, on exactly a quarter none.
+    for content in CONTENTS {
+        let near_over = |area_pixels| {
+            warned(&near_the_limit_at(
+                area_pixels,
+                content,
+                PAL,
+                PAL.five_seconds,
+                2 * PAL.five_seconds,
+            ))
+        };
+        assert_eq!(near_over(OVER_A_QUARTER), BROADCAST, "{content:?}");
+        assert_eq!(near_over(A_QUARTER), [], "{content:?}");
+    }
 }
 
 #[test]

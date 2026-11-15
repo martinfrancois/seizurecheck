@@ -1,40 +1,90 @@
-//! The one-second window and the 66 ms lookback at 24, 25, 30,000/1,001, 30,
-//! 50 and 60 frames per second. Both are measured on exact frame times, so
-//! the same rule gives another number of frames at each rate.
+//! The one-second window and the 66 ms lookback at every rate of
+//! `FRAME_RATES`, on every kind of content of `CONTENTS`, and at variable
+//! frame times. Both are measured on exact frame times, so the same rule
+//! gives another number of frames at each rate, and at 24,000/1,001 and 25
+//! frames per second a second ends between two frames.
 
-use crate::support::{ALL_FAIL, ALL_PASS, BLACK, Verdicts, Video, WHITE, grey, repeated, toggling};
+use psecheck_testgen::{FRAME_RATES, FrameRate};
+
+use crate::support::{
+    ALL_FAIL, ALL_PASS, AT_MILLISECONDS, BLACK, CONTENTS, Content, Verdicts, Video, WHITE,
+    changing_at_milliseconds, grey, repeated, toggling, verdicts_at_milliseconds,
+};
+
+/// Transitions of `content` between black and its bright level at the
+/// frames of `changes`, over the whole frame, and then still frames for
+/// more than two seconds.
+fn changing_at(content: Content, frame_rate: FrameRate, changes: &[usize]) -> Verdicts {
+    let frames = changes.last().expect("a change") + 3 * frame_rate.one_second;
+    let colours = toggling(content.black, content.bright, changes, frames);
+    Video::of(content, frame_rate.pair(), colours).verdicts()
+}
 
 /// Seven transitions, the first at frame 2 and the seventh `span` frames
 /// later.
-fn seven_transitions_spanning(frame_rate: (u32, u32), span: usize) -> Verdicts {
-    let changes = [2, 3, 4, 5, 6, 7, 2 + span];
-    let colours = toggling(BLACK, WHITE, &changes, span + 80);
-    Video::full_frame(frame_rate, colours).verdicts()
+fn seven_transitions_spanning(content: Content, frame_rate: FrameRate, span: usize) -> Verdicts {
+    changing_at(content, frame_rate, &[2, 3, 4, 5, 6, 7, 2 + span])
 }
 
 #[test]
-fn seven_transitions_spanning_exactly_one_second_pass() {
-    assert_eq!(seven_transitions_spanning((24, 1), 24), ALL_PASS);
-    assert_eq!(seven_transitions_spanning((25, 1), 25), ALL_PASS);
-    assert_eq!(seven_transitions_spanning((30, 1), 30), ALL_PASS);
-    assert_eq!(seven_transitions_spanning((50, 1), 50), ALL_PASS);
-    assert_eq!(seven_transitions_spanning((60, 1), 60), ALL_PASS);
+fn six_transitions_in_a_row_pass_and_seven_fail() {
+    for content in CONTENTS {
+        for frame_rate in FRAME_RATES {
+            let at = format!("{content:?} at {frame_rate:?}");
+            assert_eq!(
+                changing_at(content, frame_rate, &[2, 3, 4, 5, 6, 7]),
+                ALL_PASS,
+                "{at}"
+            );
+            assert_eq!(
+                changing_at(content, frame_rate, &[2, 3, 4, 5, 6, 7, 8]),
+                ALL_FAIL,
+                "{at}"
+            );
+        }
+    }
 }
 
 #[test]
-fn seven_transitions_spanning_one_frame_less_than_a_second_fail() {
-    assert_eq!(seven_transitions_spanning((24, 1), 23), ALL_FAIL);
-    assert_eq!(seven_transitions_spanning((25, 1), 24), ALL_FAIL);
-    assert_eq!(seven_transitions_spanning((30, 1), 29), ALL_FAIL);
-    assert_eq!(seven_transitions_spanning((50, 1), 49), ALL_FAIL);
-    assert_eq!(seven_transitions_spanning((60, 1), 59), ALL_FAIL);
+fn seven_transitions_spanning_one_second_pass_and_one_frame_less_fail() {
+    for content in CONTENTS {
+        for frame_rate in FRAME_RATES {
+            let at = format!("{content:?} at {frame_rate:?}");
+            let span = frame_rate.one_second;
+            assert_eq!(
+                seven_transitions_spanning(content, frame_rate, span),
+                ALL_PASS,
+                "{at}"
+            );
+            assert_eq!(
+                seven_transitions_spanning(content, frame_rate, span - 1),
+                ALL_FAIL,
+                "{at}"
+            );
+        }
+    }
 }
 
 #[test]
-fn thirty_frames_at_30000_over_1001_are_longer_than_a_second() {
-    // 30 frames last 1.001 s, 29 frames 0.9676 s.
-    assert_eq!(seven_transitions_spanning((30_000, 1_001), 30), ALL_PASS);
-    assert_eq!(seven_transitions_spanning((30_000, 1_001), 29), ALL_FAIL);
+fn at_variable_frame_times_the_seventh_transition_one_second_after_the_first_passes() {
+    // Six changes 100 to 400 ms, the seventh at 1,100 ms or 1 ms before it.
+    // The frames between come 17, 33 and 50 ms apart.
+    for content in CONTENTS {
+        let seven_ending_at = |last: i64| {
+            let (colours, times) = changing_at_milliseconds(
+                (content.black, content.bright),
+                &[100, 150, 233, 250, 317, 400, last],
+                &[],
+                3_000,
+            );
+            verdicts_at_milliseconds(
+                &Video::of(content, AT_MILLISECONDS, colours).definition(),
+                &times,
+            )
+        };
+        assert_eq!(seven_ending_at(1_100), ALL_PASS, "{content:?}");
+        assert_eq!(seven_ending_at(1_099), ALL_FAIL, "{content:?}");
+    }
 }
 
 /// A rise in equal steps over the given greys, then a fall back to the first
@@ -58,24 +108,35 @@ const RISE_IN_THREE_STEPS: [u16; 4] = [108, 120, 130, 140];
 /// 47.68.
 const RISE_IN_FOUR_STEPS: [u16; 5] = [108, 118, 126, 134, 142];
 
-#[test]
-fn a_rise_in_one_step_is_a_transition_at_every_frame_rate() {
-    for frame_rate in [(24, 1), (25, 1), (30_000, 1_001), (30, 1), (50, 1), (60, 1)] {
-        assert_eq!(
-            sawtooth(frame_rate, &RISE_IN_ONE_STEP),
-            ALL_FAIL,
-            "{frame_rate:?}"
-        );
-    }
-}
+/// The rises of one to four steps, in that order.
+const RISES: [&[u16]; 4] = [
+    &RISE_IN_ONE_STEP,
+    &RISE_IN_TWO_STEPS,
+    &RISE_IN_THREE_STEPS,
+    &RISE_IN_FOUR_STEPS,
+];
+
+// The lookback runs on 8-bit sRGB only. It is a time, and the content
+// changes only how bright each step is; the rises above are steps of sRGB
+// greys that need 20 cd/m2 from more than one frame. Each kind of content
+// has its own tests of the critical difference.
 
 #[test]
-fn up_to_30_frames_per_second_a_rise_over_two_frames_takes_longer_than_66_ms() {
-    // Two frames are 83.3 ms at 24, 80 ms at 25, 66.73 ms at 30,000/1,001
-    // and 66.67 ms at 30 frames per second.
-    for frame_rate in [(24, 1), (25, 1), (30_000, 1_001), (30, 1)] {
+fn a_rise_within_66_ms_is_a_transition_and_one_over_more_frames_is_not() {
+    // Two frames are 83.3 ms at 24, 83.4 ms at 24,000/1,001, 80 ms at 25,
+    // 66.73 ms at 30,000/1,001 and 66.67 ms at 30 frames per second. Three
+    // frames are 60 ms at 50 and 50 ms at 60 frames per second, four are
+    // 80 and 66.67 ms.
+    for frame_rate in FRAME_RATES {
+        for steps in 1..=frame_rate.within_66_ms {
+            assert_eq!(
+                sawtooth(frame_rate.pair(), RISES[steps - 1]),
+                ALL_FAIL,
+                "{steps} steps at {frame_rate:?}"
+            );
+        }
         assert_eq!(
-            sawtooth(frame_rate, &RISE_IN_TWO_STEPS),
+            sawtooth(frame_rate.pair(), RISES[frame_rate.within_66_ms]),
             ALL_PASS,
             "{frame_rate:?}"
         );
@@ -83,19 +144,28 @@ fn up_to_30_frames_per_second_a_rise_over_two_frames_takes_longer_than_66_ms() {
 }
 
 #[test]
-fn at_50_and_60_frames_per_second_a_rise_over_three_frames_is_within_66_ms() {
-    // Three frames are 60 ms at 50 and 50 ms at 60 frames per second.
-    assert_eq!(sawtooth((50, 1), &RISE_IN_THREE_STEPS), ALL_FAIL);
-    assert_eq!(sawtooth((60, 1), &RISE_IN_THREE_STEPS), ALL_FAIL);
-    assert_eq!(sawtooth((50, 1), &RISE_IN_TWO_STEPS), ALL_FAIL);
-    assert_eq!(sawtooth((60, 1), &RISE_IN_TWO_STEPS), ALL_FAIL);
-}
-
-#[test]
-fn at_50_and_60_frames_per_second_a_rise_over_four_frames_takes_longer_than_66_ms() {
-    // Four frames are 80 ms at 50 and 66.67 ms at 60 frames per second.
-    assert_eq!(sawtooth((50, 1), &RISE_IN_FOUR_STEPS), ALL_PASS);
-    assert_eq!(sawtooth((60, 1), &RISE_IN_FOUR_STEPS), ALL_PASS);
+fn at_variable_frame_times_a_rise_over_66_ms_is_a_transition_and_over_67_ms_is_not() {
+    // Every 100 ms the greys rise in two steps, the first 33 ms and the
+    // second `second` ms after the start, and fall back in one step at the
+    // start of the next 100 ms. At 66 ms the frame at the start is within
+    // the lookback of the top of the rise; at 67 ms only the frame before is.
+    let rising_over = |second: i64| {
+        let (colours, times): (Vec<[u16; 3]>, Vec<i64>) = (0..8)
+            .flat_map(|cycle| {
+                RISE_IN_TWO_STEPS
+                    .iter()
+                    .zip([0, 33, second])
+                    .map(move |(&level, after)| (grey(level), 100 * cycle + after))
+            })
+            .chain([(grey(RISE_IN_TWO_STEPS[0]), 800)])
+            .unzip();
+        verdicts_at_milliseconds(
+            &Video::full_frame(AT_MILLISECONDS, colours).definition(),
+            &times,
+        )
+    };
+    assert_eq!(rising_over(66), ALL_FAIL);
+    assert_eq!(rising_over(67), ALL_PASS);
 }
 
 #[test]

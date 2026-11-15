@@ -5,25 +5,32 @@
 
 use psecheck_testgen::ColourEncoding;
 
-use crate::support::{ALL_FAIL, ALL_PASS, Fail, Pass, Verdicts, Video, grey, toggling};
+use crate::support::{
+    ALL_FAIL, ALL_PASS, Fail, Pass, Verdicts, Video, grey, the_same_at_30_and_25, toggling,
+};
 
 /// A transition under the Trace Center 2024 proposal only.
 const ONLY_TRACE_FAILS: Verdicts = [Pass, Pass, Pass, Pass, Fail];
 
 /// Seven changes between two colours within a quarter of a second, over the
 /// whole frame. The video fails when the change is a transition.
+///
+/// A transition compares the light of two frames, so the frame rate cannot
+/// move these limits.
 fn flashing(bit_depth: u8, darker: [u16; 3], brighter: [u16; 3]) -> Verdicts {
-    Video {
-        width: 4,
-        height: 4,
-        bit_depth,
-        colour_encoding: ColourEncoding::Srgb,
-        frame_rate: (30, 1),
-        background: darker,
-        area_pixels: 16,
-        colours: toggling(darker, brighter, &[2, 3, 4, 5, 6, 7, 8], 40),
-    }
-    .verdicts()
+    the_same_at_30_and_25(|frame_rate| {
+        Video {
+            width: 4,
+            height: 4,
+            bit_depth,
+            colour_encoding: ColourEncoding::Srgb,
+            frame_rate,
+            background: darker,
+            area_pixels: 16,
+            colours: toggling(darker, brighter, &[2, 3, 4, 5, 6, 7, 8], 40),
+        }
+        .verdicts()
+    })
 }
 
 #[test]

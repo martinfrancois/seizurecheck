@@ -1,5 +1,6 @@
 //! Test definitions, and the glue that feeds rendered frames to the analysis.
 
+use std::fmt::Debug;
 use std::num::NonZeroUsize;
 use std::sync::{Condvar, Mutex, PoisonError};
 use std::thread;
@@ -13,7 +14,10 @@ use psecheck_core::rule_set::{
     WCAG_2_3_1,
 };
 use psecheck_core::viewing_condition::ViewingCondition;
-use psecheck_testgen::{ColourEncoding, Layer, Mask, Rational, Samples, VideoDefinition};
+use psecheck_testgen::{
+    ColourEncoding, Layer, Mask, PAL, Rational, Samples, THIRTY, VideoDefinition,
+    variable_frame_times,
+};
 
 pub use psecheck_core::analysis::Verdict::{Fail, Pass};
 
@@ -587,9 +591,21 @@ pub fn verdicts_of<const N: usize>(
     definition: &VideoDefinition,
     rule_sets: &[RuleSet; N],
 ) -> [Verdict; N] {
-    let together = analyse_under(viewing_condition, definition, rule_sets);
+    verdicts_with(
+        |rule_sets| analyse_under(viewing_condition, definition, rule_sets),
+        rule_sets,
+    )
+}
+
+/// The verdicts of `rule_sets` from `analyse`, which analyses one video
+/// against the rule sets it is given, together and each on its own.
+fn verdicts_with<const N: usize>(
+    analyse: impl Fn(&[RuleSet]) -> Analysis,
+    rule_sets: &[RuleSet; N],
+) -> [Verdict; N] {
+    let together = analyse(rule_sets);
     for (rule_set, shared) in rule_sets.iter().zip(&together.results) {
-        let alone = analyse_under(viewing_condition, definition, &[*rule_set]);
+        let alone = analyse(&[*rule_set]);
         assert_eq!(
             &alone.results[0], shared,
             "{} gives another result on its own than together with the other rule sets",
@@ -634,7 +650,12 @@ pub fn kinds_under(definition: &VideoDefinition, rule_set: &RuleSet) -> Vec<Flas
 pub fn kinds(definition: &VideoDefinition) -> Kinds {
     // Analysed together and alone, like the verdicts.
     verdicts(definition);
-    let analysis = analyse(definition, &WITHOUT_A_TIER);
+    kinds_of(&analyse(definition, &WITHOUT_A_TIER))
+}
+
+/// The kinds of flash of each result of `analysis`, which analysed the five
+/// rule sets, in the order of the failures and each kind once.
+fn kinds_of(analysis: &Analysis) -> Kinds {
     core::array::from_fn(|rule_set| {
         let mut kinds: Vec<FlashKind> = Vec::new();
         for failure in &analysis.results[rule_set].failures {
@@ -644,4 +665,226 @@ pub fn kinds(definition: &VideoDefinition) -> Kinds {
         }
         kinds
     })
+}
+
+/// A kind of content that the counted and timed limits are tested on, with
+/// the code values of the changes those tests make. Every pair is one that a
+/// threshold test of its content measures, so the luminances in the comments
+/// below come from those tests.
+#[derive(Clone, Copy, Debug)]
+pub struct Content {
+    pub encoding: ColourEncoding,
+    pub bit_depth: u8,
+    pub black: [u16; 3],
+    /// About 100 cd/m2 or more: a change from black is a transition under
+    /// every rule set and, over 80% of the frame, a scene change under
+    /// NHK/JBA.
+    pub bright: [u16; 3],
+    /// Between 20 and 40 cd/m2: a change from black is a transition under
+    /// every rule set and within the strength of the relaxed tier.
+    pub gentle: [u16; 3],
+    /// A saturated red, and a colour far enough from it on the u'v' diagram
+    /// at about its luminance: a change between the two is a red transition
+    /// and no luminance transition under every rule set.
+    pub red: [u16; 3],
+    pub against_red: [u16; 3],
+}
+
+/// 8-bit sRGB, SDR video at 8 bit, and PQ and HLG at 10 bit, in that order.
+pub const CONTENTS: [Content; 4] = [
+    // White is 200 cd/m2, and grey 108 is 29.99 cd/m2 (`frame_rates.rs`).
+    // Grey 127 is 42.45 cd/m2, as bright as the red primary and 0.2587 from
+    // it.
+    Content {
+        encoding: ColourEncoding::Srgb,
+        bit_depth: 8,
+        black: BLACK,
+        bright: WHITE,
+        gentle: [108, 108, 108],
+        red: RED,
+        against_red: GREY,
+    },
+    // Code 235 is white, 200 cd/m2 on a BT.1886 display. Code 115 lies
+    // between code 100, 20.06 cd/m2 on that display and more on Ofcom's
+    // table, and code 127, 39.15 cd/m2 (`sdr_video.rs`,
+    // `nhk_jba/sdr_video.rs`). (40, 16, 16) is a saturated red on both
+    // displays and 0.2241 from the grey that black is on Ofcom's table
+    // (`red_video.rs`).
+    Content {
+        encoding: ColourEncoding::Bt709Video,
+        bit_depth: 8,
+        black: [16, 16, 16],
+        bright: [235, 235, 235],
+        gentle: [115, 115, 115],
+        red: [40, 16, 16],
+        against_red: [16, 16, 16],
+    },
+    // Code 509 is 99.91 cd/m2. Code 400 lies between code 377, 20.07 cd/m2,
+    // and code 431, 39.86 (`hdr.rs`, `nhk_jba/hdr.rs`). The red is 76.69
+    // cd/m2, and (554, 468, 184) is 0.2000002 from it and within 9 cd/m2.
+    Content {
+        encoding: ColourEncoding::Bt2100Pq,
+        bit_depth: 10,
+        black: [64, 64, 64],
+        bright: [509, 509, 509],
+        gentle: [400, 400, 400],
+        red: [600, 300, 300],
+        against_red: [554, 468, 184],
+    },
+    // Code 616 is 100.29 cd/m2. Code 410 lies between code 362, 20.12
+    // cd/m2, and code 460, 39.80. The red is 100.44 cd/m2 and 0.23 from
+    // grey 616 (`hdr.rs`, `nhk_jba/hdr.rs`).
+    Content {
+        encoding: ColourEncoding::Bt2100Hlg,
+        bit_depth: 10,
+        black: [64, 64, 64],
+        bright: [616, 616, 616],
+        gentle: [410, 410, 410],
+        red: [800, 400, 400],
+        against_red: [616, 616, 616],
+    },
+];
+
+impl Video {
+    /// Four by four pixels of `content` at `frame_rate` that all show
+    /// `colours`.
+    pub fn of(content: Content, frame_rate: (u32, u32), colours: Vec<[u16; 3]>) -> Self {
+        Self {
+            bit_depth: content.bit_depth,
+            colour_encoding: content.encoding,
+            background: content.black,
+            ..Self::full_frame(frame_rate, colours)
+        }
+    }
+}
+
+impl Content {
+    /// A change between black and the bright level: a luminance transition.
+    pub fn luminance(self) -> ([u16; 3], [u16; 3]) {
+        (self.black, self.bright)
+    }
+
+    /// A change between the red and the colour against it: a red transition.
+    pub fn red(self) -> ([u16; 3], [u16; 3]) {
+        (self.against_red, self.red)
+    }
+}
+
+/// `definition`, drawn with the code values of `content`, at `frame_rate`,
+/// on `background`.
+pub fn in_content(
+    definition: VideoDefinition,
+    content: Content,
+    (numerator, denominator): (u32, u32),
+    background: [u16; 3],
+) -> VideoDefinition {
+    VideoDefinition {
+        bit_depth: content.bit_depth,
+        colour_encoding: content.encoding,
+        frame_rate: Rational {
+            numerator,
+            denominator,
+        },
+        background,
+        ..definition
+    }
+}
+
+/// What `found` gives at 30 frames per second, after checking that it gives
+/// the same at 25. The frame rate cannot move a limit that compares the
+/// light of one frame or of two, and the run at 25 shows that it does not.
+pub fn the_same_at_30_and_25<T: PartialEq + Debug>(found: impl Fn((u32, u32)) -> T) -> T {
+    let at_30 = found(THIRTY.pair());
+    assert_eq!(found(PAL.pair()), at_30, "the same at 25 frames per second");
+    at_30
+}
+
+/// The frame rate of a definition whose frames `at_milliseconds` shows at
+/// times of their own. Nothing reads it.
+pub const AT_MILLISECONDS: (u32, u32) = (1_000, 1);
+
+/// The frames of `definition`, each shown from the millisecond `times`
+/// gives it: a video with a variable frame rate. The definition's own frame
+/// rate is not read.
+pub fn at_milliseconds<'a>(
+    definition: &'a VideoDefinition,
+    times: &'a [i64],
+) -> impl Iterator<Item = Frame> + 'a {
+    let frames = definition.frames().expect("a definition that renders");
+    assert_eq!(frames.len(), times.len(), "one time per frame");
+    let colour = colour_of(definition.colour_encoding);
+    frames.zip(times).map(move |(mut frame, &time)| {
+        frame.timestamp = time;
+        frame.time_base = Rational {
+            numerator: 1,
+            denominator: 1_000,
+        };
+        core_frame_as(frame, colour)
+    })
+}
+
+/// The colours of a pixel that starts at `first` and changes to the other
+/// of `first` and `other` at each millisecond of `changes`, and the times of
+/// the frames that show them: the frames of `variable_frame_times` with a
+/// frame at each change, at each time of `also_at`, and at `end`.
+pub fn changing_at_milliseconds(
+    (first, other): ([u16; 3], [u16; 3]),
+    changes: &[i64],
+    also_at: &[i64],
+    end: i64,
+) -> (Vec<[u16; 3]>, Vec<i64>) {
+    let at: Vec<i64> = changes.iter().chain(also_at).copied().collect();
+    let times = variable_frame_times(&at, end);
+    let frames: Vec<usize> = changes
+        .iter()
+        .map(|change| {
+            times
+                .binary_search(change)
+                .expect("a frame at every change")
+        })
+        .collect();
+    (toggling(first, other, &frames, times.len()), times)
+}
+
+/// Analyses the frames of `definition` shown at `times` against
+/// `rule_sets`, without the pattern check.
+pub fn analyse_at_milliseconds(
+    definition: &VideoDefinition,
+    times: &[i64],
+    rule_sets: &[RuleSet],
+) -> Analysis {
+    analyse_frames(
+        ViewingCondition::Default,
+        at_milliseconds(definition, times),
+        rule_sets,
+    )
+}
+
+/// The verdicts of the five rule sets on the frames of `definition` shown at
+/// `times`, analysed like those of [`verdicts`].
+pub fn verdicts_at_milliseconds(definition: &VideoDefinition, times: &[i64]) -> Verdicts {
+    let [itu_r, ofcom, wcag, iso, trace, _nhk_jba] =
+        verdicts_of_at_milliseconds(definition, times, &RULE_SETS);
+    [itu_r, ofcom, wcag, iso, trace]
+}
+
+/// The verdicts of `rule_sets` on the frames of `definition` shown at
+/// `times`, analysed together and each on its own like those of
+/// [`verdicts_of`].
+pub fn verdicts_of_at_milliseconds<const N: usize>(
+    definition: &VideoDefinition,
+    times: &[i64],
+    rule_sets: &[RuleSet; N],
+) -> [Verdict; N] {
+    verdicts_with(
+        |rule_sets| analyse_at_milliseconds(definition, times, rule_sets),
+        rule_sets,
+    )
+}
+
+/// The kinds of flash each of the five rule sets fails for on the frames of
+/// `definition` shown at `times`, as [`kinds`] gives them.
+pub fn kinds_at_milliseconds(definition: &VideoDefinition, times: &[i64]) -> Kinds {
+    verdicts_at_milliseconds(definition, times);
+    kinds_of(&analyse_at_milliseconds(definition, times, &WITHOUT_A_TIER))
 }

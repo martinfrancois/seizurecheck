@@ -24,8 +24,9 @@ use psecheck_core::rule_set::{FlashKind, RULE_SETS};
 use psecheck_core::viewing_condition::ViewingCondition;
 use psecheck_testgen::{ColourEncoding, VideoDefinition};
 
+use crate::nhk_jba::{Broken, Found, found};
 use crate::support::{
-    ALL_FAIL, ALL_PASS, Fail, Pass, Verdicts, Video, WITHOUT_A_TIER, all_fail_for, analyse,
+    ALL_FAIL, ALL_PASS, Fail, Kinds, Pass, Verdicts, Video, WITHOUT_A_TIER, all_fail_for, analyse,
     analyse_as, analyse_frames, core_frame_as, grey, toggling,
 };
 
@@ -219,6 +220,69 @@ fn hlg_red_flash_against_a_grey_of_the_same_luminance() {
     let red = video(HLG, 10, [800, 400, 400], grey(616));
     assert_eq!(red.verdicts(), ALL_FAIL);
     assert_eq!(red.kinds(), all_fail_for(&[FlashKind::Red]));
+}
+
+/// What the five rule sets and the NHK/JBA guideline find on a video of
+/// `encoding` that changes seven times within a quarter of a second
+/// between `first` and `other`: the five verdicts, the kinds of flash they
+/// fail for, and the finding of NHK/JBA.
+fn red_flashing(
+    encoding: ColourEncoding,
+    first: [u16; 3],
+    other: [u16; 3],
+) -> (Verdicts, Kinds, Found) {
+    let video = video(encoding, 10, first, other);
+    (video.verdicts(), video.kinds(), found(&video.definition()))
+}
+
+/// A red transition and no luminance transition under all six rule sets.
+fn red_alone() -> (Verdicts, Kinds, Found) {
+    (
+        ALL_FAIL,
+        all_fail_for(&[FlashKind::Red]),
+        Found::Broke(vec![Broken::RedFlashes]),
+    )
+}
+
+/// No transition under any rule set.
+fn nothing() -> (Verdicts, Kinds, Found) {
+    (ALL_PASS, Kinds::default(), Found::Nothing)
+}
+
+// The red share and the chromaticity distance compare one pair of states,
+// so the frame rate can't move them. These tests run at 25 frames per
+// second, the tests of 8-bit sRGB in `red.rs` at 30.
+
+#[test]
+fn pq_red_share_on_both_sides_of_0_8_against_black() {
+    // With green and blue at code 250, 2.954 cd/m2 each, red code 389 is
+    // 23.48 cd/m2 of light, a red share of 0.79897, and code 390 23.79, a
+    // share of 0.80105. Their luminances are 8.35 and 8.43 cd/m2, so black
+    // is no luminance transition away, and black has no place on the u'v'
+    // diagram.
+    let black = grey(64);
+    assert_eq!(red_flashing(PQ, [390, 250, 250], black), red_alone());
+    assert_eq!(red_flashing(PQ, [389, 250, 250], black), nothing());
+}
+
+#[test]
+fn hlg_red_share_on_both_sides_of_0_8_against_black() {
+    // HLG measures the red share in scene light (ADR 0090). With green and
+    // blue at code 200, red code 448 is a share of 0.79944 and code 449 one
+    // of 0.80028. Their luminances are 10.68 and 10.72 cd/m2.
+    let black = grey(64);
+    assert_eq!(red_flashing(HLG, [449, 200, 200], black), red_alone());
+    assert_eq!(red_flashing(HLG, [448, 200, 200], black), nothing());
+}
+
+#[test]
+fn hlg_red_flash_on_both_sides_of_a_distance_of_0_2() {
+    // (800, 400, 400) is a saturated red of 100.44 cd/m2. In scene light
+    // and BT.2020 primaries (663, 598, 598) is 0.20036 from it on the u'v'
+    // diagram and (664, 598, 598) 0.19980, at 101.49 and 101.72 cd/m2.
+    let red = [800, 400, 400];
+    assert_eq!(red_flashing(HLG, red, [663, 598, 598]), red_alone());
+    assert_eq!(red_flashing(HLG, red, [664, 598, 598]), nothing());
 }
 
 // What the result says about the content.

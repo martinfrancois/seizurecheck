@@ -12,11 +12,11 @@ mod scene_changes;
 mod sdr_video;
 pub mod trace_scene;
 
-use psecheck_core::analysis::{Failure, Limit, RuleSetResult, Verdict, WarningKind};
-use psecheck_core::rule_set::{FlashKind, NHK_JBA_2020, RULE_SETS, RuleSetId};
+use psecheck_core::analysis::{Analysis, Failure, Limit, RuleSetResult, Verdict, WarningKind};
+use psecheck_core::rule_set::{FlashKind, NHK_JBA_2020, RULE_SETS, RuleSet, RuleSetId};
 use psecheck_testgen::{ColourEncoding, Layer, Mask, Rational, VideoDefinition};
 
-use crate::support::{Video, analyse};
+use crate::support::{Video, analyse, analyse_at_milliseconds};
 
 /// A limit of the rule set that a video broke.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -50,8 +50,20 @@ pub enum Found {
 /// The rule set is analysed on its own and together with the others, where
 /// it shares work. Both must give the same result, or the sharing is wrong.
 pub fn result(definition: &VideoDefinition) -> RuleSetResult {
-    let alone = analyse(definition, &[NHK_JBA_2020]);
-    let together = analyse(definition, &RULE_SETS);
+    result_with(|rule_sets| analyse(definition, rule_sets))
+}
+
+/// The result of the rule set on the frames of `definition` shown at the
+/// millisecond `times`, analysed like [`result`].
+pub fn result_at_milliseconds(definition: &VideoDefinition, times: &[i64]) -> RuleSetResult {
+    result_with(|rule_sets| analyse_at_milliseconds(definition, times, rule_sets))
+}
+
+/// The result of the rule set from `analyse`, which analyses one video
+/// against the rule sets it is given, alone and together with the others.
+fn result_with(analyse: impl Fn(&[RuleSet]) -> Analysis) -> RuleSetResult {
+    let alone = analyse(&[NHK_JBA_2020]);
+    let together = analyse(&RULE_SETS);
     let shared = together
         .result(RuleSetId::NhkJba)
         .expect("a selected rule set");
