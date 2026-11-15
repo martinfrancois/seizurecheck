@@ -2,6 +2,7 @@
 //! verdict lists. Each names the decision record of the decoder that settles it. Why they are
 //! interpretations: `docs/adr/0111-what-the-decoder-decided-is-an-interpretation-of-every-verdict.md`.
 
+use psecheck_core::frame::FieldOrder;
 use psecheck_decode::{Notes, Options, VideoInfo};
 use psecheck_report::{Interpretation, Time};
 
@@ -155,6 +156,17 @@ fn picture_as_stored(info: &VideoInfo) -> Option<Interpretation> {
     })
 }
 
+/// Whether the file may hold two interlaced fields in a frame: the first frame, which every frame
+/// is analysed like, another frame that `notes` counts for its other field order, or the stream's
+/// parameters say so. The report then names flashes between the fields as not checked, see
+/// `docs/adr/0159-the-report-names-moving-flashes-and-interlaced-fields-as-not-checked.md`.
+pub fn has_interlaced_frames(info: &VideoInfo, notes: &Notes) -> bool {
+    let interlaced = |order: FieldOrder| order != FieldOrder::Progressive;
+    interlaced(info.format.field_order)
+        || notes.frames_with_other_field_order > 0
+        || info.stated_field_order.is_some_and(interlaced)
+}
+
 /// What the summary says about a file with more than one video stream, or `None`.
 pub fn several_streams_notice(info: &VideoInfo) -> Option<String> {
     (info.video_streams > 1).then(|| several_streams(info))
@@ -213,11 +225,11 @@ mod tests {
     use std::path::Path;
     use std::time::Duration;
 
-    use psecheck_core::frame::{TimeBase, Timestamp};
-    use psecheck_decode::{Notes, Options, PlacedFrames, VideoFile};
+    use psecheck_core::frame::{FieldOrder, TimeBase, Timestamp};
+    use psecheck_decode::{Notes, Options, PlacedFrames, VideoFile, VideoInfo};
     use psecheck_report::Interpretation;
 
-    use super::interpretations;
+    use super::{has_interlaced_frames, interpretations};
     use crate::mapping::Clock;
 
     /// Ticks of 1/90,000 s from the first frame, as the MP4 files made from HLS segments have.
@@ -284,6 +296,36 @@ mod tests {
             ids(&Notes::default()),
             ["colour-without-a-tag", "animated-image-repeated-as-a-loop"]
         );
+    }
+
+    fn info_of(fixture: &str) -> psecheck_decode::VideoInfo {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../psecheck-decode/tests/fixtures/media")
+            .join(fixture);
+        VideoFile::open(path)
+            .expect("the fixture opens")
+            .info()
+            .clone()
+    }
+
+    #[test]
+    fn a_file_has_interlaced_frames_when_a_frame_or_the_stream_s_parameters_say_so() {
+        let progressive = info_of("apng-rgb-8.apng");
+        assert!(!has_interlaced_frames(&progressive, &Notes::default()));
+        let mixed = Notes {
+            frames_with_other_field_order: 1,
+            ..Notes::default()
+        };
+        assert!(has_interlaced_frames(&progressive, &mixed));
+        let stated = VideoInfo {
+            stated_field_order: Some(FieldOrder::BottomFieldFirst),
+            ..progressive
+        };
+        assert!(has_interlaced_frames(&stated, &Notes::default()));
+        assert!(has_interlaced_frames(
+            &info_of("mpeg2-interlaced-tff.ts"),
+            &Notes::default()
+        ));
     }
 
     #[test]

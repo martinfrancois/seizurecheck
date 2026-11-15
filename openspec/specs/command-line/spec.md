@@ -218,8 +218,14 @@ check yet.
 
 #### Scenario: What a pass does not cover
 
-- **WHEN** any video is checked and the analysis does not check regular patterns
-- **THEN** the summary says that psecheck does not check regular patterns yet
+- **WHEN** any video is checked
+- **THEN** the summary says that psecheck does not check flashes on a moving object yet, so a
+  pass says nothing about them
+
+#### Scenario: An interlaced file
+
+- **WHEN** a video whose frames hold two interlaced fields is checked
+- **THEN** the same sentence also names flashes between the two fields of an interlaced frame
 
 ### Requirement: Colour only on a terminal
 

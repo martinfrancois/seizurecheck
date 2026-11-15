@@ -36,12 +36,12 @@ const PINNED: [(RuleSetId, u32, &str); 6] = [
     (
         RuleSetId::ItuRBt1702,
         5,
-        "54e7a422172f209e4b828f5f81c6641db5f2a8737a5a9841a03a137150c9374d",
+        "7f49c7044e78027c8a8175fa525d4199eb655faadb6d569a26ec01d90779e026",
     ),
     (
         RuleSetId::OfcomAnnex1,
         5,
-        "76b2255f62393cc89eac03eb5f09c17add88033a2ff665d823efca0add89e272",
+        "0a02be113d73f298f133b6447c54341a80e9019a676b53b3c8a42e0dd4ef3fa2",
     ),
     (
         RuleSetId::Wcag2_3_1,
@@ -89,11 +89,11 @@ fn limit_text(limit: Limit) -> String {
 const FLASH_PART: [(RuleSetId, &str); 6] = [
     (
         RuleSetId::ItuRBt1702,
-        "48abeafdd7929ee591af348f6be7d2e99cd9265144da4fa6bb490d61293aeac1",
+        "8729c25ea62bfdf9cbe09af65c41951b6050f242f4b2c08c285aae141ddc797e",
     ),
     (
         RuleSetId::OfcomAnnex1,
-        "5806ab83cebd1ed5d000fa3da2c582ddc7f563b61c49924fb7e2101e6bde0059",
+        "3ba51322f2ecd36c7c72d998131ab03f73101b71a09090a7b97e76152397bbe1",
     ),
     (
         RuleSetId::Wcag2_3_1,

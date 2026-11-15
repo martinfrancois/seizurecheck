@@ -159,6 +159,20 @@ pub(super) const PACING_FOLLOWS_FROM_THE_COUNT: Interpretation = Interpretation 
     relied_on: ReliedOn::Always,
 };
 
+pub(super) const NINE_FRAMES_ARE_360_MS: Interpretation = Interpretation {
+    id: "nine-frames-are-360-ms",
+    summary: "Ofcom's allowance for flashes whose leading edges are 9 frames apart is read as the 360 ms of ITU-R, 9 frames at 25 frames per second, and the runs are counted on timestamps, so at 30 frames per second flashes 9 frames (300 ms) apart fail once seven runs fall within one second.",
+    record: "docs/adr/0157-a-pixels-last-direction-expires-after-the-counting-window.md",
+    relied_on: ReliedOn::Always,
+};
+
+pub(super) const GUIDELINE_1_DECIDES_THE_BRIGHT_IMAGE_BOUNDARY: Interpretation = Interpretation {
+    id: "guideline-1-decides-the-bright-image-boundary",
+    summary: "From a darker image of 160 cd/m2 on, a transition of PQ or HLG content needs a Michelson contrast of more than 1/17, as Annex 1 Guideline 1 says, not the 1/17 or more of the note under Figure 3 of Annex 2, and SDR content has no transition there.",
+    record: "docs/adr/0052-itu-r-guideline-1-wording-decides-the-hdr-flash-boundary.md",
+    relied_on: ReliedOn::Always,
+};
+
 pub(super) const FLASH_AREA_IS_COUNTED_PER_PIXEL: Interpretation = Interpretation {
     id: "flash-area-is-counted-per-pixel",
     summary: "The flash area is the pixels that each saw more transitions within one second than the limit, whether or not they changed at the same time.",

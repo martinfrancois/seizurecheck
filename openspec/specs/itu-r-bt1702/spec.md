@@ -260,6 +260,11 @@ of exactly 1/17 SHALL be no transition. The boundary is recorded in ADR 0052.
 - **WHEN** PQ or HLG content is analysed against this rule set
 - **THEN** the verdict lists `pq-at-its-absolute-luminance` or `hlg-on-a-1000-cd-m2-display`
 
+#### Scenario: The reading of the boundary on every verdict
+
+- **WHEN** any video is analysed against this rule set
+- **THEN** the verdict lists `guideline-1-decides-the-bright-image-boundary` with ADR 0052
+
 ### Requirement: Regular patterns over the area limit break the limit
 
 Under ITU-R BT.1702-3 (11/2023), Annex 1, Guideline 2, with the numbers of Attachment 1 to

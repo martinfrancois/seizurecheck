@@ -317,6 +317,7 @@ fn a_verdict_lists_the_interpretations_it_relied_on() {
         interpretation_ids(&video, &ITU_R_BT1702_3),
         [
             "srgb-content-on-a-200-cd-m2-screen",
+            "guideline-1-decides-the-bright-image-boundary",
             "transition-within-66-ms",
             "runs-in-a-half-open-second",
             "pacing-follows-from-the-count",
@@ -326,9 +327,20 @@ fn a_verdict_lists_the_interpretations_it_relied_on() {
             "red-on-linear-light-counted-apart",
         ]
     );
+    // Ofcom has no rule for bright images, and reads its 9 frames as a time.
     assert_eq!(
         interpretation_ids(&video, &OFCOM_ANNEX_1),
-        interpretation_ids(&video, &ITU_R_BT1702_3)
+        [
+            "srgb-content-on-a-200-cd-m2-screen",
+            "transition-within-66-ms",
+            "runs-in-a-half-open-second",
+            "pacing-follows-from-the-count",
+            "nine-frames-are-360-ms",
+            "flash-area-is-counted-per-pixel",
+            "the-whole-frame-is-analysed",
+            "red-flash-by-the-iso-definition",
+            "red-on-linear-light-counted-apart",
+        ]
     );
     // ISO 9241-391 has no pacing allowance, and the red flash definition is
     // its own.
@@ -409,8 +421,12 @@ fn hdr_content_lists_its_display_and_the_hdr_rule_of_each_rule_set() {
         video.colour_encoding = encoding;
         let ids = |rule_set| interpretation_ids(&video, &rule_set);
         assert_eq!(
-            ids(ITU_R_BT1702_3)[..2],
-            [display, "transition-within-66-ms"]
+            ids(ITU_R_BT1702_3)[..3],
+            [
+                display,
+                "guideline-1-decides-the-bright-image-boundary",
+                "transition-within-66-ms"
+            ]
         );
         assert_eq!(ids(TRACE_2024)[..2], [display, "transition-within-66-ms"]);
         for rule_set in [OFCOM_ANNEX_1, ISO_9241_391] {
@@ -794,6 +810,20 @@ fn a_change_after_a_pause_longer_than_the_counting_window_still_counts() {
 }
 
 #[test]
-fn psecheck_checks_everything_its_rule_sets_name_now_that_patterns_are_checked() {
-    assert_eq!(psecheck_core::analysis::NOT_CHECKED_YET, [] as [&str; 0]);
+fn every_report_names_flashes_on_a_moving_object_as_not_checked() {
+    assert_eq!(
+        psecheck_core::analysis::not_checked(false),
+        ["flashes on a moving object"]
+    );
+}
+
+#[test]
+fn a_report_of_interlaced_frames_also_names_flashes_between_their_fields() {
+    assert_eq!(
+        psecheck_core::analysis::not_checked(true),
+        [
+            "flashes on a moving object",
+            "flashes between the two fields of an interlaced frame"
+        ]
+    );
 }

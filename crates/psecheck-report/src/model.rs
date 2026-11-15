@@ -29,8 +29,8 @@ pub struct Report {
     /// schema version 2.0.
     pub(crate) time_range: Option<TimeRange>,
     pub(crate) viewing_condition: ViewingCondition,
-    /// What psecheck does not check yet, for example regular patterns before it checks them. A
-    /// pass says nothing about these. Added in schema version 1.2.
+    /// What psecheck does not check yet, for example flashes on a moving object. A pass says
+    /// nothing about these. Added in schema version 1.2.
     pub(crate) not_checked: Vec<String>,
     /// One entry per analysed rule set, in the order they were analysed.
     pub(crate) rule_sets: Vec<RuleSetResult>,

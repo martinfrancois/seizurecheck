@@ -12,7 +12,7 @@ use std::path::{Path, PathBuf};
 use std::sync::mpsc;
 use std::thread;
 
-use psecheck_core::analysis::{Analyzer, NOT_CHECKED_YET, Offered};
+use psecheck_core::analysis::{Analyzer, Offered, not_checked};
 use psecheck_core::frame::{Frame, Timestamp};
 use psecheck_core::time_range::{Margins, Seconds, TimeRange};
 use psecheck_decode::{DecodeError, Notes, Options, VideoFile};
@@ -118,9 +118,9 @@ fn check(check: &Check) -> Result<u8, NoVerdict> {
     let viewing_condition =
         mapping::viewing_condition(analysis.viewing_condition).map_err(NoVerdict::run)?;
     let duration = end.map(|end| report::Time::new(end.numerator(), end.denominator()));
-    let not_checked: Vec<String> = NOT_CHECKED_YET
-        .iter()
-        .map(|&item| item.to_owned())
+    let unchecked: Vec<String> = not_checked(decoder::has_interlaced_frames(&info, &notes))
+        .into_iter()
+        .map(str::to_owned)
         .collect();
     let inconsistent = |error| NoVerdict::run(format!("the report is inconsistent: {error}"));
     let mut report = Report::new(
@@ -128,7 +128,7 @@ fn check(check: &Check) -> Result<u8, NoVerdict> {
         input.clone(),
         mapping::video(&analysis.format, duration),
         viewing_condition.clone(),
-        not_checked.clone(),
+        unchecked.clone(),
         entries.iter().map(|entry| entry.result.clone()).collect(),
     )
     .map_err(inconsistent)?;
@@ -161,7 +161,7 @@ fn check(check: &Check) -> Result<u8, NoVerdict> {
             &summary::Context {
                 viewing_condition: &viewing_condition,
                 notices: decoder::several_streams_notice(&info).into_iter().collect(),
-                not_checked: &not_checked,
+                not_checked: &unchecked,
                 time_range: stated,
             },
             colour(),

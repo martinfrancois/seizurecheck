@@ -338,15 +338,17 @@ fn the_summary_says_how_each_verdict_measured_the_light() {
 }
 
 #[test]
-fn the_summary_names_nothing_left_unchecked_now_that_patterns_are_checked() {
-    let directory =
-        scratch("the_summary_names_nothing_left_unchecked_now_that_patterns_are_checked");
+fn the_summary_names_flashes_on_a_moving_object_as_not_checked() {
+    let directory = scratch("the_summary_names_flashes_on_a_moving_object_as_not_checked");
     let video = still_video(&directory);
 
     let output = psecheck([video.as_os_str()]);
 
     assert!(
-        !stdout(&output).contains("does not check"),
+        stdout(&output).contains(
+            "\npsecheck does not check flashes on a moving object yet, so a pass says nothing \
+             about them.\n"
+        ),
         "{}",
         stdout(&output)
     );

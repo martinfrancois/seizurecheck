@@ -8,7 +8,7 @@
       "$ref": "#/$defs/InputFile"
     },
     "not_checked": {
-      "description": "What psecheck does not check yet, for example regular patterns before it checks them. A\npass says nothing about these. Added in schema version 1.2.",
+      "description": "What psecheck does not check yet, for example flashes on a moving object. A pass says\nnothing about these. Added in schema version 1.2.",
       "type": "array",
       "items": {
         "type": "string"

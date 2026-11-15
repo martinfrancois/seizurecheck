@@ -21,6 +21,7 @@ mod generated_digest;
 mod hdr;
 mod luminance;
 mod motion_acceptance;
+mod moving_flashes;
 mod nhk_jba;
 mod pacing;
 mod red;

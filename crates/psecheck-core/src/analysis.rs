@@ -52,11 +52,32 @@ pub use crate::flash::balance::BalancedTransitions;
 pub use crate::flash::counting::Bounds;
 pub use crate::viewing_condition::Window;
 
-/// What psecheck does not check yet, in words a report prints next to the verdicts.
-/// A pass means the video stays within the limits the rule set checks today,
-/// and these are not among them. Remove an entry in the change that starts
-/// checking it.
-pub const NOT_CHECKED_YET: &[&str] = &[];
+/// A flash on an object that moves: the analysis compares each pixel with
+/// itself and follows no object, so a patch that flashes while it crosses
+/// the frame fast enough gives no pixel more transitions than the limit.
+/// Why the report names it:
+/// `docs/adr/0159-the-report-names-moving-flashes-and-interlaced-fields-as-not-checked.md`.
+const MOVING_FLASHES: &str = "flashes on a moving object";
+
+/// A flash between the two fields of an interlaced frame: the analysis
+/// measures the frame as decoded, both fields woven into one picture at the
+/// frame's time, so a change from one field to the other is never a
+/// transition. Why the report names it: the record of [`MOVING_FLASHES`].
+const FLASHES_BETWEEN_FIELDS: &str = "flashes between the two fields of an interlaced frame";
+
+/// What psecheck does not check yet in a video, in words a report prints next
+/// to the verdicts. A pass means the video stays within the limits the rule
+/// set checks today, and these are not among them. `interlaced` says whether
+/// any frame of the video holds two fields. Remove an entry in the change
+/// that starts checking it.
+#[must_use]
+pub fn not_checked(interlaced: bool) -> Vec<&'static str> {
+    let mut items = vec![MOVING_FLASHES];
+    if interlaced {
+        items.push(FLASHES_BETWEEN_FIELDS);
+    }
+    items
+}
 
 /// A pass or a fail of one video against one rule set.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

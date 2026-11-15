@@ -50,7 +50,10 @@ fn json_to_standard_output_replaces_the_summary() {
     assert_eq!(schema_errors(&report), Vec::<String>::new());
     assert_eq!(report["video"]["width"], 64);
     assert_eq!(report["video"]["height"], 36);
-    assert_eq!(report["not_checked"], serde_json::json!([]));
+    assert_eq!(
+        report["not_checked"],
+        serde_json::json!(["flashes on a moving object"])
+    );
     let pattern_rules: Vec<&serde_json::Value> = report["rule_sets"]
         .as_array()
         .expect("a list of rule sets")
@@ -60,6 +63,38 @@ fn json_to_standard_output_replaces_the_summary() {
     // ITU-R, Ofcom, WCAG, ISO, the Trace proposal and NHK/JBA, in the order the command analyses
     // them.
     assert_eq!(pattern_rules, [true, true, false, true, false, true]);
+}
+
+#[test]
+fn an_interlaced_file_names_flashes_between_its_fields_as_not_checked() {
+    let video = fixture("mpeg2-interlaced-tff.ts");
+    let report = json(&psecheck([
+        "--standard".as_ref(),
+        "ofcom-annex-1".as_ref(),
+        "--json".as_ref(),
+        "-".as_ref(),
+        video.as_os_str(),
+    ]));
+    assert_eq!(
+        report["not_checked"],
+        serde_json::json!([
+            "flashes on a moving object",
+            "flashes between the two fields of an interlaced frame"
+        ])
+    );
+
+    let summary = stdout(&psecheck([
+        "--standard".as_ref(),
+        "ofcom-annex-1".as_ref(),
+        video.as_os_str(),
+    ]));
+    assert!(
+        summary.contains(
+            "psecheck does not check flashes on a moving object or flashes between the two \
+             fields of an interlaced frame yet, so a pass says nothing about them."
+        ),
+        "{summary}"
+    );
 }
 
 #[test]

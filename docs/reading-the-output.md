@@ -34,7 +34,17 @@ provisional rule set is built from, asks for one before images that can't be cha
 limits. psecheck can't see a viewer warning, and one changes no verdict.
 
 A verdict covers only what psecheck checks today. Where some kind of hazard is not checked yet,
-the summary and both reports name it.
+the summary and both reports name it:
+
+- Flashes on a moving object, in every report. psecheck compares each pixel with itself from one
+  frame to the next and follows no object. A patch that flashes while it moves is found where
+  each pixel it crosses sees enough of its flashes. One that crosses the frame fast enough can
+  pass, though it flashes over more than the area limit.
+- Flashes between the two fields of an interlaced frame, when a frame of the file or its stream
+  says it is interlaced.
+  psecheck measures such a frame as decoded, both fields woven into one picture at the frame's
+  time. It sees how each field changes from one frame to the next, and never a change from one
+  field to the other.
 
 A verdict rests on interpretations: where a standard does not say how to measure something,
 psecheck makes a documented choice. Each verdict lists them, and each links to the decision record

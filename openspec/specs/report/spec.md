@@ -138,17 +138,16 @@ count ends before it starts.
 
 ### Requirement: Interpretations relied on
 
-Each rule set's entry SHALL list every interpretation its verdict relied on, with the
-interpretation's identifier, a title and the decision record that settles it. Each failure and
-warning SHALL name the interpretations it relied on, and each failure SHALL say whether it rests
-on an interpretation alone, so that it would not be a failure under the lenient reading. Refer to
-ADR 0014 (`docs/adr/0014-fill-gaps-with-named-interpretations.md`).
+Each rule set's entry SHALL list every interpretation its verdict relied on, with its
+identifier, a title and its record, and the report SHALL refuse a failure or warning that names
+one its entry lacks. The command SHALL mark no failure as resting on an interpretation alone
+until the analysis says which do (ADR 0110). Issue 34 will change this. Refer to ADR 0014.
 
 #### Scenario: A failure rests on an interpretation alone
 
-- **WHEN** a red flash fails ITU-R BT.1702-3 only because of the saturated red interpretation
-- **THEN** the failure names that interpretation and is marked as resting on an interpretation
-  alone
+- **WHEN** the report is given a red flash failure of ITU-R BT.1702-3 that names the saturated red
+  interpretation and is marked as resting on an interpretation alone
+- **THEN** the report writes both
 
 #### Scenario: A failure names an interpretation the rule set does not list
 
@@ -159,6 +158,11 @@ ADR 0014 (`docs/adr/0014-fill-gaps-with-named-interpretations.md`).
 
 - **WHEN** a failure is marked as resting on an interpretation alone and names none
 - **THEN** no report is written and the error names the rule set
+
+#### Scenario: The command marks no failure as resting on an interpretation
+
+- **WHEN** the command writes a report with a failure
+- **THEN** the failure is not marked as resting on an interpretation alone
 
 ### Requirement: Warnings are apart from the verdict
 
@@ -508,22 +512,6 @@ measured in, and no window for a rule set that measures the whole frame.
 - **WHEN** a report holds an ITU-R BT.1702-3 entry
 - **THEN** the entry gives no window
 
-### Requirement: What psecheck does not check yet
-
-The report SHALL list what psecheck does not check yet, and the HTML report SHALL say so next to
-the verdicts. Since psecheck checks regular patterns, the analysis core names nothing.
-
-#### Scenario: Patterns not checked
-
-- **WHEN** a report is given regular patterns as not checked
-- **THEN** it lists them as not covered by any verdict, and the HTML report says that a pass says
-  nothing about them
-
-#### Scenario: Everything checked
-
-- **WHEN** the command writes a report
-- **THEN** its list of what psecheck does not check yet is empty
-
 ### Requirement: A count can be a lower bound
 
 A measured value SHALL say when it is a lower bound, because the analysis stopped counting there.
@@ -741,3 +729,40 @@ SHALL say nothing about balanced transitions. The report SHALL NOT say that a fa
 
 - **WHEN** 9,999 of 10,000 transitions are balanced
 - **THEN** the share reads 99.9%, not 100%
+
+### Requirement: The report names what psecheck does not check
+
+The report SHALL list what psecheck does not check yet in the video, and the HTML report SHALL say
+so next to the verdicts. Every report SHALL name flashes on a moving object. A report of a video
+with a frame that holds two interlaced fields, or whose stream says it does, SHALL also name flashes
+between the two fields of an interlaced frame. Refer to ADR 0159
+(`docs/adr/0159-the-report-names-moving-flashes-and-interlaced-fields-as-not-checked.md`).
+
+#### Scenario: Patterns not checked
+
+- **WHEN** a report is given regular patterns as not checked
+- **THEN** it lists them as not covered by any verdict, and the HTML report says that a pass says
+  nothing about them
+
+#### Scenario: A progressive video
+
+- **WHEN** the command writes a report of a video whose frames are all progressive
+- **THEN** its list of what psecheck does not check yet is `flashes on a moving object`
+
+#### Scenario: An interlaced video
+
+- **WHEN** the command writes a report of a video whose first frame holds two fields
+- **THEN** its list is `flashes on a moving object` and `flashes between the two fields of an
+  interlaced frame`
+
+#### Scenario: A progressive video with interlaced frames later
+
+- **WHEN** the first frame of a video is progressive and the decoder counts later frames of
+  another field order
+- **THEN** its list also names flashes between the two fields of an interlaced frame
+
+#### Scenario: A stream that says it is interlaced
+
+- **WHEN** every frame of a video is flagged progressive and the stream's parameters say it is
+  interlaced
+- **THEN** its list also names flashes between the two fields of an interlaced frame
