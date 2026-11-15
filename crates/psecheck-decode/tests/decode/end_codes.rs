@@ -3,9 +3,17 @@
 //! pictures, or nothing follows, the code is left out and the file decodes to the pictures it
 //! has without the code. Every other file with the code is refused.
 //!
-//! The fixtures are copies of `mpeg1.m1v` and `mpeg2.m2v`, which have the same groups of
-//! pictures, and of the joins `mpeg1-joined.m1v` and `mpeg2-joined.m2v`.
-//! `tests/fixtures/generate.sh` says what each copy changes.
+//! A code FFmpeg reads past, where the stream goes on after it, a sequence header that changes
+//! more than its quantiser matrices, with or without a code before it or in the decoder
+//! configuration, a picture or a start code cut between two Matroska packets, a packet with more
+//! than one frame, and user data that turns on FFmpeg's workaround for the `TMPGEnc` encoder
+//! refuse the file too.
+//!
+//! Most fixtures are copies of `mpeg1.m1v` and `mpeg2.m2v`, which have the same groups of
+//! pictures, and of the joins `mpeg1-joined.m1v` and `mpeg2-joined.m2v`; others join an MPEG-2
+//! stream that uses other coding tools to an MPEG-1 one, or two MPEG-2 streams of another size,
+//! chroma format, colour description or quantiser matrices. `tests/fixtures/generate.sh` says
+//! how each is made.
 
 use crate::{error_of, fixture, frames, once};
 use psecheck_decode::{DecodeError, VideoFile};
@@ -138,4 +146,104 @@ fn damage_around_a_sequence_end_code_is_refused() {
         let message = damage(name);
         assert!(message.contains(expected), "{name}: {message}");
     }
+}
+
+#[test]
+fn a_sequence_end_code_ffmpeg_reads_past_is_refused_when_the_stream_goes_on() {
+    // The code stands after user data, after a sequence error code, at the start of a Matroska
+    // packet or alone in one, and an MPEG-1 sequence follows an MPEG-2 sequence with other
+    // coefficient coding. FFmpeg reads past such a code and decodes the MPEG-1 pictures with
+    // the coding of the MPEG-2 ones.
+    for name in [
+        "unproven-sequence-end-code-after-user-data.m2v",
+        "unproven-sequence-end-code-after-a-sequence-error-code.m2v",
+        "unproven-sequence-end-code-at-the-start-of-a-packet.mkv",
+        "unproven-sequence-end-code-alone-in-a-packet.mkv",
+    ] {
+        let message = damage(name);
+        assert!(
+            message.contains("FFmpeg reads past such a code"),
+            "{name}: {message}"
+        );
+    }
+}
+
+#[test]
+fn a_sequence_end_code_ffmpeg_reads_past_at_the_end_of_the_stream_changes_no_picture() {
+    let plain = frames("mpeg2.m2v", &once());
+    let coded = frames(
+        "mpeg2-ending-with-user-data-and-a-sequence-end-code.m2v",
+        &once(),
+    );
+    assert_eq!(coded.len(), plain.len());
+    for (coded, plain) in coded.iter().zip(&plain) {
+        assert_eq!(coded.pixels(), plain.pixels());
+        assert_eq!(coded.timestamp(), plain.timestamp());
+    }
+}
+
+#[test]
+fn a_sequence_header_with_other_values_is_refused() {
+    // Without a code before it, FFmpeg reads a sequence header as a repeat of the one before and
+    // keeps settings it would change: an MPEG-1 sequence after an MPEG-2 one, a sequence that
+    // sets low_delay, and the size, chroma format and colour description. An MPEG-1 stream in
+    // a Matroska track whose decoder configuration is an MPEG-2 sequence is such a stream too.
+    for name in [
+        "unproven-mpeg-1-sequence-after-mpeg-2-without-an-end-code.m2v",
+        "unproven-mpeg-2-configuration-for-an-mpeg-1-stream.mkv",
+        "unproven-low-delay-sequence-without-an-end-code.m2v",
+        "size-changes.m2v",
+        "pixel-format-changes.m2v",
+        "colour-changes.m2v",
+    ] {
+        let message = damage(name);
+        assert!(
+            message.contains("FFmpeg reads it as a repeat"),
+            "{name}: {message}"
+        );
+    }
+}
+
+#[test]
+fn a_picture_or_a_start_code_cut_between_two_packets_is_refused() {
+    // FFmpeg reads each Matroska packet on its own: it misses a start code cut between two, and
+    // drops the slices of a packet whose picture header is in the packet before.
+    for name in [
+        "unproven-start-code-cut-between-two-packets.mkv",
+        "unproven-picture-cut-before-its-first-slice.mkv",
+    ] {
+        let message = damage(name);
+        assert!(
+            message.contains("FFmpeg reads each packet on its own"),
+            "{name}: {message}"
+        );
+    }
+}
+
+#[test]
+fn a_packet_with_more_than_one_frame_is_refused() {
+    // FFmpeg decodes the first picture of a Matroska packet and may drop a second with no more
+    // than a warning.
+    let message = damage("unproven-two-frames-in-one-packet.mkv");
+    assert!(
+        message.contains("holds more than one picture, and they are not a top and a bottom field"),
+        "{message}"
+    );
+}
+
+#[test]
+fn user_data_that_turns_on_an_encoder_workaround_in_ffmpeg_is_refused() {
+    // FFmpeg decodes every picture after the mark with another DC precision and intra matrix.
+    let message = damage("unproven-encoder-mark-in-user-data.m1v");
+    assert!(message.contains("names the TMPGEnc encoder"), "{message}");
+}
+
+#[test]
+fn a_sequence_header_may_load_other_quantiser_matrices() {
+    // The standards let a repeated sequence header change only its matrices, and FFmpeg loads
+    // them anew at each header.
+    assert_eq!(
+        frames("mpeg2-joined-with-other-quantiser-matrices.m2v", &once()).len(),
+        9
+    );
 }

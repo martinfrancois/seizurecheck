@@ -249,7 +249,10 @@ Platform, language and decoding:
 - [ADR 0174](adr/0174-a-sequence-end-code-after-the-last-slice-of-a-picture-is-left-out.md):
   a sequence end code after the last slice of an MPEG-1 or MPEG-2 picture is left out before
   FFmpeg reads it, where a new sequence with the same parameters that needs no picture from
-  before it follows
+  before it follows; narrowed by ADR 0185
+- [ADR 0185](adr/0185-every-mpeg-sequence-end-code-is-checked-and-a-sequence-header-keeps-its-values.md):
+  every MPEG sequence end code is checked, and the file is refused where the stream goes on after
+  one FFmpeg reads past, or where a sequence header changes its values without a code
 
 Evidence and publication:
 

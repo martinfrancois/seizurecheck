@@ -402,15 +402,13 @@ impl Source {
             (input, decoder, facts)
         };
         let codec = decoder.id();
+        let configuration = input
+            .stream(facts.stream)
+            .map(|stream| extradata(&stream.parameters()))
+            .unwrap_or_default();
         let packet_rule = match codec {
             codec::Id::THEORA => PacketRule::Theora,
-            codec::Id::H264 => {
-                let configuration = input
-                    .stream(facts.stream)
-                    .map(|stream| extradata(&stream.parameters()))
-                    .unwrap_or_default();
-                PacketRule::H264(FrameNumbers::new(&configuration))
-            }
+            codec::Id::H264 => PacketRule::H264(FrameNumbers::new(&configuration)),
             _ => PacketRule::Plain,
         };
         let source = Self {
@@ -427,8 +425,8 @@ impl Source {
             packet_rule,
             left_out_stuffing: None,
             held: match codec {
-                codec::Id::MPEG1VIDEO => HeldPackets::mpeg1(),
-                codec::Id::MPEG2VIDEO => HeldPackets::mpeg2(),
+                codec::Id::MPEG1VIDEO => HeldPackets::mpeg1(&configuration),
+                codec::Id::MPEG2VIDEO => HeldPackets::mpeg2(&configuration),
                 _ => HeldPackets::passing(),
             },
         };

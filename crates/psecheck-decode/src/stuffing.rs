@@ -20,6 +20,11 @@
 //! otherwise. Why:
 //! `docs/adr/0174-a-sequence-end-code-after-the-last-slice-of-a-picture-is-left-out.md`.
 //!
+//! FFmpeg reads past a sequence end code anywhere else, and reads a sequence header after it, or
+//! one with other values and no code before it, as a repeat of the sequence before, whose
+//! settings it keeps. The decoder refuses such a file, unless nothing follows the code. Why:
+//! `docs/adr/0185-every-mpeg-sequence-end-code-is-checked-and-a-sequence-header-keeps-its-values.md`.
+//!
 //! The clause numbers follow the text of the Draft International Standard of ISO/IEC 11172-2;
 //! the published edition of 1993 was not at hand to compare. MPEG-2 (ISO/IEC 13818-2, cited by
 //! the clauses that decoders give for its syntax tables, as no edition of its text was at hand)
@@ -36,6 +41,7 @@ mod code {
 
     pub(super) const PICTURE: u8 = 0x00;
     pub(super) const SLICES: RangeInclusive<u8> = 0x01..=0xAF;
+    pub(super) const USER_DATA: u8 = 0xB2;
     pub(super) const SEQUENCE_HEADER: u8 = 0xB3;
     pub(super) const EXTENSION: u8 = 0xB5;
     pub(super) const SEQUENCE_END: u8 = 0xB7;
@@ -120,9 +126,38 @@ struct Picture {
     /// `temporal_reference`: where the picture is shown in its group, modulo 1024.
     reference: u16,
     coding_type: CodingType,
-    /// Whether the picture codes a whole frame rather than one of its fields. The header alone
-    /// says nothing of it: the picture coding extension after it does, 6.3.10 of ISO/IEC 13818-2.
-    frame: bool,
+    /// The header alone says nothing of it: the picture coding extension after it does. An
+    /// MPEG-1 picture is always a frame.
+    structure: Structure,
+}
+
+impl Picture {
+    /// Whether the picture codes a whole frame rather than one of its fields.
+    fn frame(self) -> bool {
+        self.structure == Structure::Frame
+    }
+}
+
+/// `picture_structure`, 6.3.10 of ISO/IEC 13818-2.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Structure {
+    TopField,
+    BottomField,
+    Frame,
+    /// The reserved value 0, also for an extension that ends before the field.
+    Reserved,
+}
+
+impl Structure {
+    /// The structure in the low 2 bits of `byte`.
+    fn of(byte: u8) -> Self {
+        match byte & 3 {
+            1 => Self::TopField,
+            2 => Self::BottomField,
+            3 => Self::Frame,
+            _ => Self::Reserved,
+        }
+    }
 }
 
 /// `picture_coding_type`, 2.4.3.4.
@@ -302,11 +337,12 @@ impl Groups {
     }
 }
 
-/// Why a sequence end code after the last slice of a picture stays: the stream after it is not a
-/// new sequence that every decoder starts afresh and shows the same way. Such a file gets no
-/// verdict.
+/// Why FFmpeg may decode an MPEG-1 or MPEG-2 video stream to other pictures than the stream holds,
+/// so that the file gets no verdict. Most are why a sequence end code after the last slice of a
+/// picture stays: the stream after it is not a new sequence that every decoder starts afresh and
+/// shows the same way.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum KeptEndCode {
+pub(crate) enum Misread {
     /// The packet after the code does not start with a sequence header. The rest of a slice that
     /// the code was written into may follow, or a group of pictures whose sequence header is gone.
     NoSequenceHeaderNext,
@@ -321,34 +357,103 @@ pub(crate) enum KeptEndCode {
     /// The new sequence has other parameters than the ones set before it: another sequence
     /// header, or other sequence extensions.
     OtherParameters,
+    /// A sequence end code that does not end a packet right after a slice, and the stream goes
+    /// on after it. FFmpeg reads past such a code, and decodes the sequence after it with
+    /// settings of the one before, where a decoder that follows the standards starts afresh.
+    ReadPast,
+    /// A sequence header that differs from the stream's in more than its quantiser matrices, or
+    /// a sequence extension added, dropped or changed, without a code that ends the sequence
+    /// before. The standards let a sequence repeat its header only with the same values, and
+    /// FFmpeg reads such a header as a repeat and keeps settings that it would change.
+    ChangedSequence,
+    /// A packet after the first that does not start with a start code, or holds a slice or an
+    /// extension of a picture before its first picture header, or a packet that ends in a
+    /// sequence header or a start code prefix: what FFmpeg must read in one packet may be cut
+    /// between two. FFmpeg reads each packet on its own. It does not see a start code cut
+    /// between two, and drops without an error the slices of a packet whose picture header is in
+    /// the packet before, where a decoder that reads the stream whole decodes them.
+    Cut,
+    /// The decoder configuration the container stores holds more than sequence headers, their
+    /// extensions, group headers and user data. FFmpeg decodes it before the first packet, so a
+    /// picture in it would become a frame the stream does not hold. psecheck reads the sequence
+    /// header and extensions there and looks for the mark of the `TMPGEnc` encoder in its user
+    /// data.
+    Configuration,
+    /// A packet holds more than one picture, and they are not a top and a bottom field of one
+    /// frame. FFmpeg decodes the first and may drop the rest with no more than a warning.
+    MoreThanOneFrame,
+    /// User data names the `TMPGEnc` encoder (`\0TMPGEXS\0`). FFmpeg then decodes every picture
+    /// after it with a workaround for that encoder's streams, `intra_dc_precision` 3 and an intra
+    /// matrix that starts with 1, which another decoder does not apply.
+    EncoderWorkaround,
 }
 
-impl std::fmt::Display for KeptEndCode {
+impl std::fmt::Display for Misread {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        let reason = match self {
-            Self::NoSequenceHeaderNext => {
-                "the packet after it does not start with a sequence header"
-            }
-            Self::NoIPicture => "the sequence after it does not start with an I picture",
-            Self::FieldPicture => {
-                "the sequence after it starts with an I picture coded as fields, and psecheck does \
-                 not follow fields to the picture after its frame, which may predict from a \
-                 picture before the code"
-            }
-            Self::BPicture => {
+        match self {
+            Self::ReadPast => formatter.write_str(
+                "a sequence end code does not end a packet right after the last slice of a \
+                 picture, and the stream goes on after it: FFmpeg reads past such a code and \
+                 keeps settings of the sequence before it",
+            ),
+            Self::ChangedSequence => formatter.write_str(
+                "a sequence header or a sequence extension differs from the first that FFmpeg \
+                 reads in more than the quantiser matrices. The first may be in the decoder \
+                 configuration the container stores. FFmpeg reads it as a repeat and keeps \
+                 settings of the first",
+            ),
+            Self::Cut => formatter.write_str(
+                "a packet of the video stream starts or ends inside a picture, a sequence header \
+                 or a start code. FFmpeg reads each packet on its own and misses what is cut",
+            ),
+            Self::Configuration => formatter.write_str(
+                "the decoder configuration the container stores holds more than sequence headers, \
+                 their extensions, group headers and user data. FFmpeg decodes it before the \
+                 first packet, and a picture in it would be a frame the stream does not hold",
+            ),
+            Self::MoreThanOneFrame => formatter.write_str(
+                "a packet of the video stream holds more than one picture, and they are not a top \
+                 and a bottom field of one frame. FFmpeg decodes the first and may drop the rest with no \
+                 more than a warning",
+            ),
+            Self::EncoderWorkaround => formatter.write_str(
+                "user data names the TMPGEnc encoder. FFmpeg then decodes every picture with a \
+                 workaround for that encoder, which another decoder does not apply",
+            ),
+            Self::NoSequenceHeaderNext => after_an_end_code(
+                formatter,
+                "the packet after it does not start with a sequence header",
+            ),
+            Self::NoIPicture => after_an_end_code(
+                formatter,
+                "the sequence after it does not start with an I picture",
+            ),
+            Self::FieldPicture => after_an_end_code(
+                formatter,
+                "the sequence after it starts with an I picture coded as fields, and psecheck \
+                 does not follow fields to the picture after its frame, which may predict from a \
+                 picture before the code",
+            ),
+            Self::BPicture => after_an_end_code(
+                formatter,
                 "the picture after the first I picture of the sequence after it is a B picture, \
-                 which may predict from a picture before the code, or cannot be read"
-            }
-            Self::OtherParameters => {
+                 which may predict from a picture before the code, or cannot be read",
+            ),
+            Self::OtherParameters => after_an_end_code(
+                formatter,
                 "the sequence after it has other parameters than the one before, some of which \
-                 FFmpeg would keep from before the code"
-            }
-        };
-        write!(
-            formatter,
-            "a sequence end code ends a picture, and {reason}"
-        )
+                 FFmpeg would keep from before the code",
+            ),
+        }
     }
+}
+
+/// Writes why a sequence end code after the last slice of a picture stays.
+fn after_an_end_code(formatter: &mut std::fmt::Formatter<'_>, reason: &str) -> std::fmt::Result {
+    write!(
+        formatter,
+        "a sequence end code ends a picture, and {reason}"
+    )
 }
 
 /// What the decision on a sequence end code waits for.
@@ -358,6 +463,18 @@ enum Awaited {
     NewSequence,
     /// The picture after that I picture.
     SecondPicture,
+    /// The end of the stream, after a code that FFmpeg reads past at the end of a packet.
+    End,
+}
+
+/// A sequence end code at the end of a packet.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct EndCode {
+    /// Its number in the stream, from 1.
+    number: u64,
+    /// Whether it ends the last slice of a picture, so that it is left out when it may be, or
+    /// FFmpeg reads past it, so that the packet is sent whole when it may be.
+    after_a_slice: bool,
 }
 
 /// The sequence end codes at the end of the packets of one MPEG-1 or MPEG-2 video stream, and
@@ -377,8 +494,19 @@ enum Awaited {
 /// standards let a sequence repeat its header, and keeps fields from before the code that a new
 /// sequence may not set again: `low_delay`, the colour description, and in an MPEG-1 sequence
 /// after an MPEG-2 one, how the pictures code their coefficients.
+///
+/// Every other code, and every sequence header that changes its values, refuses the file where
+/// the stream goes on. So does a packet that starts or ends inside a picture, a sequence header
+/// or a start code, or holds more than one frame, as FFmpeg reads each packet on its own; a
+/// decoder configuration with more than sequence data in it, whose sequence header is the
+/// first; and user data that turns on a workaround in FFmpeg.
 #[derive(Debug, Default)]
 struct SequenceEnds {
+    /// Whether a packet has been read.
+    started: bool,
+    /// Why the decoder configuration refuses the file, until the first packet says so: it holds
+    /// more than sequence data, or user data that turns on a workaround in FFmpeg.
+    configuration: Option<Misread>,
     /// How many end codes the stream has had.
     found: u64,
     /// What the sequences read so far set.
@@ -386,32 +514,48 @@ struct SequenceEnds {
     /// What the decision on the last one waits for, while it is open.
     awaited: Option<Awaited>,
     /// Whether each end code is left out, by its number from 1.
-    decided: BTreeMap<u64, Result<(), KeptEndCode>>,
+    decided: BTreeMap<u64, Result<(), Misread>>,
 }
 
 impl SequenceEnds {
-    /// Reads the next packet. Gives the number of the end code it ends in, when it ends in one
-    /// after the last slice of a picture.
-    fn read(&mut self, data: &[u8]) -> Option<u64> {
+    /// The end codes of a stream whose decoder is opened with `configuration`. FFmpeg reads the
+    /// sequence header and extensions in it before the first packet, so they are the stream's
+    /// first.
+    fn opened_with(configuration: &[u8]) -> Self {
+        let mut ends = Self::default();
+        ends.parameters.read(configuration);
+        ends.configuration = if !holds_only_sequence_data(configuration) {
+            Some(Misread::Configuration)
+        } else if turns_on_an_encoder_workaround(configuration) {
+            Some(Misread::EncoderWorkaround)
+        } else {
+            None
+        };
+        ends
+    }
+
+    /// Reads the next packet. Gives the end code it ends in, or why FFmpeg may decode the packet
+    /// itself to other pictures than it holds.
+    fn read(&mut self, data: &[u8]) -> Result<Option<EndCode>, Misread> {
         match self.awaited {
             Some(Awaited::NewSequence) => {
                 if !starts_with(data, code::SEQUENCE_HEADER) {
-                    self.decide(Err(KeptEndCode::NoSequenceHeaderNext));
+                    self.decide(Err(Misread::NoSequenceHeaderNext));
                 } else if !self.parameters.repeated_in(data) {
-                    self.decide(Err(KeptEndCode::OtherParameters));
+                    self.decide(Err(Misread::OtherParameters));
                 } else {
                     let pictures = pictures(data);
                     match pictures.first() {
                         Some(Some(first)) if first.coding_type == CodingType::Intra => {
-                            if !first.frame {
-                                self.decide(Err(KeptEndCode::FieldPicture));
+                            if !first.frame() {
+                                self.decide(Err(Misread::FieldPicture));
                             } else if let Some(&second) = pictures.get(1) {
                                 self.decide(after_the_i_picture(second));
                             } else {
                                 self.awaited = Some(Awaited::SecondPicture);
                             }
                         }
-                        _ => self.decide(Err(KeptEndCode::NoIPicture)),
+                        _ => self.decide(Err(Misread::NoIPicture)),
                     }
                 }
             }
@@ -420,45 +564,83 @@ impl SequenceEnds {
                     pictures(data).first().copied().flatten(),
                 ));
             }
+            Some(Awaited::End) => self.decide(Err(Misread::ReadPast)),
             None => {}
         }
+        // Nothing comes before the first packet that its first bytes could belong to.
+        let cut = (self.started && starts_inside_a_picture(data)) || ends_inside_a_sequence(data);
+        self.started = true;
+        // A code with bytes after it in its packet comes before the check of sequence headers:
+        // what follows it is a new sequence, not a repeat of the one before.
+        let end_codes = start_codes(data)
+            .filter(|fields| fields.first() == Some(&code::SEQUENCE_END))
+            .count();
+        let read_past = end_codes > 1 || (end_codes == 1 && !data.ends_with(&SEQUENCE_END_CODE));
+        let keeps_parameters = self.parameters.kept_by(data);
         self.parameters.read(data);
-        if !ends_in_a_sequence_end_code(data) {
-            return None;
+        if let Some(misread) = self.configuration.take() {
+            return Err(misread);
         }
+        if cut {
+            return Err(Misread::Cut);
+        }
+        if read_past {
+            return Err(Misread::ReadPast);
+        }
+        if !keeps_parameters {
+            return Err(Misread::ChangedSequence);
+        }
+        if holds_more_than_one_frame(&pictures(data)) {
+            return Err(Misread::MoreThanOneFrame);
+        }
+        if turns_on_an_encoder_workaround(data) {
+            return Err(Misread::EncoderWorkaround);
+        }
+        if end_codes == 0 {
+            return Ok(None);
+        }
+        let after_a_slice = ends_in_a_sequence_end_code(data);
         // A sequence that ends after its first I picture has no B picture after it.
         if self.awaited.is_some() {
             self.decide(Ok(()));
         }
         self.found += 1;
-        self.awaited = Some(Awaited::NewSequence);
-        Some(self.found)
+        self.awaited = Some(if after_a_slice {
+            Awaited::NewSequence
+        } else {
+            Awaited::End
+        });
+        Ok(Some(EndCode {
+            number: self.found,
+            after_a_slice,
+        }))
     }
 
     /// Ends the stream: an end code that nothing follows, or a new sequence that nothing follows
-    /// after its first I picture, is left out.
+    /// after its first I picture, is left out, and a code that FFmpeg reads past is sent.
     fn end(&mut self) {
         if self.awaited.is_some() {
             self.decide(Ok(()));
         }
     }
 
-    fn decide(&mut self, decision: Result<(), KeptEndCode>) {
+    fn decide(&mut self, decision: Result<(), Misread>) {
         self.decided.insert(self.found, decision);
         self.awaited = None;
     }
 
     /// Whether the end code is left out, or why it stays: `None` while that is open.
-    fn decision(&self, number: u64) -> Option<Result<(), KeptEndCode>> {
+    fn decision(&self, number: u64) -> Option<Result<(), Misread>> {
         self.decided.get(&number).copied()
     }
 }
 
 /// What is at the end of a held packet that may be left out.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct Ending {
-    /// The number of the sequence end code the packet ends in.
-    end_code: Option<u64>,
+    /// The sequence end code the packet ends in, or why FFmpeg may decode the packet itself to
+    /// other pictures than it holds.
+    read: Result<Option<EndCode>, Misread>,
     /// The zero bytes at its end, before the end code if it has one.
     stuffed: Option<Stuffed>,
 }
@@ -488,20 +670,21 @@ pub(crate) struct HeldPackets<P> {
 }
 
 impl<P: AsRef<[u8]>> HeldPackets<P> {
-    /// Packets of an MPEG-1 video stream.
-    pub(crate) fn mpeg1() -> Self {
+    /// Packets of an MPEG-1 video stream whose decoder is opened with `configuration`, the
+    /// decoder configuration the container stores for the stream.
+    pub(crate) fn mpeg1(configuration: &[u8]) -> Self {
         Self {
             groups: Some(Groups::default()),
-            ends: Some(SequenceEnds::default()),
+            ends: Some(SequenceEnds::opened_with(configuration)),
             queue: VecDeque::new(),
         }
     }
 
-    /// Packets of an MPEG-2 video stream.
-    pub(crate) fn mpeg2() -> Self {
+    /// Packets of an MPEG-2 video stream whose decoder is opened with `configuration`.
+    pub(crate) fn mpeg2(configuration: &[u8]) -> Self {
         Self {
             groups: None,
-            ends: Some(SequenceEnds::default()),
+            ends: Some(SequenceEnds::opened_with(configuration)),
             queue: VecDeque::new(),
         }
     }
@@ -518,16 +701,19 @@ impl<P: AsRef<[u8]>> HeldPackets<P> {
     /// Holds the next packet of the stream.
     pub(crate) fn hold(&mut self, packet: P) {
         let data = packet.as_ref();
-        let end_code = self.ends.as_mut().and_then(|ends| ends.read(data));
-        let before_end_code = match end_code {
-            Some(_) => &data[..data.len() - SEQUENCE_END_CODE.len()],
-            None => data,
+        let read = self.ends.as_mut().map_or(Ok(None), |ends| ends.read(data));
+        let before_end_code = match read {
+            Ok(Some(EndCode {
+                after_a_slice: true,
+                ..
+            })) => &data[..data.len() - SEQUENCE_END_CODE.len()],
+            _ => data,
         };
         let stuffed = self
             .groups
             .as_mut()
             .and_then(|groups| groups.read(before_end_code));
-        self.queue.push_back((packet, Ending { end_code, stuffed }));
+        self.queue.push_back((packet, Ending { read, stuffed }));
     }
 
     /// Ends the stream: it has no more packets.
@@ -549,7 +735,7 @@ impl<P: AsRef<[u8]>> HeldPackets<P> {
     /// are left out: `None` to send it whole, as a packet with zero bytes at its end that are not
     /// shown to be stuffing is, for FFmpeg's own check. A packet whose sequence end code stays
     /// gives the reason instead.
-    pub(crate) fn release(&mut self) -> Option<(P, Result<Option<Shortened>, KeptEndCode>)> {
+    pub(crate) fn release(&mut self) -> Option<(P, Result<Option<Shortened>, Misread>)> {
         let (packet, ending) = self.queue.front()?;
         let shortened = self.shortened(packet.as_ref().len(), *ending)?;
         let (packet, _) = self.queue.pop_front().expect("the front packet is there");
@@ -557,17 +743,17 @@ impl<P: AsRef<[u8]>> HeldPackets<P> {
     }
 
     /// The part of a packet of `size` bytes to send: `None` while its ending is undecided.
-    fn shortened(
-        &self,
-        size: usize,
-        ending: Ending,
-    ) -> Option<Result<Option<Shortened>, KeptEndCode>> {
-        if let Some(number) = ending.end_code {
+    fn shortened(&self, size: usize, ending: Ending) -> Option<Result<Option<Shortened>, Misread>> {
+        let end_code = match ending.read {
+            Ok(end_code) => end_code,
+            Err(misread) => return Some(Err(misread)),
+        };
+        if let Some(end_code) = end_code {
             let ends = self
                 .ends
                 .as_ref()
                 .expect("only an MPEG stream finds end codes");
-            if let Err(kept) = ends.decision(number)? {
+            if let Err(kept) = ends.decision(end_code.number)? {
                 return Some(Err(kept));
             }
         }
@@ -581,10 +767,12 @@ impl<P: AsRef<[u8]>> HeldPackets<P> {
                 stuffing: true,
             })));
         }
-        Some(Ok(ending.end_code.map(|_| Shortened {
-            length: size - SEQUENCE_END_CODE.len(),
-            stuffing: false,
-        })))
+        Some(Ok(end_code.filter(|end_code| end_code.after_a_slice).map(
+            |_| Shortened {
+                length: size - SEQUENCE_END_CODE.len(),
+                stuffing: false,
+            },
+        )))
     }
 }
 
@@ -603,14 +791,12 @@ fn picture(bits: &[u8]) -> Option<Picture> {
     Some(Picture {
         reference,
         coding_type,
-        frame: true,
+        structure: Structure::Frame,
     })
 }
 
 /// The identifier of a picture coding extension, 6.3.1 of ISO/IEC 13818-2.
 const PICTURE_CODING_EXTENSION: u8 = 8;
-/// `picture_structure` in a picture coding extension for a picture of a whole frame, 6.3.10.
-const FRAME_PICTURE: u8 = 3;
 
 /// Each picture header in `data`, with whether the picture codes a whole frame from the picture
 /// coding extension after it: `None` for a header that cannot be read. A picture without the
@@ -628,7 +814,9 @@ fn pictures(data: &[u8]) -> Vec<Option<Picture>> {
                     .is_some_and(|&byte| byte >> 4 == PICTURE_CODING_EXTENSION) =>
             {
                 if let Some(Some(picture)) = pictures.last_mut() {
-                    picture.frame = fields.get(3).is_some_and(|&byte| byte & 3 == FRAME_PICTURE);
+                    picture.structure = fields
+                        .get(3)
+                        .map_or(Structure::Reserved, |&byte| Structure::of(byte));
                 }
             }
             _ => {}
@@ -639,9 +827,9 @@ fn pictures(data: &[u8]) -> Vec<Option<Picture>> {
 
 /// Whether the picture after the first I picture of a new sequence leaves the code out: a B
 /// picture there, or one that cannot be read, keeps it.
-fn after_the_i_picture(picture: Option<Picture>) -> Result<(), KeptEndCode> {
+fn after_the_i_picture(picture: Option<Picture>) -> Result<(), Misread> {
     if picture.is_none_or(|picture| picture.coding_type == CodingType::Bidirectional) {
-        Err(KeptEndCode::BPicture)
+        Err(Misread::BPicture)
     } else {
         Ok(())
     }
@@ -649,7 +837,53 @@ fn after_the_i_picture(picture: Option<Picture>) -> Result<(), KeptEndCode> {
 
 /// The identifiers of the extensions that belong to a sequence: the sequence extension, the
 /// sequence display extension and the sequence scalable extension, 6.3.1 of ISO/IEC 13818-2.
-const SEQUENCE_EXTENSIONS: [u8; 3] = [1, 2, 5];
+const SEQUENCE_EXTENSIONS: [u8; 3] = [
+    SEQUENCE_EXTENSION,
+    SEQUENCE_DISPLAY_EXTENSION,
+    SEQUENCE_SCALABLE_EXTENSION,
+];
+/// The identifier of the sequence extension, which every MPEG-2 sequence header has right after
+/// it and an MPEG-1 one never has, 6.2.2.3 of ISO/IEC 13818-2.
+const SEQUENCE_EXTENSION: u8 = 1;
+/// The identifier of the sequence display extension, 6.2.2.4 of ISO/IEC 13818-2.
+const SEQUENCE_DISPLAY_EXTENSION: u8 = 2;
+/// The identifier of the sequence scalable extension, 6.2.2.5 of ISO/IEC 13818-2.
+const SEQUENCE_SCALABLE_EXTENSION: u8 = 5;
+
+/// The identifier of the extension whose start code and bytes after it are `fields`, when the
+/// extension belongs to a sequence.
+fn sequence_extension_id(fields: &[u8]) -> Option<u8> {
+    extension_id(fields).filter(|id| SEQUENCE_EXTENSIONS.contains(id))
+}
+
+/// The identifier of the extension whose start code and bytes after it are `fields`.
+fn extension_id(fields: &[u8]) -> Option<u8> {
+    (fields.first() == Some(&code::EXTENSION))
+        .then(|| fields.get(1).map(|&byte| byte >> 4))
+        .flatten()
+}
+
+/// The values of a sequence header from [`fields_of`] that a repeat must keep: all but the two
+/// flags that load quantiser matrices and the matrices after them, 6.2.2.1 of ISO/IEC 13818-2.
+/// The flags are the last two bits of the eighth byte after the start code. Zero bytes that
+/// [`fields_of`] took for stuffing count as zero.
+fn kept_values(header: &[u8]) -> [u8; HEADER_VALUES] {
+    let mut values = [0; HEADER_VALUES];
+    values
+        .iter_mut()
+        .zip(header.iter().skip(1))
+        .for_each(|(value, &byte)| *value = byte);
+    values[HEADER_VALUES - 1] &= !LOAD_QUANTISER_MATRICES;
+    values
+}
+
+/// The bytes of a sequence header after its start code, without quantiser matrices, 6.2.2.1 of
+/// ISO/IEC 13818-2.
+const HEADER_VALUES: usize = 8;
+
+/// `load_intra_quantiser_matrix` and `load_non_intra_quantiser_matrix` when no intra matrix
+/// follows, in the eighth byte after a sequence header's start code.
+const LOAD_QUANTISER_MATRICES: u8 = 0b11;
 
 /// What sequences set that FFmpeg keeps until a later header sets it again: the last sequence
 /// header, and the last extension of each kind that belongs to a sequence, wherever it stands.
@@ -668,20 +902,54 @@ impl Parameters {
 
     /// Takes in what one start code and the bytes after it up to the next start code set.
     fn take(&mut self, fields: &[u8]) {
-        let fields = &fields[..find_start_code(fields).unwrap_or(fields.len())];
+        let fields = fields_of(fields);
         match fields.first() {
             Some(&code::SEQUENCE_HEADER) => self.header = Some(fields.to_vec()),
             Some(&code::EXTENSION) => {
-                if let Some(id) = fields
-                    .get(1)
-                    .map(|&byte| byte >> 4)
-                    .filter(|id| SEQUENCE_EXTENSIONS.contains(id))
-                {
+                if let Some(id) = sequence_extension_id(fields) {
                     self.extensions.insert(id, fields.to_vec());
                 }
             }
             _ => {}
         }
+    }
+
+    /// Whether the sequence headers and sequence extensions in `data` keep these parameters, as a
+    /// header that repeats the one of its sequence must: the same values but for the quantiser
+    /// matrices, which FFmpeg loads anew at each header as the standards do, the sequence
+    /// extension right after each header when the stream has one and only then, and the same
+    /// extension of each kind wherever one stands. A repeat may leave out the sequence display
+    /// and sequence scalable extension: their values hold for the whole sequence. Before the
+    /// first sequence header there is nothing to keep.
+    fn kept_by(&self, data: &[u8]) -> bool {
+        let Some(header) = &self.header else {
+            return true;
+        };
+        let mut after_a_header = false;
+        for after_prefix in start_codes(data) {
+            let fields = fields_of(after_prefix);
+            let id = sequence_extension_id(fields);
+            if after_a_header && (id == Some(SEQUENCE_EXTENSION)) != self.has_a_sequence_extension()
+            {
+                return false;
+            }
+            after_a_header = fields.first() == Some(&code::SEQUENCE_HEADER);
+            // A header that the next start code cuts short has no values FFmpeg reads the same.
+            let cut_short = find_start_code(after_prefix).is_some_and(|end| end <= HEADER_VALUES);
+            if after_a_header && (cut_short || kept_values(fields) != kept_values(header)) {
+                return false;
+            }
+            if let Some(id) = id
+                && self.extensions.get(&id).map(Vec::as_slice) != Some(fields)
+            {
+                return false;
+            }
+        }
+        true
+    }
+
+    fn has_a_sequence_extension(&self) -> bool {
+        self.extensions.contains_key(&SEQUENCE_EXTENSION)
     }
 
     /// Whether `data`, read from nothing, sets these parameters by each of its pictures and by
@@ -713,6 +981,105 @@ fn start_codes(data: &[u8]) -> impl Iterator<Item = &[u8]> {
     })
 }
 
+/// A start code and the bytes after it up to the next start code or the end of `after_prefix`,
+/// without the zero bytes at their end: they are stuffing that may stand before any start code,
+/// and a field read past the end of the bytes kept reads them as zero.
+fn fields_of(after_prefix: &[u8]) -> &[u8] {
+    let bounded = up_to_the_next_start_code(after_prefix);
+    &bounded[..bounded.len() - zero_bytes_at_the_end(bounded)]
+}
+
+/// A start code and the bytes after it up to the next start code or the end of `after_prefix`,
+/// with the zero bytes at their end.
+fn up_to_the_next_start_code(after_prefix: &[u8]) -> &[u8] {
+    &after_prefix[..find_start_code(after_prefix).unwrap_or(after_prefix.len())]
+}
+
+/// Whether `data` does not start with a start code, after any zero bytes of stuffing, or holds a
+/// slice or an extension of a picture before its first picture header. FFmpeg's parser cuts an
+/// elementary, program or transport stream into packets before a picture's header and the
+/// headers before it, so neither comes from it.
+fn starts_inside_a_picture(data: &[u8]) -> bool {
+    let zeros = data.iter().take_while(|&&byte| byte == 0).count();
+    if zeros < 2 || data.get(zeros) != Some(&1) {
+        return true;
+    }
+    start_codes(data)
+        .take_while(|fields| fields.first() != Some(&code::PICTURE))
+        .any(belongs_to_a_picture)
+}
+
+/// Whether the start code of `fields` is a slice's or a picture's extension, which belong to the
+/// picture header before them.
+fn belongs_to_a_picture(fields: &[u8]) -> bool {
+    match fields.first() {
+        Some(code) if code::SLICES.contains(code) => true,
+        Some(&code::EXTENSION) => sequence_extension_id(fields).is_none(),
+        _ => false,
+    }
+}
+
+/// Whether `data` ends in a start code prefix, or right after a sequence header. A sequence
+/// extension after that header would come with the next packet, where nothing ties it to the
+/// header, so a header at the end of the last packet or of an MPEG-1 stream counts too.
+fn ends_inside_a_sequence(data: &[u8]) -> bool {
+    data.ends_with(&START_CODE_PREFIX)
+        || start_codes(data).last().and_then(<[u8]>::first) == Some(&code::SEQUENCE_HEADER)
+}
+
+/// Whether a decoder configuration holds nothing but sequence headers, their extensions, group
+/// headers and user data, which set what a sequence sets and put out no picture.
+fn holds_only_sequence_data(configuration: &[u8]) -> bool {
+    start_codes(configuration).all(|fields| match fields.first() {
+        Some(&code::SEQUENCE_HEADER | &code::GROUP | &code::USER_DATA) => true,
+        Some(&code::EXTENSION) => sequence_extension_id(fields).is_some(),
+        _ => false,
+    })
+}
+
+/// Whether a packet holds more than one picture that are not the two fields of one frame: a top
+/// and a bottom field, in either order. A picture header that cannot be read is no field.
+fn holds_more_than_one_frame(pictures: &[Option<Picture>]) -> bool {
+    match pictures {
+        [] | [_] => false,
+        [Some(first), Some(second)] => !matches!(
+            (first.structure, second.structure),
+            (Structure::TopField, Structure::BottomField)
+                | (Structure::BottomField, Structure::TopField)
+        ),
+        _ => true,
+    }
+}
+
+/// Whether FFmpeg finds the mark of the `TMPGEnc` encoder after a user data start code in `data`
+/// (`mpeg_decode_user_data` in `libavcodec/mpeg12dec.c`). FFmpeg reads user data on to the end of
+/// the packet, start codes included, and looks for the mark at its first `MARK_POSITIONS`
+/// positions where more than 29 bytes follow the start code. psecheck looks at those positions
+/// however many bytes follow.
+fn turns_on_an_encoder_workaround(data: &[u8]) -> bool {
+    start_codes(data)
+        .filter_map(|after_prefix| after_prefix.strip_prefix(&[code::USER_DATA]))
+        .any(|user_data| holds_the_mark(where_ffmpeg_looks(user_data)))
+}
+
+/// The bytes after a user data start code that FFmpeg compares with the mark.
+fn where_ffmpeg_looks(user_data: &[u8]) -> &[u8] {
+    &user_data[..user_data.len().min(MARK_POSITIONS + TMPGENC_MARK.len() - 1)]
+}
+
+/// How many positions from the start of user data FFmpeg looks for the mark at.
+const MARK_POSITIONS: usize = 20;
+
+/// Whether `bytes` hold the mark of the `TMPGEnc` encoder.
+fn holds_the_mark(bytes: &[u8]) -> bool {
+    bytes
+        .windows(TMPGENC_MARK.len())
+        .any(|window| window == TMPGENC_MARK)
+}
+
+/// The mark of the `TMPGEnc` encoder in user data.
+const TMPGENC_MARK: &[u8] = b"\0TMPGEXS\0";
+
 /// Whether `data` starts with the start code `code`.
 fn starts_with(data: &[u8], code: u8) -> bool {
     data.strip_prefix(&START_CODE_PREFIX[..])
@@ -741,6 +1108,11 @@ fn may_follow_stuffing(data: &[u8]) -> bool {
     starts_with(data, code::PICTURE) || starts_with(data, code::SEQUENCE_HEADER)
 }
 
+/// How many zero bytes `data` ends in.
+fn zero_bytes_at_the_end(data: &[u8]) -> usize {
+    data.iter().rev().take_while(|&&byte| byte == 0).count()
+}
+
 /// Where the first start code in `data` begins.
 fn find_start_code(data: &[u8]) -> Option<usize> {
     data.windows(START_CODE_PREFIX.len())
@@ -756,7 +1128,7 @@ fn find_start_code(data: &[u8]) -> Option<usize> {
 /// part of the slice after all makes FFmpeg read beyond the end and report it, so a cut that is
 /// too short refuses the file and never hides damage.
 fn length_without_stuffing(data: &[u8]) -> usize {
-    let zero_bytes = data.iter().rev().take_while(|&&byte| byte == 0).count();
+    let zero_bytes = zero_bytes_at_the_end(data);
     let set = data.len() - zero_bytes;
     // The code byte of the last start code must be among the set bytes: a start code at the
     // very end whose code is 0 is no slice.
@@ -1185,7 +1557,7 @@ mod tests {
     fn a_held_packet_waits_for_its_group_and_the_packets_after_it_wait_behind_it() {
         // Stuffing after the last picture of the first group, the third packet.
         let all = two_groups(at(0, 0), &[0, 2, 1], 1, at(0, 3));
-        let mut held = HeldPackets::mpeg1();
+        let mut held = HeldPackets::mpeg1(&[]);
         held.hold(all[0].clone());
         assert_eq!(held.release(), Some((all[0].clone(), Ok(None))));
         held.hold(all[1].clone());
@@ -1211,7 +1583,7 @@ mod tests {
     #[test]
     fn a_held_packet_whose_group_is_not_shown_complete_is_sent_whole() {
         let all = two_groups(at(0, 0), &[0, 2, 1], 1, at(0, 4));
-        let mut held = HeldPackets::mpeg1();
+        let mut held = HeldPackets::mpeg1(&[]);
         for packet in &all {
             held.hold(packet.clone());
         }
@@ -1228,7 +1600,7 @@ mod tests {
     fn stuffing_in_the_last_group_is_sent_whole_when_the_stream_ends() {
         let header = [sequence_header(RATE_25), group(at(0, 0))].concat();
         let all = packets(&header, &[0, 1], &[0]);
-        let mut held = HeldPackets::mpeg1();
+        let mut held = HeldPackets::mpeg1(&[]);
         for packet in &all {
             held.hold(packet.clone());
         }
@@ -1269,7 +1641,7 @@ mod tests {
     fn sent(
         packets: &[Vec<u8>],
         held: &mut HeldPackets<Vec<u8>>,
-    ) -> Vec<Result<Option<Shortened>, KeptEndCode>> {
+    ) -> Vec<Result<Option<Shortened>, Misread>> {
         for packet in packets {
             held.hold(packet.clone());
         }
@@ -1290,14 +1662,14 @@ mod tests {
     }
 
     /// What is sent of a packet from [`picture_and_end_code`] whose code is left out.
-    const WITHOUT_END_CODE: Result<Option<Shortened>, KeptEndCode> = Ok(Some(Shortened {
+    const WITHOUT_END_CODE: Result<Option<Shortened>, Misread> = Ok(Some(Shortened {
         length: 14,
         stuffing: false,
     }));
 
     #[test]
     fn a_sequence_end_code_at_the_end_of_the_stream_is_left_out() {
-        for mut held in [HeldPackets::mpeg1(), HeldPackets::mpeg2()] {
+        for mut held in [HeldPackets::mpeg1(&[]), HeldPackets::mpeg2(&[])] {
             assert_eq!(
                 sent(&[new_sequence(true, I), picture_and_end_code(P)], &mut held),
                 [Ok(None), WITHOUT_END_CODE]
@@ -1308,7 +1680,7 @@ mod tests {
     #[test]
     fn a_sequence_end_code_waits_for_the_picture_after_the_first_i_picture() {
         let last = picture_and_end_code(P);
-        let mut held = HeldPackets::mpeg2();
+        let mut held = HeldPackets::mpeg2(&[]);
         let first = new_sequence(true, I);
         held.hold(first.clone());
         assert_eq!(held.release(), Some((first, Ok(None))));
@@ -1331,9 +1703,9 @@ mod tests {
                 (I, Some(P), WITHOUT_END_CODE),
                 (I, Some(I), WITHOUT_END_CODE),
                 (I, None, WITHOUT_END_CODE),
-                (I, Some(B), Err(KeptEndCode::BPicture)),
-                (P, Some(P), Err(KeptEndCode::NoIPicture)),
-                (B, Some(P), Err(KeptEndCode::NoIPicture)),
+                (I, Some(B), Err(Misread::BPicture)),
+                (P, Some(P), Err(Misread::NoIPicture)),
+                (B, Some(P), Err(Misread::NoIPicture)),
             ] {
                 let mut packets = vec![
                     new_sequence(true, I),
@@ -1342,7 +1714,7 @@ mod tests {
                 ];
                 packets.extend(after.map(|coding_type| coded_picture(1, coding_type, false)));
                 assert_eq!(
-                    sent(&packets, &mut HeldPackets::mpeg2())[1],
+                    sent(&packets, &mut HeldPackets::mpeg2(&[]))[1],
                     expected,
                     "closed {closed}, {first} then {after:?}"
                 );
@@ -1350,7 +1722,7 @@ mod tests {
         }
         // A sequence without a group header, as MPEG-2 allows.
         let bare = [sequence_header(RATE_25), coded_picture(0, I, false)].concat();
-        for (after, expected) in [(P, WITHOUT_END_CODE), (B, Err(KeptEndCode::BPicture))] {
+        for (after, expected) in [(P, WITHOUT_END_CODE), (B, Err(Misread::BPicture))] {
             assert_eq!(
                 sent(
                     &[
@@ -1359,7 +1731,7 @@ mod tests {
                         bare.clone(),
                         coded_picture(1, after, false)
                     ],
-                    &mut HeldPackets::mpeg2()
+                    &mut HeldPackets::mpeg2(&[])
                 )[1],
                 expected,
                 "{after}"
@@ -1371,6 +1743,8 @@ mod tests {
     const TOP_FIELD: u8 = 1;
     const BOTTOM_FIELD: u8 = 2;
     const FRAME: u8 = 3;
+    /// The reserved `picture_structure`.
+    const RESERVED: u8 = 0;
 
     /// A packet with a picture as `coded_picture` makes it, with a picture coding extension of
     /// the structure after its header, 6.2.3.1 of ISO/IEC 13818-2.
@@ -1413,7 +1787,7 @@ mod tests {
                     sequence(&structured_picture(0, I, FRAME)),
                     coded_picture(1, B, false),
                 ],
-                Err(KeptEndCode::BPicture),
+                Err(Misread::BPicture),
             ),
             (
                 vec![
@@ -1421,7 +1795,7 @@ mod tests {
                     structured_picture(0, P, BOTTOM_FIELD),
                     structured_picture(1, B, TOP_FIELD),
                 ],
-                Err(KeptEndCode::FieldPicture),
+                Err(Misread::FieldPicture),
             ),
             (
                 vec![sequence(
@@ -1431,14 +1805,14 @@ mod tests {
                     ]
                     .concat(),
                 )],
-                Err(KeptEndCode::FieldPicture),
+                Err(Misread::FieldPicture),
             ),
             // A packet that holds the picture after the I picture too.
             (
                 vec![sequence(
                     &[coded_picture(0, I, false), coded_picture(1, B, false)].concat(),
                 )],
-                Err(KeptEndCode::BPicture),
+                Err(Misread::BPicture),
             ),
             (
                 vec![sequence(
@@ -1453,7 +1827,7 @@ mod tests {
             ]
             .concat();
             assert_eq!(
-                sent(&packets, &mut HeldPackets::mpeg2())[1],
+                sent(&packets, &mut HeldPackets::mpeg2(&[]))[1],
                 expected,
                 "{packets:x?}"
             );
@@ -1510,14 +1884,14 @@ mod tests {
 
     /// What becomes of a sequence end code after a picture of the sequence `before` and before
     /// the sequence `next`.
-    fn end_code_between(before: &[u8], next: &[u8]) -> Result<Option<Shortened>, KeptEndCode> {
+    fn end_code_between(before: &[u8], next: &[u8]) -> Result<Option<Shortened>, Misread> {
         let packets = [
             before.to_vec(),
             picture_and_end_code(P),
             next.to_vec(),
             coded_picture(1, P, false),
         ];
-        sent(&packets, &mut HeldPackets::mpeg2())[1]
+        sent(&packets, &mut HeldPackets::mpeg2(&[]))[1]
     }
 
     #[test]
@@ -1537,17 +1911,18 @@ mod tests {
                 WITHOUT_END_CODE,
             ),
             (
+                sequence(RATE_25, &[&[0][..], &mpeg2[..], &[0, 0]].concat(), &[]),
+                WITHOUT_END_CODE,
+            ),
+            (
                 sequence(RATE_25, &sequence_extension(true), &[]),
-                Err(KeptEndCode::OtherParameters),
+                Err(Misread::OtherParameters),
             ),
             // An MPEG-1 sequence after an MPEG-2 one.
-            (
-                sequence(RATE_25, &[], &[]),
-                Err(KeptEndCode::OtherParameters),
-            ),
+            (sequence(RATE_25, &[], &[]), Err(Misread::OtherParameters)),
             (
                 sequence(RATE_24, &mpeg2, &[]),
-                Err(KeptEndCode::OtherParameters),
+                Err(Misread::OtherParameters),
             ),
             // A second sequence header in the same packet that changes `low_delay`.
             (
@@ -1561,7 +1936,7 @@ mod tests {
                     .concat(),
                     &[],
                 ),
-                Err(KeptEndCode::OtherParameters),
+                Err(Misread::OtherParameters),
             ),
             // A packet whose first picture has `low_delay` set, and whose second sequence header
             // sets it back before the second picture.
@@ -1573,7 +1948,7 @@ mod tests {
                     coded_picture(1, P, false),
                 ]
                 .concat(),
-                Err(KeptEndCode::OtherParameters),
+                Err(Misread::OtherParameters),
             ),
             (
                 [
@@ -1606,7 +1981,7 @@ mod tests {
                 (sequence(RATE_25, &mpeg2, &display), WITHOUT_END_CODE),
                 (
                     sequence(RATE_25, &mpeg2, &[]),
-                    Err(KeptEndCode::OtherParameters),
+                    Err(Misread::OtherParameters),
                 ),
                 // Its first picture without the extension, its second with it.
                 (
@@ -1617,7 +1992,7 @@ mod tests {
                         coded_picture(1, P, false),
                     ]
                     .concat(),
-                    Err(KeptEndCode::OtherParameters),
+                    Err(Misread::OtherParameters),
                 ),
                 (
                     sequence(
@@ -1625,7 +2000,7 @@ mod tests {
                         &[&mpeg2[..], &sequence_display_extension(5)].concat(),
                         &[],
                     ),
-                    Err(KeptEndCode::OtherParameters),
+                    Err(Misread::OtherParameters),
                 ),
             ] {
                 assert_eq!(
@@ -1649,26 +2024,521 @@ mod tests {
             [vec![0; 12], new_sequence(true, I)].concat(),
         ] {
             assert_eq!(
-                sent(&[last.clone(), after.clone()], &mut HeldPackets::mpeg2())[0],
-                Err(KeptEndCode::NoSequenceHeaderNext),
+                sent(&[last.clone(), after.clone()], &mut HeldPackets::mpeg2(&[]))[0],
+                Err(Misread::NoSequenceHeaderNext),
                 "{after:x?}"
             );
         }
     }
 
+    /// A sequence error code, 2.4.2.1.
+    const SEQUENCE_ERROR_CODE: [u8; 4] = [0, 0, 1, 0xb4];
+
     #[test]
-    fn a_sequence_end_code_after_anything_but_a_slice_stays() {
-        // Headers without a picture before the code, the code alone, and a code that bytes
-        // follow.
-        for packet in [
-            [sequence_header(RATE_25), SEQUENCE_END_CODE.to_vec()].concat(),
-            SEQUENCE_END_CODE.to_vec(),
-            [picture_and_end_code(P), vec![0x55]].concat(),
+    fn a_sequence_end_code_ffmpeg_reads_past_is_sent_whole_only_at_the_end_of_the_stream() {
+        // A code after anything but a slice, or one that bytes follow in its packet, is not
+        // where FFmpeg checks it: FFmpeg reads past it and would decode a sequence after it
+        // with settings of the one before. At the end of the stream nothing follows it.
+        let end = SEQUENCE_END_CODE.to_vec();
+        let next = new_sequence(true, I);
+        for (packet, alone, followed) in [
+            (
+                [sequence_header(RATE_25), end.clone()].concat(),
+                Ok(None),
+                Err(Misread::ReadPast),
+            ),
+            (end.clone(), Ok(None), Err(Misread::ReadPast)),
+            (
+                [coded_picture(0, I, false), USER_DATA.to_vec(), end.clone()].concat(),
+                Ok(None),
+                Err(Misread::ReadPast),
+            ),
+            (
+                [
+                    coded_picture(0, I, false),
+                    SEQUENCE_ERROR_CODE.to_vec(),
+                    end.clone(),
+                ]
+                .concat(),
+                Ok(None),
+                Err(Misread::ReadPast),
+            ),
+            // Bytes after the code in its packet: a new sequence, or anything else.
+            (
+                [end.clone(), next.clone()].concat(),
+                Err(Misread::ReadPast),
+                Err(Misread::ReadPast),
+            ),
+            (
+                [picture_and_end_code(P), next.clone()].concat(),
+                Err(Misread::ReadPast),
+                Err(Misread::ReadPast),
+            ),
+            (
+                [picture_and_end_code(P), vec![0x55]].concat(),
+                Err(Misread::ReadPast),
+                Err(Misread::ReadPast),
+            ),
         ] {
             assert_eq!(
-                sent(std::slice::from_ref(&packet), &mut HeldPackets::mpeg2()),
-                [Ok(None)],
-                "{packet:x?}"
+                sent(std::slice::from_ref(&packet), &mut HeldPackets::mpeg2(&[]))[0],
+                alone,
+                "{packet:x?} alone"
+            );
+            assert_eq!(
+                sent(
+                    &[packet.clone(), next.clone()],
+                    &mut HeldPackets::mpeg2(&[])
+                )[0],
+                followed,
+                "{packet:x?} followed"
+            );
+        }
+    }
+
+    #[test]
+    fn a_code_ffmpeg_reads_past_after_a_new_sequence_stays_too() {
+        // The new sequence after a code that is left out ends in a code after user data.
+        let packets = [
+            new_sequence(true, I),
+            picture_and_end_code(P),
+            [
+                new_sequence(true, I),
+                USER_DATA.to_vec(),
+                SEQUENCE_END_CODE.to_vec(),
+            ]
+            .concat(),
+            new_sequence(true, I),
+        ];
+        assert_eq!(
+            sent(&packets, &mut HeldPackets::mpeg2(&[])),
+            [Ok(None), WITHOUT_END_CODE, Err(Misread::ReadPast), Ok(None)]
+        );
+    }
+
+    #[test]
+    fn a_code_with_bytes_after_it_is_named_before_the_header_after_it() {
+        // The sequence after the code has another rate, which the check of sequence headers
+        // would refuse too: the code is the cause.
+        let packets = [
+            new_sequence(true, I),
+            [
+                SEQUENCE_END_CODE.to_vec(),
+                sequence_header(RATE_24),
+                group(at(0, 0)),
+                coded_picture(0, I, false),
+            ]
+            .concat(),
+        ];
+        assert_eq!(
+            sent(&packets, &mut HeldPackets::mpeg2(&[])),
+            [Ok(None), Err(Misread::ReadPast)]
+        );
+    }
+
+    #[test]
+    fn a_start_code_cut_between_two_packets_is_refused() {
+        // FFmpeg reads each packet on its own and sees neither part of a code cut between two,
+        // where a decoder that reads the stream whole sees the code.
+        let end = SEQUENCE_END_CODE;
+        let header = sequence_header(RATE_25);
+        let cut = Err(Misread::Cut);
+        for (staying, before, after) in [(1, Ok(None), cut), (2, Ok(None), cut), (3, cut, cut)] {
+            let packets = [
+                new_sequence(true, I),
+                [&coded_picture(1, P, false)[..], &end[..staying]].concat(),
+                [&end[staying..], &new_sequence(true, I)[..]].concat(),
+                [&coded_picture(1, P, false)[..], &header[..staying]].concat(),
+                [
+                    &header[staying..],
+                    &group(at(0, 0)),
+                    &coded_picture(0, I, false),
+                ]
+                .concat(),
+            ];
+            assert_eq!(
+                sent(&packets, &mut HeldPackets::mpeg2(&[])),
+                [Ok(None), before, after, before, after],
+                "{staying} bytes of each code before the cut"
+            );
+        }
+        // A packet that ends in a start code prefix, or right after a sequence header whose
+        // extension FFmpeg would read with the next packet.
+        for ending in [&START_CODE_PREFIX[..], &header[..]] {
+            let packets = [
+                new_sequence(true, I),
+                [&coded_picture(1, P, false)[..], ending].concat(),
+                new_sequence(true, I),
+            ];
+            assert_eq!(
+                sent(&packets, &mut HeldPackets::mpeg2(&[])),
+                [Ok(None), cut, Ok(None)],
+                "{ending:x?}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_picture_cut_before_a_slice_is_refused() {
+        // FFmpeg drops without an error the slices of a packet whose picture header is in the
+        // packet before, also where user data or an extension of the picture comes first.
+        let picture = coded_picture(1, P, false);
+        let header = &picture[..picture.len() - SLICE.len()];
+        let quant_matrix_extension = [0, 0, 1, code::EXTENSION, 0x30];
+        for after_the_cut in [&[][..], &USER_DATA[..], &quant_matrix_extension[..]] {
+            let packets = [
+                new_sequence(true, I),
+                header.to_vec(),
+                [after_the_cut, &SLICE[..]].concat(),
+            ];
+            assert_eq!(
+                sent(&packets, &mut HeldPackets::mpeg2(&[])),
+                [Ok(None), Ok(None), Err(Misread::Cut)],
+                "{after_the_cut:x?}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_packet_after_the_first_starts_with_a_start_code_and_no_part_of_a_picture() {
+        // Where FFmpeg's parser cuts a stream into packets, after any zero bytes of stuffing.
+        // Nothing comes before the first packet that its first bytes could belong to.
+        let first = [&[0x55][..], &new_sequence(true, I)].concat();
+        for (next, expected) in [
+            (new_sequence(true, I), Ok(None)),
+            (
+                [group(at(0, 1)), coded_picture(0, I, false)].concat(),
+                Ok(None),
+            ),
+            ([vec![0; 2], coded_picture(1, P, false)].concat(), Ok(None)),
+            (
+                [USER_DATA.to_vec(), SEQUENCE_END_CODE.to_vec()].concat(),
+                Ok(None),
+            ),
+            (SLICE.to_vec(), Err(Misread::Cut)),
+            (SLICE[1..].to_vec(), Err(Misread::Cut)),
+            (vec![0; 4], Err(Misread::Cut)),
+        ] {
+            assert_eq!(
+                sent(&[first.clone(), next.clone()], &mut HeldPackets::mpeg2(&[])),
+                [Ok(None), expected],
+                "{next:x?}"
+            );
+        }
+    }
+
+    #[test]
+    fn the_decoder_configuration_holds_the_first_sequence_header() {
+        // FFmpeg reads the configuration a container stores for the stream before its first
+        // packet, as a sequence that the stream's own headers repeat.
+        let mpeg2 = sequence_extension(false);
+        let configuration = [sequence_header(RATE_25), mpeg2.clone()].concat();
+        for (first, expected) in [
+            (sequence(RATE_25, &mpeg2, &[]), Ok(None)),
+            (
+                [group(at(0, 0)), coded_picture(0, I, false)].concat(),
+                Ok(None),
+            ),
+            (
+                sequence(RATE_25, &sequence_extension(true), &[]),
+                Err(Misread::ChangedSequence),
+            ),
+            (sequence(RATE_25, &[], &[]), Err(Misread::ChangedSequence)),
+            (
+                sequence(RATE_24, &mpeg2, &[]),
+                Err(Misread::ChangedSequence),
+            ),
+        ] {
+            assert_eq!(
+                sent(
+                    std::slice::from_ref(&first),
+                    &mut HeldPackets::mpeg2(&configuration)
+                ),
+                [expected],
+                "{first:x?}"
+            );
+        }
+        // An MPEG-1 stream whose configuration has a sequence extension, which makes FFmpeg
+        // decode it with MPEG-2 settings it keeps.
+        assert_eq!(
+            sent(
+                &[sequence(RATE_25, &[], &[])],
+                &mut HeldPackets::mpeg1(&configuration)
+            ),
+            [Err(Misread::ChangedSequence)]
+        );
+    }
+
+    #[test]
+    fn a_decoder_configuration_with_a_picture_is_refused() {
+        // FFmpeg decodes the configuration before the first packet and puts out its picture as
+        // a frame the stream does not hold.
+        let mpeg2 = sequence_extension(false);
+        let header = [sequence_header(RATE_25), mpeg2.clone()].concat();
+        for (configuration, expected) in [
+            (header.clone(), Ok(None)),
+            (
+                [&header[..], &USER_DATA[..], &group(at(0, 0))].concat(),
+                Ok(None),
+            ),
+            (
+                [header.clone(), group(at(0, 0)), coded_picture(0, I, false)].concat(),
+                Err(Misread::Configuration),
+            ),
+            (
+                [&header[..], &SEQUENCE_END_CODE[..]].concat(),
+                Err(Misread::Configuration),
+            ),
+        ] {
+            assert_eq!(
+                sent(
+                    &[sequence(RATE_25, &mpeg2, &[])],
+                    &mut HeldPackets::mpeg2(&configuration)
+                ),
+                [expected],
+                "{configuration:x?}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_sequence_header_that_the_next_start_code_cuts_short_is_refused() {
+        // FFmpeg would read the bytes of that start code as the values the header lacks.
+        let mpeg2 = sequence_extension(false);
+        let header = sequence_header(RATE_25);
+        let cut_short = [&header[..header.len() - 1], &mpeg2[..]].concat();
+        let whole = [&header[..], &mpeg2[..]].concat();
+        for (next, expected) in [
+            (whole, Ok(None)),
+            (cut_short, Err(Misread::ChangedSequence)),
+        ] {
+            let next = [next, group(at(0, 1)), coded_picture(0, I, false)].concat();
+            assert_eq!(
+                sent(
+                    &[sequence(RATE_25, &mpeg2, &[]), next.clone()],
+                    &mut HeldPackets::mpeg2(&[])
+                )[1],
+                expected,
+                "{next:x?}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_packet_with_more_than_one_frame_is_refused() {
+        // FFmpeg decodes the first picture of a packet and may drop the rest with no more than
+        // a warning. A top and a bottom field of one frame may share a packet.
+        let top = structured_picture(1, P, TOP_FIELD);
+        let bottom = structured_picture(1, P, BOTTOM_FIELD);
+        let frame = structured_picture(2, P, FRAME);
+        for (second, expected) in [
+            ([&top[..], &bottom[..]].concat(), Ok(None)),
+            ([&bottom[..], &top[..]].concat(), Ok(None)),
+            (
+                [&top[..], &structured_picture(1, P, TOP_FIELD)[..]].concat(),
+                Err(Misread::MoreThanOneFrame),
+            ),
+            (
+                [&top[..], &frame[..]].concat(),
+                Err(Misread::MoreThanOneFrame),
+            ),
+            (
+                [&top[..], &structured_picture(1, P, RESERVED)[..]].concat(),
+                Err(Misread::MoreThanOneFrame),
+            ),
+            (
+                [&frame[..], &bottom[..]].concat(),
+                Err(Misread::MoreThanOneFrame),
+            ),
+            (
+                [&frame[..], &structured_picture(3, P, FRAME)[..]].concat(),
+                Err(Misread::MoreThanOneFrame),
+            ),
+            (
+                [&top[..], &bottom[..], &frame[..]].concat(),
+                Err(Misread::MoreThanOneFrame),
+            ),
+        ] {
+            assert_eq!(
+                sent(
+                    &[new_sequence(true, I), second.clone()],
+                    &mut HeldPackets::mpeg2(&[])
+                )[1],
+                expected,
+                "{second:x?}"
+            );
+        }
+    }
+
+    #[test]
+    fn user_data_that_turns_on_an_encoder_workaround_in_ffmpeg_is_refused() {
+        // FFmpeg decodes every picture after the mark with another DC precision and intra
+        // matrix, in the packets and in the decoder configuration.
+        let user_data = |mark: &[u8]| [&USER_DATA[..], &[0; 4], mark, &[0; 20]].concat();
+        let marked = user_data(b"\0TMPGEXS\0");
+        let other = user_data(b"\0TMPGEXZ\0");
+        for (data, expected) in [
+            (&other, Ok(None)),
+            (&marked, Err(Misread::EncoderWorkaround)),
+        ] {
+            let packet = [
+                &sequence_header(RATE_25)[..],
+                data,
+                &group(at(0, 0))[..],
+                &coded_picture(0, I, false)[..],
+            ]
+            .concat();
+            assert_eq!(
+                sent(&[packet], &mut HeldPackets::mpeg1(&[])),
+                [expected],
+                "{data:x?}"
+            );
+            let configuration = [&sequence_header(RATE_25)[..], data].concat();
+            assert_eq!(
+                sent(
+                    &[new_sequence(true, I)],
+                    &mut HeldPackets::mpeg1(&configuration)
+                ),
+                [expected],
+                "{data:x?} in the configuration"
+            );
+        }
+        // FFmpeg looks for the mark at the first 20 positions after a user data start code,
+        // reading on through the start codes after the user data, and nowhere else.
+        let ends_in_the_next_prefix = [&USER_DATA[..4], b"\0TMPGEXS", &group(at(0, 0))].concat();
+        let after_20_bytes = [&USER_DATA[..], &[0x55; 20], b"\0TMPGEXS\0", &[0; 20]].concat();
+        let in_a_slice = [&SLICE[..], &[0; 4], b"\0TMPGEXS\0", &[0x55; 20]].concat();
+        assert!(turns_on_an_encoder_workaround(&marked));
+        assert!(turns_on_an_encoder_workaround(&ends_in_the_next_prefix));
+        assert!(!turns_on_an_encoder_workaround(&after_20_bytes));
+        assert!(!turns_on_an_encoder_workaround(&in_a_slice));
+    }
+
+    /// `sequence_header` with an intra quantiser matrix of 64 times `value` after it,
+    /// 6.2.2.1 of ISO/IEC 13818-2.
+    fn with_intra_matrix(value: u8) -> Vec<u8> {
+        let mut header = sequence_header(RATE_25);
+        let flags = header.len() - 1;
+        header[flags] |= LOAD_INTRA_QUANTISER_MATRIX;
+        header.extend([value; 64]);
+        header
+    }
+
+    /// `load_intra_quantiser_matrix` in the last byte of `sequence_header`.
+    const LOAD_INTRA_QUANTISER_MATRIX: u8 = 0x02;
+
+    #[test]
+    fn a_sequence_header_may_change_only_its_quantiser_matrices() {
+        // FFmpeg reads a sequence header that is not after a code it has seen as a repeat of the
+        // one before and keeps settings that a header with other values would change.
+        let mpeg2 = sequence_extension(false);
+        let display = sequence_display_extension(1);
+        let with_display = [&mpeg2[..], &display[..]].concat();
+        let changed = Err(Misread::ChangedSequence);
+        let after = |header: Vec<u8>, extensions: &[u8]| {
+            [
+                header,
+                extensions.to_vec(),
+                group(at(0, 2)),
+                coded_picture(0, I, false),
+            ]
+            .concat()
+        };
+        for (first, next, expected) in [
+            (
+                sequence(RATE_25, &mpeg2, &[]),
+                sequence(RATE_25, &mpeg2, &[]),
+                Ok(None),
+            ),
+            (
+                sequence(RATE_25, &mpeg2, &[]),
+                after(with_intra_matrix(0x10), &mpeg2),
+                Ok(None),
+            ),
+            (
+                after(with_intra_matrix(0x10), &mpeg2),
+                after(with_intra_matrix(0x20), &mpeg2),
+                Ok(None),
+            ),
+            (
+                sequence(RATE_25, &mpeg2, &[]),
+                sequence(RATE_24, &mpeg2, &[]),
+                changed,
+            ),
+            // An MPEG-1 sequence header after an MPEG-2 one, and the other way round.
+            (
+                sequence(RATE_25, &mpeg2, &[]),
+                sequence(RATE_25, &[], &[]),
+                changed,
+            ),
+            (
+                sequence(RATE_25, &[], &[]),
+                sequence(RATE_25, &mpeg2, &[]),
+                changed,
+            ),
+            (
+                sequence(RATE_25, &[], &[]),
+                sequence(RATE_25, &[], &[]),
+                Ok(None),
+            ),
+            (
+                sequence(RATE_25, &mpeg2, &[]),
+                sequence(RATE_25, &sequence_extension(true), &[]),
+                changed,
+            ),
+            // A display extension the stream did not have, after a sequence or a group header.
+            (
+                sequence(RATE_25, &mpeg2, &[]),
+                sequence(RATE_25, &with_display, &[]),
+                changed,
+            ),
+            (
+                sequence(RATE_25, &mpeg2, &[]),
+                sequence(RATE_25, &mpeg2, &display),
+                changed,
+            ),
+            // A repeat may leave out the display extension, but not change it.
+            (
+                sequence(RATE_25, &with_display, &[]),
+                sequence(RATE_25, &mpeg2, &[]),
+                Ok(None),
+            ),
+            (
+                sequence(RATE_25, &with_display, &[]),
+                sequence(RATE_25, &with_display, &[]),
+                Ok(None),
+            ),
+            (
+                sequence(RATE_25, &with_display, &[]),
+                sequence(
+                    RATE_25,
+                    &[&mpeg2[..], &sequence_display_extension(5)].concat(),
+                    &[],
+                ),
+                changed,
+            ),
+        ] {
+            assert_eq!(
+                sent(&[first.clone(), next.clone()], &mut HeldPackets::mpeg2(&[]))[1],
+                expected,
+                "{first:x?} then {next:x?}"
+            );
+        }
+    }
+
+    #[test]
+    fn zero_bytes_before_a_start_code_are_not_part_of_the_header_or_extension_before_them() {
+        // They are stuffing, which may stand before any start code.
+        let mpeg2 = sequence_extension(false);
+        let stuffed = [&[0][..], &mpeg2[..], &[0, 0]].concat();
+        for (first, next) in [(&mpeg2, &stuffed), (&stuffed, &mpeg2)] {
+            assert_eq!(
+                sent(
+                    &[sequence(RATE_25, first, &[]), sequence(RATE_25, next, &[])],
+                    &mut HeldPackets::mpeg2(&[])
+                ),
+                [Ok(None), Ok(None)],
+                "{first:x?} then {next:x?}"
             );
         }
     }
@@ -1696,7 +2566,7 @@ mod tests {
             ),
         ]
         .concat();
-        let shortened = sent(&confirmed, &mut HeldPackets::mpeg1());
+        let shortened = sent(&confirmed, &mut HeldPackets::mpeg1(&[]));
         // A picture header of 8 bytes and a slice of 6.
         assert_eq!(
             shortened[1],
@@ -1706,7 +2576,10 @@ mod tests {
             }))
         );
         let last = [packets(&first, &[0], &[]), vec![stuffed_end(1)]].concat();
-        assert_eq!(sent(&last, &mut HeldPackets::mpeg1()), [Ok(None), Ok(None)]);
+        assert_eq!(
+            sent(&last, &mut HeldPackets::mpeg1(&[])),
+            [Ok(None), Ok(None)]
+        );
     }
 
     #[test]

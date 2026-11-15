@@ -250,8 +250,10 @@ encode "$scratch/large.m2v" yuv420p 64x32 3 -c:v mpeg2video -b:v 600k -f mpeg2vi
 encode "$scratch/small.m2v" yuv420p 16x8 3 -c:v mpeg2video -b:v 600k -f mpeg2video
 log size-changes.m2v
 cat "$scratch/large.m2v" "$scratch/small.m2v" >"$media/size-changes.m2v"
-# The same with the pixel format, with the colour tags and with the field order. The first two
-# end the decoding, and frames in another field order are counted.
+# The same with the pixel format, with the colour tags and with the field order. The joins that
+# change the size, the pixel format or the colour tags repeat the sequence header with other
+# values, which the decoder refuses before FFmpeg reads them, and frames in another field order
+# are counted.
 encode "$scratch/422.m2v" yuv422p 16x8 3 -c:v mpeg2video -b:v 600k -f mpeg2video
 log pixel-format-changes.m2v
 cat "$scratch/small.m2v" "$scratch/422.m2v" >"$media/pixel-format-changes.m2v"
@@ -271,6 +273,22 @@ encode "$scratch/bff.m2v" yuv420p 64x32 3 -vf setfield=bff \
   -c:v mpeg2video -flags:v +ilme+ildct+bitexact -q:v 2 -f mpeg2video
 log field-order-changes.m2v
 cat "$scratch/tff.m2v" "$scratch/bff.m2v" >"$media/field-order-changes.m2v"
+# The size, the pixel format and the colour tags change the same way in H.264, which FFmpeg
+# decodes to frames that show the change, for the check of each frame against the first. The
+# colour tags go from one stated set to another: FFmpeg keeps the tags of a later sequence
+# parameter set for frames whose own set states none.
+encode "$scratch/large.h264" yuv420p 64x32 3 "${x264[@]}" -f h264
+encode "$scratch/small.h264" yuv420p 16x8 3 "${x264[@]}" -f h264
+encode "$scratch/422.h264" yuv422p 16x8 3 "${x264[@]}" -f h264
+encode "$scratch/bt709.h264" yuv420p 16x8 3 -vf "$bt709" "${x264[@]}" -f h264
+encode "$scratch/bt601.h264" yuv420p 16x8 3 -vf "$(tags tv smpte170m smpte170m smpte170m)" \
+  "${x264[@]}" -f h264
+for parts in "large small size-changes" "small 422 pixel-format-changes" \
+  "bt709 bt601 colour-changes"; do
+  read -r first_part last_part name <<<"$parts"
+  log "$name.h264"
+  cat "$scratch/$first_part.h264" "$scratch/$last_part.h264" >"$media/$name.h264"
+done
 # MPEG-2 stores each colour tag in a whole byte, and 200 is a number no standard gives a
 # meaning. The decoder must refuse it by that number.
 log mpeg2-primaries-number-200.m2v
@@ -601,7 +619,7 @@ packets() {
   zeroed damaged-zeros-for-two-pictures.m1v $(packets 5 6)
   zeroed damaged-zeros-for-the-last-picture.m1v $(packets 8)
 }
-# Where a start code first begins in a packet of an MPEG-1 video file, counted in bytes from the
+# Where a start code first begins in a packet of an MPEG video file, counted in bytes from the
 # start of the packet. Arguments: the file, the packet, then the start code as hex digits, prefix
 # included.
 bytes_before() {
@@ -801,6 +819,170 @@ packet "$scratch/three-rows.m2v" 5
   head -c 8 /dev/zero
   cat "$scratch/three-rows-last.m2v"
 } >"$media/damaged-last-row-missing-before-a-sequence-end-code.m2v"
+
+# --- A sequence end code FFmpeg reads past, and a sequence header that changes ----------------
+# FFmpeg reads past a code that does not end a packet right after a slice, and reads a sequence
+# header after it, or one without a code before it, as a repeat of the sequence before: it keeps
+# low_delay, and decodes an MPEG-1 sequence with the coding of coefficients of an MPEG-2 one.
+# The first part uses that coding: a DC precision of 10 bits, the non-linear quantiser scale,
+# the alternate scan and the other table of intra coefficients.
+encode "$scratch/mpeg2-tools.m2v" yuv420p 64x32 6 "${joined_mpeg2[@]}" -qmax 28 -dc 10 \
+  -non_linear_quant 1 -alternate_scan 1 -intra_vlc 1
+tools="$scratch/mpeg2-tools.m2v"
+mpeg1_last="$scratch/joined-last.m1v"
+user_data='\000\000\001\262\125'
+sequence_error_code='\000\000\001\264'
+# Copies the first file, the bytes and the second file one after the other. Arguments: the first
+# file, the bytes as octal escapes for printf, the second file and the name of the copy.
+joined_with() {
+  log "$4"
+  {
+    cat "$1"
+    # shellcheck disable=SC2059 # the format string is octal escapes of the bytes
+    printf "$2"
+    cat "$3"
+  } >"$media/$4"
+}
+joined_with "$tools" "$user_data$end_code" "$mpeg1_last" \
+  unproven-sequence-end-code-after-user-data.m2v
+joined_with "$tools" "$sequence_error_code$end_code" "$mpeg1_last" \
+  unproven-sequence-end-code-after-a-sequence-error-code.m2v
+joined_with "$tools" "" "$mpeg1_last" unproven-mpeg-1-sequence-after-mpeg-2-without-an-end-code.m2v
+joined_with "$mpeg2" "" "$scratch/low-delay.m2v" unproven-low-delay-sequence-without-an-end-code.m2v
+# At the end of the stream nothing follows the code, and the pictures are those without it.
+joined_with "$mpeg2" "$user_data$end_code" /dev/null \
+  mpeg2-ending-with-user-data-and-a-sequence-end-code.m2v
+# A repeated sequence header may load other quantiser matrices, and FFmpeg loads them anew.
+encode "$scratch/flat-matrix.m2v" yuv420p 64x32 3 "${joined_mpeg2[@]}" -timecode 00:00:00:06 \
+  -intra_matrix "$(printf '16,%.0s' {1..63})16"
+joined_with "$scratch/joined-first.m2v" "" "$scratch/flat-matrix.m2v" \
+  mpeg2-joined-with-other-quantiser-matrices.m2v
+
+# Matroska stores packets as they are given, but FFmpeg's parser ends a packet after each code
+# and the ffmpeg program drops a packet that comes before the first key frame, so these files
+# are written here: an EBML header, a segment and a cluster of unknown size, one track, and a
+# simple block per packet, 40 ms apart. Arguments: the name, the codec ID, the width, the
+# height, a file with the decoder configuration the track stores or an empty string for none,
+# then the packets as files.
+ebml() {
+  # An element ID in hex, then its content from standard input, with the size in 8 bytes.
+  local content
+  content=$(od -An -v -tx1 | tr -d ' \n')
+  printf '%s01%014x%s' "$1" $((${#content} / 2)) "$content"
+}
+unsigned() {
+  # An element ID in hex and a number of up to 4 bytes.
+  printf '%s84%08x' "$1" "$2"
+}
+hex_bytes() {
+  # Hex digits from standard input as the bytes they stand for.
+  xxd -r -p
+}
+text() {
+  # An element ID in hex and a string of up to 127 bytes.
+  printf '%s%02x' "$1" $((0x80 | ${#2}))
+  printf '%s' "$2" | od -An -v -tx1 | tr -d ' \n'
+}
+matroska() {
+  local name=$1 codec=$2 width=$3 height=$4 private=$5 timestamp=0 header tracks
+  shift 5
+  log "$name"
+  header=$({
+    unsigned 4286 1
+    unsigned 42f7 1
+    unsigned 42f2 4
+    unsigned 42f3 8
+    text 4282 matroska
+    unsigned 4287 4
+    unsigned 4285 2
+  } | hex_bytes | ebml 1a45dfa3)
+  tracks=$({
+    unsigned d7 1
+    unsigned 73c5 1
+    unsigned 83 1
+    text 86 "$codec"
+    if [ -n "$private" ]; then
+      ebml 63a2 <"$private"
+    fi
+    { unsigned b0 "$width"; unsigned ba "$height"; } | hex_bytes | ebml e0
+  } | hex_bytes | ebml ae | hex_bytes | ebml 1654ae6b)
+  {
+    printf '%s' "$header"
+    printf '1853806701ffffffffffffff'
+    { unsigned 2ad7b1 1000000; } | hex_bytes | ebml 1549a966
+    printf '%s' "$tracks"
+    printf '1f43b67501ffffffffffffff'
+    unsigned e7 0
+    for block in "$@"; do
+      { printf '81%04x80' "$timestamp"; od -An -v -tx1 "$block" | tr -d ' \n'; } |
+        hex_bytes | ebml a3
+      timestamp=$((timestamp + 40))
+    done
+  } | hex_bytes >"$media/$name"
+}
+# Splits an elementary stream into one file per packet, as FFmpeg's parser cuts it. Arguments:
+# the stream and the directory for the packets, which it names 000, 001 and so on.
+split_packets() {
+  mkdir -p "$2"
+  local number=0 pos size
+  while IFS='|' read -r size pos; do
+    tail -c "+$((${pos#pos=} + 1))" "$1" | head -c "${size#size=}" \
+      >"$2/$(printf '%03d' "$number")"
+    number=$((number + 1))
+  done < <(ffprobe -v error -f mpegvideo -show_entries packet=size,pos -of compact=p=0 "$1")
+}
+split_packets "$tools" "$scratch/tools-packets"
+split_packets "$mpeg1_last" "$scratch/mpeg1-packets"
+# shellcheck disable=SC2059 # the format string is octal escapes of the bytes
+printf "$end_code" >"$scratch/end-code"
+cat "$scratch/end-code" "$scratch/mpeg1-packets/000" >"$scratch/end-code-first"
+matroska unproven-sequence-end-code-at-the-start-of-a-packet.mkv V_MPEG2 64 32 "" \
+  "$scratch"/tools-packets/* "$scratch/end-code-first" "$scratch"/mpeg1-packets/00[1-9]
+matroska unproven-sequence-end-code-alone-in-a-packet.mkv V_MPEG2 64 32 "" \
+  "$scratch"/tools-packets/* "$scratch/end-code" "$scratch"/mpeg1-packets/*
+# FFmpeg reads each Matroska packet on its own. It misses a start code cut between two, and drops
+# without an error the slices of a packet whose picture header is in the packet before: here the
+# sequence header of the last part of the MPEG-1 join cut after its prefix, and the second
+# picture of the MPEG-2 join cut before its first slice.
+mpeg1_joined_packets="$scratch/joined-packets"
+split_packets "$media/mpeg1-joined.m1v" "$mpeg1_joined_packets"
+cat "$mpeg1_joined_packets/005" <(head -c 3 "$mpeg1_joined_packets/006") \
+  >"$scratch/ending-in-a-prefix"
+tail -c +4 "$mpeg1_joined_packets/006" >"$scratch/after-the-prefix"
+matroska unproven-start-code-cut-between-two-packets.mkv V_MPEG1 64 32 "" \
+  "$mpeg1_joined_packets"/00[0-4] "$scratch/ending-in-a-prefix" "$scratch/after-the-prefix" \
+  "$mpeg1_joined_packets"/00[7-8]
+mpeg2_joined_packets="$scratch/mpeg2-joined-packets"
+split_packets "$media/mpeg2-joined.m2v" "$mpeg2_joined_packets"
+slice_start=$(bytes_before "$media/mpeg2-joined.m2v" 1 00000101)
+head -c "$slice_start" "$mpeg2_joined_packets/001" >"$scratch/picture-header"
+tail -c "+$((slice_start + 1))" "$mpeg2_joined_packets/001" >"$scratch/picture-slices"
+matroska unproven-picture-cut-before-its-first-slice.mkv V_MPEG2 64 32 "" \
+  "$mpeg2_joined_packets/000" "$scratch/picture-header" "$scratch/picture-slices" \
+  "$mpeg2_joined_packets"/00[2-8]
+# The decoder configuration of a Matroska track is the first sequence FFmpeg reads: an MPEG-2
+# sequence header and sequence extension before the last part of the MPEG-1 join, whose own
+# header has the same values but no extension.
+head -c "$(bytes_before "$media/mpeg2-joined.m2v" 0 000001b8)" "$media/mpeg2-joined.m2v" \
+  >"$scratch/mpeg-2-configuration"
+matroska unproven-mpeg-2-configuration-for-an-mpeg-1-stream.mkv V_MPEG1 64 32 \
+  "$scratch/mpeg-2-configuration" "$mpeg1_joined_packets"/00[6-8]
+# FFmpeg decodes the first picture of a Matroska packet and may drop a second with no more than
+# a warning: here the last two pictures of the MPEG-1 join share one packet.
+cat "$mpeg1_joined_packets"/00[7-8] >"$scratch/two-pictures"
+matroska unproven-two-frames-in-one-packet.mkv V_MPEG1 64 32 "" \
+  "$mpeg1_joined_packets"/00[0-6] "$scratch/two-pictures"
+# FFmpeg decodes every picture after user data that holds the mark of the TMPGEnc encoder with a
+# workaround for that encoder's streams: here such user data follows the first sequence header
+# of mpeg1.m1v.
+log unproven-encoder-mark-in-user-data.m1v
+first_group=$(bytes_before "$mpeg1" 0 000001b8)
+{
+  head -c "$first_group" "$mpeg1"
+  printf '\0\0\1\262\0\0\0\0\0TMPGEXS\0'
+  head -c 20 /dev/zero
+  tail -c "+$((first_group + 1))" "$mpeg1"
+} >"$media/unproven-encoder-mark-in-user-data.m1v"
 
 # --- Damage that leaves no sign ---------------------------------------------------------------
 # A bare stream has no index and states no length. Cut right before its last packet, it is a

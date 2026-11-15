@@ -8,6 +8,11 @@ informed: [martinfrancois, Future maintainers and coding agents working on this 
 
 # A sequence end code after the last slice of a picture is left out
 
+Narrowed by
+[ADR 0185](0185-every-mpeg-sequence-end-code-is-checked-and-a-sequence-header-keeps-its-values.md),
+which refuses a file where the stream goes on after a code this record leaves to FFmpeg, or where
+a sequence header changes its values without a code.
+
 ## Context and Problem Statement
 
 ISO/IEC 11172-2 ends every MPEG-1 video sequence with the sequence end code `00 00 01 B7`

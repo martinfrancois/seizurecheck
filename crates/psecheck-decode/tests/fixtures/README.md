@@ -65,6 +65,29 @@ names the image by its digest and the version of the FFmpeg package. It works in
    `sequence-end-code` in their names have a set bit before the code at the end, the last slice
    cut short before it, the code written into a slice, or the last row of a picture missing
    before the code and zero bytes after it.
+   The `unproven-` files that name user data, a sequence error code, the start of a packet or a
+   packet of its own put the code where FFmpeg reads past it, between six MPEG-2 frames that use
+   another coding of coefficients (`intra_dc_precision`, the non-linear quantiser scale, the
+   alternate scan and the other table of intra coefficients) and the last part of
+   `mpeg1-joined.m1v`. The two Matroska files among them are written by `generate.sh` itself,
+   one simple block per packet, as FFmpeg's muxers cannot store the code that way. The
+   `-without-an-end-code` files join the same MPEG-2 and MPEG-1 parts, and `mpeg2.m2v` and a
+   sequence with `low_delay`, with no code. `mpeg2-ending-with-user-data-and-a-sequence-end-code`
+   pins the digest of `mpeg2.m2v`, and `mpeg2-joined-with-other-quantiser-matrices` joins two
+   sequences whose second header loads a flat intra matrix, as a repeated header may.
+   `size-changes`, `pixel-format-changes` and `colour-changes` exist as MPEG-2 joins, which the
+   decoder refuses at the second sequence header, and as H.264 joins, whose frames show the
+   change. Four more Matroska files come from `generate.sh`. Two cut what FFmpeg reads one
+   packet at a time: `unproven-start-code-cut-between-two-packets` cuts the last sequence header
+   of `mpeg1-joined.m1v` after its prefix, and `unproven-picture-cut-before-its-first-slice`
+   cuts the second picture of `mpeg2-joined.m2v` before its first slice. The third,
+   `unproven-mpeg-2-configuration-for-an-mpeg-1-stream`, keeps the packets of the last part of
+   `mpeg1-joined.m1v` as they are and stores the sequence header and sequence extension of
+   `mpeg2-joined.m2v` as their decoder configuration. The fourth,
+   `unproven-two-frames-in-one-packet`, puts the last two pictures of `mpeg1-joined.m1v` in one
+   packet. `generate.sh` also writes `unproven-encoder-mark-in-user-data.m1v`, a bare stream:
+   `mpeg1.m1v` with user data that holds the mark of the TMPGEnc encoder after its first sequence
+   header.
 
 ## What the tests do with them
 

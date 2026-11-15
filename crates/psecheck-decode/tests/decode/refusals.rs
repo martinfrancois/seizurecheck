@@ -184,8 +184,8 @@ fn a_colour_tag_number_without_a_name_is_refused_as_that_number() {
 
 #[test]
 fn a_pixel_format_that_changes_ends_the_decoding() {
-    let (decoded, error) = error_of("pixel-format-changes.m2v");
-    assert_eq!(decoded, 2);
+    let (decoded, error) = error_of("pixel-format-changes.h264");
+    assert_eq!(decoded, 3);
     let DecodeError::Changed {
         property, from, to, ..
     } = error
@@ -200,8 +200,8 @@ fn a_pixel_format_that_changes_ends_the_decoding() {
 
 #[test]
 fn colour_tags_that_change_end_the_decoding() {
-    let (decoded, error) = error_of("colour-changes.m2v");
-    assert_eq!(decoded, 2);
+    let (decoded, error) = error_of("colour-changes.h264");
+    assert_eq!(decoded, 3);
     let DecodeError::Changed {
         property, from, to, ..
     } = error
@@ -212,16 +212,16 @@ fn colour_tags_that_change_end_the_decoding() {
         (property, from.as_str(), to.as_str()),
         (
             "the colour tags",
-            "primaries not stated, transfer function not stated, matrix not stated, range narrow",
-            "primaries bt709, transfer function bt709, matrix bt709, range narrow"
+            "primaries bt709, transfer function bt709, matrix bt709, range narrow",
+            "primaries smpte170m, transfer function smpte170m, matrix smpte170m, range narrow"
         )
     );
 }
 
 #[test]
 fn a_picture_size_that_changes_ends_the_decoding() {
-    let (decoded, error) = error_of("size-changes.m2v");
-    assert_eq!(decoded, 2);
+    let (decoded, error) = error_of("size-changes.h264");
+    assert_eq!(decoded, 3);
     let DecodeError::Changed {
         position,
         property,
@@ -231,7 +231,7 @@ fn a_picture_size_that_changes_ends_the_decoding() {
     else {
         panic!("the size change gives {error:?}");
     };
-    assert_eq!(position.frame, 2);
+    assert_eq!(position.frame, 3);
     assert_eq!(
         (property, from.as_str(), to.as_str()),
         ("the picture size", "64 by 32", "16 by 8")
