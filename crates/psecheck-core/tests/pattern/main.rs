@@ -7,6 +7,7 @@
 //! files hold the tests the pattern model asks the implementation to add, with their expected
 //! values as literals.
 
+mod frame_rates;
 mod motion;
 mod photometry;
 mod rule_sets;

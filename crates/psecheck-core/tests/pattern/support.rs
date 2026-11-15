@@ -13,7 +13,7 @@ use psecheck_core::rule_set::{ISO_9241_391, ITU_R_BT1702_3, NHK_JBA_2020, OFCOM_
 use psecheck_core::viewing_condition::ViewingCondition;
 use psecheck_testgen::pattern::{Expected, Motion, Pattern, PatternLayer, PatternTest, Shape};
 use psecheck_testgen::trace::Verdict as Expectation;
-use psecheck_testgen::{ColourEncoding, Samples};
+use psecheck_testgen::{ColourEncoding, Rational, Samples};
 
 /// The rule sets with a pattern rule, in the order the tests write their verdicts and warnings.
 pub const WITH_A_PATTERN_RULE: [RuleSet; 4] =
@@ -268,17 +268,66 @@ impl Layered {
         }
     }
 
+    /// An 8-bit sRGB video at 960 x 540, half of 1920 x 1080 each way, and 30 frames per
+    /// second. Tiles and the band scale with the frame, so a test whose lengths are halved finds
+    /// what it finds at 1920 x 1080, on a quarter of the pixels.
+    pub fn half_hd(frames: u32, layers: Vec<PatternLayer>) -> Self {
+        Self {
+            width: 960,
+            height: 540,
+            ..Self::hd(frames, layers)
+        }
+    }
+
     /// What the rule sets with a pattern rule find in it under the default viewing condition.
     pub fn found(self) -> Found {
         found(&self.analysis(&WITH_A_PATTERN_RULE))
     }
 
+    /// What they find when its frames are shown from the millisecond `times` gives each: a
+    /// video with a variable frame rate. Its own frame rate is not read.
+    pub fn found_at_milliseconds(self, times: &[i64]) -> Found {
+        let test = self.test();
+        assert_eq!(
+            Ok(times.len()),
+            usize::try_from(self.frames),
+            "one time per frame"
+        );
+        let frames = test
+            .frames_as(self.encoding, self.bit_depth)
+            .expect("a video the generator draws")
+            .zip(times)
+            .map(|(mut frame, &time)| {
+                frame.timestamp = time;
+                frame.time_base = Rational {
+                    numerator: 1,
+                    denominator: 1_000,
+                };
+                core_frame(frame)
+            });
+        found(&analyse_frames(
+            ViewingCondition::Default,
+            frames,
+            &WITH_A_PATTERN_RULE,
+        ))
+    }
+
     /// Its analysis against `rule_sets` under the default viewing condition.
     pub fn analysis(self, rule_sets: &[RuleSet]) -> Analysis {
+        let test = self.test();
+        let frames = test
+            .frames_as(self.encoding, self.bit_depth)
+            .expect("a video the generator draws")
+            .map(core_frame);
+        analyse_frames(ViewingCondition::Default, frames, rule_sets)
+    }
+
+    /// The video as a test of the generator's format.
+    fn test(&self) -> PatternTest {
         // The generator's format holds an expected verdict per test. These tests state theirs
         // in their asserts, so the one here is never read.
         let unread = Expectation::Pass;
-        let test = PatternTest {
+        PatternTest {
             id: String::new(),
             note: String::new(),
             width: self.width,
@@ -286,7 +335,7 @@ impl Layered {
             fps: self.fps,
             frames: self.frames,
             background: 0,
-            layers: self.layers,
+            layers: self.layers.clone(),
             expect: Expected {
                 itu: unread,
                 ofcom: unread,
@@ -297,12 +346,7 @@ impl Layered {
             warns: Vec::new(),
             limit: None,
             reading: None,
-        };
-        let frames = test
-            .frames_as(self.encoding, self.bit_depth)
-            .expect("a video the generator draws")
-            .map(core_frame);
-        analyse_frames(ViewingCondition::Default, frames, rule_sets)
+        }
     }
 }
 

@@ -121,6 +121,54 @@ fn every_test_of_the_set_gives_its_expected_verdicts_and_warnings() {
     );
 }
 
+/// The tests of the set on both sides of the limits of a stationary pattern: the pairs of
+/// stripes, the area, the band of periods, the contrast between the stripes and the darker
+/// stripe's 160 cd/m2 of NHK/JBA.
+const STATIONARY_LIMITS: [&str; 12] = [
+    "pairs-5",
+    "pairs-6",
+    "pairs-8",
+    "pairs-9",
+    "area-stationary-40.00",
+    "area-stationary-40.04",
+    "band-period-3",
+    "band-period-4",
+    "contrast-19.998",
+    "contrast-20.002",
+    "dark-159.82",
+    "dark-161.39",
+];
+
+#[test]
+fn the_limits_of_a_stationary_pattern_hold_at_25_frames_per_second() {
+    // The pairs, the area, the period and the light of a stationary pattern are measured in one
+    // frame, so the frame rate cannot move them. The time on screen can, and the tests in
+    // `time.rs` run it at every rate. The 16 frames of each test span 0.64 s at 25 frames per
+    // second, so the pattern is still on screen long enough.
+    let set = PatternSet::synthetic().expect("the set reads");
+    let tests: Vec<PatternTest> = STATIONARY_LIMITS
+        .iter()
+        .map(|id| PatternTest {
+            fps: [25, 1],
+            ..set
+                .tests()
+                .iter()
+                .find(|test| test.id == *id)
+                .unwrap_or_else(|| panic!("{id} is in the set"))
+                .clone()
+        })
+        .collect();
+    let mismatches: Vec<String> = on_four_threads(&tests, mismatch)
+        .into_iter()
+        .flatten()
+        .collect();
+    assert!(
+        mismatches.is_empty(),
+        "at 25 frames per second:\n{}",
+        mismatches.join("\n")
+    );
+}
+
 /// Tests of the set whose chains run along all four directions of the scan, cross the bands of
 /// rows at an angle, move, or cover only part of the frame.
 const ON_SEVERAL_THREADS: [&str; 6] = [
