@@ -180,7 +180,7 @@ fn a_pass_through_the_relaxed_tier_is_a_warning() {
         .unwrap_or_else(|| panic!("no warning line in:\n{summary}"));
     assert!(line.contains("rule 1 (3)"), "{line}");
     assert!(
-        line.contains("100% of the frame (the limit is 25%; more than 25% fails)"),
+        line.contains("Area: 100% of the frame (the area limit is 25%)."),
         "{line}"
     );
 }

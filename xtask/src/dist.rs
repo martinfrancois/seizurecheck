@@ -353,6 +353,18 @@ fn cargo_home() -> Option<PathBuf> {
     })
 }
 
+/// The variable that names the Git reference the HTML report links decision records at. The
+/// report crate reads it when it is compiled, in `crates/psecheck-report/src/html/view.rs`; a
+/// test below keeps the two names equal. Why a release links its tag:
+/// `docs/adr/0161-a-release-links-the-decision-records-at-its-tag.md`.
+const RECORDS_AT: &str = "PSECHECK_RECORDS_AT";
+
+/// The release tag of `version`, `v<version>`, as release-please names it
+/// (`docs/adr/0137-release-please-opens-the-release-pull-request-and-starts-the-release-build.md`).
+fn release_tag(version: &str) -> String {
+    format!("v{version}")
+}
+
 /// The flags rustc gets for `target`. The two path remappings keep the paths of the checkout
 /// and of Cargo's downloads out of the program, so that its bytes do not depend on where it was
 /// built.
@@ -396,6 +408,7 @@ pub fn build(repository: &Path, target: &ReleaseTarget, out: &Path) -> Result<Pa
             .args(["build", "--locked", "--release", "--package", PACKAGE])
             .args(["--target", target.rust])
             .env(ffmpeg::DIRECTORY_VARIABLE, &libraries)
+            .env(RECORDS_AT, release_tag(env!("CARGO_PKG_VERSION")))
             // The encoded form, separated by 0x1F, keeps a path with a space in one flag.
             .env(
                 "CARGO_ENCODED_RUSTFLAGS",
@@ -424,6 +437,32 @@ pub fn build(repository: &Path, target: &ReleaseTarget, out: &Path) -> Result<Pa
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_release_links_the_records_at_its_tag_through_the_variable_the_report_reads() {
+        assert_eq!(release_tag("1.2.3"), "v1.2.3");
+        let view = fs::read_to_string(
+            Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("../crates/psecheck-report/src/html/view.rs"),
+        )
+        .expect("the report crate's view is readable");
+        assert!(
+            view.contains(&format!("option_env!(\"{RECORDS_AT}\")")),
+            "the report crate no longer reads {RECORDS_AT}"
+        );
+        let config: serde_json::Value = serde_json::from_str(
+            &fs::read_to_string(
+                Path::new(env!("CARGO_MANIFEST_DIR")).join("../release-please-config.json"),
+            )
+            .expect("the release-please config is readable"),
+        )
+        .expect("the release-please config is JSON");
+        assert_eq!(
+            config["include-component-in-tag"], false,
+            "a tag is v<version>"
+        );
+        assert_ne!(config["include-v-in-tag"], false, "a tag is v<version>");
+    }
 
     use std::collections::BTreeSet;
     use std::io::Read as _;

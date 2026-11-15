@@ -108,6 +108,11 @@ rustup and run `cargo xtask dist --target <target>` directly, with the target of
 `aarch64-apple-darwin`, `x86_64-apple-darwin` or `x86_64-pc-windows-msvc`. Each archive is built
 on a machine of its own platform: `cargo xtask dist` does not cross-compile.
 
+The HTML report of an archive links the decision records at the tag `v<version>`
+([ADR 0161](adr/0161-a-release-links-the-decision-records-at-its-tag.md)). An archive built from
+another commit links that tag all the same: the tag lacks the records written after it, and before
+the first release the tag does not exist.
+
 `cargo xtask dist`:
 
 1. downloads the FFmpeg archive that `crates/psecheck-decode/ffmpeg-pin.toml` pins for the target

@@ -18,8 +18,23 @@ use crate::model::{
     UncountedPixels, Verdict, ViewingCondition, Warning, WarningKind,
 };
 
-/// Where decision records are read, so the report can link each interpretation to its record.
-const RECORD_BASE: &str = concat!(env!("CARGO_PKG_REPOSITORY"), "/blob/main/");
+/// The Git reference the links to decision records point at, so the report can link each
+/// interpretation to its record. `cargo xtask dist` sets `PSECHECK_RECORDS_AT` to the release tag
+/// of the version it builds, so a release links the records as that version had them. Any other
+/// build has no tag of its own and links `main`. Why:
+/// `docs/adr/0161-a-release-links-the-decision-records-at-its-tag.md`.
+const RECORDS_AT: &str = match option_env!("PSECHECK_RECORDS_AT") {
+    Some(reference) => reference,
+    None => "main",
+};
+
+/// The address of `record`, a path from the repository root, at [`RECORDS_AT`].
+fn record_url(record: &str) -> String {
+    format!(
+        "{}/blob/{RECORDS_AT}/{record}",
+        env!("CARGO_PKG_REPOSITORY")
+    )
+}
 
 /// Width of the drawing area of the timeline and the chart, in SVG units.
 const DRAWING_WIDTH: f64 = 1000.0;
@@ -447,16 +462,29 @@ pub(crate) fn measurement(measurement: &Measurement) -> String {
 }
 
 pub(crate) fn area(area: &Area) -> String {
+    area_against(area, |limit| {
+        if area.limit == crate::model::Number::from(0) {
+            "fails when any pixel exceeds the count".to_owned()
+        } else {
+            format::limit(area.comparison, limit)
+        }
+    })
+}
+
+/// The area of a warning and the limit it is over. A warning changes no verdict, so the words
+/// leave out which values fail, which next to a pass would read as a failure.
+fn warning_area(area: &Area) -> String {
+    area_against(area, |limit| format!("the area limit is {limit}"))
+}
+
+/// The area's share and region, with `limit_words` given the limit in percent in parentheses.
+fn area_against(area: &Area, limit_words: impl Fn(&str) -> String) -> String {
     let (share, limit_digits) = format::against(
         area.share.value() * 100.0,
         area.limit.value() * 100.0,
         format::PERCENT_PLACES,
     );
-    let limit = if area.limit == crate::model::Number::from(0) {
-        "fails when any pixel exceeds the count".to_owned()
-    } else {
-        format::limit(area.comparison, &format!("{limit_digits}%"))
-    };
+    let limit = limit_words(&format!("{limit_digits}%"));
     match area.region {
         Region::WholeFrame => format!("{share}% of the frame ({limit})"),
         Region::Window(window) => format!(
@@ -547,7 +575,7 @@ fn rule_set_view(
             .interpretations
             .iter()
             .map(|interpretation| InterpretationView {
-                url: format!("{RECORD_BASE}{}", interpretation.record),
+                url: record_url(&interpretation.record),
                 title: interpretation.title.clone(),
                 id: interpretation.id.clone(),
             })
@@ -556,7 +584,7 @@ fn rule_set_view(
             .evidence_notes
             .iter()
             .map(|note| InterpretationView {
-                url: format!("{RECORD_BASE}{}", note.record),
+                url: record_url(&note.record),
                 title: note.summary.clone(),
                 id: note.id.clone(),
             })
@@ -596,7 +624,15 @@ pub(crate) fn warning_text(warning: &Warning) -> String {
     let start = format::time(warning.start);
     let end = format::time(warning.end);
     let clause = &warning.clause;
-    let over = format!("Area: {}.", area(&warning.area));
+    let label = match warning.kind {
+        WarningKind::ExtendedFlashing => "Area near the limit",
+        WarningKind::RelaxedTier
+        | WarningKind::PatternsAddUp
+        | WarningKind::UncountedPattern
+        | WarningKind::FlowingPattern
+        | WarningKind::ShortPattern => "Area",
+    };
+    let over = format!("{label}: {}.", warning_area(&warning.area));
     let text = match warning.kind {
         WarningKind::ExtendedFlashing => format!(
             "Extended flashing, {start} to {end}: flashing near the limits over a long stretch. \

@@ -760,15 +760,30 @@ fn says_when_the_clause_of_a_failure_is_a_recommendation() {
 }
 
 #[test]
-fn shows_the_area_of_a_warning() {
+fn shows_the_area_of_a_warning_against_its_limit_without_saying_what_fails() {
     let warning = &nhk().warnings[0];
 
     assert!(
         warning
             .in_words()
-            .ends_with("Area: 100% of the frame (the limit is 25%; more than 25% fails).")
+            .ends_with("Area: 100% of the frame (the area limit is 25%).")
     );
-    assert!(html().contains("Area: 100% of the frame (the limit is 25%; more than 25% fails)."));
+    assert!(html().contains("Area: 100% of the frame (the area limit is 25%)."));
+    assert!(!warning.in_words().contains("fails"));
+}
+
+#[test]
+fn shows_the_area_of_extended_flashing_as_the_area_near_the_limit() {
+    let warning = &iso().warnings[0];
+
+    assert!(
+        warning
+            .in_words()
+            .ends_with("Area near the limit: 100% of the frame (the area limit is 25%)."),
+        "{}",
+        warning.in_words()
+    );
+    assert!(!warning.in_words().contains("fails"));
 }
 
 #[test]

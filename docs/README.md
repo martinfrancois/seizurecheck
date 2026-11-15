@@ -149,6 +149,8 @@ The program:
   refuses contradictions
 - [ADR 0062](adr/0062-html-report-is-one-templated-file-with-stills-from-the-caller.md): the HTML
   report as one templated file, with still frames from the caller and charts in SVG
+- [ADR 0161](adr/0161-a-release-links-the-decision-records-at-its-tag.md): a release links the
+  decision records at its tag, any other build at `main`
 - [ADR 0063](adr/0063-still-frame-outline-is-a-white-and-a-black-stroke.md): the outline on a
   still frame, a white and a black stroke
 - [ADR 0106](adr/0106-the-command-takes-one-file-and-options-for-rule-sets-viewing-and-reports.md):
