@@ -168,24 +168,36 @@ pub fn analysis_of_frames(
     white: impl Fn(u64, u64) -> bool,
     rule_sets: &[RuleSet],
 ) -> Analysis {
-    analysis_of_frames_sized(WIDTH, HEIGHT, frames, white, rule_sets)
+    analysis_of_grey_frames_sized(
+        WIDTH,
+        HEIGHT,
+        frames,
+        move |frame, index| grey_of(white(frame, index)),
+        rule_sets,
+    )
 }
 
-/// The same for frames of `width` by `height` pixels.
-pub fn analysis_of_frames_sized(
+/// The same for frames of `width` by `height` grey pixels: `code` gives the
+/// value of a frame's pixel from 0 for black to 255 for white.
+pub fn analysis_of_grey_frames_sized(
     width: u32,
     height: u32,
     frames: u64,
-    white: impl Fn(u64, u64) -> bool,
+    code: impl Fn(u64, u64) -> u16,
     rule_sets: &[RuleSet],
 ) -> Analysis {
     // Through the helper, so that this large analysis waits for its share
     // of the memory the tests hold at once.
     support::analyse_frames(
         ViewingCondition::Default,
-        frames_sized(width, height, frames, white),
+        grey_frames_sized(width, height, frames, code),
         rule_sets,
     )
+}
+
+/// The value of a white pixel and of a black one.
+pub fn grey_of(white: bool) -> u16 {
+    if white { WHITE[0] } else { BLACK[0] }
 }
 
 /// `frames` frames of `width` by `height` black and white pixels at 30
@@ -196,6 +208,20 @@ pub fn frames_sized(
     height: u32,
     frames: u64,
     white: impl Fn(u64, u64) -> bool,
+) -> impl Iterator<Item = Frame> {
+    grey_frames_sized(width, height, frames, move |frame, index| {
+        grey_of(white(frame, index))
+    })
+}
+
+/// `frames` frames of `width` by `height` grey pixels at 30 frames per
+/// second, of which `code` gives for a frame and a pixel, counted in row
+/// order, the value from 0 for black to 255 for white.
+fn grey_frames_sized(
+    width: u32,
+    height: u32,
+    frames: u64,
+    code: impl Fn(u64, u64) -> u16,
 ) -> impl Iterator<Item = Frame> {
     let format = FrameFormat {
         width,
@@ -212,7 +238,7 @@ pub fn frames_sized(
     let time_base = TimeBase::new(1, 30).expect("a time base");
     (0..frames).map(move |frame| {
         let samples = (0..u64::from(width * height))
-            .flat_map(|index| [if white(frame, index) { 255 } else { 0 }; 3])
+            .flat_map(|index| [code(frame, index); 3])
             .collect();
         let timestamp = Timestamp {
             pts: i64::try_from(frame).expect("a small frame number"),
