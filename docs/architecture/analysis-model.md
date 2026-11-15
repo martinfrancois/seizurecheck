@@ -790,10 +790,10 @@ admission rule of the WCAG detector, so the WCAG rule set keeps its own counts.
 Decision record:
 [ADR 0158](../adr/0158-a-luminance-flash-failure-says-how-many-of-its-transitions-balance.md).
 
-Motion stays in the flash count (ADR 0140, ADR 0156). Step 4 of ADR 0015 asks the report to say
-where that reading may affect a verdict, so each failure for luminance flashes carries how many of
-its transitions balance. That is a measurement next to the flash area. It changes no verdict,
-failure, area, count or warning.
+Motion stays in the flash count (ADR 0140, ADR 0156, ADR 0178). Step 4 of ADR 0015 asks the
+report to say where that reading may affect a verdict, so each failure for luminance flashes
+carries how many of its transitions balance. That is a measurement next to the flash area. It
+changes no verdict, failure, area, count or warning.
 
 ```text
 s     = floor(128 * max(width / 1920, height / 1080)), at least 1   # the side of a box
@@ -1007,7 +1007,7 @@ one stage or one number.
 
 | Open point | Where it lives | State until measured |
 | --- | --- | --- |
-| Camera motion: a pan across a high-contrast edge makes per-pixel transitions | motion compensation stage before photometry | stage does nothing; a candidate that drops transitions which balance inside a box was measured and not adopted, because it passes lights that are lit in turn and coarse noise ([ADR 0140](../adr/0140-motion-stays-in-the-flash-count.md), [motion prototype](../research/motion-prototype.md)); a second one, a shift test with a return test, keeps what flashes failing and was not adopted, because it changes one harmless clip under the broadcast rule sets for eleven chosen values without a source ([ADR 0156](../adr/0156-a-shift-test-with-a-return-test-is-not-adopted-either.md), [motion, second attempt](../research/motion-second-attempt.md)); a failure says how many of its transitions balance and, from an eighth on, names that motion counts as flashing ([ADR 0158](../adr/0158-a-luminance-flash-failure-says-how-many-of-its-transitions-balance.md)); a patch that flashes while it moves fast enough passes, and every report names flashes on a moving object as not checked ([ADR 0159](../adr/0159-the-report-names-moving-flashes-and-interlaced-fields-as-not-checked.md)) |
+| Camera motion: a pan across a high-contrast edge makes per-pixel transitions | motion compensation stage before photometry | stage does nothing; a candidate that drops transitions which balance inside a box was measured and not adopted, because it passes lights that are lit in turn and coarse noise ([ADR 0140](../adr/0140-motion-stays-in-the-flash-count.md), [motion prototype](../research/motion-prototype.md)); a second one, a shift test with a return test, keeps what flashes failing and was not adopted, because it changes one harmless clip under the broadcast rule sets for eleven chosen values without a source ([ADR 0156](../adr/0156-a-shift-test-with-a-return-test-is-not-adopted-either.md), [motion, second attempt](../research/motion-second-attempt.md)); a third one, one shift for the whole picture, passes flashes that the tests pin in every form it took and was not adopted ([ADR 0178](../adr/0178-one-shift-for-the-whole-picture-is-not-adopted-either.md), [motion, third attempt](../research/motion-third-attempt.md)); a failure says how many of its transitions balance and, from an eighth on, names that motion counts as flashing ([ADR 0158](../adr/0158-a-luminance-flash-failure-says-how-many-of-its-transitions-balance.md)); a patch that flashes while it moves fast enough passes, and every report names flashes on a moving object as not checked ([ADR 0159](../adr/0159-the-report-names-moving-flashes-and-interlaced-fields-as-not-checked.md)) |
 | Film grain and compression noise | spatial pre-filter stage; a tolerance in the new-extreme test of the detector | no filter, tolerance 0 |
 | Interlaced video | de-interlacing stage; ITU-R Annex 3 says to de-interlace first | frames are analysed as decoded, both fields woven into one picture; the report names flashes between the fields as not checked ([ADR 0159](../adr/0159-the-report-names-moving-flashes-and-interlaced-fields-as-not-checked.md)) |
 | Spatial pre-filtering in general | spatial pre-filter stage | none; a blur would move Trace's WCAG area results across the limit |

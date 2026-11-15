@@ -431,6 +431,10 @@ byte a pixel and run the boxes on several threads. None of that was built or mea
 
 ## What a third attempt starts from
 
+A third attempt was made afterwards: [motion, third attempt](motion-third-attempt.md). It was
+not adopted either
+([ADR 0178](../adr/0178-one-shift-for-the-whole-picture-is-not-adopted-either.md)).
+
 - The acceptance cases are now seven tests, and the list above has six more scenes.
 - A test on one pair of frames cannot tell a pan from content that swaps places with a copy of
   itself. A test on a second of frames can, by asking whether a picture comes back, and then it

@@ -99,6 +99,7 @@ How flashes are measured, summed up in the [analysis model](architecture/analysi
 - [ADR 0055](adr/0055-wcag-fine-balanced-patterns-by-a-block-and-balance-test.md): WCAG's exemption for fine balanced patterns
 - [ADR 0140](adr/0140-motion-stays-in-the-flash-count.md): motion stays in the flash count until a reading keeps what flashes failing
 - [ADR 0156](adr/0156-a-shift-test-with-a-return-test-is-not-adopted-either.md): a shift test with a return test keeps what flashes failing and is not adopted, and what a third attempt would need
+- [ADR 0178](adr/0178-one-shift-for-the-whole-picture-is-not-adopted-either.md): one shift for the whole picture passes flashes in every form and is not adopted, the pairs of a flash and a motion that give the same frames, and what a fourth attempt would need
 - [ADR 0158](adr/0158-a-luminance-flash-failure-says-how-many-of-its-transitions-balance.md): a luminance flash failure says how many of its transitions balance, and names that motion counts as flashing from an eighth on
 - [ADR 0165](adr/0165-a-failure-says-which-interpretations-it-rests-on.md): a failure says which interpretations it rests on, for the eight lenient readings psecheck evaluates, and names the ones it does not evaluate
 - [ADR 0159](adr/0159-the-report-names-moving-flashes-and-interlaced-fields-as-not-checked.md):
@@ -325,6 +326,10 @@ UNVERIFIED marks.
 - [Motion, second attempt](research/motion-second-attempt.md): a shift test with a return test,
   its exact definition, what it measured, its cost, and the generated scenes a later reading has
   to keep failing
+- [Motion, third attempt](research/motion-third-attempt.md): which condition of the second
+  reading kept each false alarm, one shift for the whole picture in six forms, what each form
+  measured, the pinned tests it fails, and the pairs of a flash and a motion that give the same
+  frames
 - [Language and decoding stack](research/language-and-decoding-stack.md): the language comparison
   and FFmpeg facts
 - [Existing tools](research/existing-tools.md): Harding FPA, PEAT, IRIS and others, and how psecheck
