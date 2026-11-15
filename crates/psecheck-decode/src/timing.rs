@@ -4,11 +4,14 @@
 //! whose time base is too coarse for its frame rate gets a finer time base, in which every frame
 //! of a constant-rate video sits at its exact time. A frame whose stored time does not rise goes
 //! one frame after the frame before when its decoding time is there, or, for a repeated time,
-//! when its decoding time lies between the two. And a later pass over a looping image is moved
-//! behind the pass before. Why:
+//! when its decoding time lies between the two, and the frame after a repeated time placed so
+//! may take its decoding time too. And a later pass over a looping image is moved behind the
+//! pass before. Why:
 //! `docs/adr/0077-frame-times-are-exact-also-when-the-container-rounds-them.md`,
-//! `docs/adr/0169-a-frame-time-that-does-not-rise-takes-its-decoding-time-one-frame-on.md` and
-//! `docs/adr/0171-a-repeated-frame-time-shown-for-less-than-one-frame-is-placed-one-frame-on.md`.
+//! `docs/adr/0169-a-frame-time-that-does-not-rise-takes-its-decoding-time-one-frame-on.md`,
+//! `docs/adr/0171-a-repeated-frame-time-shown-for-less-than-one-frame-is-placed-one-frame-on.md`
+//! and
+//! `docs/adr/0168-the-frame-after-a-placed-repeated-time-may-take-its-decoding-time-too.md`.
 
 use std::time::Duration;
 
@@ -55,10 +58,22 @@ pub(crate) struct Clock {
     /// The time of the first frame of the first pass.
     start: Option<i64>,
     estimated: u64,
-    /// Whether the frame before got its decoding time, so that this one must follow one frame
-    /// later.
-    placed_last: bool,
+    /// How the frame before got its decoding time, when it did: this frame must then follow one
+    /// frame later, or take its decoding time too after a repeat.
+    placed_last: Option<Placement>,
     placed: Option<Placed>,
+}
+
+/// Why a frame got its decoding time instead of its stored time.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Placement {
+    /// It repeats the timestamp of the frame before.
+    Repeat,
+    /// Its stored time steps back.
+    StepBack,
+    /// It follows a placed repeat and stores the time that repeat was placed at, or an earlier
+    /// one.
+    AfterARepeat,
 }
 
 /// The frames that got their decoding time because their stored time did not rise, with the
@@ -102,7 +117,7 @@ impl Clock {
             last: None,
             start: None,
             estimated: 0,
-            placed_last: false,
+            placed_last: None,
             placed: None,
         };
         let Some(frame_rate) = frame_rate else {
@@ -182,7 +197,7 @@ impl Clock {
         self.previous = None;
         self.previous_pts = None;
         // The next pass starts where the loop says, not one frame after a placed frame.
-        self.placed_last = false;
+        self.placed_last = None;
         Ok(())
     }
 
@@ -279,35 +294,51 @@ impl Clock {
             .last
             .zip(self.frame())
             .and_then(|((previous, _), frame)| previous.checked_add(frame));
-        // The frame after a placed one must carry the next frame time itself: two placed frames
-        // in a row mean that the stored and the decoding times disagree for more than one frame.
-        if self.placed_last
-            && let Some((placed, _)) = self.last
-        {
+        // The frame after a placed one must carry the next frame time itself: placed frames in a
+        // row mean that the stored and the decoding times disagree for more than one frame. After
+        // a placed repeat, a frame that stores the repeat's place or an earlier time may take its
+        // decoding time too, and the frame after it must then carry the next frame time. Why:
+        // docs/adr/0168-the-frame-after-a-placed-repeated-time-may-take-its-decoding-time-too.md
+        let after_placed = self.placed_last.zip(self.last);
+        if let Some((placement, (placed, _))) = after_placed {
             // A time worked out from the placed frame or by FFmpeg confirms nothing.
             if time.pts.is_none() {
                 return Err(TimestampProblem::NoTimestampAfterAPlacedFrame { placed });
             }
-            if Some(current) != next_slot {
+            let may_follow = placement == Placement::Repeat && current <= placed;
+            if Some(current) != next_slot && !may_follow {
                 return Err(TimestampProblem::NotOneFrameAfterAPlacedFrame { placed, current });
             }
         }
-        let mut placed = false;
+        let mut placement = None;
         if let Some((previous, _)) = self.last
             && current <= previous
         {
             // Both timestamps are the file's own: a time FFmpeg or the clock worked out for the
-            // frame before is no repeat that the file stores.
-            let repeats = time.pts.is_some() && time.pts == self.previous_pts;
+            // frame before is no repeat that the file stores. The frame after a placed repeat
+            // takes only a decoding time exactly one frame on, whatever it stores.
+            let repeats =
+                time.pts.is_some() && time.pts == self.previous_pts && after_placed.is_none();
             let decoded = time.best_effort.filter(|&decoded| decoded != stored);
             match decoded.zip(next_slot) {
                 Some((decoded, slot)) if self.fits(decoded, first, previous, slot, repeats) => {
-                    (stored, current, placed) = (decoded, slot, true);
+                    (stored, current) = (decoded, slot);
+                    placement = Some(match after_placed {
+                        Some(_) => Placement::AfterARepeat,
+                        None if repeats => Placement::Repeat,
+                        None => Placement::StepBack,
+                    });
+                }
+                _ if after_placed.is_some() => {
+                    return Err(TimestampProblem::NotOneFrameAfterAPlacedFrame {
+                        placed: previous,
+                        current,
+                    });
                 }
                 _ => return Err(TimestampProblem::NotIncreasing { previous, current }),
             }
         }
-        if placed {
+        if placement.is_some() {
             self.placed = Some(self.placed.map_or(
                 Placed {
                     count: 1,
@@ -321,7 +352,7 @@ impl Clock {
                 },
             ));
         }
-        self.placed_last = placed;
+        self.placed_last = placement;
         let end = Some(time.duration)
             .filter(|&duration| duration > 0)
             .and_then(|duration| self.exact(duration))
@@ -659,11 +690,26 @@ mod tests {
     }
 
     #[test]
-    fn two_frames_in_a_row_that_need_their_decoding_time_are_an_error() {
-        // The stored and the decoding times then disagree for more than one frame, as they do
+    fn three_frames_in_a_row_that_need_their_decoding_time_are_an_error() {
+        // The stored and the decoding times then disagree for more than two frames, as they do
         // when each frame from some point on carries the time of the frame before.
         let mut clock = after_three_frames();
         assert_eq!(clock.stamp(decoded_at(7200, 10_800)), Ok(10_800));
+        assert_eq!(clock.stamp(decoded_at(10_800, 14_400)), Ok(14_400));
+        assert_eq!(
+            clock.stamp(decoded_at(14_400, 18_000)),
+            Err(TimestampProblem::NotOneFrameAfterAPlacedFrame {
+                placed: 14_400,
+                current: 14_400
+            })
+        );
+    }
+
+    #[test]
+    fn a_frame_after_a_placed_step_back_must_carry_the_next_frame_time() {
+        // Only a placed repeat is followed by a frame that may take its decoding time too.
+        let mut clock = after_three_frames();
+        assert_eq!(clock.stamp(decoded_at(0, 10_800)), Ok(10_800));
         assert_eq!(
             clock.stamp(decoded_at(10_800, 14_400)),
             Err(TimestampProblem::NotOneFrameAfterAPlacedFrame {
@@ -671,6 +717,234 @@ mod tests {
                 current: 10_800
             })
         );
+    }
+
+    #[test]
+    fn a_frame_after_a_placed_repeat_that_stores_its_place_takes_its_decoding_time() {
+        // A repeat with a decoding time one tick on (ADR 0171) and one exactly one frame on (ADR
+        // 0169), each followed by a frame that stores the place the repeat got or an earlier time.
+        for (repeat, early) in [(7201, 10_800), (10_800, 10_800), (7201, 7200), (7201, 0)] {
+            let mut clock = after_three_frames();
+            assert_eq!(clock.stamp(decoded_at(7200, repeat)), Ok(10_800));
+            assert_eq!(
+                clock.stamp(decoded_at(early, 14_400)),
+                Ok(14_400),
+                "{repeat} {early}"
+            );
+            assert_eq!(clock.stamp(decoded_at(18_000, 18_000)), Ok(18_000));
+            assert_eq!(
+                clock.placed(),
+                Some(Placed {
+                    count: 2,
+                    first: 10_800,
+                    last: 14_400
+                })
+            );
+        }
+    }
+
+    #[test]
+    fn a_frame_after_a_placed_repeat_takes_only_a_decoding_time_exactly_one_frame_later() {
+        let placed = || {
+            let mut clock = after_three_frames();
+            clock.stamp(decoded_at(7200, 7201)).unwrap();
+            clock
+        };
+        for best_effort in [10_800, 10_801, 14_399, 14_401, 18_000] {
+            assert_eq!(
+                placed().stamp(decoded_at(10_800, best_effort)),
+                Err(TimestampProblem::NotOneFrameAfterAPlacedFrame {
+                    placed: 10_800,
+                    current: 10_800
+                }),
+                "{best_effort}"
+            );
+        }
+        // A frame that repeats the time the placed repeat stores gets no range either.
+        assert_eq!(
+            placed().stamp(decoded_at(7200, 10_801)),
+            Err(TimestampProblem::NotOneFrameAfterAPlacedFrame {
+                placed: 10_800,
+                current: 7200
+            })
+        );
+        // One tick after the place is a time that rises, and it is not the next frame time.
+        assert_eq!(
+            placed().stamp(decoded_at(10_801, 14_400)),
+            Err(TimestampProblem::NotOneFrameAfterAPlacedFrame {
+                placed: 10_800,
+                current: 10_801
+            })
+        );
+        let without = StoredTime {
+            pts: Some(10_800),
+            best_effort: None,
+            duration: 3600,
+        };
+        assert_eq!(
+            placed().stamp(without),
+            Err(TimestampProblem::NotOneFrameAfterAPlacedFrame {
+                placed: 10_800,
+                current: 10_800
+            })
+        );
+    }
+
+    #[test]
+    fn a_frame_after_a_placed_repeat_just_after_its_place_on_a_coarse_grid_stays_an_error() {
+        // Milliseconds at 30,000/1,001 frames per second. The repeat keeps its decoding time of
+        // 68 ms as its stored time. 101 ms rises past it and is 27 ticks of 1/30,000 s after the
+        // place 3,003, less than one millisecond, so it keeps its stored time 3,030: after the
+        // place, and not one frame on.
+        let mut clock = clock_at((1, 1000), (30_000, 1001)).unwrap();
+        for pts in [0, 34, 67] {
+            clock.stamp(decoded_at(pts, pts)).unwrap();
+        }
+        assert_eq!(clock.stamp(decoded_at(67, 68)), Ok(3003));
+        assert_eq!(
+            clock.stamp(decoded_at(101, 133)),
+            Err(TimestampProblem::NotOneFrameAfterAPlacedFrame {
+                placed: 3003,
+                current: 3030
+            })
+        );
+    }
+
+    #[test]
+    fn the_frame_after_two_placed_frames_must_carry_the_next_frame_time_itself() {
+        let placed = || {
+            let mut clock = after_three_frames();
+            clock.stamp(decoded_at(7200, 7201)).unwrap();
+            clock.stamp(decoded_at(10_800, 14_400)).unwrap();
+            clock
+        };
+        for next in [17_999, 18_001, 21_600] {
+            assert_eq!(
+                placed().stamp(decoded_at(next, next)),
+                Err(TimestampProblem::NotOneFrameAfterAPlacedFrame {
+                    placed: 14_400,
+                    current: next
+                }),
+                "{next}"
+            );
+        }
+        assert_eq!(
+            placed().stamp(StoredTime {
+                pts: None,
+                best_effort: Some(18_000),
+                duration: 3600,
+            }),
+            Err(TimestampProblem::NoTimestampAfterAPlacedFrame { placed: 14_400 })
+        );
+    }
+
+    #[test]
+    fn a_frame_after_a_placed_repeat_at_the_start_and_twice_in_a_row() {
+        // The repeat at the second frame of the file, and again right after the frame that
+        // confirms the first two placed frames.
+        let mut clock = clock_at((1, 90_000), (25, 1)).unwrap();
+        let times: Vec<i64> = [
+            (0, 0),
+            (0, 1),
+            (3600, 7200),
+            (10_800, 10_800),
+            (10_800, 10_801),
+            (14_400, 18_000),
+            (21_600, 21_600),
+        ]
+        .into_iter()
+        .map(|(pts, best_effort)| clock.stamp(decoded_at(pts, best_effort)).unwrap())
+        .collect();
+        assert_eq!(times, [0, 3600, 7200, 10_800, 14_400, 18_000, 21_600]);
+        assert_eq!(
+            clock.placed(),
+            Some(Placed {
+                count: 4,
+                first: 3600,
+                last: 18_000
+            })
+        );
+    }
+
+    #[test]
+    fn a_frame_placed_after_a_placed_repeat_as_the_last_frame_keeps_its_place() {
+        let mut clock = after_three_frames();
+        clock.stamp(decoded_at(7200, 7201)).unwrap();
+        assert_eq!(clock.stamp(decoded_at(10_800, 14_400)), Ok(14_400));
+        assert_eq!(clock.end(), Some(18_000));
+    }
+
+    /// A placed repeat and the frame after it at one clock, in ticks of the stream.
+    struct RepeatAndNext {
+        time_base: (i32, i32),
+        frame_rate: (i32, i32),
+        /// Three frames one frame apart.
+        stored: [i64; 3],
+        /// The decoding time of the repeat of the third frame.
+        repeat: i64,
+        /// The stored time of the frame after the repeat.
+        early_stored: i64,
+        /// The decoding time of the frame after the repeat.
+        early_decoded: i64,
+        /// The stored time of the frame after that.
+        next: i64,
+        /// The times the clock gives the six frames.
+        expected: [i64; 6],
+    }
+
+    #[test]
+    fn a_frame_after_a_placed_repeat_at_other_frame_rates_and_time_bases() {
+        // In milliseconds at 30,000/1,001 frames per second, 100 ms and 133 ms reach the grid
+        // points 3,003 and 4,004 of 1/30,000 s.
+        let cases = [
+            RepeatAndNext {
+                time_base: (1, 90_000),
+                frame_rate: (30_000, 1001),
+                stored: [0, 3003, 6006],
+                repeat: 6007,
+                early_stored: 9009,
+                early_decoded: 12_012,
+                next: 15_015,
+                expected: [0, 3003, 6006, 9009, 12_012, 15_015],
+            },
+            RepeatAndNext {
+                time_base: (1, 12_800),
+                frame_rate: (25, 1),
+                stored: [0, 512, 1024],
+                repeat: 1025,
+                early_stored: 1536,
+                early_decoded: 2048,
+                next: 2560,
+                expected: [0, 512, 1024, 1536, 2048, 2560],
+            },
+            RepeatAndNext {
+                time_base: (1, 1000),
+                frame_rate: (30_000, 1001),
+                stored: [0, 33, 67],
+                repeat: 68,
+                early_stored: 100,
+                early_decoded: 133,
+                next: 167,
+                expected: [0, 1001, 2002, 3003, 4004, 5005],
+            },
+        ];
+        for case in cases {
+            let [first, second, third] = case.stored;
+            let mut clock = clock_at(case.time_base, case.frame_rate).unwrap();
+            let times: Vec<i64> = [
+                decoded_at(first, first),
+                decoded_at(second, second),
+                decoded_at(third, third),
+                decoded_at(third, case.repeat),
+                decoded_at(case.early_stored, case.early_decoded),
+                decoded_at(case.next, case.next),
+            ]
+            .into_iter()
+            .map(|time| clock.stamp(time).unwrap())
+            .collect();
+            assert_eq!(times, case.expected, "{:?}", case.time_base);
+            assert_eq!(clock.placed().map(|placed| placed.count), Some(2));
+        }
     }
 
     #[test]

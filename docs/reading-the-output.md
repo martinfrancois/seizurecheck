@@ -250,9 +250,11 @@ frame after a key frame often carries the key frame's time. psecheck then places
 frame after the frame before, when the file's decoding times put it exactly there and the next
 frame follows one frame later. A frame that repeats the time of the frame before is placed there
 too when its decoding time is less than one frame after the frame before and the next frame comes
-two frames after the frame before. Every verdict lists how many frames got their time this way and
-where the first and the last are. Any other frame time that does not rise gets no verdict, and
-standard error says at which frame the time is unclear.
+two frames after the frame before. The frame right after such a repeat can carry the time the
+repeat was placed at, or an earlier one. It is then placed one frame later again, when its
+decoding time is there and the frame after it follows one frame later. Every verdict lists how
+many frames got their time this way and where the first and the last are. Any other frame time
+that does not rise gets no verdict, and standard error says at which frame the time is unclear.
 
 Players do not all agree on such a frame. Some show the frame before it for no time, or for a
 moment, and hold it for two frames. psecheck analyses every frame for one frame duration, so it

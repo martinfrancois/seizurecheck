@@ -519,11 +519,12 @@ and Windows, on x86-64 and ARM64, whatever the number of processors.
 
 ### Requirement: A frame time that does not rise takes its decoding time one frame on
 
-When a stored timestamp is not higher than the one before and the stated frame rate has a whole
-number of ticks per frame, the decoder SHALL place the frame one frame after the frame before if
-its decoding time is there, or, when both frames store the same timestamp, between the two. The
-next stored time SHALL be one frame later, or decoding SHALL end with an error. Interpretation:
-`docs/adr/0171-a-repeated-frame-time-shown-for-less-than-one-frame-is-placed-one-frame-on.md`.
+When a stored timestamp does not rise and the stated frame rate has a whole number of ticks per
+frame, the decoder SHALL place the frame one frame after the frame before if its decoding time is
+there, or, when both frames store the same timestamp, between the two. Except after a placed
+repeat, the next stored time SHALL be one frame later, or decoding SHALL end with an error.
+Interpretation:
+`docs/adr/0168-the-frame-after-a-placed-repeated-time-may-take-its-decoding-time-too.md`.
 
 #### Scenario: A time that steps back after a key frame
 
@@ -592,6 +593,13 @@ times and give the times of the first and the last of them.
   with a decoding time of 10,800, and a frame that repeats the stored time 25,200 of the frame
   before with a decoding time of 25,201, followed by a frame at 32,400
 - **THEN** the decoder counts 2 placed frames, between 10,800 and 28,800
+
+#### Scenario: A repeated time and the frame after it
+
+- **WHEN** an MP4 file at 25 frames per second in ticks of 1/90,000 s has a frame that repeats the
+  stored time 25,200 of the frame before with a decoding time of 25,201, then a frame that stores
+  28,800 with a decoding time of 32,400, then a frame at 36,000
+- **THEN** the decoder counts 2 placed frames, between 28,800 and 32,400
 
 #### Scenario: No placed frame
 
@@ -827,3 +835,46 @@ of an encoder FFmpeg works around. Why:
 
 - **WHEN** a repeated sequence header loads other quantiser matrices
 - **THEN** every frame is yielded
+
+### Requirement: The frame after a placed repeat takes its decoding time too
+
+When the frame before was placed one frame on because it stores the same timestamp as the frame
+before it, the decoder SHALL place a frame that stores that place or an earlier time one frame
+after it, if its decoding time is exactly there. The stored time after these two frames SHALL be
+one frame later, or decoding SHALL end with an error. A third frame in a row SHALL NOT be placed.
+Interpretation:
+`docs/adr/0168-the-frame-after-a-placed-repeated-time-may-take-its-decoding-time-too.md`.
+
+#### Scenario: A frame after a placed repeat that stores the repeat's place
+
+- **WHEN** an MP4 file at 25 frames per second in ticks of 1/90,000 s stores 0, 3,600 and 7,200
+  for its first frames, then 7,200 again with a decoding time of 7,201, then 10,800 with a
+  decoding time of 14,400, then 18,000
+- **THEN** the repeat has the time 10,800 and the frame after it the time 14,400
+
+#### Scenario: A frame after a placed repeat with a decoding time one tick past one frame later
+
+- **WHEN** the frame after the repeat has a decoding time of 14,401 instead
+- **THEN** decoding ends at that frame with an error that gives the times 10,800 and 10,800
+
+#### Scenario: A frame after a placed repeat with a decoding time one tick short of one frame later
+
+- **WHEN** the frame after the repeat has a decoding time of 14,399 instead
+- **THEN** decoding ends at that frame with the same error
+
+#### Scenario: A frame after a placed repeat that stores one tick after the repeat's place
+
+- **WHEN** the frame after the repeat stores 10,801 instead, with the same decoding time
+- **THEN** decoding ends at that frame with an error that gives the times 10,800 and 10,801
+
+#### Scenario: A third frame in a row
+
+- **WHEN** the frame after the two placed frames stores 14,400, with a decoding time of 18,000
+- **THEN** decoding ends at that frame with an error that gives the times 14,400 and 14,400
+
+#### Scenario: A frame after a placed step back
+
+- **WHEN** after the same first three frames a frame stores 0, with a decoding time of 10,800, and
+  the frame after it stores 10,800, with a decoding time of 14,400
+- **THEN** decoding ends at the frame after it with an error that gives the times 10,800 and
+  10,800

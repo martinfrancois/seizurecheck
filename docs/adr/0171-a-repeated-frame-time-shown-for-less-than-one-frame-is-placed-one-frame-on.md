@@ -1,5 +1,5 @@
 ---
-status: accepted
+status: superseded by [ADR 0168](0168-the-frame-after-a-placed-repeated-time-may-take-its-decoding-time-too.md)
 date: 2026-11-15
 decision-makers: ["implementing coding agent, under the owner's autonomy rule of 2026-11-13; the owner has yet to confirm it"]
 consulted: []
@@ -7,6 +7,10 @@ informed: [martinfrancois, Future maintainers and coding agents working on this 
 ---
 
 # A repeated frame time shown for less than one frame is placed one frame on
+
+[ADR 0168](0168-the-frame-after-a-placed-repeated-time-may-take-its-decoding-time-too.md)
+replaces this decision: it keeps the rule described here and also places the frame after a placed
+repeat when that frame stores the repeat's place and its decoding time is one frame on.
 
 ## Context and Problem Statement
 

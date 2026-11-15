@@ -236,6 +236,9 @@ Platform, language and decoding:
   bindings
 - [ADR 0085](adr/0085-a-frame-missing-from-an-h264-stream-is-found-by-its-frame-numbers.md): a
   frame missing from an H.264 stream ends the decoding
+- [ADR 0168](adr/0168-the-frame-after-a-placed-repeated-time-may-take-its-decoding-time-too.md):
+  the frame after a placed repeated time takes its decoding time too when it stores the repeat's
+  place and its decoding time is one frame on, and the frame after it confirms the place
 - [ADR 0169](adr/0169-a-frame-time-that-does-not-rise-takes-its-decoding-time-one-frame-on.md): a
   frame time that repeats or steps back takes its decoding time when that is one frame on, or ends
   the decoding, superseded by ADR 0171
@@ -243,7 +246,7 @@ Platform, language and decoding:
   animated PNG delays reach the analysis at the fraction the file states
 - [ADR 0171](adr/0171-a-repeated-frame-time-shown-for-less-than-one-frame-is-placed-one-frame-on.md):
   a repeated frame time whose decoding time is less than one frame on is placed one frame after the
-  frame before too
+  frame before too, superseded by ADR 0168
 - [ADR 0172](adr/0172-zero-stuffing-after-the-last-slice-of-an-mpeg-1-picture-is-left-out.md):
   zero bytes after the last slice of an MPEG-1 picture are left out before FFmpeg reads them,
   where the groups of pictures show that no picture is missing

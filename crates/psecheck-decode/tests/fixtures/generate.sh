@@ -474,6 +474,28 @@ retimed times-repeat-at-a-key-frame.mp4 \
 # best-effort timestamp follow the decoding times from there on.
 retimed times-near-repeat-before-a-key-frame.mp4 \
   "pts='if(eq(N\\,1)\\,DTS\\,if(eq(N\\,7)\\,PTS-3600\\,PTS))':dts='if(eq(N\\,9)\\,DTS-3600\\,DTS)'"
+# The same near repeat without the step back before it, and the key frame after it carries a time
+# one frame early, which is the time the repeated frame is placed at. Its best-effort timestamp is
+# one frame after that.
+early_after_near_repeat="pts='if(eq(N\\,7)+eq(N\\,9)\\,PTS-3600\\,PTS)':dts='if(eq(N\\,9)\\,DTS-3600\\,DTS)'"
+retimed times-early-frame-after-a-near-repeat.mp4 "$early_after_near_repeat"
+# The same file cut after that key frame, which is then the last frame. The last packet keeps the
+# duration it has in the whole file, so that the file still states 25 frames per second.
+log times-early-frame-after-a-near-repeat-at-the-end.mp4
+ff -i "$times_source" -c copy -frames:v 10 \
+  -bsf:v "setts=$early_after_near_repeat:duration='if(eq(N\\,9)\\,7199\\,DURATION)'" \
+  -map_metadata -1 -fflags +bitexact "$media/times-early-frame-after-a-near-repeat-at-the-end.mp4"
+# Three key frames in a row at frames 0 and 9. The second repeats the time of the first, with a
+# decoding time one tick later, and the third carries a time one frame early. Without an edit
+# list: with one, FFmpeg's MP4 reader leaves out the first frame, whose time the second repeats.
+log times-early-frames-after-near-repeats-at-the-start-and-later.mp4
+ff "${twice[@]}" -frames:v 18 -an -threads 1 -map_metadata -1 -fflags +bitexact \
+  -flags:v +bitexact -force_key_frames 'expr:lt(mod(n,9),3)' "${with_b_frames[@]}" -f mp4 \
+  -video_track_timescale 90000 "$scratch/key-frames-in-a-row.mp4"
+ff -i "$scratch/key-frames-in-a-row.mp4" -c copy \
+  -bsf:v "setts=pts='if(eq(N\\,1)+eq(N\\,2)+eq(N\\,10)+eq(N\\,11)\\,PTS-3600\\,PTS)':dts='if(eq(N\\,2)+eq(N\\,11)\\,DTS-3600\\,DTS)'" \
+  -use_editlist 0 -map_metadata -1 -fflags +bitexact \
+  "$media/times-early-frames-after-near-repeats-at-the-start-and-later.mp4"
 # The same repeated key frame as times-repeat-at-a-key-frame.mp4 in a picture of black and white
 # that frame number gives: the frame before the repeated one is the only black frame between two
 # white ones, and its two transitions make 7 in one second.

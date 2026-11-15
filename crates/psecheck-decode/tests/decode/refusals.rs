@@ -329,6 +329,31 @@ fn frame_times_out_of_the_decoders_order_are_refused() {
 }
 
 #[test]
+fn an_early_frame_after_a_near_repeat_at_the_end_is_refused() {
+    // The key frame after the placed near repeat is the last frame. FFmpeg has no later packet to
+    // take its decoding time from, so nothing places it one frame after the repeated frame.
+    let (decoded, error) = error_of("times-early-frame-after-a-near-repeat-at-the-end.mp4");
+    assert_eq!(decoded, 9);
+    let DecodeError::Timestamp { position, problem } = error else {
+        panic!("gives {error:?}");
+    };
+    assert_eq!(position.frame, 9);
+    assert_eq!(
+        problem,
+        TimestampProblem::NotOneFrameAfterAPlacedFrame {
+            placed: 28_800,
+            current: 28_800,
+        }
+    );
+    assert!(
+        problem
+            .to_string()
+            .contains("is not one frame after that, so when the frames are shown is unclear"),
+        "{problem}"
+    );
+}
+
+#[test]
 fn a_time_that_steps_back_at_a_join_is_refused() {
     // From frame 9 on every time is one frame early, as when two segments that overlap by one
     // frame are joined. Matroska stores no decoding times, so nothing gives frame 9 another place.

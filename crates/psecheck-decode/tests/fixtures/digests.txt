@@ -163,6 +163,9 @@ b366a53e591e358d2849362f6a3408a7a41159ab58316f2f8788954d7fb468a5  still.png
 f6238d235ae57e14f261ee9d16f754f0052769c7179b0c9c2fe834a99bfc079d  theora-repeated-frames.ogv
 dbf4d5df166fcc5ca4d89f40aebe29822d40622c666b531eab49edb6446a5f34  theora.ogv
 refused  time-repeats.mkv
+refused  times-early-frame-after-a-near-repeat-at-the-end.mp4
+d3f14d221006937734f6838a4ace52166f28a27b474bf24ebce995d6132fa176  times-early-frame-after-a-near-repeat.mp4
+cfb332a43aa401442ac682afe967619d65b4689735af660e0892792cf6292905  times-early-frames-after-near-repeats-at-the-start-and-later.mp4
 eecedc2bf64356fabef272a855457da16ab11e06a2fa7f83fd5f5435b94bf65d  times-flash-before-a-near-repeat.mp4
 fa452fe6008cf9416c7f2916787f60b23e887bc5ca5d232bf2166d7afe35fba6  times-flash-before-a-repeat.mp4
 5ecb139c7af6d0f26cf77e2ab40c176884ca47f5c46a7b277b0b2b2c9c2a29f2  times-gap-at-a-join.mp4

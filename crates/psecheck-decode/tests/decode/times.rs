@@ -191,6 +191,41 @@ fn a_repeated_time_whose_decoding_time_is_one_tick_later_is_placed_one_frame_on(
 }
 
 #[test]
+fn a_frame_after_a_near_repeat_that_carries_its_place_takes_its_decoding_time() {
+    // Frame 8 repeats the time 25,200 of frame 7 and is placed at 28,800. The key frame after it
+    // stores 28,800 too, and its decoding time is 32,400, where frame 10 at 36,000 confirms it.
+    let name = "times-early-frame-after-a-near-repeat.mp4";
+    let (times, base, end) = times(name);
+    assert_eq!(base, time_base(1, 90_000));
+    assert_eq!(times, every_frame_from(0, 18));
+    assert_eq!(end, Some(18 * 3600));
+    let mut video = open(name, &once());
+    assert!(video.by_ref().all(|frame| frame.is_ok()));
+    let placed = video
+        .notes()
+        .placed_frames
+        .map(|placed| (placed.count, placed.first.pts, placed.last.pts));
+    assert_eq!(placed, Some((2, 28_800, 32_400)));
+}
+
+#[test]
+fn near_repeats_at_the_start_and_later_with_early_frames_after_them_are_placed() {
+    // Three key frames in a row at frames 0 and 9: the second repeats the time of the first, and
+    // the third stores the place the second gets. The file has no edit list, so its first frame
+    // is at 3,600.
+    let name = "times-early-frames-after-near-repeats-at-the-start-and-later.mp4";
+    let (times, _, _) = times(name);
+    assert_eq!(times, every_frame_from(3600, 18));
+    let mut video = open(name, &once());
+    assert!(video.by_ref().all(|frame| frame.is_ok()));
+    let placed = video
+        .notes()
+        .placed_frames
+        .map(|placed| (placed.count, placed.first.pts, placed.last.pts));
+    assert_eq!(placed, Some((4, 7200, 43_200)));
+}
+
+#[test]
 fn a_gap_at_a_join_is_kept() {
     // HLS segments of 9 frames each, joined without the middle one. A player holds the last
     // frame before the join until the next one, and so does the analysis.

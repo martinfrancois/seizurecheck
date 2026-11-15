@@ -37,6 +37,11 @@ names the image by its digest and the version of the FFmpeg package. It works in
    `times-step-back-after-key-frames.mp4`, `times-repeat-at-a-key-frame.mp4` and
    `times-near-repeat-before-a-key-frame.mp4` come from one file with different faults, and all
    three pin its digest: the decoder gives each frame its time back.
+   `times-early-frame-after-a-near-repeat.mp4` has the near repeat without the step back, and the
+   key frame after it carries a time one frame early; it pins the same digest.
+   `times-early-frame-after-a-near-repeat-at-the-end.mp4` is that file cut after the key frame.
+   `times-early-frames-after-near-repeats-at-the-start-and-later.mp4` has the same shape at three
+   key frames in a row, at frames 0 and 9 of its own encoding.
    `times-flash-before-a-repeat.mp4` and `times-flash-before-a-near-repeat.mp4` have the faults of
    `times-repeat-at-a-key-frame.mp4` and `times-near-repeat-before-a-key-frame.mp4` in pictures
    that FFmpeg's `geq` filter turns black or white by frame number.
