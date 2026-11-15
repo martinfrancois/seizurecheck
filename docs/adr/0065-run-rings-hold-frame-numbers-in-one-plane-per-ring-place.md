@@ -123,15 +123,17 @@ Measured with the example above, in a release build of Rust 1.99.1 on one core o
 machine shared with other work, one run of 150 frames of 8-bit packed R'G'B' at 1920 by 1080 and
 30 frames per second. "Still" is one grey, "flashing" alternates black and white frames, "noise"
 is new random samples in every frame. The peak memory includes the 12 MB frame being analysed.
-A second run on the same machine gave times within 10% of these.
+The example prints it in kibibytes. The table shows megabytes of a million bytes, and each cell
+is the highest peak of the row's runs. A second run on the same machine gave times within 10% of
+these.
 
 | Content | Rule sets | Still | Flashing | Noise | Peak memory |
 | --- | --- | --- | --- | --- | --- |
-| sRGB | ITU-R | 7.9 ms | 14.8 ms | 25.9 ms | 107 MB |
-| sRGB | ITU-R and Ofcom | 7.6 ms | 13.9 ms | 25.0 ms | 107 MB |
-| sRGB | ISO | 7.5 ms | 16.2 ms | 27.0 ms | 107 MB |
-| sRGB | all three | 8.4 ms | 22.7 ms | 36.4 ms | 161 MB |
-| SDR video | all three | 15.8 ms | 36.5 ms | 61.5 ms | 268 MB |
+| sRGB | ITU-R | 7.9 ms | 14.8 ms | 25.9 ms | 109 MB |
+| sRGB | ITU-R and Ofcom | 7.6 ms | 13.9 ms | 25.0 ms | 109 MB |
+| sRGB | ISO | 7.5 ms | 16.2 ms | 27.0 ms | 110 MB |
+| sRGB | all three | 8.4 ms | 22.7 ms | 36.4 ms | 165 MB |
+| SDR video | all three | 15.8 ms | 36.5 ms | 61.5 ms | 274 MB |
 
 Photometry is most of the time of a still picture. The analysis runs on one thread. Work on
 horizontal bands, which

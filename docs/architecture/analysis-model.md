@@ -920,14 +920,14 @@ What the code has of this today, and where it differs:
   SDR video takes 25, 85, 224 and 305 ms. The machine ran other work at the time: the same run
   measured ITU-R, Ofcom and ISO together at 15, 56, 128 and 126 ms, about twice their figures in
   ADR 0067, so the five rule sets take 1.8 to 2.4 times as long as those three. The peak memory
-  was 609 MB and 765 MB. On noise every pixel goes through the fine pattern test or the gate at
+  was 624 MB and 784 MB. On noise every pixel goes through the fine pattern test or the gate at
   every frame.
 - 10-bit PQ and HLG content with all five rule sets, in one run on the same machine at a load
   of about 2.5: 18.9 and 20.6 ms for a still picture, 76.0 and 77.6 ms when the whole frame
   flashes between black and white, 174.9 and 175.4 ms between black and red, and 312.0 and
   273.3 ms for noise. 10-bit SDR video took 24.2, 81.7, 222.0 and 288.7 ms in the same run. HDR
   content has one photometry stage where SDR video has two, so it is no slower apart from noise
-  under PQ. The peak memory was 672 MB, against 765 MB for SDR video.
+  under PQ. The peak memory was 688 MB, against 784 MB for 10-bit SDR video.
 - The NHK/JBA guideline adds 59 bytes per pixel to that, 122 MB for 1920 by 1080: a detection
   stage of its own with the luminance each transition is measured against (1 and 4), a counting
   stage with eleven ring places for its luminance transitions (45, and 1 for the admitted
@@ -941,8 +941,7 @@ What the code has of this today, and where it differs:
   216 ms between black and red and 288 ms for noise on sRGB content. The five others take about
   a tenth to a quarter longer than before the guideline's change on frames in which every pixel
   flashes, and the record says what was tried against that. A megabyte is a million bytes in
-  these figures. The peaks of the two points before count 1,024,000 bytes as one, because the
-  example prints kibibytes.
+  these figures and in the two points before. The example prints the peaks in kibibytes.
 - Shared in one pass: colour conversion once; photometry once per photometric model; detection
   and counting once per detector, where detectors that differ only in merge interval or admission
   rule share the detection; only the area stage, a relaxed tier, scene changes and the events are

@@ -201,7 +201,7 @@ fn main() {
         let both_memory = peak_memory_kb();
         let per_frame = |spent: Duration| (spent / options.frames).as_secs_f64() * 1_000.0;
         let memory = match (both_memory, flash_memory) {
-            (Some(both), Some(flashes)) => format!("{} MB", both.saturating_sub(flashes) / 1_024),
+            (Some(both), Some(flashes)) => format!("{} MiB", both.saturating_sub(flashes) / 1_024),
             _ => "not reported".to_owned(),
         };
         println!(

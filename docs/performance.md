@@ -53,8 +53,9 @@ and never speeds it up, so the fastest of several runs is the closest to the tru
 
 The `pattern_speed` example measures the pattern check of ITU-R BT.1702-3 on the frames of the
 cost table in the [pattern model](architecture/pattern-model.md#cost), each as a still picture at
-1920 by 1080. It analyses each frame with the pattern rule and without it, and prints the time per
-frame with the rule, the pattern check's part of it, and the memory the pattern check adds:
+1920 by 1080. It analyses each frame with the pattern rule and without it, and prints the time
+per frame with the rule, the pattern check's part of it, and the memory the pattern check adds,
+in MiB:
 
 ```sh
 ci/run cargo build --release -p psecheck-core --example pattern_speed
@@ -386,15 +387,15 @@ to 17:
 
 | Frame | `main` | Pattern check on bands | Memory `main` | Pattern check on bands |
 | --- | --- | --- | --- | --- |
-| Uniform grey | 52.4 ms | 50.1 ms | 87 MB | 100 MB |
-| Stripes, period 20 pixels | 113.8 ms | 102.5 ms | 87 MB | 105 MB |
-| Stripes at 30 degrees, period 5 pixels | 131.2 ms | 123.0 ms | 87 MB | 105 MB |
-| Checkerboard, squares of 8 pixels | 105.1 ms | 103.9 ms | 72 MB | 98 MB |
-| Text-like blocks | 99.2 ms | 101.0 ms | 87 MB | 105 MB |
-| Binary noise per pixel | 193.3 ms | 193.4 ms | 72 MB | 97 MB |
+| Uniform grey | 52.4 ms | 50.1 ms | 87 MiB | 100 MiB |
+| Stripes, period 20 pixels | 113.8 ms | 102.5 ms | 87 MiB | 105 MiB |
+| Stripes at 30 degrees, period 5 pixels | 131.2 ms | 123.0 ms | 87 MiB | 105 MiB |
+| Checkerboard, squares of 8 pixels | 105.1 ms | 103.9 ms | 72 MiB | 98 MiB |
+| Text-like blocks | 99.2 ms | 101.0 ms | 87 MiB | 105 MiB |
+| Binary noise per pixel | 193.3 ms | 193.4 ms | 72 MiB | 97 MiB |
 
 On one thread the pattern check on bands takes 90 to 102% of its time on `main`. It holds 13 to
-26 MB more per detector: 12 MB of it is the staging plane, and I did not trace the rest.
+26 MiB more per detector: 12 MiB of it is the staging plane, and I did not trace the rest.
 
 At 3840 by 2160, sRGB and PQ, the same builds, the fastest of 2 runs of 30 frames, at a load of 8.4
 to 29.2. The memory of each build with bands is the higher of its runs on 1 and 24 threads:

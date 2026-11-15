@@ -118,16 +118,18 @@ The whole analysis, measured with `cargo run --release -p psecheck-core --exampl
 on 14 November 2026 in the project's container on an x86-64 Linux machine, one thread, 150
 frames of 1920 by 1080 at 30 frames per second. "Still" is one grey, "flashing" is black and
 white frames in turn, "flashing red" is black and red frames in turn, "noise" is new random
-samples in every frame. The peak memory includes the 12 MB frame being analysed. The first value
-of each pair is the commit before red flashes were checked, measured in the same hour.
+samples in every frame. The peak memory includes the 12 MB frame being analysed. The example
+prints it in kibibytes. The table shows megabytes of a million bytes, and each value is the
+highest peak of one commit's runs in the row. The first value of each pair is the commit before
+red flashes were checked, measured in the same hour.
 
 | Content | Rule sets | Still | Flashing | Flashing red | Noise | Peak memory |
 | --- | --- | --- | --- | --- | --- | --- |
-| sRGB | ITU-R | 8.4, 8.9 ms | 15.4, 15.7 ms | 44.1 ms | 25.8, 45.1 ms | 108, 201 MB |
-| sRGB | ITU-R and Ofcom | 7.9, 9.3 ms | 14.0, 16.9 ms | 45.4 ms | 25.8, 43.9 ms | 111, 201 MB |
-| sRGB | ISO | 8.4, 8.7 ms | 17.2, 17.5 ms | 48.3 ms | 27.9, 44.7 ms | 111, 201 MB |
-| sRGB | all three | 8.7, 8.8 ms | 23.6, 25.5 ms | 63.0 ms | 36.5, 58.9 ms | 164, 316 MB |
-| SDR video | all three | 16.0, 16.5 ms | 36.4, 40.2 ms | 115.2 ms | 61.0, 103.3 ms | 271, 464 MB |
+| sRGB | ITU-R | 8.4, 8.9 ms | 15.4, 15.7 ms | 44.1 ms | 25.8, 45.1 ms | 114, 211 MB |
+| sRGB | ITU-R and Ofcom | 7.9, 9.3 ms | 14.0, 16.9 ms | 45.4 ms | 25.8, 43.9 ms | 116, 211 MB |
+| sRGB | ISO | 8.4, 8.7 ms | 17.2, 17.5 ms | 48.3 ms | 27.9, 44.7 ms | 116, 211 MB |
+| sRGB | all three | 8.7, 8.8 ms | 23.6, 25.5 ms | 63.0 ms | 36.5, 58.9 ms | 172, 331 MB |
+| SDR video | all three | 16.0, 16.5 ms | 36.4, 40.2 ms | 115.2 ms | 61.0, 103.3 ms | 284, 487 MB |
 
 Without the three skips, the same commit measured 14.8 ms for the still picture and 20.6 ms for
 the flashing one under ITU-R, and 30.7 ms and 53.6 ms for SDR video under all three.
