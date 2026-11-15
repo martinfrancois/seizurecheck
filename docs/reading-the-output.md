@@ -50,11 +50,12 @@ than 40 cd/m2" under the NHK/JBA guideline. A failure of ISO 9241-391 5.3.1 says
 is a recommendation: psecheck reports a pattern over its limits there as a failure all the same.
 A pattern failure also gives the period of its stripes and when the pattern came on screen.
 
-A warning never changes a verdict. It marks something a reader should look at: a pass under the
-NHK/JBA guideline that needed its relaxed tier, patterns that are each within the limit but
-together over it, stripes psecheck did not count, a flowing pattern the text exempts, or a
-pattern that left before it had been on screen for 0.5 s. Each warning gives its time span, its
-clause and the area it is about.
+A warning never changes a verdict. It marks something a reader should look at: extended flashing
+under ITU-R BT.1702-3, Ofcom and ISO 9241-391 (frames near the limit that fill at least 80% of a
+five-second span), a pass under the NHK/JBA guideline that needed its relaxed tier, patterns that
+are each within the limit but together over it, stripes psecheck did not count, a flowing pattern
+the text exempts, or a pattern that left before it had been on screen for 0.5 s. Each warning gives
+its time span, its clause and the area it is about.
 
 ## When a failure may come from motion
 
@@ -127,12 +128,18 @@ first line, the HTML report near its top, and the JSON report in its `time_range
 for a check of the whole file.
 
 psecheck reads a little more than the range: a margin before it, so that the flashes and patterns
-just before the range count, and for the Trace Center proposal 20 ms after it. The margins come
-from the rule sets you check, about 7.1 s before the range for the rule sets the command offers
-today, and the reports give them. Nothing found in a margin is reported. A failure or a warning
-that goes on across an edge of the range is reported for the part inside it. psecheck decides
-whether a pattern draws a warning over every frame it read. A pattern that began in the margin
-can therefore draw a warning for its part inside the range.
+just before the range count, and for the Trace Center proposal 20 ms after it. The margin before is
+the longest that one of the rule sets you check looks back. Each looks back over the second in which
+it counts transitions, the second for which a pixel keeps the direction of its last transition, and
+the time a transition at its start looks back over. ISO 9241-391 adds the time within which fast
+flashes merge, and the Trace Center proposal the 20 ms within which changes must be in step. The
+NHK/JBA guideline adds the longest flashing its relaxed tier allows and one more second. ITU-R
+BT.1702-3, Ofcom and ISO 9241-391 add the five seconds their extended-flashing warning looks back
+over, which makes theirs the longest. The JSON report gives both margins in its `time_range`, and
+the summary and the HTML report say where the reading began. Nothing found in a margin is reported.
+A failure or a warning that goes on across an edge of the range is reported for the part inside it.
+psecheck decides whether a pattern draws a warning over every frame it read. A pattern that began in
+the margin can therefore draw a warning for its part inside the range.
 
 The verdict for a range is the verdict a video would get that holds only the frames psecheck read,
 from the start of the margin before to the end of the margin after. The margin before is long
@@ -197,8 +204,8 @@ a verdict is close.
 
 `--json PATH` writes the JSON report, and `--json -` writes it to standard output in place of the
 summary. Its schema is `crates/psecheck-report/schema/report.schema.json` in the psecheck
-repository, and `schema_version` says which version a report follows. Version 2.0 added the time
-range and allows a null duration. Version 2.2 added `balanced_transitions` on each failure.
+repository, and `schema_version` says which version a report follows. The schema says for each
+field the version that added it.
 
 `--html PATH` writes the HTML report: one file that loads nothing, never plays the video and
 never animates. Each failure shows a still frame, the first frame of the failure, with the flash

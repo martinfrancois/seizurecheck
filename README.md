@@ -1,7 +1,7 @@
 # psecheck: PSE check for video files
 
-psecheck is being built to take a video file and report a pass or fail against each published
-photosensitive epilepsy (PSE) standard, with where, when and why. It is a command-line program
+psecheck takes a video file and reports a pass or fail against each published photosensitive
+epilepsy (PSE) standard, with where, when and why. It is a command-line program
 with a reusable library inside, written in Rust.
 
 It gives one verdict per standard and no overall verdict. It never says a video is "safe". A pass
@@ -16,7 +16,9 @@ It checks luminance flashes and red flashes on SDR and HDR (PQ and HLG) content 
 BT.1702-3, Ofcom's Guidance Notes Section 2 Annex 1, WCAG Success Criterion 2.3.1, the Trace
 Center 2024 proposal, the NHK/JBA guideline and, provisionally, ISO 9241-391, with the kind, the
 time span, the area, the limit and the place of every failure. The NHK/JBA guideline also limits
-scene changes, and a pass that needed the relaxed tier of its rule 1 (3) gets a warning. WCAG and
+scene changes, and a pass that needed the relaxed tier of its rule 1 (3) gets a warning. Under
+ITU-R BT.1702-3, Ofcom and ISO 9241-391, frames near the limit that fill at least 80% of a
+five-second span get an extended-flashing warning, which changes no verdict. WCAG and
 the proposal limit flashes to a quarter of a 10 degree field of view, so their verdicts assume a
 viewing condition: by default the video fills a display of 1920 by 1080 CSS pixels, and you can
 state the screen size and the viewing distance instead.
@@ -81,7 +83,7 @@ example because the file is damaged.
 [docs/reading-the-output.md](docs/reading-the-output.md) explains the exit codes, the reports and
 what a verdict does and does not mean.
 
-## Standards it will check
+## Standards it checks
 
 | Standard | Edition | Note |
 | --- | --- | --- |
