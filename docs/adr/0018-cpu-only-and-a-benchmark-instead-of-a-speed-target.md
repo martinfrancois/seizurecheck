@@ -14,11 +14,12 @@ the head takes a quarter longer than the base.
 
 ## Context and Problem Statement
 
-The owner's brief asked that the tool "should gave a good performance" (verbatim, 17:13:31 UTC). The
-agent proposed a number (18:34:29 UTC): a 1080p video at 30 frames per second analysed at 5 times
-playback speed on a 4-core laptop. 1920 x 1080 x 30 is 62.2 million pixels per second, so 5 times is
-311 million per second, about 78 million per core. That was an estimate, not a measurement. What
-does "good performance" mean for psecheck?
+The owner's brief asked that the tool "should have a good performance"
+([copyedited](../design-interview-2026-11-13.md#how-this-page-was-made), 17:13:31 UTC). The agent
+proposed a number (18:34:29 UTC): a 1080p video at 30 frames per second analysed at 5 times playback
+speed on a 4-core laptop. 1920 x 1080 x 30 is 62.2 million pixels per second, so 5 times is 311
+million per second, about 78 million per core. That was an estimate, not a measurement. What does
+"good performance" mean for psecheck?
 
 ## Decision Drivers
 
@@ -51,12 +52,12 @@ Rules that follow:
 - Identical verdicts on every platform rank above speed whenever the two conflict.
 
 Origin: interview decision by the owner, Q8, 2026-11-13. He did not pick an option; he answered
-(verbatim, 18:37:22 UTC):
+([copyedited](../design-interview-2026-11-13.md#how-this-page-was-made), 18:37:22 UTC):
 
-> to me its about choosing the right platform to build it, for exampe it hink pythoj and typescript
-> probably arent fast eniugb (right?) i also want the code to be written to ve performant where
-> possivke wigout blowing up the complexity and lets keep it cpu only witgout gpu gor now to not
-> make it too complex ubless its simple
+> To me it's about choosing the right platform to build it, for example I think Python and
+> TypeScript probably aren't fast enough (right?). I also want the code to be written to be
+> performant where possible without blowing up the complexity and let's keep it CPU only without GPU
+> for now to not make it too complex unless it's simple
 
 The agent then dropped the number and recorded the rules above (18:37:45 UTC). It also answered his
 question: plain Python loops are far too slow for per-pixel work and NumPy fits per-pixel state with

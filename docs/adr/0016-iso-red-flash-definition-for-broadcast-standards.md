@@ -17,10 +17,11 @@ wrote in 1998 that it uses unpublished in-house values. ISO 9241-391 (5.2.3, Ann
 do define a red flash: one state with a red share R/(R+G+B) of at least 0.8, and a change of more
 than 0.2 in the CIE 1976 UCS (u'v') diagram.
 
-The owner asked for research before choosing (verbatim, 18:20:15 UTC):
+The owner asked for research before choosing
+([copyedited](../design-interview-2026-11-13.md#how-this-page-was-made), 18:20:15 UTC):
 
-> q6 can you find out what other tools or similar do or what is consideref the right approach? what
-> would yku recommend?
+> Q6 can you find out what other tools or similar do or what is considered the right approach? What
+> would you recommend?
 
 What it found (18:40:39 UTC):
 
@@ -65,7 +66,7 @@ standard's own area and count limits. Under NHK/JBA, red gets no relaxed 5-per-s
 the text asks for particular care.
 
 Origin: interview decision by the owner, Q6 as asked again after the research, 2026-11-13. His
-answer (verbatim, 18:41:04 UTC):
+answer ([copyedited](../design-interview-2026-11-13.md#how-this-page-was-made), 18:41:04 UTC):
 
 > 1
 

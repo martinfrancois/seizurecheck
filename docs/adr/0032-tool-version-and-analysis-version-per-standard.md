@@ -48,9 +48,10 @@ counter answers the user's question and the CI check makes forgetting it fail th
 - Each release publishes the reference-set results per rule set and lists which videos changed
   verdict and why.
 
-Origin: interview decision by the owner, Q21, 2026-11-13. His answer (verbatim, 19:19:17 UTC):
+Origin: interview decision by the owner, Q21, 2026-11-13. His answer
+([copyedited](../design-interview-2026-11-13.md#how-this-page-was-made), 19:19:17 UTC):
 
-> q21 1
+> Q21 1
 
 This was the agent's recommendation. Conventional Commits and release-please are the owner's usual
 setup, a standing rule not discussed in the interview.

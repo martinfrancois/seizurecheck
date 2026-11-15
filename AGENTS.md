@@ -18,8 +18,9 @@ Before any task, read [Default workflow](docs/agents/default-workflow.md) and fo
 - A choice that the code alone can't explain gets a decision record in `docs/adr/` in the same
   pull request, before anyone asks for it.
 - Run `ci/run` before you call work done. It runs what CI runs.
-- Standards documents and text taken from them stay out of the repository. Restate the rule in
-  your own words and cite the clause.
+- Nothing that may not be shared goes into the repository, in any form. No standards document or
+  extract of one goes in either, whatever its licence. Restate a standard's rule in your own words
+  and cite the clause.
 - When the user corrects a repeatable mistake or states a preference for this repository, write it
   into the page under `docs/agents/` that owns the topic, in the same change. Keep this file short
   and put details in those pages.

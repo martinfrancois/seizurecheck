@@ -10,8 +10,9 @@ informed: [Future maintainers and coding agents working on this repository]
 
 ## Context and Problem Statement
 
-The owner's brief: "initially private on github, as soon as it works well I'll make it public"
-(verbatim, 17:13:31 UTC). What does "works well" mean? Facts given (18:37:45 UTC):
+The owner's brief: "initially private on GitHub, as soon as it works well I'll make it public"
+([copyedited](../design-interview-2026-11-13.md#how-this-page-was-made), 17:13:31 UTC). What does
+"works well" mean? Facts given (18:37:45 UTC):
 
 - Trace publishes test videos with expected results for five of the six rule sets: 346 definitions
   today.
@@ -53,11 +54,13 @@ The bar has four parts. The first three are from Q9, the fourth from Q18:
 
 Comparison with PEAT or Harding FPA is welcome later and does not block going public.
 
-Origin: interview decisions by the owner, 2026-11-13. Q9 (verbatim, 18:38:46 UTC):
+Origin: interview decisions by the owner, 2026-11-13. Q9
+([copyedited](../design-interview-2026-11-13.md#how-this-page-was-made), 18:38:46 UTC):
 
 > 1
 
-Q18 added part 4 (verbatim, 19:00:02 UTC):
+Q18 added part 4 ([copyedited](../design-interview-2026-11-13.md#how-this-page-was-made), 19:00:02
+UTC):
 
 > 1
 

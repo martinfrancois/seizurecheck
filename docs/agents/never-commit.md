@@ -4,6 +4,15 @@ Git keeps what it is given. A file that should not be in the repository can't be
 by a later commit, and the repository will be public one day. Check this page before adding any
 file you did not write yourself.
 
+## The owner's rule
+
+Nothing that may not be shared goes into the repository, in any form: not as a file, an extract, a
+quote or a media file. Whether something may be shared depends on its licence, not on who supplied
+it. The owner set this rule on 2026-11-15, after asking in the design interview that the standards
+texts stay out ([ADR 0011](../adr/0011-standards-texts-stay-out-of-the-repository.md)). The
+sections below apply it to standards, media and private details. Where they are stricter, they
+win.
+
 ## Standards documents and text taken from them
 
 Never commit a standard as a file: no PDF, no scan, no export, no text extracted from one. This

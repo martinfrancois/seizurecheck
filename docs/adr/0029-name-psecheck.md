@@ -36,13 +36,15 @@ Chosen option: "`psecheck`", because it uses the industry term and is the same s
 package, command and code.
 
 Origin: interview decision by the owner, Q17, 2026-11-13. He answered the agent's list with a
-counter-question (verbatim, 18:57:39 UTC):
+counter-question ([copyedited](../design-interview-2026-11-13.md#how-this-page-was-made), 18:57:39
+UTC):
 
 > psecheck or pse-check?
 
-The agent recommended `psecheck` (18:57:48 UTC) and the owner accepted (verbatim, 18:58:28 UTC):
+The agent recommended `psecheck` (18:57:48 UTC) and the owner accepted
+([copyedited](../design-interview-2026-11-13.md#how-this-page-was-made), 18:58:28 UTC):
 
-> go with tgat
+> Go with that
 
 ### Consequences
 

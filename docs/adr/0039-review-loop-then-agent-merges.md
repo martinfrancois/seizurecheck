@@ -37,14 +37,15 @@ fixed between rounds, until the review approves. Agents that have the owner's `c
 skill use it; `docs/agents/default-workflow.md` describes the rounds for everyone else. The agent
 then merges, once local CI passes, with a rebase or squash merge.
 
-Origin: the owner's instruction at the end of the interview (verbatim, 2026-11-13 19:24:21 UTC,
+Origin: the owner's instruction at the end of the interview
+([copyedited](../design-interview-2026-11-13.md#how-this-page-was-made), 2026-11-13 19:24:21 UTC,
 first words of a longer message):
 
-> go ahead and please have the prs regiewed by our adapted sol-loop sjill and once good merge them.
+> Go ahead and please have the PRs reviewed by our adapted sol-loop skill and once good merge them.
 
-"sol-loop" is ambiguous. sol-loop is a review-loop skill from the open-source tstack project; the
-agent read the owner's words as his `code-review-loop` skill, which is adapted from it (19:24:33
-UTC). The owner has not confirmed that reading; he should confirm it or name the skill he meant.
+"sol-loop" is a review-loop skill from the open-source tstack project. The agent read the owner's
+words as his `code-review-loop` skill, which is adapted from it (19:24:33 UTC), and the owner
+confirmed on 2026-11-15 that this is what he meant.
 
 Not discussed in the interview, from the owner's standing rules: one cohesive commit per change,
 Conventional Commits, rebase or squash merges and never merge commits, and no AI attribution
@@ -89,5 +90,6 @@ The agent merges as soon as `ci/run` passes.
 ## More Information
 
 The same message asked for the documentation this record is part of: that someone "on a different
-machine than ours would also be able to kaintain this project anf understsnd the intent vehinf the
-decisions and have thijgd be traceabke" (verbatim).
+machine than ours would also be able to maintain this project and understand the intent behind the
+decisions and have things be traceable"
+([copyedited](../design-interview-2026-11-13.md#how-this-page-was-made)).

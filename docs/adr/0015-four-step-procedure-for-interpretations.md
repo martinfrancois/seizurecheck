@@ -14,10 +14,10 @@ informed: [Future maintainers and coding agents working on this repository]
 About a dozen were expected: slow brightness changes, camera motion and film grain, how clear a
 stripe must be, flashing longer than 5 seconds and others. Most are narrow technical choices. The
 agent first proposed bringing contested ones to the owner (18:48:43 UTC). The owner rejected the
-premise (verbatim, 18:50:38 UTC):
+premise ([copyedited](../design-interview-2026-11-13.md#how-this-page-was-made), 18:50:38 UTC):
 
-> would i really be able to judge that? is there no way to make thembunambiguois abd fact based as
-> muxh as oossible
+> Would I really be able to judge that? Is there no way to make them unambiguous and fact based as
+> much as possible
 
 How does any interpretation get decided, by anyone, now or later?
 
@@ -61,8 +61,8 @@ psecheck's own), real broadcasts known to have failed, and ordinary footage know
 (camera pans, film grain, distant fireworks, scrolling credits). Where each part is stored:
 [ADR 0031](0031-reference-set-storage.md).
 
-Origin: interview decision by the owner, Q14 as revised, 2026-11-13. His answer (verbatim, 18:51:14
-UTC):
+Origin: interview decision by the owner, Q14 as revised, 2026-11-13. His answer
+([copyedited](../design-interview-2026-11-13.md#how-this-page-was-made), 18:51:14 UTC):
 
 > 1
 

@@ -34,9 +34,10 @@ users and a front end can be added later on top of the same library. The user pa
 and gets a JSON result and a self-contained HTML report with a timeline and marked frames.
 
 Origin: interview decision by the owner, Q4, 2026-11-13. His answer was the end of a message that
-also sent a link (verbatim, 18:10:00 UTC):
+also sent a link
+([copyedited](../design-interview-2026-11-13.md#how-this-page-was-made), 18:10:00 UTC):
 
-> q4 1
+> Q4 1
 
 This was the agent's recommendation.
 

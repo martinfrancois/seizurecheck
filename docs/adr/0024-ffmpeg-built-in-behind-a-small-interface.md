@@ -44,7 +44,8 @@ A decode-only FFmpeg is compiled into the binary, pinned to an exact version, th
 - Renovate tracks the pinned FFmpeg version, so decoder security fixes arrive as update pull
   requests.
 
-Origin: interview decision by the owner, Q13, 2026-11-13. His answer (verbatim, 18:47:21 UTC):
+Origin: interview decision by the owner, Q13, 2026-11-13. His answer
+([copyedited](../design-interview-2026-11-13.md#how-this-page-was-made), 18:47:21 UTC):
 
 > 1
 

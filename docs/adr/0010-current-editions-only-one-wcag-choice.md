@@ -48,9 +48,10 @@ BT.1702-3. A change to an informative note updates psecheck's measurement and ge
 record.
 
 Origin: interview decision by the owner, Q20, 2026-11-13. The agent first recommended the seventh
-choice (19:05:55 UTC). The owner challenged it (verbatim, 19:06:47 UTC):
+choice (19:05:55 UTC). The owner challenged it
+([copyedited](../design-interview-2026-11-13.md#how-this-page-was-made), 19:06:47 UTC):
 
-> why would you keep the old wcags around
+> Why would you keep the old WCAGs around
 
 The agent agreed its reason was weaker than it sounded and revised the recommendation (19:07:09
 UTC). The owner answered "y" (19:08:35 UTC).

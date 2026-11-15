@@ -47,7 +47,8 @@ tests from public material alone.
   verdict. The files stay on the owner's storage; those tests run locally before each release and
   are skipped elsewhere with a visible notice.
 
-Origin: interview decision by the owner, Q19, 2026-11-13. His answer (verbatim, 19:05:22 UTC):
+Origin: interview decision by the owner, Q19, 2026-11-13. His answer
+([copyedited](../design-interview-2026-11-13.md#how-this-page-was-made), 19:05:22 UTC):
 
 > 1
 

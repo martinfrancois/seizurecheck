@@ -12,10 +12,11 @@ informed: [Future maintainers and coding agents working on this repository]
 
 The Trace Center's PEAT page says PEAT is "breaking in slow motion": its last release is from 2017,
 it runs only on Windows, it reads only AVI files, and its screen capture "does not always work". The
-owner quoted that phrase (verbatim, 2026-11-13 18:01:23 UTC):
+owner quoted that phrase ([copyedited](../design-interview-2026-11-13.md#how-this-page-was-made),
+2026-11-13 18:01:23 UTC):
 
-> just to make sure, i want out tool to alsp be able to ganlfe this aspect as well "but it’s breaking
-> in slow motion'. i dont want it to break ib slow motion.
+> Just to make sure, I want our tool to also be able to handle [typed: "ganlfe"] this aspect as well
+> "but it's breaking in slow motion". I don't want it to break in slow motion.
 
 The agent read the phrase as being about PEAT's age, not about slow-motion video (18:04:20 UTC), and
 took from it the requirement that psecheck must not decay the same way. Slow-motion footage is

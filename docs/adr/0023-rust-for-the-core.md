@@ -37,7 +37,8 @@ mistakes, which matters when agents write most of the code, it never contracts a
 into one instruction, so Intel and ARM give the same numbers, and it builds one self-contained
 program per platform and compiles to WebAssembly.
 
-Origin: interview decision by the owner, Q12, 2026-11-13. His answer (verbatim, 18:46:42 UTC):
+Origin: interview decision by the owner, Q12, 2026-11-13. His answer
+([copyedited](../design-interview-2026-11-13.md#how-this-page-was-made), 18:46:42 UTC):
 
 > 1
 

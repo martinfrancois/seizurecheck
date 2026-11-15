@@ -45,9 +45,10 @@ Chosen option: "Flashes and patterns in version 1", because the owner wants the 
 it can be, against the agent's recommendation.
 
 Origin: interview decision by the owner, Q3, 2026-11-13. His answer was the last sentence of a
-longer message (verbatim, 18:01:23 UTC):
+longer message ([copyedited](../design-interview-2026-11-13.md#how-this-page-was-made), 18:01:23
+UTC):
 
-> q3 i would aim to be as cpmplete as we can
+> Q3 I would aim to be as complete as we can
 
 The agent had recommended flashes only, because "the claim we agreed on is a verdict backed by
 published test results, and for patterns that evidence does not exist yet".
@@ -105,6 +106,7 @@ A detector runs and reports "possible regular pattern at 00:01:12" without a pas
 - The pattern rules side by side: [Ofcom](../standards/ofcom-annex-1-2017.md),
   [ITU-R](../standards/itu-r-bt-1702-3.md), [ISO](../standards/iso-9241-391-provisional.md),
   [NHK/JBA](../standards/nhk-jba-2020.md).
-- The same owner message also set the longevity goal ([ADR 0034](0034-longevity-measures.md)) and the ban on
-  committing the standards texts ([ADR 0011](0011-standards-texts-stay-out-of-the-repository.md)).
+- The same owner message also set the longevity goal ([ADR 0034](0034-longevity-measures.md)) and
+  asked to keep the standards texts out of the repository, because they may not be shared
+  ([ADR 0011](0011-standards-texts-stay-out-of-the-repository.md)).
 - Interview trace: [design interview](../design-interview-2026-11-13.md), Q3.

@@ -47,9 +47,10 @@ The approved order (19:19:45 UTC):
 
 Each step goes through an OpenSpec change and a reviewed pull request.
 
-Origin: the order is the agent's proposal at 19:19:45 UTC, approved by the owner (verbatim, 19:24:21
-UTC, first words of a longer message): "go ahead". Two things are agent choices under the owner's
-autonomy rule ([ADR 0038](0038-agent-choices-under-the-owners-autonomy-rule.md)) and easy to change: running core
+Origin: the order is the agent's proposal at 19:19:45 UTC, approved by the owner
+([copyedited](../design-interview-2026-11-13.md#how-this-page-was-made), 19:24:21 UTC, first words
+of a longer message): "Go ahead". Two things are agent choices under the owner's autonomy rule ([ADR
+0038](0038-agent-choices-under-the-owners-autonomy-rule.md)) and easy to change: running core
 analysis work (photometry, the generator, flash analysis) in parallel with decoding, and the extra
 steps not in the approved list (photometry as its own step, extended flashing, motion handling, a
 benchmark, the analysis-version check and a release pipeline).

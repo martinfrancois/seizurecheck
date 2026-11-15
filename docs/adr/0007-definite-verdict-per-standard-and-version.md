@@ -11,9 +11,10 @@ informed: [Future maintainers and coding agents working on this repository]
 ## Context and Problem Statement
 
 What a tool claims about a video decides most of its design. The owner's first complaint about EA
-IRIS was its disclaimer. He wrote (verbatim, typos kept, 2026-11-13 17:16:19 UTC):
+IRIS was its disclaimer. He wrote
+([copyedited](../design-interview-2026-11-13.md#how-this-page-was-made), 2026-11-13 17:16:19 UTC):
 
-> the bigg2st problem gor me witg riis is this part: IRIS is not intended to guarantee, certify or
+> The biggest problem for me with IRIS is this part: IRIS is not intended to guarantee, certify or
 > otherwise validate visual content's compliance with legal, regulatory or other requirements.
 
 Facts on the table when the question was asked (17:16:54 UTC):
@@ -52,10 +53,11 @@ listing", because it is what the owner asked for: the definite verdict of level 
 carefully as a tool that broadcasters could accept in place of a Harding certificate, while leaving
 out the effort to get it listed by an outside body.
 
-Origin: interview decision by the owner, Q1, 2026-11-13. His answer (verbatim, 17:19:45 UTC):
+Origin: interview decision by the owner, Q1, 2026-11-13. His answer
+([copyedited](../design-interview-2026-11-13.md#how-this-page-was-made), 17:19:45 UTC):
 
-> could we go with level 2 but without oing as far as having the tool listed - i just want it to be
-> as good as it can reasonably be, kibd of like what th2 goals with
+> Could we go with level 2 but without going as far as having the tool listed - I just want it to
+> be as good as it can reasonably be, kind of like what the goals with
 > https://trace.umd.edu/open-source-photosensitive-epilepsy-analysis-tool/ were
 
 The agent had recommended level 1 "built so level 2 stays reachable". It recorded the answer at

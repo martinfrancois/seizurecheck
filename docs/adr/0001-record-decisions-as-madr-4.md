@@ -109,7 +109,7 @@ records.
 ## More Information
 
 Where the decision comes from: the owner asked on 2026-11-13 (18:20 UTC in the planning interview)
-for OpenSpec "with adrs", kept up to date through `AGENTS.md` guidance as in his other projects.
+for OpenSpec "with ADRs", kept up to date through `AGENTS.md` guidance as in his other projects.
 The MADR conventions themselves (the two status values, superseding instead of rewriting, how
 `decision-makers` is filled, the link style) are his standing rules from those projects and were
 not discussed in the interview. Where the checker lives and which libraries it uses were chosen by

@@ -36,7 +36,8 @@ Chosen option: "Apache-2.0", because it is permissive, includes an explicit pate
 contributor, and states that contributions come in under the same licence, which gives a clean legal
 basis without the contributor agreement IRIS requires.
 
-Origin: interview decision by the owner, Q10, 2026-11-13. His answer (verbatim, 18:40:04 UTC):
+Origin: interview decision by the owner, Q10, 2026-11-13. His answer
+([copyedited](../design-interview-2026-11-13.md#how-this-page-was-made), 18:40:04 UTC):
 
 > 1
 

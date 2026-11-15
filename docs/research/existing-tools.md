@@ -205,8 +205,9 @@ same goal as psecheck. The owner pointed to it as the model for how good psechec
 
 ## How psecheck differs from IRIS
 
-The owner asked that psecheck not be "jsut making an iris remake" (verbatim, 17:20:44 UTC). The
-agent's answer at 17:23 UTC, with the decisions that later made each line binding:
+The owner asked that psecheck not be "just making an IRIS remake"
+([copyedited](../design-interview-2026-11-13.md#how-this-page-was-made), 17:20:44 UTC). The agent's
+answer at 17:23 UTC, with the decisions that later made each line binding:
 
 | Aspect | IRIS, from its code | psecheck | Record |
 | --- | --- | --- | --- |

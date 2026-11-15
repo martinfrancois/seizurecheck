@@ -56,9 +56,9 @@ Report contents:
   hazardous video cannot itself trigger a seizure.
 
 Origin: the command behaviour is the owner's interview decision, Q16, 2026-11-13, with an addition
-(verbatim, 18:54:14 UTC):
+([copyedited](../design-interview-2026-11-13.md#how-this-page-was-made), 18:54:14 UTC):
 
-> 1 but allow the user to also dpecify multiple standards and make ir clear in our report which are
+> 1 but allow the user to also specify multiple standards and make it clear in our report which are
 > violated why etc.
 
 The report contents are the agent's proposal, made with Q16 "unless you object" (18:52:31 UTC); the

@@ -60,11 +60,13 @@ How it works:
   either way.
 
 Origin: the approach is the owner's proposal in the interview, Q11, 2026-11-13. He did not pick one
-of the offered options; he wrote (verbatim, 18:43:39 UTC):
+of the offered options; he wrote
+([copyedited](../design-interview-2026-11-13.md#how-this-page-was-made), 18:43:39 UTC):
 
-> coulddnt we provide a reasonable drfaut that corresponds to what other tools do gor this or what
-> they/you might recommend but also allow and egen enourage the user of our tool to speciry viewijg
-> distance and screen size? maybe show a warning if they dont provide it saying we use assunption x?
+> Couldn't we provide a reasonable default that corresponds to what other tools do for this or what
+> they/you might recommend but also allow and even encourage the user of our tool to specify viewing
+> distance and screen size? Maybe show a warning if they don't provide it saying we use
+> assumption x?
 
 The default value itself is the agent's pick at his request (18:44:37 UTC): WCAG's own figure, which
 Trace's 36 WCAG area test videos (3 sets of 12) expect, and the cautious end, with a limit of 21,824

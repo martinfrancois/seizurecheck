@@ -42,7 +42,8 @@ Each interpretation has an identifier and a decision record saying what was chos
 report lists the interpretations a verdict relied on and marks a fail that exists only because of
 one. How each interpretation is chosen is set by [ADR 0015](0015-four-step-procedure-for-interpretations.md).
 
-Origin: interview decision by the owner, Q5, 2026-11-13. His answer (verbatim, 18:16:34 UTC):
+Origin: interview decision by the owner, Q5, 2026-11-13. His answer
+([copyedited](../design-interview-2026-11-13.md#how-this-page-was-made), 18:16:34 UTC):
 
 > 1
 

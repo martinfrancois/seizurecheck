@@ -48,7 +48,8 @@ start without making psecheck public.
 - The go-public bar gains a fourth part: all three platforms green, with identical verdicts on the
   whole reference set.
 
-Origin: interview decision by the owner, Q18, 2026-11-13. His answer (verbatim, 19:00:02 UTC):
+Origin: interview decision by the owner, Q18, 2026-11-13. His answer
+([copyedited](../design-interview-2026-11-13.md#how-this-page-was-made), 19:00:02 UTC):
 
 > 1
 

@@ -7,7 +7,7 @@ the specifications are under [openspec/](../openspec/).
 
 - To learn why psecheck is built the way it is, read the [design
   interview](design-interview-2026-11-13.md). It traces every question the owner answered on
-  2026-11-13, with his answers verbatim, and links each to its decision record.
+  2026-11-13, with his answers copyedited for typos, and links each to its decision record.
 - To check a rule against its source, read the digest of that standard under [Standards
   digests](#standards-digests).
 - To learn how psecheck measures a flash and turns the measurement into a verdict, read the

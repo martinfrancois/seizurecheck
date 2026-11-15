@@ -33,12 +33,13 @@ to reverse. How do agents handle a choice the owner has not made?
 Chosen option: "Decide and report later what is easy to change or what the agent is 80% sure of; ask
 at the end otherwise", because the owner set this rule.
 
-Origin: the owner's instruction at the end of the interview (verbatim, 2026-11-13 19:24:21 UTC, part
-of a longer message):
+Origin: the owner's instruction at the end of the interview
+([copyedited](../design-interview-2026-11-13.md#how-this-page-was-made), 2026-11-13 19:24:21 UTC,
+part of a longer message):
 
-> [...] work autononiusly as kuch as you can and if yog need me ask me at tge end or
-> decide and tell me later if its something we could always change easily or youre 80%+ sure you
-> kbow wgat id do. continue until youre fone with our goal.
+> [...] work autonomously as much as you can and if you need me ask me at the end or decide and tell
+> me later if it's something we could always change easily or you're 80%+ sure you know what I'd
+> do. Continue until you're done with our goal.
 
 How agents apply it in this repository:
 

@@ -44,10 +44,11 @@ define it. Which rule sets does version 1 give verdicts for?
 Chosen option: "All six in version 1, ISO from public sources and the 2014 draft", because the owner
 chose it over both of the agent's recommendations.
 
-Origin: interview decision by the owner, Q2, 2026-11-13. His answer (verbatim, 17:41:13 UTC):
+Origin: interview decision by the owner, Q2, 2026-11-13. His answer
+([copyedited](../design-interview-2026-11-13.md#how-this-page-was-made), 17:41:13 UTC):
 
-> i would fo all of tgem in version 1, witg iso veing vest effort from what we can do grom public
-> resozrces. hat i coud also offer you if it helps is thr 2010 version and a 2014 draft
+> I would do all of them in version 1, with ISO being best effort from what we can do from public
+> resources. What I could also offer you if it helps is the 2010 version and a 2014 draft
 
 What followed: the owner supplied the German draft E DIN EN ISO 9241-391:2014-04. The file he
 offered as the "2010 version" turned out to be ISO 9241-210 (human-centred design), and the draft's
@@ -114,8 +115,9 @@ Every rule set from the start, with ISO built from the owner's 2014 draft and pu
   [Ofcom](../standards/ofcom-annex-1-2017.md), [WCAG](../standards/wcag-2-3-1.md),
   [ISO](../standards/iso-9241-391-provisional.md), [Trace
   2024](../standards/trace-2024-proposal.md), [NHK/JBA](../standards/nhk-jba-2020.md).
-- The JBA currency check, which the owner asked for at 18:10:50 UTC ("also check if theres maybe a
-  new version of the japnese stsndard to gollow", verbatim), found the 2020 revision current;
-  details in the NHK/JBA digest.
+- The JBA currency check, which the owner asked for at 18:10:50 UTC ("Also check if there's maybe a
+  new version of the Japanese standard to follow",
+  [copyedited](../design-interview-2026-11-13.md#how-this-page-was-made)), found the 2020 revision
+  current; details in the NHK/JBA digest.
 - Why the ISO draft is never quoted: [ADR 0011](0011-standards-texts-stay-out-of-the-repository.md).
 - Interview trace: [design interview](../design-interview-2026-11-13.md), Q2.

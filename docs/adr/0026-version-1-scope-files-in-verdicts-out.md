@@ -37,7 +37,8 @@ to make the claim true, and each would bring its own failure modes.
   this); live sources such as screen capture, streams and cameras; game or app testing, IRIS's main
   use, which needs capture; graphical front ends; audio; still images.
 
-Origin: interview decision by the owner, Q15, 2026-11-13. His answer (verbatim, 18:52:15 UTC):
+Origin: interview decision by the owner, Q15, 2026-11-13. His answer
+([copyedited](../design-interview-2026-11-13.md#how-this-page-was-made), 18:52:15 UTC):
 
 > 1
 
