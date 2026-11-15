@@ -8,6 +8,11 @@ informed: [Future maintainers and coding agents working on this repository]
 
 # A tool version plus an analysis version per standard, enforced by CI
 
+Narrowed by [ADR 0158](0158-a-luminance-flash-failure-says-how-many-of-its-transitions-balance.md):
+a change that only adds an interpretation that results list, and can alter no verdict, pins the new
+fingerprint and keeps the analysis version. Its pull request shows that every old fingerprint
+still holds with that interpretation left out of the fingerprinted text.
+
 ## Context and Problem Statement
 
 A broadcaster who passed a film with one release needs to know whether the next release could judge

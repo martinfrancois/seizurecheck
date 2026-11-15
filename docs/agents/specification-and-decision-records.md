@@ -93,6 +93,10 @@ trigger in this list that should have fired.
 
 - Copy `docs/adr/adr-template.md` to `docs/adr/NNNN-short-title-in-kebab-case.md`. `NNNN` is one
   more than the highest number on the branch the pull request targets.
+  When several pull requests are prepared side by side, whoever plans them gives each a range of
+  numbers. Numbers a range leaves unused stay skipped; `docs/README.md` says so for readers.
+- Add the record to the list in `docs/README.md` under the heading it belongs to, in the same pull
+  request. `cargo xtask check-adr` fails on a record the list does not link.
 - Keep the [MADR 4](https://adr.github.io/madr/) shape: front matter with `status`, `date`,
   `decision-makers`, `consulted` and `informed`, then the sections of the template in its order.
   `More Information` is the only optional section.
@@ -118,11 +122,17 @@ replaces the decision. When a decision changes, write a new record. In the old o
 the old record stays as it was written, so the history of the reasoning survives. Correcting a
 fact, a link or the wording without changing the decision is fine.
 
+A later record can narrow a decision without replacing it, for example by saying when a check
+runs. The old record then keeps `status: accepted` and gets one sentence under the title that
+starts "Narrowed by" and names the later record and what it changed. Its entry in
+`docs/README.md` ends with "narrowed by ADR NNNN".
+
 ### The shape check
 
 `cargo xtask check-adr` checks every record: file name and number, front matter, status values,
 the required sections in order and not empty, a chosen option that is one of the considered
-options, an opening sentence for each option, no leftover placeholder, link style, and no em dash.
+options, an opening sentence for each option, no leftover placeholder, link style and no em dash.
+It also checks that `docs/README.md` links every record and links no record that does not exist.
 `ci/check.sh` runs it. The checker and its tests are in `xtask/src/adr.rs`.
 
 ## The glossary

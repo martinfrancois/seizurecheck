@@ -23,6 +23,10 @@ the specifications are under [openspec/](../openspec/).
 order they were written. A record with `status: accepted` is in force. Each record says who decided:
 the owner, or a coding agent under a rule the owner set.
 
+Some numbers have no record, such as 0091 or 0141. Pull requests prepared side by side were each
+given a range of numbers, and not every range was used up. A skipped number never held a record,
+so nothing is missing. `cargo xtask check-adr` fails when a record is not linked from this page.
+
 Repository setup, written with the first commit:
 
 - [ADR 0001](adr/0001-record-decisions-as-madr-4.md): decisions are recorded as MADR 4
@@ -57,6 +61,8 @@ How gaps in the standards are filled:
   Ofcom and NHK/JBA
 - [ADR 0017](adr/0017-each-rule-set-keeps-its-own-boundaries.md): each rule set keeps its own boundaries
 - [ADR 0021](adr/0021-viewing-condition-default-with-override.md): the WCAG viewing condition default and override
+- [ADR 0070](adr/0070-a-stated-viewing-condition-is-a-screen-in-millimetres-seen-head-on.md): a
+  stated viewing condition is a screen in millimetres seen head-on
 - [ADR 0022](adr/0022-pattern-viewing-distance-default.md): 3.2 picture heights for pattern checks
 - [ADR 0035](adr/0035-extended-flashing-is-a-warning.md): flashing over 5 seconds is a warning until measured
 - [ADR 0036](adr/0036-analyse-the-whole-frame.md): no overscan border is trimmed
@@ -64,13 +70,23 @@ How gaps in the standards are filled:
 How flashes are measured, summed up in the [analysis model](architecture/analysis-model.md):
 
 - [ADR 0042](adr/0042-photometric-model-per-standard-and-content-type.md): from stored colour values to cd/m2, per rule set and kind of content
+- [ADR 0090](adr/0090-hdr-signals-end-at-their-nominal-peak-and-ignore-their-metadata.md): HDR
+  signals end at their nominal peak, and their metadata is ignored
 - [ADR 0043](adr/0043-a-transition-reaches-the-critical-difference-within-66-ms.md): a transition reaches the critical difference within 66 ms
+- [ADR 0071](adr/0071-a-transition-is-dated-at-the-frames-in-which-the-pixel-changes.md): a
+  transition is dated at the frames in which the pixel changes
 - [ADR 0044](adr/0044-count-runs-of-transitions-in-a-half-open-second.md): runs of transitions counted in a half-open second, superseded by ADR 0157
 - [ADR 0157](adr/0157-a-pixels-last-direction-expires-after-the-counting-window.md): a pixel's last direction expires after the counting window, so a run ends after a second without a transition and a time range reports the whole file's flash failures
 - [ADR 0045](adr/0045-flash-area-is-the-pixels-that-each-exceed-the-limit.md): flash area is the pixels that each exceed the limit
 - [ADR 0046](adr/0046-trace-2024-admits-transitions-through-a-synchrony-gate.md): the synchrony gate of the Trace 2024 rule set
 - [ADR 0047](adr/0047-fast-flashes-merge-under-iso-and-the-trace-proposal.md): fast flashes merge under ISO and the Trace proposal
 - [ADR 0048](adr/0048-red-flashes-use-linear-light-and-count-apart-from-luminance.md): red flashes on linear light, counted apart from luminance
+- [ADR 0067](adr/0067-red-detection-keeps-code-values-and-measures-chromaticity-on-demand.md):
+  red detection keeps code values and measures chromaticity only where it needs it
+- [ADR 0068](adr/0068-a-red-flash-rule-holds-what-differs-from-the-luminance-rule.md): a red
+  flash rule holds only what differs from the luminance rule
+- [ADR 0069](adr/0069-a-result-names-what-the-red-rule-rests-on.md): a result names what the red
+  rule rests on
 - [ADR 0049](adr/0049-flash-area-windows-scale-with-the-frame.md): flash area windows scale with the frame
 - [ADR 0050](adr/0050-nhk-jba-limits-in-candela-with-a-relaxed-tier-and-scene-changes.md): the NHK/JBA limits in cd/m2, the relaxed tier and scene changes
 - [ADR 0051](adr/0051-extended-flashing-warning-at-four-runs-for-80-percent-of-five-seconds.md): the level and span of the extended-flashing warning
@@ -129,8 +145,28 @@ The program:
   report as one templated file, with still frames from the caller and charts in SVG
 - [ADR 0063](adr/0063-still-frame-outline-is-a-white-and-a-black-stroke.md): the outline on a
   still frame, a white and a black stroke
+- [ADR 0106](adr/0106-the-command-takes-one-file-and-options-for-rule-sets-viewing-and-reports.md):
+  the command takes one file, and options for rule sets, viewing and reports
+- [ADR 0107](adr/0107-a-run-that-does-not-finish-its-check-exits-with-2-and-writes-no-report.md):
+  a run that does not finish its check exits with 2 and writes no report
+- [ADR 0108](adr/0108-still-frames-come-from-a-second-pass-over-the-file.md): still frames come
+  from a second pass over the file
+- [ADR 0109](adr/0109-command-tests-write-animated-png-inputs.md): the command's tests write
+  animated PNG files as their input
+- [ADR 0110](adr/0110-the-report-says-where-the-cores-result-is-incomplete.md): the report says
+  where the core's result is incomplete
+- [ADR 0148](adr/0148-the-mapping-matches-the-cores-enums-without-a-wildcard-arm.md): the mapping
+  matches the core's enums without a wildcard arm
+- [ADR 0111](adr/0111-what-the-decoder-decided-is-an-interpretation-of-every-verdict.md): what
+  the decoder decided is an interpretation of every verdict
+- [ADR 0112](adr/0112-ffmpeg-is-named-in-the-help-with-its-licence.md): the help names FFmpeg and
+  its licence
+- [ADR 0113](adr/0113-only-the-selected-rule-sets-are-analysed.md): only the selected rule sets
+  are analysed
+- [ADR 0114](adr/0114-the-summary-uses-the-words-of-the-html-report.md): the summary uses the
+  words of the HTML report
 - [ADR 0032](adr/0032-tool-version-and-analysis-version-per-standard.md): a tool version plus an analysis version per
-  standard
+  standard, narrowed by ADR 0158
 - [ADR 0154](adr/0154-the-command-checks-a-time-range-given-with-from-and-to.md): `--from` and
   `--to` check a time range, and every output says that its verdicts cover the range only
 - [ADR 0033](adr/0033-no-telemetry.md): no telemetry
@@ -144,7 +180,8 @@ The program:
 
 Platform, language and decoding:
 
-- [ADR 0018](adr/0018-cpu-only-and-a-benchmark-instead-of-a-speed-target.md): processor only, with a CI benchmark
+- [ADR 0018](adr/0018-cpu-only-and-a-benchmark-instead-of-a-speed-target.md): processor only, with a CI benchmark,
+  narrowed by ADR 0127
 - [ADR 0127](adr/0127-the-benchmark-fails-when-the-head-takes-a-quarter-longer-than-the-base.md): the
   benchmark fails when the head takes a quarter longer than the base
 - [ADR 0023](adr/0023-rust-for-the-core.md): Rust
@@ -192,6 +229,8 @@ Evidence and publication:
   rebuilds of documented broadcasts take the weakest stimulus the finding allows
 - [ADR 0104](adr/0104-the-list-of-real-broadcasts-is-a-toml-file-and-their-files-are-found-by-id.md):
   the list of real broadcasts is a TOML file, and their files are found by id
+- [ADR 0130](adr/0130-real-footage-is-downloaded-by-digest-and-its-verdicts-are-pinned.md): real
+  footage is downloaded by its digest, and its verdicts are pinned
 - [ADR 0155](adr/0155-the-real-footage-check-reads-time-ranges-side-by-side.md): the real-footage
   check reads time ranges of the long files, several files side by side
 - [ADR 0011](adr/0011-standards-texts-stay-out-of-the-repository.md): standards texts stay out of the repository

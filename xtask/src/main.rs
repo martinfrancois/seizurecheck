@@ -38,7 +38,10 @@ fn main() -> ExitCode {
                  on a clear slowdown"
             );
             eprintln!("{BENCHMARK_USAGE}");
-            eprintln!("  check-adr     check the shape of every decision record in docs/adr/");
+            eprintln!(
+                "  check-adr     check the shape of every decision record in docs/adr/ and that \
+                 docs/README.md links each"
+            );
             eprintln!(
                 "  fetch-ffmpeg  download, check and unpack the FFmpeg libraries pinned in {}",
                 ffmpeg::PIN_FILE
@@ -106,17 +109,25 @@ fn repository() -> &'static Path {
 fn check_adr() -> ExitCode {
     let directory = repository().join(adr::DIRECTORY);
 
-    let violations = match adr::violations_in(&directory) {
+    let mut violations = match adr::violations_in(&directory) {
         Ok(violations) => violations,
         Err(error) => {
             eprintln!("cannot read {}: {error}", directory.display());
             return ExitCode::FAILURE;
         }
     };
+    match adr::index_violations_in(repository()) {
+        Ok(index_problems) => violations.extend(index_problems),
+        Err(error) => {
+            eprintln!("cannot read the records or {}: {error}", adr::INDEX);
+            return ExitCode::FAILURE;
+        }
+    }
     if violations.is_empty() {
         println!(
-            "every decision record in {} has the expected shape",
-            adr::DIRECTORY
+            "every decision record in {} has the expected shape and is linked from {}",
+            adr::DIRECTORY,
+            adr::INDEX
         );
         return ExitCode::SUCCESS;
     }

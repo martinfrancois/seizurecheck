@@ -8,7 +8,7 @@
 use std::collections::BTreeMap;
 use std::fs;
 use std::io;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::LazyLock;
 
 use pulldown_cmark::{Event, HeadingLevel, Options, Parser, Tag, TagEnd};
@@ -17,6 +17,10 @@ use yaml_rust2::{Yaml, YamlLoader};
 
 /// Where the records live, from the repository root.
 pub const DIRECTORY: &str = "docs/adr";
+
+/// The page that lists every record, from the repository root. A record it does not link is one
+/// a reader of the docs never finds.
+pub const INDEX: &str = "docs/README.md";
 
 /// The file every new record is copied from. It holds placeholders on purpose
 /// and is not checked as a record.
@@ -61,6 +65,8 @@ static VAGUE_LINK_TEXT: LazyLock<Regex> =
     LazyLock::new(|| pattern(r"(?i)^(?:#\d+|https?://\S+|(?:click )?here|(?:this )?link|this)$"));
 static BARE_REFERENCE: LazyLock<Regex> =
     LazyLock::new(|| pattern(r"(?:^|[^\w./-])((?:[\w.-]+/[\w.-]+)?#\d+)\b"));
+static INDEX_LINK: LazyLock<Regex> =
+    LazyLock::new(|| pattern(r"\]\((?:\./)?adr/([^)\s#]+\.md)(?:#[^)\s]*)?\)"));
 static BARE_GITHUB_URL: LazyLock<Regex> =
     LazyLock::new(|| pattern(r"https?://github\.com/\S+/(?:issues|pull)/\d+"));
 
@@ -76,21 +82,43 @@ pub struct RecordFile {
 /// record has the expected shape.
 pub fn violations_in(directory: &Path) -> io::Result<Vec<String>> {
     let mut files = Vec::new();
+    for (name, path) in markdown_files(directory)? {
+        files.push(RecordFile {
+            name,
+            text: fs::read_to_string(path)?,
+        });
+    }
+    Ok(violations(&files))
+}
+
+/// Reads the records directory and [`INDEX`] under `repository` and returns the problems
+/// [`index_violations`] finds.
+pub fn index_violations_in(repository: &Path) -> io::Result<Vec<String>> {
+    let files = markdown_files(&repository.join(DIRECTORY))?;
+    let records: Vec<&str> = files
+        .iter()
+        .map(|(name, _)| name.as_str())
+        .filter(|name| *name != TEMPLATE)
+        .collect();
+    let index = fs::read_to_string(repository.join(INDEX))?;
+    Ok(index_violations(&records, &index))
+}
+
+/// The name and path of each Markdown file in `directory`, sorted by name.
+fn markdown_files(directory: &Path) -> io::Result<Vec<(String, PathBuf)>> {
+    let mut files = Vec::new();
     for entry in fs::read_dir(directory)? {
         let path = entry?.path();
         let Some(name) = path.file_name().and_then(|name| name.to_str()) else {
             continue;
         };
         if path.is_file() && path.extension().is_some_and(|extension| extension == "md") {
-            files.push(RecordFile {
-                name: name.to_owned(),
-                text: fs::read_to_string(&path)?,
-            });
+            files.push((name.to_owned(), path.clone()));
         }
     }
     // read_dir order depends on the file system; the report must not.
-    files.sort_by(|a, b| a.name.cmp(&b.name));
-    Ok(violations(&files))
+    files.sort();
+    Ok(files)
 }
 
 /// Returns one line per problem in `files`, the Markdown files of a records
@@ -114,6 +142,25 @@ pub fn violations(files: &[RecordFile]) -> Vec<String> {
         check_record(&record.text, &names, &mut findings);
     }
     problems
+}
+
+/// Returns one line per record of `records`, the file names of the records directory without the
+/// template, that `index`, the text of [`INDEX`], does not link, and one per link of `index` to a
+/// record that is not among them.
+pub fn index_violations(records: &[&str], index: &str) -> Vec<String> {
+    let linked: Vec<&str> = INDEX_LINK
+        .captures_iter(index)
+        .map(|captures| captures.extract::<1>().1[0])
+        .collect();
+    let unlinked = records
+        .iter()
+        .filter(|record| !linked.contains(record))
+        .map(|record| format!("{record}: {INDEX} does not link this record"));
+    let dangling = linked
+        .iter()
+        .filter(|link| !records.contains(link))
+        .map(|link| format!("{INDEX} links adr/{link}, which does not exist"));
+    unlinked.chain(dangling).collect()
 }
 
 fn check_file_names(names: &[&str], problems: &mut Vec<String>) {
@@ -590,7 +637,7 @@ fn joined<'a>(parts: impl IntoIterator<Item = &'a str>) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{RecordFile, TEMPLATE, violations};
+    use super::{RecordFile, TEMPLATE, index_violations, violations};
 
     const VALID: &str = "\
 ---
@@ -682,6 +729,47 @@ See [GitHub issue 1](https://github.com/example/project/issues/1).
     fn valid_with(from: &str, to: &str) -> String {
         assert!(VALID.contains(from), "the sample holds no {from:?}");
         VALID.replacen(from, to, 1)
+    }
+
+    const INDEX_TEXT: &str = "\
+## Decision records
+
+- [ADR 0001](adr/0001-keep-the-sample.md): keep the sample
+- [ADR 0002](adr/0002-drop-the-other.md): drop the
+  other
+";
+
+    #[test]
+    fn accepts_an_index_that_links_every_record() {
+        let records = [NAME, "0002-drop-the-other.md"];
+        assert_eq!(index_violations(&records, INDEX_TEXT), Vec::<String>::new());
+    }
+
+    #[test]
+    fn reports_a_record_the_index_does_not_link() {
+        let records = [NAME, "0002-drop-the-other.md", "0004-add-a-third.md"];
+        assert_eq!(
+            index_violations(&records, INDEX_TEXT),
+            ["0004-add-a-third.md: docs/README.md does not link this record"]
+        );
+    }
+
+    #[test]
+    fn counts_a_link_to_a_section_of_a_record_and_a_link_from_the_current_directory() {
+        let index = "- [ADR 0001](./adr/0001-keep-the-sample.md#context): keep\n\
+                     - [ADR 0002](adr/0002-drop-the-other.md#decision-outcome): drop\n";
+        assert_eq!(
+            index_violations(&[NAME, "0002-drop-the-other.md"], index),
+            Vec::<String>::new()
+        );
+    }
+
+    #[test]
+    fn reports_an_index_link_to_a_record_that_does_not_exist() {
+        assert_eq!(
+            index_violations(&[NAME], INDEX_TEXT),
+            ["docs/README.md links adr/0002-drop-the-other.md, which does not exist"]
+        );
     }
 
     #[test]

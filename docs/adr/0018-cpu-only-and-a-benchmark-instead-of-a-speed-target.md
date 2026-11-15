@@ -8,6 +8,10 @@ informed: [Future maintainers and coding agents working on this repository]
 
 # Processor only, and a benchmark in CI instead of a speed target
 
+Narrowed by [ADR 0127](0127-the-benchmark-fails-when-the-head-takes-a-quarter-longer-than-the-base.md):
+the benchmark runs when someone starts its workflow by hand, not in every CI run, and fails when
+the head takes a quarter longer than the base.
+
 ## Context and Problem Statement
 
 The owner's brief asked that the tool "should gave a good performance" (verbatim, 17:13:31 UTC). The
