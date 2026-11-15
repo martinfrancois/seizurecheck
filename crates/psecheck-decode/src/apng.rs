@@ -1,0 +1,349 @@
+//! The frame delays of an animated PNG at the fraction the file stores.
+//!
+//! FFmpeg reads an animated PNG in ticks of 1/100,000 s and rounds each delay to the nearest
+//! tick, so a delay of 1/30 s becomes 3,333 ticks and 300 such frames end at 9.999 s. This
+//! module reads the delays from the file itself and gives the frames their exact times in a time
+//! base that holds every delay. Why:
+//! `docs/adr/0170-animated-png-delays-reach-the-analysis-at-their-stored-fraction.md`.
+
+use std::fs::File;
+use std::io::{self, BufReader, Read};
+use std::path::Path;
+
+use crate::error::TimestampProblem;
+
+/// The ticks per second FFmpeg reads an animated PNG in.
+const FFMPEG_TICKS_PER_SECOND: i64 = 100_000;
+
+/// The frames per second FFmpeg takes for a frame whose delay is 0, its `default_fps`.
+const FRAMES_PER_SECOND_OF_A_ZERO_DELAY: u16 = 15;
+
+/// The denominator FFmpeg and the APNG specification take when a frame states 0.
+const DENOMINATOR_OF_A_ZERO_DENOMINATOR: u16 = 100;
+
+const SIGNATURE: [u8; 8] = [0x89, b'P', b'N', b'G', b'\r', b'\n', 0x1a, b'\n'];
+
+/// The length of the data of an `fcTL` chunk.
+const FRAME_CONTROL_LENGTH: u32 = 26;
+
+/// Where the delay's numerator starts in the data of an `fcTL` chunk.
+const DELAY_OFFSET: usize = 20;
+
+/// The length of a chunk's header: its length and its name.
+const CHUNK_HEADER_LENGTH: usize = 8;
+
+/// The length of the CRC after a chunk's data.
+const CRC_LENGTH: i64 = 4;
+
+/// How the frames of an animated PNG get their times.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum Timing {
+    /// FFmpeg's times are exact: every delay is a whole number of its ticks.
+    AsRead,
+    /// Every delay is exact in [`Delays::ticks_per_second`], and FFmpeg's times are not.
+    Exact(Delays),
+    /// No time base of 32 bits holds every delay, so the frames keep FFmpeg's rounded times.
+    /// The count is the number of frames whose delay FFmpeg rounded.
+    Rounded(u64),
+}
+
+impl Timing {
+    /// The time base and frame rate of the clock, from FFmpeg's. Exact delays need no frame
+    /// grid: each frame gets the time the file states.
+    pub(crate) fn clock_base(
+        &self,
+        time_base: (i32, i32),
+        frame_rate: (i32, i32),
+    ) -> ((i32, i32), (i32, i32)) {
+        match self {
+            Self::Exact(delays) => ((1, delays.ticks_per_second), (0, 0)),
+            Self::AsRead | Self::Rounded(_) => (time_base, frame_rate),
+        }
+    }
+
+    /// The number of frames whose delay FFmpeg rounded and the decoder could not hold.
+    pub(crate) fn rounded(&self) -> u64 {
+        match self {
+            Self::Rounded(frames) => *frames,
+            Self::AsRead | Self::Exact(_) => 0,
+        }
+    }
+
+    /// The exact times, when the decoder gives the frames other times than FFmpeg's.
+    pub(crate) fn exact(self) -> Option<Delays> {
+        match self {
+            Self::Exact(delays) => Some(delays),
+            Self::AsRead | Self::Rounded(_) => None,
+        }
+    }
+}
+
+/// The exact times of the frames of one pass.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Delays {
+    /// The ticks per second of the exact times.
+    pub(crate) ticks_per_second: i32,
+    /// When each frame starts, and as the last entry when the last one ends, in those ticks.
+    starts: Vec<i64>,
+    /// The same in FFmpeg's ticks, as FFmpeg rounds them.
+    read: Vec<i64>,
+}
+
+/// A frame's time and duration as FFmpeg reads it and as the file states it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct FrameTime {
+    /// When the frame starts and how long it lasts in FFmpeg's ticks.
+    read: (i64, i64),
+    /// The same in [`Delays::ticks_per_second`].
+    exact: (i64, i64),
+}
+
+impl Delays {
+    /// Frame `index` of a pass, when the file has that many frames.
+    fn frame(&self, index: usize) -> Option<FrameTime> {
+        let span = |starts: &[i64]| {
+            let (start, end) = (*starts.get(index)?, *starts.get(index + 1)?);
+            Some((start, end - start))
+        };
+        Some(FrameTime {
+            read: span(&self.read)?,
+            exact: span(&self.starts)?,
+        })
+    }
+
+    /// The exact start and duration of frame `index` of a pass, to which FFmpeg gave the time
+    /// `pts` and the duration `duration` in its ticks. They must be the ones the stated delays
+    /// round to, which shows that FFmpeg and the file count the same frames.
+    pub(crate) fn time_of(
+        &self,
+        index: u64,
+        pts: Option<i64>,
+        duration: i64,
+    ) -> Result<(i64, i64), TimestampProblem> {
+        usize::try_from(index)
+            .ok()
+            .and_then(|index| self.frame(index))
+            .filter(|time| pts == Some(time.read.0) && duration == time.read.1)
+            .map(|time| time.exact)
+            .ok_or(TimestampProblem::DelayNotAsRead)
+    }
+}
+
+fn greatest_common_divisor(mut a: i64, mut b: i64) -> i64 {
+    while b != 0 {
+        (a, b) = (b, a % b);
+    }
+    a
+}
+
+/// A delay as FFmpeg takes it, in lowest terms: 0 in the denominator means 1/100, and 0 in the
+/// numerator means one frame at 15 frames per second.
+fn effective(numerator: u16, denominator: u16) -> (i64, i64) {
+    let denominator = if denominator == 0 {
+        DENOMINATOR_OF_A_ZERO_DENOMINATOR
+    } else {
+        denominator
+    };
+    let (numerator, denominator) = if numerator == 0 {
+        (1, FRAMES_PER_SECOND_OF_A_ZERO_DELAY)
+    } else {
+        (numerator, denominator)
+    };
+    let (numerator, denominator) = (i64::from(numerator), i64::from(denominator));
+    let common = greatest_common_divisor(numerator, denominator);
+    (numerator / common, denominator / common)
+}
+
+/// A delay in FFmpeg's ticks, rounded to the nearest tick and halves away from zero, as
+/// FFmpeg's `av_rescale_q` rounds it.
+fn as_read((numerator, denominator): (i64, i64)) -> i64 {
+    (numerator * FFMPEG_TICKS_PER_SECOND + denominator / 2) / denominator
+}
+
+/// How the frames get their times, from the delays of the `fcTL` chunks in file order.
+fn timing_of(delays: &[(u16, u16)]) -> Timing {
+    let delays: Vec<(i64, i64)> = delays
+        .iter()
+        .map(|&(numerator, denominator)| effective(numerator, denominator))
+        .collect();
+    let inexact = delays
+        .iter()
+        .filter(|&&(_, denominator)| FFMPEG_TICKS_PER_SECOND % denominator != 0)
+        .count();
+    if inexact == 0 {
+        return Timing::AsRead;
+    }
+    let rounded = Timing::Rounded(u64::try_from(inexact).unwrap_or(u64::MAX));
+    let Some(ticks_per_second) = delays
+        .iter()
+        .try_fold(1_i64, |ticks, &(_, denominator)| {
+            let common = greatest_common_divisor(ticks, denominator);
+            (ticks / common).checked_mul(denominator)
+        })
+        .and_then(|ticks| i32::try_from(ticks).ok())
+    else {
+        return rounded;
+    };
+    let mut starts = vec![0_i64];
+    let mut read = vec![0_i64];
+    for &(numerator, denominator) in &delays {
+        let exact = i64::from(ticks_per_second) / denominator * numerator;
+        match (
+            starts.last().and_then(|start| start.checked_add(exact)),
+            read.last()
+                .and_then(|start| start.checked_add(as_read((numerator, denominator)))),
+        ) {
+            (Some(start), Some(read_start)) => {
+                starts.push(start);
+                read.push(read_start);
+            }
+            _ => return rounded,
+        }
+    }
+    Timing::Exact(Delays {
+        ticks_per_second,
+        starts,
+        read,
+    })
+}
+
+/// How the frames of the APNG file at `path` get their times.
+pub(crate) fn timing(path: &Path) -> io::Result<Timing> {
+    Ok(delays(path)?.map_or(Timing::AsRead, |delays| timing_of(&delays)))
+}
+
+/// The delays of the `fcTL` chunks of the file at `path`, as numerator and denominator in file
+/// order. The file's other chunks are skipped unread. `None` for a file that is no PNG. A file
+/// whose chunks end early gives the delays up to there, as FFmpeg reads the frames up to there.
+fn delays(path: &Path) -> io::Result<Option<Vec<(u16, u16)>>> {
+    let mut file = BufReader::new(File::open(path)?);
+    let mut signature = [0; SIGNATURE.len()];
+    if file.read_exact(&mut signature).is_err() || signature != SIGNATURE {
+        return Ok(None);
+    }
+    let mut delays = Vec::new();
+    loop {
+        let mut header = [0; CHUNK_HEADER_LENGTH];
+        if file.read_exact(&mut header).is_err() {
+            return Ok(Some(delays));
+        }
+        let length = u32::from_be_bytes([header[0], header[1], header[2], header[3]]);
+        match &header[4..] {
+            b"IEND" => return Ok(Some(delays)),
+            b"fcTL" if length == FRAME_CONTROL_LENGTH => {
+                let mut data = [0; FRAME_CONTROL_LENGTH as usize];
+                if file.read_exact(&mut data).is_err() {
+                    return Ok(Some(delays));
+                }
+                let at = |offset: usize| u16::from_be_bytes([data[offset], data[offset + 1]]);
+                delays.push((at(DELAY_OFFSET), at(DELAY_OFFSET + 2)));
+                file.seek_relative(CRC_LENGTH)?;
+            }
+            _ => file.seek_relative(i64::from(length) + CRC_LENGTH)?,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn delays_ffmpeg_holds_keep_its_times() {
+        assert_eq!(
+            timing_of(&[(1, 10), (1, 100), (7, 1000), (1, 0)]),
+            Timing::AsRead
+        );
+    }
+
+    #[test]
+    fn a_thirtieth_of_a_second_is_exact_in_thirtieths() {
+        let Timing::Exact(delays) = timing_of(&[(1, 30); 31]) else {
+            panic!("1/30 s is not exact in FFmpeg's ticks");
+        };
+        assert_eq!(delays.ticks_per_second, 30);
+        assert_eq!(
+            delays.frame(0),
+            Some(FrameTime {
+                read: (0, 3333),
+                exact: (0, 1)
+            })
+        );
+        // Frame 30 starts at exactly 1 s, where FFmpeg puts it at 0.9999 s.
+        assert_eq!(
+            delays.frame(30),
+            Some(FrameTime {
+                read: (99_990, 3333),
+                exact: (30, 1)
+            })
+        );
+        assert_eq!(delays.frame(31), None);
+    }
+
+    #[test]
+    fn a_frame_takes_its_exact_time_only_at_the_time_ffmpeg_read_for_it() {
+        let Timing::Exact(delays) = timing_of(&[(1, 30); 3]) else {
+            panic!("1/30 s is not exact in FFmpeg's ticks");
+        };
+        assert_eq!(delays.time_of(1, Some(3333), 3333), Ok((1, 1)));
+        for (index, pts, duration) in [
+            (1, Some(3334), 3333),
+            (1, Some(3333), 3334),
+            (1, None, 3333),
+            (3, Some(9999), 3333),
+        ] {
+            let problem = delays
+                .time_of(index, pts, duration)
+                .expect_err("a frame FFmpeg read at another time");
+            assert_eq!(problem, TimestampProblem::DelayNotAsRead);
+            assert_eq!(
+                problem.to_string(),
+                "the frame's delay in the file does not match the time FFmpeg read for the frame"
+            );
+        }
+    }
+
+    #[test]
+    fn mixed_delays_share_the_least_common_time_base() {
+        let Timing::Exact(delays) = timing_of(&[(1, 30), (1, 25), (7, 1000), (1, 3)]) else {
+            panic!("the delays are not exact in FFmpeg's ticks");
+        };
+        assert_eq!(delays.ticks_per_second, 3000);
+        let exact: Vec<(i64, i64)> = (0..4)
+            .map(|index| delays.frame(index).expect("a frame").exact)
+            .collect();
+        assert_eq!(exact, [(0, 100), (100, 120), (220, 21), (241, 1000)]);
+        // As FFmpeg 8.1.3 reads the same delays: 0, 3333, 7333, 8033, each rounded on its own.
+        let read: Vec<(i64, i64)> = (0..4)
+            .map(|index| delays.frame(index).expect("a frame").read)
+            .collect();
+        assert_eq!(read, [(0, 3333), (3333, 4000), (7333, 700), (8033, 33_333)]);
+    }
+
+    #[test]
+    fn a_zero_delay_is_one_frame_at_15_frames_per_second() {
+        let Timing::Exact(delays) = timing_of(&[(0, 30), (1, 0), (3, 7)]) else {
+            panic!("3/7 s is not exact in FFmpeg's ticks");
+        };
+        assert_eq!(delays.ticks_per_second, 2100);
+        let exact: Vec<(i64, i64)> = (0..3)
+            .map(|index| delays.frame(index).expect("a frame").exact)
+            .collect();
+        assert_eq!(exact, [(0, 140), (140, 21), (161, 900)]);
+        let read: Vec<(i64, i64)> = (0..3)
+            .map(|index| delays.frame(index).expect("a frame").read)
+            .collect();
+        assert_eq!(read, [(0, 6667), (6667, 1000), (7667, 42_857)]);
+    }
+
+    #[test]
+    fn delays_no_32_bit_time_base_holds_keep_ffmpegs_times() {
+        // 65,521 and 65,519 are prime, so their least common multiple is above 2^31.
+        assert_eq!(timing_of(&[(1, 65_521), (1, 65_519)]), Timing::Rounded(2));
+        // 46,337 and 46,327 are prime too, and their product is just below 2^31.
+        let Timing::Exact(delays) = timing_of(&[(1, 46_337), (1, 46_327)]) else {
+            panic!("a time base below 2^31 holds both delays");
+        };
+        assert_eq!(delays.ticks_per_second, 2_146_654_199);
+    }
+}

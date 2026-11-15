@@ -15,9 +15,10 @@ rule is tested through the library's public functions.
 ## Command tests
 
 The tests of `psecheck-cli` write their inputs as animated PNG files with
-`crates/psecheck-cli/tests/support/mod.rs`, which keeps the frame times on the exact grid, and use
-the decoder's fixtures for damaged files and for what the decoder decides. Why:
-[ADR 0109](../adr/0109-command-tests-write-animated-png-inputs.md).
+`crates/psecheck-cli/tests/support/mod.rs`, which gives each frame a delay of exactly one frame,
+and use the decoder's fixtures for damaged files and for what the decoder decides. Why:
+[ADR 0109](../adr/0109-command-tests-write-animated-png-inputs.md) and
+[ADR 0170](../adr/0170-animated-png-delays-reach-the-analysis-at-their-stored-fraction.md).
 
 - A new exit-code case gets a test that asserts the code, an empty standard output and the
   reason on standard error. `assert_no_verdict` does all three for code 2.

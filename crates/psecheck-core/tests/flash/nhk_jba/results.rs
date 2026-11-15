@@ -302,7 +302,7 @@ fn the_rule_set_names_its_edition_and_analysis_version() {
     let result = result(&still.definition());
     assert_eq!(result.rule_set.standard, "NHK/JBA guideline");
     assert_eq!(result.rule_set.edition, "revision of 1 April 2020");
-    assert_eq!(result.rule_set.analysis_version, 3);
+    assert_eq!(result.rule_set.analysis_version, 4);
     assert!(!result.rule_set.provisional);
 }
 

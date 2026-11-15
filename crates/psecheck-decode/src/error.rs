@@ -70,6 +70,9 @@ pub enum TimestampProblem {
     /// A looping animated image has a last frame without a duration, so the time at which the
     /// loop starts again is unknown.
     LoopLengthUnknown,
+    /// The delay an animated PNG states for the frame does not round to the time FFmpeg read for
+    /// it, so the two do not count the same frames.
+    DelayNotAsRead,
 }
 
 impl fmt::Display for TimestampProblem {
@@ -102,6 +105,9 @@ impl fmt::Display for TimestampProblem {
             }
             Self::LoopLengthUnknown => formatter.write_str(
                 "the last frame of the looping image has no duration, so the loop has no length",
+            ),
+            Self::DelayNotAsRead => formatter.write_str(
+                "the frame's delay in the file does not match the time FFmpeg read for the frame",
             ),
         }
     }

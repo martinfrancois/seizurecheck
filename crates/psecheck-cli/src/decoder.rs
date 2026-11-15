@@ -30,6 +30,18 @@ pub fn interpretations(
         ));
     }
     found.extend(placed_by_decoding_time(notes, clock));
+    if notes.rounded_frame_delays > 0 {
+        found.push(interpretation(
+            "frame-delays-rounded",
+            format!(
+                "{} of the animated PNG {} rounded to 1/100,000 s, because no time base of 32 \
+                 bits holds every delay of the file exactly.",
+                count(notes.rounded_frame_delays, "frame delay", "frame delays"),
+                were(notes.rounded_frame_delays)
+            ),
+            "docs/adr/0170-animated-png-delays-reach-the-analysis-at-their-stored-fraction.md",
+        ));
+    }
     if notes.transparent_frames > 0 {
         found.push(interpretation(
             "transparent-pixels-on-a-white-backdrop",
@@ -279,6 +291,7 @@ mod tests {
                 first: at(21_600),
                 last: at(2_304_000),
             }),
+            rounded_frame_delays: 6,
         };
         assert_eq!(
             ids(&notes),
@@ -286,6 +299,7 @@ mod tests {
                 "colour-without-a-tag",
                 "frames-without-a-stored-time",
                 "frame-times-from-the-decoding-times",
+                "frame-delays-rounded",
                 "transparent-pixels-on-a-white-backdrop",
                 "animated-image-repeated-as-a-loop",
                 "frames-in-another-field-order",

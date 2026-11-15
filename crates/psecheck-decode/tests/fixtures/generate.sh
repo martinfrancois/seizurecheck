@@ -213,6 +213,12 @@ RATE=10 encode apng-rgba-8.apng rgba 16x8 3 -f apng -plays 0
 RATE=10 encode apng-gray-8.apng gray 16x8 3 -f apng -plays 0
 # No container holds 16-bit grey with opacity as raw video. PNG stores it high byte first.
 RATE=10 encode apng-graya-16.apng ya16be 16x8 3 -f apng -plays 0
+# 31 frames with a delay of 1/30 s each, which FFmpeg reads as 3,333 ticks of 1/100,000 s:
+# frame 30 starts at exactly 1 s, where FFmpeg puts it at 0.9999 s.
+mapfile -t four_times < <(printf '%s\n' -stream_loop 3; raw rgb24 16x8 30)
+log apng-delays-of-a-thirtieth.apng
+ff "${four_times[@]}" -frames:v 31 -an -threads 1 -map_metadata -1 -fflags +bitexact \
+  -flags:v +bitexact -f apng -plays 0 "$media/apng-delays-of-a-thirtieth.apng"
 RATE=10 encode webp-rgba.webp rgba 16x8 3 -c:v libwebp_anim -lossless 1 -loop 0
 # An AVIF image sequence. The file also holds its first picture as a still image, in a
 # stream of its own.
@@ -315,6 +321,9 @@ truncated "$mp4" "$offset" damaged-truncated-before-last-frame.mp4
 packet "$mp4" 0
 truncated "$mp4" $((offset + size / 2)) damaged-truncated-in-first-frame.mp4
 truncated "$mkv" $(($(stat -c %s "$mkv") - 10)) damaged-truncated.mkv
+# An animated PNG ends with an IEND chunk of 12 bytes. Without it FFmpeg reads every frame.
+apng="$media/apng-delays-of-a-thirtieth.apng"
+truncated "$apng" $(($(stat -c %s "$apng") - 12)) unnoticed-apng-without-an-end.apng
 # In MP4 a frame starts with the length of its first unit, and the changed byte makes that
 # length larger than the frame.
 packet "$mp4" 4

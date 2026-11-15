@@ -399,6 +399,54 @@ fn what_the_decoder_decided_is_listed_as_an_interpretation() {
 }
 
 #[test]
+fn animated_png_delays_no_time_base_holds_are_listed_as_rounded() {
+    // 65,521 and 65,519 are prime, so no time base of 32 bits holds both delays.
+    let path = scratch("animated_png_delays_no_time_base_holds").join("rounded.apng");
+    let file = fs::File::create(&path).expect("the test input is created");
+    let mut encoder = png::Encoder::new(std::io::BufWriter::new(file), 16, 8);
+    encoder.set_color(png::ColorType::Rgb);
+    encoder
+        .set_animated(2, 0)
+        .expect("an animation of two frames");
+    let mut writer = encoder.write_header().expect("the PNG header is written");
+    for (picture, (numerator, denominator)) in [
+        (Picture::filled(16, 8, BLACK), (65_520, 65_521)),
+        (Picture::filled(16, 8, WHITE), (65_518, 65_519)),
+    ] {
+        writer
+            .set_frame_delay(numerator, denominator)
+            .expect("a frame delay");
+        writer
+            .write_image_data(&picture.rgb)
+            .expect("the frame is written");
+    }
+    writer.finish().expect("the PNG file is complete");
+
+    let output = psecheck(["--json".as_ref(), "-".as_ref(), path.as_os_str()]);
+
+    assert!(
+        matches!(output.status.code(), Some(0 | 1)),
+        "{}",
+        stderr(&output)
+    );
+    for entry in json(&output)["rule_sets"].as_array().expect("a list") {
+        let rounded = entry["interpretations"]
+            .as_array()
+            .expect("a list of interpretations")
+            .iter()
+            .find(|interpretation| interpretation["id"] == "frame-delays-rounded")
+            .unwrap_or_else(|| panic!("{} lacks frame-delays-rounded", entry["id"]));
+        assert!(
+            rounded["title"]
+                .as_str()
+                .expect("a title")
+                .starts_with("2 frame delays of the animated PNG were rounded to 1/100,000 s"),
+            "{rounded}"
+        );
+    }
+}
+
+#[test]
 fn the_summary_names_a_second_video_stream() {
     let output = psecheck([fixture("two-video-streams.mkv").as_os_str()]);
 

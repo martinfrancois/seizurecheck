@@ -2,7 +2,7 @@
 
 use std::time::Duration;
 
-use psecheck_core::frame::{Frame, Pixels};
+use psecheck_core::frame::{Frame, Pixels, TimeBase};
 use psecheck_decode::{Backdrop, Options, VideoFile};
 
 use crate::{fixture, frames, once, open};
@@ -61,6 +61,61 @@ fn the_loop_tail_can_be_set() {
         times,
         (0..13).map(|frame| frame * 10_000).collect::<Vec<i64>>()
     );
+}
+
+#[test]
+fn animated_png_delays_keep_the_fraction_the_file_states() {
+    // 31 frames with a delay of 1/30 s each. FFmpeg reads each as 3,333 ticks of 1/100,000 s,
+    // which would put frame 30 at 0.9999 s.
+    let mut video = open("apng-delays-of-a-thirtieth.apng", &once());
+    assert_eq!(video.info().time_base, TimeBase::new(1, 30).unwrap());
+    let times: Vec<i64> = video
+        .by_ref()
+        .map(|frame| frame.unwrap().timestamp().pts)
+        .collect();
+    assert_eq!(times, (0..31).collect::<Vec<i64>>());
+    assert_eq!(video.end().map(|end| end.pts), Some(31));
+    assert_eq!(video.notes().rounded_frame_delays, 0);
+}
+
+#[test]
+fn animated_png_delays_stay_exact_in_a_file_without_its_end() {
+    // FFmpeg reads every frame of an animated PNG that lacks its IEND chunk, so the decoder
+    // takes the delays up to where the file ends.
+    let mut video = open("unnoticed-apng-without-an-end.apng", &once());
+    assert_eq!(video.info().time_base, TimeBase::new(1, 30).unwrap());
+    let times: Vec<i64> = video
+        .by_ref()
+        .map(|frame| frame.unwrap().timestamp().pts)
+        .collect();
+    assert_eq!(times, (0..31).collect::<Vec<i64>>());
+}
+
+#[test]
+fn animated_png_delays_ffmpeg_reads_exactly_keep_its_times() {
+    // Delays of 1/10 s are 10,000 ticks of 1/100,000 s each.
+    let mut video = open("apng-rgb-8.apng", &once());
+    assert_eq!(video.info().time_base, TimeBase::new(1, 100_000).unwrap());
+    let times: Vec<i64> = video
+        .by_ref()
+        .map(|frame| frame.unwrap().timestamp().pts)
+        .collect();
+    assert_eq!(times, [0, 10_000, 20_000]);
+    assert_eq!(video.notes().rounded_frame_delays, 0);
+}
+
+#[test]
+fn animated_png_delays_stay_exact_in_a_loop() {
+    // Each pass lasts 31/30 s, so the second pass starts at exactly 31 ticks of 1/30 s.
+    let options = Options {
+        loop_tail: Duration::from_secs(1),
+        ..Options::default()
+    };
+    let times: Vec<i64> = frames("apng-delays-of-a-thirtieth.apng", &options)
+        .iter()
+        .map(|frame| frame.timestamp().pts)
+        .collect();
+    assert_eq!(times, (0..61).collect::<Vec<i64>>());
 }
 
 #[test]

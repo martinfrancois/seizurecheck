@@ -106,4 +106,8 @@ pub struct Notes {
     /// that repeats the one before this way, so the frame before stays on screen until the
     /// time of the next frame. In any other codec such a packet is an error.
     pub packets_without_data: u64,
+    /// Frames of an animated PNG whose delay FFmpeg rounds to 1/100,000 s and that keep that
+    /// rounded time, because no time base that fits 32 bits holds every delay of the file. Why:
+    /// `docs/adr/0170-animated-png-delays-reach-the-analysis-at-their-stored-fraction.md`.
+    pub rounded_frame_delays: u64,
 }

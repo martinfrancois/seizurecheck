@@ -149,8 +149,8 @@ pub const BLACK: [u8; 3] = [0, 0, 0];
 pub const WHITE: [u8; 3] = [255, 255, 255];
 pub const GREY: [u8; 3] = [128, 128, 128];
 
-/// Writes the pictures as an animated PNG that shows each for about `1 / frames_per_second`
-/// seconds, as [`Apng`] says, and loops for ever. PNG is lossless, so the decoder gives back exactly these samples, which
+/// Writes the pictures as an animated PNG that shows each for `1 / frames_per_second` seconds and
+/// loops for ever. PNG is lossless, so the decoder gives back exactly these samples, which
 /// `the_test_inputs_decode_to_the_samples_they_were_written_with` shows.
 pub fn write_apng<'a>(
     path: &Path,
@@ -168,24 +168,15 @@ pub fn write_apng<'a>(
     apng.finish();
 }
 
-/// The unit of the frame delays: FFmpeg reads an animated PNG in ticks of 1/100,000 s, so a
-/// delay in these units becomes a whole number of ticks.
-const DELAY_UNITS_PER_SECOND: u64 = 50_000;
-
-/// An animated PNG being written one frame at a time. A single picture is written as a plain
-/// PNG.
-///
-/// A delay of 1/30 s would reach the analysis as 3,333 ticks, so 30 frames would last 0.9999 s
-/// and a count at the edge of one second would change. Each delay is therefore the difference of
-/// two frame times rounded to the delay unit: every frame is shown within 10 microseconds of its
-/// time on the exact grid, and any `frames_per_second` frames last exactly one second.
+/// An animated PNG being written one frame at a time, each frame with a delay of
+/// `1 / frames_per_second` seconds, which the decoder reads at that fraction. A single picture
+/// is written as a plain PNG.
 pub struct Apng {
     width: u32,
     height: u32,
-    frames_per_second: u64,
+    frames_per_second: u16,
     /// A plain PNG has no delay to set.
     animated: bool,
-    written: u64,
     writer: png::Writer<BufWriter<File>>,
 }
 
@@ -210,33 +201,22 @@ impl Apng {
         Self {
             width,
             height,
-            frames_per_second: u64::from(frames_per_second),
+            frames_per_second,
             animated: frames > 1,
-            written: 0,
             writer: encoder.write_header().expect("the PNG header is written"),
         }
     }
 
-    /// When frame `index` starts, in delay units, rounded to the nearest unit.
-    fn start(&self, index: u64) -> u64 {
-        (2 * index * DELAY_UNITS_PER_SECOND + self.frames_per_second) / (2 * self.frames_per_second)
-    }
-
     pub fn push(&mut self, picture: &Picture) {
         assert_eq!((picture.width, picture.height), (self.width, self.height));
-        let delay = self.start(self.written + 1) - self.start(self.written);
         if self.animated {
             self.writer
-                .set_frame_delay(
-                    u16::try_from(delay).expect("a delay below 1.3 s"),
-                    u16::try_from(DELAY_UNITS_PER_SECOND).expect("a unit that fits"),
-                )
+                .set_frame_delay(1, self.frames_per_second)
                 .expect("a frame delay");
         }
         self.writer
             .write_image_data(&picture.rgb)
             .expect("the frame is written");
-        self.written += 1;
     }
 
     pub fn finish(self) {

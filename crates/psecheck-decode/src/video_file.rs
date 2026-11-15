@@ -6,9 +6,12 @@ use std::time::Duration;
 
 use psecheck_core::frame::{FieldOrder, Frame, FrameError, FrameFormat, Timestamp};
 
+use crate::apng::{self, Delays, Timing};
 use crate::colour::{self, Components, Tags};
 use crate::error::{DecodeError, Position, TimestampProblem};
-use crate::ffi::{Fault, FrameFacts, Layout, OpenFault, Picture, Source, StatedFieldOrder};
+use crate::ffi::{
+    Fault, FrameFacts, Layout, OpenFault, Picture, Source, StatedFieldOrder, StreamFacts,
+};
 use crate::info::{Notes, PlacedFrames, Rational, VideoInfo};
 use crate::picture::{Backdrop, BackdropLevels, Plan};
 use crate::timing::{Clock, StoredTime};
@@ -100,6 +103,8 @@ pub struct VideoFile {
     pass_frames: u64,
     looping: Option<Loop>,
     notes: Notes,
+    /// The exact times of an animated PNG whose delays FFmpeg rounds.
+    delays: Option<Delays>,
 }
 
 fn field_order(facts: &FrameFacts) -> FieldOrder {
@@ -130,6 +135,28 @@ fn open_source(path: &Path, stream: Option<usize>) -> Result<Source, DecodeError
         OpenFault::NoDecoder(codec) => DecodeError::UnsupportedCodec { codec },
         OpenFault::Damaged(fault) => damaged(0, fault),
     })
+}
+
+/// The clock of the file's frames, and how an animated PNG gets its frame times.
+fn clock_of(
+    path: &Path,
+    facts: &StreamFacts,
+    start: Position,
+) -> Result<(Clock, Timing), DecodeError> {
+    let timing = if facts.container == "apng" {
+        apng::timing(path).map_err(|error| DecodeError::Open {
+            path: path.to_path_buf(),
+            message: error.to_string(),
+        })?
+    } else {
+        Timing::AsRead
+    };
+    let (time_base, frame_rate) = timing.clock_base(facts.time_base, facts.frame_rate);
+    let clock = Clock::new(time_base, frame_rate).map_err(|problem| DecodeError::Timestamp {
+        position: start,
+        problem,
+    })?;
+    Ok((clock, timing))
 }
 
 /// A duration in ticks of a time base, rounded up.
@@ -166,12 +193,7 @@ impl VideoFile {
             frame: 0,
             byte: None,
         };
-        let clock = Clock::new(facts.time_base, facts.frame_rate).map_err(|problem| {
-            DecodeError::Timestamp {
-                position: start,
-                problem,
-            }
-        })?;
+        let (clock, timing) = clock_of(&path, &facts, start)?;
         let picture = source
             .next_picture()
             .map_err(|fault| damaged(0, fault))?
@@ -253,8 +275,10 @@ impl VideoFile {
             looping: None,
             notes: Notes {
                 packets_without_data,
+                rounded_frame_delays: timing.rounded(),
                 ..Notes::default()
             },
+            delays: timing.exact(),
         };
         file.first = file.frame(&picture)?;
         Ok(file)
@@ -348,20 +372,37 @@ impl VideoFile {
         Ok(())
     }
 
+    /// The time FFmpeg read for a picture, or the exact time the file states for it when FFmpeg
+    /// rounds the delays.
+    fn stored_time(&self, facts: &FrameFacts) -> Result<StoredTime, TimestampProblem> {
+        let Some(delays) = &self.delays else {
+            return Ok(StoredTime {
+                pts: facts.pts,
+                best_effort: facts.best_effort,
+                duration: facts.duration,
+            });
+        };
+        let (start, duration) = delays.time_of(self.pass_frames, facts.pts, facts.duration)?;
+        Ok(StoredTime {
+            pts: Some(start),
+            best_effort: Some(start),
+            duration,
+        })
+    }
+
     /// Turns a decoded picture into a frame. `None` means the picture starts after the end of
     /// the loop tail.
     fn frame(&mut self, picture: &Picture) -> Result<Option<Frame>, DecodeError> {
         self.check_unchanged(picture)?;
         let facts = picture.facts();
         let position = self.here();
+        let stored = self
+            .stored_time(facts)
+            .map_err(|problem| DecodeError::Timestamp { position, problem })?;
         // The clock moves on only for a frame that is yielded.
         let mut clock = self.clock.clone();
         let pts = clock
-            .stamp(StoredTime {
-                pts: facts.pts,
-                best_effort: facts.best_effort,
-                duration: facts.duration,
-            })
+            .stamp(stored)
             .map_err(|problem| DecodeError::Timestamp { position, problem })?;
         if self.looping.is_some_and(|looping| pts >= looping.stop) {
             return Ok(None);

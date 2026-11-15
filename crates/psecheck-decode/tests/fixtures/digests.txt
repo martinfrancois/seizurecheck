@@ -1,3 +1,4 @@
+f55719365336e0b1dedb83b6425a3bb1af1fb8fabad3111e5a8c2bab637f3ceb  apng-delays-of-a-thirtieth.apng
 22db87d966605c175bb6b500619bb7b044f6c2c64108c14b9742219ee89fc110  apng-gray-8.apng
 2d89cfee95cc4c21d7cef7a77147d559379861a29066292afbbcda7742906b96  apng-graya-16.apng
 24652c5a1c5af940cf414b43e48a07cb8892907d134663124687e2ae3b4d3a75  apng-rgb-16.apng
@@ -134,6 +135,7 @@ d3f14d221006937734f6838a4ace52166f28a27b474bf24ebce995d6132fa176  times-repeat-a
 d3f14d221006937734f6838a4ace52166f28a27b474bf24ebce995d6132fa176  times-step-back-after-key-frames.mp4
 refused  times-step-back-at-a-join.mkv
 ae96affa43ec259fdfb1f1a777f6a42c74279367c1fa0c37e94c03a334eee7a0  two-video-streams.mkv
+f55719365336e0b1dedb83b6425a3bb1af1fb8fabad3111e5a8c2bab637f3ceb  unnoticed-apng-without-an-end.apng
 45057a22e355da959184e507250ab91b10cbd906cce4e5a1030701dd1e3c0a22  unnoticed-cut-at-a-frame-boundary.h264
 80262962b7a3d1c6c9c5fba2f255822c6830d09eb44fcd1bc3bf12cc49deef67  unnoticed-missing-frame-nothing-depends-on.h264
 refused  unsupported-gbrpf32le.nut

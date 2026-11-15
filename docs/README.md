@@ -228,6 +228,8 @@ Platform, language and decoding:
 - [ADR 0169](adr/0169-a-frame-time-that-does-not-rise-takes-its-decoding-time-one-frame-on.md): a
   frame time that repeats or steps back takes its decoding time when that is one frame on, or ends
   the decoding
+- [ADR 0170](adr/0170-animated-png-delays-reach-the-analysis-at-their-stored-fraction.md):
+  animated PNG delays reach the analysis at the fraction the file states
 
 Evidence and publication:
 
