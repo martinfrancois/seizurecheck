@@ -114,6 +114,25 @@ pub(crate) fn grouped(value: u64) -> String {
     text
 }
 
+/// "a" or "an" before `number` as the report writes it in digits: "an" where the number is said
+/// with a vowel first, as 8, 11, 18, 80 to 89 and 800 to 899 are, and so are the thousands and
+/// millions that start with them, such as "an 11 x 8 pixel window".
+pub(crate) fn indefinite_article(number: u32) -> &'static str {
+    let mut leading = number;
+    while leading >= 1000 {
+        leading /= 1000;
+    }
+    let mut first_digit = leading;
+    while first_digit >= 10 {
+        first_digit /= 10;
+    }
+    if leading == 11 || leading == 18 || first_digit == 8 {
+        "an"
+    } else {
+        "a"
+    }
+}
+
 /// A limit and the values that fail it, such as `the limit is 6; more than 6 fails` or
 /// `the limit is 25%; 25% or more fails`. Both halves show, because "more than 6" alone reads as
 /// if 6 were allowed to be passed.
@@ -133,7 +152,7 @@ pub(crate) fn failing(comparison: Comparison, limit: &str) -> String {
 mod tests {
     use std::num::NonZeroU64;
 
-    use super::{against, grouped, number, percent_rounded_down, time};
+    use super::{against, grouped, indefinite_article, number, percent_rounded_down, time};
     use crate::model::{Number, Time};
 
     fn at(numerator: u64, denominator: u64) -> Time {
@@ -208,6 +227,18 @@ mod tests {
         assert_eq!(percent(10_000, 10_000), "100");
         assert_eq!(percent(0, 7), "0");
         assert_eq!(percent(u64::MAX, u64::MAX), "100");
+    }
+
+    #[test]
+    fn an_goes_before_a_number_said_with_a_vowel_first() {
+        for number in [8, 11, 18, 80, 89, 800, 899, 8_000, 11_000, 18_500, 85_000] {
+            assert_eq!(indefinite_article(number), "an", "{number}");
+        }
+        for number in [
+            1, 7, 10, 12, 17, 19, 20, 79, 90, 100, 110, 180, 341, 1_100, 1_800,
+        ] {
+            assert_eq!(indefinite_article(number), "a", "{number}");
+        }
     }
 
     #[test]

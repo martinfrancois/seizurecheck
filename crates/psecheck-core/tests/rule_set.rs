@@ -880,6 +880,40 @@ fn short_name(id: RuleSetId) -> &'static str {
     }
 }
 
+/// One row of the table of interpretations in the record, cell by cell.
+struct RecordRow {
+    id: String,
+    applied_reading: String,
+    class: String,
+    source: String,
+    rule_sets: Vec<String>,
+}
+
+/// The rows of the table of interpretations in the record.
+fn record_rows() -> Vec<RecordRow> {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../..")
+        .join(LENIENT_READINGS_RECORD);
+    let record = std::fs::read_to_string(path).expect("the record is readable");
+    record
+        .lines()
+        .filter(|line| line.starts_with("| `"))
+        .map(|line| {
+            let cells: Vec<&str> = line.trim_matches('|').split(" | ").map(str::trim).collect();
+            let [id, applied_reading, _, class, source, sets] = cells[..] else {
+                panic!("a row of six cells: {line}");
+            };
+            RecordRow {
+                id: id.trim_matches('`').to_owned(),
+                applied_reading: applied_reading.to_owned(),
+                class: class.to_owned(),
+                source: source.to_owned(),
+                rule_sets: sets.split(", ").map(str::to_owned).collect(),
+            }
+        })
+        .collect()
+}
+
 /// One row of the table: an interpretation, the class of its lenient reading, the file name
 /// of its record, and the rule sets it has that class under, in the order of `RULE_SETS`.
 type ClassRow = (String, String, String, Vec<String>);
@@ -906,28 +940,16 @@ fn the_record_gives_every_interpretation_the_class_the_code_gives_it() {
             }
         }
     }
-    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../..")
-        .join(LENIENT_READINGS_RECORD);
-    let record = std::fs::read_to_string(path).expect("the record is readable");
-    let from_record: Vec<ClassRow> = record
-        .lines()
-        .filter(|line| line.starts_with("| `"))
-        .map(|line| {
-            let cells: Vec<&str> = line.trim_matches('|').split(" | ").map(str::trim).collect();
-            let [id, _, _, class, source, sets] = cells[..] else {
-                panic!("a row of six cells: {line}");
-            };
-            let file = source
+    let from_record: Vec<ClassRow> = record_rows()
+        .into_iter()
+        .map(|row| {
+            let file = row
+                .source
                 .split_once("](")
                 .and_then(|(_, rest)| rest.strip_suffix(')'))
-                .unwrap_or_else(|| panic!("a link to the record: {line}"));
-            (
-                id.trim_matches('`').to_owned(),
-                class.to_owned(),
-                file.to_owned(),
-                sets.split(", ").map(str::to_owned).collect(),
-            )
+                .unwrap_or_else(|| panic!("a link to the record: {}", row.source))
+                .to_owned();
+            (row.id, row.class, file, row.rule_sets)
         })
         .collect();
     let sorted = |mut rows: Vec<ClassRow>| {
@@ -939,5 +961,43 @@ fn the_record_gives_every_interpretation_the_class_the_code_gives_it() {
         sorted(from_code),
         "the table of {LENIENT_READINGS_RECORD} and the classes in the code differ. Each \
          interpretation needs a class in the code and a row per class in the table."
+    );
+}
+
+/// One row of the table by its reading: an interpretation, the reading psecheck applies in the
+/// words of the column "Applied reading", and the rule sets it has that reading under.
+type ReadingRow = (String, String, Vec<String>);
+
+#[test]
+fn the_record_gives_every_interpretation_the_applied_reading_the_code_gives_it() {
+    // A report names an interpretation in a sentence by these words, see
+    // `docs/adr/0166-report-sentences-name-an-interpretation-by-its-reading.md`, so the table
+    // is the one place they are written for a reader.
+    let mut from_code: Vec<ReadingRow> = Vec::new();
+    for rule_set in RULE_SETS {
+        for interpretation in rule_set.all_interpretations() {
+            let applied = rule_set.applied_reading_of(interpretation).to_owned();
+            let name = short_name(rule_set.id).to_owned();
+            match from_code
+                .iter_mut()
+                .find(|(id, reading, _)| *id == interpretation.id && *reading == applied)
+            {
+                Some((_, _, sets)) => sets.push(name),
+                None => from_code.push((interpretation.id.to_owned(), applied, vec![name])),
+            }
+        }
+    }
+    let from_record: Vec<ReadingRow> = record_rows()
+        .into_iter()
+        .map(|row| (row.id, row.applied_reading, row.rule_sets))
+        .collect();
+    let sorted = |mut rows: Vec<ReadingRow>| {
+        rows.sort();
+        rows
+    };
+    assert_eq!(
+        sorted(from_record),
+        sorted(from_code),
+        "the table of {LENIENT_READINGS_RECORD} and the applied readings in the code differ"
     );
 }

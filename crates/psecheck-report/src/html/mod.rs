@@ -16,8 +16,8 @@ use base64::Engine as _;
 
 use crate::ReportError;
 use crate::model::{
-    Area, Failure, FailureKind, Measurement, PhotometricModel, Report, RuleSetResult, Time,
-    TimeRange, ViewingCondition, Warning, Window,
+    Area, Failure, FailureKind, Interpretation, Measurement, PhotometricModel, Report,
+    RuleSetResult, Time, TimeRange, ViewingCondition, Warning, Window,
 };
 
 /// A still frame from a failure, decoded by the caller. The report never decodes video.
@@ -175,11 +175,13 @@ impl Failure {
     }
 
     /// Which interpretations the failure rests on in the words of the HTML report, for example
-    /// "This failure rests on nine-frames-are-360-ms alone: under its lenient reading, psecheck
-    /// would not report it."
+    /// "This failure rests on one interpretation alone, and under its lenient reading psecheck
+    /// would not report it: the 9 frames are 360 ms, 9 frames at 25 frames per second
+    /// (nine-frames-are-360-ms)." `interpretations` is the list of the failure's rule set, which
+    /// gives the words each interpretation is named by.
     #[must_use]
-    pub fn lenient_readings_in_words(&self) -> String {
-        view::lenient_readings(self)
+    pub fn lenient_readings_in_words(&self, interpretations: &[Interpretation]) -> String {
+        view::lenient_readings(self, interpretations)
     }
 
     /// What the HTML report says of a failure whose clause is a recommendation, or `None`.

@@ -24,7 +24,7 @@
     "schema_version": {
       "description": "The version of this schema, MAJOR.MINOR. The major number goes up with a breaking change, the minor number with an addition.",
       "type": "string",
-      "const": "2.3"
+      "const": "2.4"
     },
     "time_range": {
       "description": "The part of the file the verdicts cover, or null when they cover the whole file. Added in\nschema version 2.0.",
@@ -511,6 +511,10 @@
       "description": "A named, documented choice of a measurable value where a standard bans something without\nsaying how to measure it.",
       "type": "object",
       "properties": {
+        "applied_reading": {
+          "description": "The reading psecheck applies, in a few words that fit into a sentence, such as \"sRGB\ncurve on a screen with white at 200 cd/m2\". The sentences of the HTML report and the\nsummary name the interpretation by these words, with its identifier after them. Added in\nschema version 2.4.",
+          "type": "string"
+        },
         "id": {
           "description": "Stable identifier.",
           "type": "string"
@@ -531,6 +535,7 @@
       "required": [
         "id",
         "title",
+        "applied_reading",
         "record",
         "lenient_reading"
       ]
@@ -1235,7 +1240,7 @@
           "const": "extended_flashing"
         },
         {
-          "description": "The verdict is a pass under the relaxed tier of rule 1 (3) of the NHK/JBA guideline,\nrevision of 1 April 2020.",
+          "description": "The flashing of the warning's time span stays within the limits only under the relaxed\ntier of rule 1 (3) of the NHK/JBA guideline, revision of 1 April 2020. Other flashing can\nstill fail the video.",
           "type": "string",
           "const": "relaxed_tier"
         },

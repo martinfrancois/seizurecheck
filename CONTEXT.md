@@ -65,8 +65,9 @@ _Avoid_: Flash region, flashing zone
 A transition of a pixel of the flash area, in a box of the frame where the rising and the falling
 transitions of the flash area differ by a quarter of their number or less at that frame. A box is
 128 pixels a side at 1920 by 1080 and scales with the frame. Motion makes balanced transitions,
-and so do lights that are lit in turn and noise. A report says how many of the transitions of a
-failure for luminance flashes are balanced. No verdict depends on it.
+and so do areas that flash in opposite directions, lights that are lit in turn and noise. A report
+says how many of the transitions of a failure for luminance flashes are balanced. No verdict
+depends on it.
 _Avoid_: Motion share, motion score, motion transition
 
 **Red flash**:
@@ -88,10 +89,11 @@ _Avoid_: Shot change
 **Relaxed tier**:
 The limits of rule 1 (3) of the NHK/JBA guideline, which take the place of the flash limit for
 luminance flashes. Where more than a quarter of the frame has more than 3 flashes within one
-second, the video still passes while that flashing stays at 5 flashes or fewer within one second,
-at 40 cd/m2 or less, and at 2 seconds or less. On HDR content with a darker state of 160 cd/m2 or
-more, a quarter of the darker state takes the place of the 40 cd/m2. Such a pass draws a warning.
-Red flashes have no relaxed tier.
+second, that flashing stays within the limits while it has 5 flashes or fewer within one second,
+changes luminance by 40 cd/m2 or less, and lasts 2 seconds or less. On HDR content with a darker
+state of 160 cd/m2 or more, a quarter of the darker state takes the place of the 40 cd/m2.
+Flashing that stays within the limits only under the relaxed tier draws a warning, also when other
+flashing fails the video. Red flashes have no relaxed tier.
 _Avoid_: Second tier, soft limit, tolerance
 
 **Strength**:
@@ -162,8 +164,14 @@ _Avoid_: Brief pattern, flashed pattern
 
 **Interpretation**:
 A named, documented choice of a measurable value where a standard bans something without saying
-how to measure it. A verdict lists every interpretation it relied on.
+how to measure it. A verdict lists every interpretation it relied on. A report sentence names an
+interpretation by its applied reading, with its identifier in parentheses.
 _Avoid_: Assumption, heuristic, default, working value
+
+**Applied reading**:
+The reading of a standard's text, for one interpretation, that psecheck applies and that the
+verdict rests on.
+_Avoid_: Default reading, strict reading
 
 **Lenient reading**:
 The reading of a standard's text, for one interpretation, under which the fewest videos fail. The
@@ -303,9 +311,9 @@ the pattern area. A rule set's verdict is a fail exactly when it has at least on
 _Avoid_: Violation, error, hit, incident
 
 **Warning**:
-A finding of a rule set that does not change its verdict, such as extended flashing, a pass
-under the relaxed tier of the NHK/JBA guideline, or a flowing pattern over a quarter of the
-frame.
+A finding of a rule set that does not change its verdict, such as extended flashing, flashing
+that stays within the limits only under the relaxed tier of the NHK/JBA guideline, or a flowing
+pattern over a quarter of the frame.
 _Avoid_: Soft fail, caution, partial fail
 
 **Viewer warning**:

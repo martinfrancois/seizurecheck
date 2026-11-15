@@ -5,7 +5,8 @@
 //! across pixels counts like a flash, see
 //! `docs/adr/0140-motion-stays-in-the-flash-count.md`. A flash of an area
 //! turns its pixels one way at a time. Motion turns some brighter and others
-//! next to them darker, and so do lights that are lit in turn and noise. The
+//! next to them darker, and so do areas that flash in opposite directions,
+//! lights that are lit in turn and noise. The
 //! numbers here say how much of a luminance flash failure is of that second
 //! kind. A report states them. They change no verdict, failure, area or
 //! count, see

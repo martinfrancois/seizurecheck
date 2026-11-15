@@ -163,6 +163,35 @@ fn lights_in_two_groups_that_are_lit_in_turn_balance_in_full() {
     );
 }
 
+/// Whether the pixel at `column` and `row` is ink of bold text: square dots
+/// of `side` pixels in a checkerboard, which cover half of every box whose
+/// side is an even multiple of `side`.
+fn ink(column: u64, row: u64, side: u64) -> bool {
+    (column / side + row / side).is_multiple_of(2)
+}
+
+#[test]
+fn text_that_flashes_against_its_background_balances_in_full() {
+    // Black text on white turns into white text on black and back every two
+    // frames, so the text and its background flash in opposite directions.
+    // Every pixel changes, and in every box half of them turn brighter and
+    // half darker, also in the last row of boxes, 7 pixels high, whose rows
+    // of dots of 4 pixels hold as many ink as background pixels in 16
+    // columns. The seventh change is at frame 14, and 13 changes of the whole
+    // frame, 32,400 pixels each, lie from there to frame 39.
+    assert_eq!(
+        itu_r(SMALL, 40, |frame, column, row| {
+            ink(column, row, 4) != lit(frame)
+        }),
+        Reported {
+            frames: (14, 39),
+            transitions: 421_200,
+            balanced: 421_200,
+            named: true,
+        }
+    );
+}
+
 #[test]
 fn a_pan_across_a_texture_balances_for_the_most_part() {
     // Random blocks of 4 pixels that move 4 pixels to the left at every
@@ -392,6 +421,30 @@ fn every_rule_set_finds_lights_that_are_lit_in_turn_balanced_in_full() {
         (480, 270),
         60,
         |frame, column, row| in_lit_group(column, row, 2, 2, (frame / 2) % 2),
+        &RULE_SETS,
+        1,
+    );
+    for (failures, listed) in luminance_flash_failures(&analysis) {
+        for failure in failures {
+            let balanced = failure
+                .balanced_transitions
+                .expect("a failure with transitions");
+            assert_eq!(balanced.balanced, balanced.transitions, "{failure:?}");
+            assert!(names_it(&failure), "{failure:?}");
+        }
+        assert!(listed);
+    }
+}
+
+#[test]
+fn every_rule_set_names_the_interpretation_on_text_that_flashes_against_its_background() {
+    // Dots of 2 pixels on frames of 480 by 270, inverted every two frames.
+    // A box of 32 pixels holds as many ink as background pixels, and so does
+    // the last row of boxes, 14 pixels high.
+    let analysis = analysis_on_threads(
+        (480, 270),
+        60,
+        |frame, column, row| ink(column, row, 2) != lit(frame),
         &RULE_SETS,
         1,
     );

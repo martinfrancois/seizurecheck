@@ -13,7 +13,7 @@ use crate::ReportError;
 /// The version of the JSON report's schema, `MAJOR.MINOR`. A breaking change raises the major
 /// number and an addition the minor number; the rule is in
 /// `docs/adr/0060-json-report-is-a-versioned-contract-with-a-generated-schema.md`.
-pub const SCHEMA_VERSION: &str = "2.3";
+pub const SCHEMA_VERSION: &str = "2.4";
 
 /// The report of one analysis of one video file: one entry per analysed rule set, and no verdict
 /// across rule sets.
@@ -1026,8 +1026,9 @@ pub enum WarningKind {
     /// Extended flashing: flashing near the rule set's limits that fills at least 80% of a
     /// five-second span. The texts mention it and set no limit, so it never changes a verdict.
     ExtendedFlashing,
-    /// The verdict is a pass under the relaxed tier of rule 1 (3) of the NHK/JBA guideline,
-    /// revision of 1 April 2020.
+    /// The flashing of the warning's time span stays within the limits only under the relaxed
+    /// tier of rule 1 (3) of the NHK/JBA guideline, revision of 1 April 2020. Other flashing can
+    /// still fail the video.
     RelaxedTier,
     /// No pattern is over an area limit, but the patterns of a frame together are. Added in
     /// schema version 1.3.
@@ -1052,6 +1053,11 @@ pub struct Interpretation {
     pub id: String,
     /// What was chosen, in one line.
     pub title: String,
+    /// The reading psecheck applies, in a few words that fit into a sentence, such as "sRGB
+    /// curve on a screen with white at 200 cd/m2". The sentences of the HTML report and the
+    /// summary name the interpretation by these words, with its identifier after them. Added in
+    /// schema version 2.4.
+    pub applied_reading: String,
     /// Path of the decision record in the psecheck repository.
     pub record: String,
     /// What psecheck does with the interpretation's lenient reading under this rule set. Added

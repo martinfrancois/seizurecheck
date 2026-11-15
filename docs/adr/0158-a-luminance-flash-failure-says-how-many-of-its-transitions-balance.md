@@ -8,6 +8,10 @@ informed: [martinfrancois, Future maintainers and coding agents working on this 
 
 # A luminance flash failure says how many of its transitions balance
 
+Narrowed by [ADR 0166](0166-report-sentences-name-an-interpretation-by-its-reading.md): the words
+of `motion-counts-as-flashing` also name areas that flash in opposite directions and say that the
+verdict is a fail either way, and the HTML report points at its own still frames.
+
 ## Context and Problem Statement
 
 psecheck counts the transitions of every pixel, so fast motion can fail a video that does not

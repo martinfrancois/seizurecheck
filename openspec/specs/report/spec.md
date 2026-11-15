@@ -15,7 +15,7 @@ every JSON report SHALL be valid against it.
 #### Scenario: A report is written
 
 - **WHEN** a report is written as JSON
-- **THEN** its `schema_version` is `2.2`
+- **THEN** its `schema_version` is `2.4`
 - **AND** the document is valid against the JSON Schema in the repository
 
 #### Scenario: The model changes without the schema
@@ -629,11 +629,12 @@ highest count of the failures that cover it.
 
 ### Requirement: The limit and the warnings in words
 
-The HTML report SHALL say, for a failure whose limit is not the flash limit or the area limit of
-a pattern, which limit it broke, in words such as "Limit: the strength of the relaxed tier, a run
-of more than 40 cd/m2". It SHALL say of a failure whose clause is a recommendation that the
-clause is one. It SHALL show each warning with its kind, time span, area and clause, and draw the
-limit above which a relaxed tier applies as its own line in the chart.
+The HTML report SHALL say, for a failure whose limit is not the flash limit, the limit on scene
+changes or the area limit of a pattern, which limit it broke, in words such as "Limit: the
+strength of the relaxed tier, a run of more than 40 cd/m2". It SHALL say of a failure whose
+clause is a recommendation that the clause is one. It SHALL show each warning with its kind,
+time span, area and clause, and draw the limit above which a relaxed tier applies as its own line
+in the chart.
 
 #### Scenario: A failure of the tier's duration
 
@@ -646,6 +647,7 @@ limit above which a relaxed tier applies as its own line in the chart.
 
 - **WHEN** a stationary pattern fails ISO 9241-391 5.3.1
 - **THEN** the report says that the clause is a recommendation
+
 
 ### Requirement: A failure for luminance flashes says how many of its transitions are balanced
 
@@ -690,7 +692,8 @@ SHALL say nothing about balanced transitions. The report SHALL NOT say that a fa
 - **WHEN** a failure has 1,464,000 balanced transitions of 2,400,000 and names the interpretation
   `motion-counts-as-flashing`
 - **THEN** the HTML report says under the failure that 61% of the transitions of this failure
-  are balanced, followed by the words of the interpretation
+  are balanced, followed by the words of the interpretation, which end "The still frames of this
+  report show which it is."
 
 #### Scenario: Few transitions are balanced
 
@@ -776,9 +779,16 @@ other build. Refer to ADR 0161
 ### Requirement: Interpretations relied on and their lenient readings
 
 Each rule set's entry SHALL list every interpretation its verdict relied on, with its
-identifier, a title, its record and whether its lenient reading is evaluated, applied, not
-evaluated or not there to test. The report SHALL refuse a failure or warning that names one its
-entry lacks. Refer to ADR 0014 and ADR 0165.
+identifier, a title, the reading psecheck applies, its record and whether its lenient reading is
+evaluated, applied, not evaluated or not there to test. That reading SHALL be the one in ADR
+0165's table, or for an interpretation of the decoder the one its code gives. The report SHALL refuse a failure or warning that names one its
+entry lacks. Refer to ADR 0014, ADR 0165 and ADR 0166.
+
+#### Scenario: The reading psecheck applies
+
+- **WHEN** a rule set relied on `saturated-red`
+- **THEN** its interpretation in the JSON report has `applied_reading` "a red share of at least
+  0.8"
 
 #### Scenario: A failure names an interpretation the rule set does not list
 
@@ -794,14 +804,16 @@ entry lacks. Refer to ADR 0014 and ADR 0165.
 
 Each failure SHALL give the interpretations it rests on, whether the lenient readings remove it
 together, and the readings evaluated and not evaluated for it. Each rule set SHALL give its verdict
-under the lenient readings. Refer to ADR 0165.
+under the lenient readings. The sentences of the HTML report SHALL name each interpretation by the
+reading psecheck applies, with its identifier in parentheses. Refer to ADR 0165 and ADR 0166.
 
 #### Scenario: A failure rests on an interpretation alone
 
 - **WHEN** the report is given a red flash failure of ITU-R BT.1702-3 that rests on the saturated
   red interpretation
 - **THEN** the report writes that the failure rests on it alone, and the HTML report says that
-  under its lenient reading psecheck would not report it
+  under its lenient reading psecheck would not report it: "a red share of at least 0.8
+  (saturated-red)"
 
 #### Scenario: A failure marked as resting on no interpretation it names
 
@@ -817,11 +829,48 @@ under the lenient readings. Refer to ADR 0165.
 #### Scenario: A failure that remains
 
 - **WHEN** a failure remains under every evaluated reading
-- **THEN** the HTML report names the readings psecheck does not evaluate for it and says the
-  failure can still rest on one of them
+- **THEN** the HTML report names the readings psecheck does not evaluate for it, each by the
+  reading psecheck applies with its identifier, and says the failure can still rest on one of them
 
 #### Scenario: A rule set under the lenient readings
 
 - **WHEN** a rule set fails and every failure is removed under the lenient readings
 - **THEN** the HTML report says the video would pass under the lenient readings psecheck
   evaluates for this rule set, and that the verdict is the one of the readings psecheck applies
+
+### Requirement: A failure for scene changes gives its limit with its count
+
+The HTML report SHALL give a failure for scene changes its limit with its count, and its area
+against the share of the frame that makes a frame a scene change, with no "Limit:" line.
+
+#### Scenario: A failure for scene changes
+
+- **WHEN** the whole frame changes in at least 4 scene changes within one second
+- **THEN** the report says "at least 4 scene changes in one second (the limit is 3; more than 3
+  fails)" and "100% of the frame (80% or more makes a frame a scene change)"
+- **AND** it does not say "Limit: scene changes"
+
+### Requirement: A relaxed-tier warning speaks of its own time span
+
+A relaxed-tier warning SHALL say that the flashing of its time span stays within the limits only
+under the relaxed tier. It SHALL NOT speak of the video, because other flashing can fail it.
+
+#### Scenario: A relaxed-tier warning under a fail
+
+- **WHEN** one span of a video stays within the limits only under the relaxed tier of the NHK/JBA
+  guideline and another span fails it
+- **THEN** the verdict is a fail and the warning says that the flashing in its time span stays
+  within the limits only under the tier of this rule set that allows more flashes for a short time
+- **AND** the warning does not say that the video passes
+
+### Requirement: The HTML report points at its own still frames
+
+Where the words of an interpretation name the HTML report, the HTML report SHALL name itself as
+"this report", under a failure and in its list of interpretations. The summary and the JSON report
+SHALL keep the words as the analysis gives them.
+
+#### Scenario: The motion note in the HTML report
+
+- **WHEN** a failure names `motion-counts-as-flashing`
+- **THEN** the HTML report ends its words with "The still frames of this report show which it is."
+- **AND** the JSON report ends them with "The still frames of the HTML report show which it is."

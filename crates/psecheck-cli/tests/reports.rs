@@ -46,7 +46,7 @@ fn json_to_standard_output_replaces_the_summary() {
     assert_eq!(output.status.code(), Some(1), "{}", stderr(&output));
     assert_eq!(stderr(&output), "");
     let report = json(&output);
-    assert_eq!(report["schema_version"], "2.3");
+    assert_eq!(report["schema_version"], "2.4");
     assert_eq!(schema_errors(&report), Vec::<String>::new());
     assert_eq!(report["video"]["width"], 64);
     assert_eq!(report["video"]["height"], 36);
@@ -263,6 +263,39 @@ fn a_rule_set_with_windows_gives_its_window_and_the_share_of_it() {
     assert_eq!(area["region_pixels"], 88);
     assert_eq!(area["pixels"], 88);
     assert_eq!(area["share"], 1);
+}
+
+#[test]
+fn a_window_of_11_pixels_reads_an_11_x_8_pixel_window() {
+    let directory = scratch("a_window_of_11_pixels_reads_an_11_x_8_pixel_window");
+    let video = flashing_video(&directory);
+
+    let output = psecheck([
+        "--standard".as_ref(),
+        "wcag-2-3-1".as_ref(),
+        video.as_os_str(),
+    ]);
+
+    let summary = stdout(&output);
+    assert!(
+        summary.contains("Flash area: 100% of an 11 x 8 pixel window at column 0, row 0"),
+        "{summary}"
+    );
+}
+
+#[test]
+fn the_summary_heads_the_evidence_notes_by_the_rule_sets_that_fail() {
+    let directory = scratch("the_summary_heads_the_evidence_notes_by_the_rule_sets_that_fail");
+    let video = flashing_video(&directory);
+
+    let summary = stdout(&psecheck([video.as_os_str()]));
+
+    // The note on the red distance comes with every rule set that fails, also when only its
+    // luminance flash limit failed.
+    assert!(
+        summary.contains("\nEvidence behind the limits of the rule sets that fail:\n"),
+        "{summary}"
+    );
 }
 
 #[test]

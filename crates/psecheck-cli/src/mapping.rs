@@ -221,6 +221,7 @@ fn entry(
         .map(|interpretation| report::Interpretation {
             id: interpretation.id.to_owned(),
             title: interpretation.summary.to_owned(),
+            applied_reading: rule_set.applied_reading_of(interpretation).to_owned(),
             record: interpretation.record.to_owned(),
             lenient_reading: lenient_reading(rule_set.lenient_of(interpretation)),
         })
@@ -1580,6 +1581,11 @@ mod tests {
         ("EvidenceNote", "record", "the evidence note"),
         ("Interpretation", "id", "the interpretation"),
         ("Interpretation", "summary", "the interpretation's title"),
+        (
+            "Interpretation",
+            "applied_reading",
+            "the interpretation's applied reading, through RuleSet::applied_reading_of",
+        ),
         ("Interpretation", "record", "the interpretation's record"),
         (
             "Interpretation",

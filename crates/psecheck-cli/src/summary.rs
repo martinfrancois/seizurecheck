@@ -89,7 +89,11 @@ pub fn text(entries: &[Entry], context: &Context<'_>, colour: bool) -> String {
                     .recommendation_in_words()
                     .map_or_else(String::new, |words| format!(". {words}")),
             );
-            let _ = writeln!(text, "    {}", failure.lenient_readings_in_words());
+            let _ = writeln!(
+                text,
+                "    {}",
+                failure.lenient_readings_in_words(&result.interpretations)
+            );
         }
         for warning in &result.warnings {
             let _ = writeln!(text, "  Warning: {}", warning.in_words());
@@ -138,10 +142,11 @@ fn viewing(text: &mut String, entries: &[Entry], condition: &ViewingCondition) {
         }
         ViewingCondition::Default { .. } => {
             // A rule set with a window measured its area limit in a part of the field of view,
-            // which depends on the screen and the distance.
+            // and a pattern rule turns stripes into cycles per degree, so both depend on the
+            // screen and the distance.
             let relied: Vec<&str> = entries
                 .iter()
-                .filter(|entry| entry.result.window.is_some())
+                .filter(|entry| entry.result.window.is_some() || entry.result.pattern_rule)
                 .map(|entry| entry.result.name.as_str())
                 .collect();
             if relied.is_empty() {
@@ -162,7 +167,8 @@ fn viewing(text: &mut String, entries: &[Entry], condition: &ViewingCondition) {
     }
 }
 
-/// Each interpretation once, in the order the entries list them.
+/// Each interpretation once, in the order the entries list them, with its identifier, which the
+/// lines under the failures name it by.
 fn interpretations(text: &mut String, entries: &[Entry]) {
     let listed = entries
         .iter()
@@ -171,7 +177,7 @@ fn interpretations(text: &mut String, entries: &[Entry]) {
             (
                 interpretation.id.as_str(),
                 interpretation.title.as_str(),
-                interpretation.record.as_str(),
+                format!("{}, {}", interpretation.id, interpretation.record),
             )
         });
     once_each(text, "The verdicts rely on these interpretations:", listed);
@@ -183,25 +189,24 @@ fn evidence(text: &mut String, entries: &[Entry]) {
         .iter()
         .filter(|entry| entry.result.verdict == Verdict::Fail)
         .flat_map(|entry| &entry.result.evidence_notes)
-        .map(|note| {
-            (
-                note.id.as_str(),
-                note.summary.as_str(),
-                note.record.as_str(),
-            )
-        });
-    once_each(text, "Evidence behind the limits that failed:", listed);
+        .map(|note| (note.id.as_str(), note.summary.as_str(), note.record.clone()));
+    // The notes come with every rule set that fails, whichever of its limits failed.
+    once_each(
+        text,
+        "Evidence behind the limits of the rule sets that fail:",
+        listed,
+    );
 }
 
-/// Prints `heading` and then each `(id, sentence, record)` the first time its id comes, or
-/// nothing when there are none.
+/// Prints `heading` and then each `(id, sentence, source)` the first time its id comes, with the
+/// source in parentheses, or nothing when there are none.
 fn once_each<'a>(
     text: &mut String,
     heading: &str,
-    listed: impl Iterator<Item = (&'a str, &'a str, &'a str)>,
+    listed: impl Iterator<Item = (&'a str, &'a str, String)>,
 ) {
     let mut seen: Vec<&str> = Vec::new();
-    for (id, sentence, record) in listed {
+    for (id, sentence, source) in listed {
         if seen.contains(&id) {
             continue;
         }
@@ -209,6 +214,6 @@ fn once_each<'a>(
             let _ = writeln!(text, "\n{heading}");
         }
         seen.push(id);
-        let _ = writeln!(text, "  {sentence} ({record})");
+        let _ = writeln!(text, "  {sentence} ({source})");
     }
 }

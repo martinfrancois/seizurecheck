@@ -8,6 +8,10 @@ informed: [martinfrancois, Future maintainers and coding agents working on this 
 
 # A failure says which interpretations it rests on
 
+Narrowed by [ADR 0166](0166-report-sentences-name-an-interpretation-by-its-reading.md): the
+sentences under a failure name each interpretation by its applied reading from the table below,
+with its identifier in parentheses, and the JSON report gives that reading.
+
 ## Context and Problem Statement
 
 Step 4 of the [four-step procedure](0015-four-step-procedure-for-interpretations.md) asks that a

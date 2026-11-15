@@ -378,8 +378,9 @@ fn without_a_stated_screen_the_summary_names_the_assumed_display_and_the_options
 }
 
 #[test]
-fn a_rule_set_on_the_whole_frame_relies_on_no_viewing_condition() {
-    let directory = scratch("a_rule_set_on_the_whole_frame_relies_on_no_viewing_condition");
+fn a_rule_set_with_a_pattern_rule_relies_on_the_assumed_viewing_distance() {
+    let directory =
+        scratch("a_rule_set_with_a_pattern_rule_relies_on_the_assumed_viewing_distance");
     let video = still_video(&directory);
 
     let output = psecheck([
@@ -388,11 +389,18 @@ fn a_rule_set_on_the_whole_frame_relies_on_no_viewing_condition() {
         video.as_os_str(),
     ]);
 
+    // ITU-R measures flash areas on the whole frame, but its pattern check turns stripes into
+    // cycles per degree from the viewing distance.
+    let summary = stdout(&output);
+    let note = summary
+        .lines()
+        .find(|line| line.starts_with("Viewing condition:"))
+        .unwrap_or_else(|| panic!("no viewing condition in:\n{summary}"));
     assert!(
-        !stdout(&output).contains("Viewing condition"),
-        "{}",
-        stdout(&output)
+        note.contains("the verdicts of ITU-R BT.1702-3 assume"),
+        "{note}"
     );
+    assert!(note.contains("seen from 3.2 picture heights"), "{note}");
 }
 
 #[test]

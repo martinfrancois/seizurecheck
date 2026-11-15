@@ -21,6 +21,7 @@ pub fn interpretations(
     if notes.estimated_timestamps > 0 {
         found.push(interpretation(
             "frames-without-a-stored-time",
+            "frames without a stored time placed where the frame before ended",
             format!(
                 "{} without a stored time {} placed where the frame before ended.",
                 frames(notes.estimated_timestamps),
@@ -33,6 +34,7 @@ pub fn interpretations(
     if notes.rounded_frame_delays > 0 {
         found.push(interpretation(
             "frame-delays-rounded",
+            "animated PNG frame delays rounded to 1/100,000 s",
             format!(
                 "{} of the animated PNG {} rounded to 1/100,000 s, because no time base of 32 \
                  bits holds every delay of the file exactly.",
@@ -54,6 +56,7 @@ pub fn interpretations(
             .unwrap_or_default();
         found.push(interpretation(
             "zero-stuffing-left-out",
+            "zero bytes after the last slice of an MPEG-1 picture left out as stuffing",
             format!(
                 "The zero bytes after the last slice of {} of the MPEG-1 stream were read as \
                  stuffing and left out{place}, because the groups of pictures around them count \
@@ -66,6 +69,7 @@ pub fn interpretations(
     if notes.transparent_frames > 0 {
         found.push(interpretation(
             "transparent-pixels-on-a-white-backdrop",
+            "transparent pixels on a white backdrop",
             format!(
                 "{} transparent pixels, which were put on a white backdrop.",
                 frames_have(notes.transparent_frames)
@@ -76,6 +80,7 @@ pub fn interpretations(
     if info.animated_image {
         found.push(interpretation(
             "animated-image-repeated-as-a-loop",
+            "the animated image analysed as a loop",
             format!(
                 "The file is an animated image, which a viewer sees as a loop, so its frames were \
                  analysed as a loop that runs {} s past the end of the first pass.",
@@ -87,6 +92,7 @@ pub fn interpretations(
     if notes.frames_with_other_field_order > 0 {
         found.push(interpretation(
             "frames-in-another-field-order",
+            "frames of another field order analysed like the first frame",
             format!(
                 "{} another field order than the first frame and {} analysed like it.",
                 frames_have(notes.frames_with_other_field_order),
@@ -98,6 +104,7 @@ pub fn interpretations(
     if notes.packets_without_data > 0 {
         found.push(interpretation(
             "packets-without-data-repeat-a-frame",
+            "empty Theora packets read as a repeat of the frame before",
             format!(
                 "{} of the Theora stream held no data and {} read as a repeat of the frame \
                  before.",
@@ -119,6 +126,7 @@ fn one_of_several_streams(info: &VideoInfo) -> Option<Interpretation> {
         lenient_reading: LenientReading::None,
         ..interpretation(
             "one-of-several-video-streams",
+            "the video stream that FFmpeg-based players show",
             several_streams(info),
             "docs/adr/0082-the-video-stream-is-the-one-ffmpeg-picks.md",
         )
@@ -141,6 +149,7 @@ fn placed_by_decoding_time(notes: &Notes, clock: Clock) -> Option<Interpretation
     };
     Some(interpretation(
         "frame-times-from-the-decoding-times",
+        "frame times that did not rise placed by the decoding times",
         format!(
             "{} a stored time that was not after the time of the frame before, and the decoder \
              placed {} one frame after the frame before by the decoding times the file \
@@ -167,6 +176,7 @@ fn untagged_colour(info: &VideoInfo) -> Option<Interpretation> {
     (!untagged.is_empty()).then(|| {
         interpretation(
             "colour-without-a-tag",
+            "colour tags the file leaves out taken from psecheck's rule for untagged files",
             format!(
                 "The file does not state its colour {}, so psecheck took them from its rule for \
                  files without colour tags.",
@@ -188,6 +198,7 @@ fn picture_as_stored(info: &VideoInfo) -> Option<Interpretation> {
     (turned || stretched).then(|| {
         interpretation(
             "rotation-and-pixel-shape-not-applied",
+            "the picture as stored, neither turned nor stretched",
             "The file asks for its picture to be turned or its pixels to be stretched, and the \
              analysis used the picture as stored, because neither changes a share of the frame \
              or a luminance."
@@ -221,13 +232,15 @@ fn several_streams(info: &VideoInfo) -> String {
     )
 }
 
-/// An interpretation of the decoder. It decides which pictures the analysis reads, so its
+/// An interpretation of the decoder, with the reading it applies in the few words that the
+/// sentences of a report name it by. It decides which pictures the analysis reads, so its
 /// lenient reading needs the file decoded again, which psecheck does not do, see
 /// `docs/adr/0165-a-failure-says-which-interpretations-it-rests-on.md`.
-fn interpretation(id: &str, title: String, record: &str) -> Interpretation {
+fn interpretation(id: &str, applied_reading: &str, title: String, record: &str) -> Interpretation {
     Interpretation {
         id: id.to_owned(),
         title,
+        applied_reading: applied_reading.to_owned(),
         record: record.to_owned(),
         lenient_reading: LenientReading::NotEvaluated,
     }

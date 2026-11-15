@@ -151,16 +151,18 @@ fn shows_each_failure_with_its_clause() {
     assert!(html.contains("Clause: Success Criterion 2.3.1, general flash threshold"));
     assert!(html.contains("Red flashes, 0:05.00 to 0:06.00"));
     assert!(html.contains(
-        "Relaxed tier, 0:02.23 to 0:03.50: the video passes only under the tier of this rule set \
-         that allows more flashes for a short time. Clause: rule 1 (3)."
+        "Relaxed tier, 0:02.23 to 0:03.50: the flashing in this time span stays within the \
+         limits only under the tier of this rule set that allows more flashes for a short time. \
+         Clause: rule 1 (3)."
     ));
 }
 
 #[test]
 fn marks_a_failure_that_rests_on_an_interpretation_alone() {
     assert!(html().contains(
-        "<p class=\"rests-on\">This failure rests on saturated-red alone: under its lenient \
-         reading, psecheck would not report it.</p>"
+        "<p class=\"rests-on\">This failure rests on one interpretation alone, and under its \
+         lenient reading psecheck would not report it: a red share of at least 0.8 \
+         (saturated-red).</p>"
     ));
 }
 
@@ -169,30 +171,55 @@ fn a_failure_that_remains_names_the_lenient_readings_psecheck_does_not_evaluate(
     // So that nobody reads it as a failure that rests on no interpretation.
     assert!(html().contains(
         "<p class=\"rests-on\">psecheck evaluates no lenient reading for this kind of failure. \
-         psecheck does not evaluate the lenient readings of flash-area-per-pixel, so the failure \
-         can still rest on one of them.</p>"
+         psecheck does not evaluate the lenient readings of these interpretations, so the \
+         failure can still rest on one of them: the pixels that each saw too many transitions \
+         within one second (flash-area-per-pixel).</p>"
     ));
     let mut rule_set = itu();
     let failure = &mut rule_set.failures[0];
     failure.lenient_readings_evaluated = vec!["saturated-red".to_owned()];
     assert_eq!(
-        failure.lenient_readings_in_words(),
-        "This failure remains under every lenient reading psecheck evaluates for it: \
-         saturated-red. psecheck does not evaluate the lenient readings of flash-area-per-pixel, \
-         so the failure can still rest on one of them."
+        failure.lenient_readings_in_words(&rule_set.interpretations),
+        "This failure remains under every lenient reading psecheck evaluates for it: a red share \
+         of at least 0.8 (saturated-red). psecheck does not evaluate the lenient readings of \
+         these interpretations, so the failure can still rest on one of them: the pixels that \
+         each saw too many transitions within one second (flash-area-per-pixel)."
     );
 }
 
 #[test]
 fn a_failure_that_lenient_readings_remove_only_together_rests_on_none_alone() {
-    let mut failure = itu().failures.remove(1);
+    let mut rule_set = itu();
+    let mut failure = rule_set.failures.remove(1);
     failure.rests_on_interpretation = false;
     failure.rests_on = vec![];
-    failure.lenient_readings_evaluated = vec!["saturated-red".to_owned(), "other".to_owned()];
+    failure.lenient_readings_evaluated = vec![
+        "saturated-red".to_owned(),
+        "flash-area-per-pixel".to_owned(),
+    ];
     assert_eq!(
-        failure.lenient_readings_in_words(),
+        failure.lenient_readings_in_words(&rule_set.interpretations),
         "No interpretation alone removes this failure, but psecheck would not report it under \
-         the lenient readings it evaluates for it read together: saturated-red, other."
+         the lenient readings it evaluates for it read together: a red share of at least 0.8 \
+         (saturated-red); the pixels that each saw too many transitions within one second \
+         (flash-area-per-pixel)."
+    );
+}
+
+#[test]
+fn a_failure_that_rests_on_several_interpretations_alone_names_each() {
+    let mut rule_set = itu();
+    let mut failure = rule_set.failures.remove(1);
+    failure.rests_on = vec![
+        "saturated-red".to_owned(),
+        "flash-area-per-pixel".to_owned(),
+    ];
+    assert_eq!(
+        failure.lenient_readings_in_words(&rule_set.interpretations),
+        "This failure rests on each of these interpretations alone, and under the lenient \
+         reading of any one of them psecheck would not report it: a red share of at least 0.8 \
+         (saturated-red); the pixels that each saw too many transitions within one second \
+         (flash-area-per-pixel)."
     );
 }
 
@@ -222,10 +249,24 @@ fn says_how_many_transitions_are_balanced_under_a_failure_that_names_the_interpr
 
     // What was measured, that psecheck counts these transitions as flashing whatever makes
     // them, and that the still frames show which it is.
-    assert!(html.contains(&format!(
+    // Inside the HTML report the still frames are those of the report itself.
+    assert!(html.contains(
         "<p class=\"relies-on\">61% of the transitions of this failure are balanced. \
-         {MOTION_COUNTS_AS_FLASHING}</p>"
-    )));
+         Transitions are balanced where about as many pixels turned brighter as darker in the \
+         same frame. Motion makes such transitions. So do areas that flash in opposite \
+         directions, such as words that turn from black to white while their background turns \
+         from white to black, or lights that are lit in turn, and so does noise. psecheck counts \
+         all of them as flashing, and the verdict is a fail either way. The still frames of this \
+         report show which it is.</p>"
+    ));
+    assert!(!html.contains("the HTML report"));
+    // The JSON report keeps the words of the analysis, which the summary prints too.
+    let json: serde_json::Value =
+        serde_json::from_str(&example().to_json()).expect("the report is JSON");
+    assert_eq!(
+        json["rule_sets"][0]["interpretations"][1]["title"],
+        MOTION_COUNTS_AS_FLASHING
+    );
     // The failure under WCAG has 2% of its transitions balanced and names no interpretation,
     // and the red flash rests on its interpretation alone.
     assert_eq!(html.matches("class=\"relies-on\"").count(), 1);
@@ -521,7 +562,7 @@ fn shows_the_versions_and_the_fingerprint() {
     let html = html();
 
     assert!(html.contains("psecheck 0.1.0"));
-    assert!(html.contains("JSON schema version 2.3"));
+    assert!(html.contains("JSON schema version 2.4"));
     assert!(html.contains("analysis version 3"));
     assert!(html.contains("000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f"));
     assert!(html.contains("1,048,576 bytes"));
@@ -767,15 +808,15 @@ fn names_the_limit_each_failure_of_the_relaxed_tier_breaks() {
 fn names_the_limit_on_scene_changes_and_the_largest_scene_change() {
     let html = nhk_failing_html();
 
-    assert!(html.contains("Limit: scene changes"));
+    // The measurement gives the limit, and 80% of the frame is what makes a frame a scene
+    // change, not a limit of the failure.
+    assert!(!html.contains("Limit: scene changes"));
     assert!(
         html.contains("at least 4 scene changes in one second (the limit is 3; more than 3 fails)")
     );
-    assert!(
-        html.contains(
-            "Largest scene change: 100% of the frame (the limit is 80%; 80% or more fails)"
-        )
-    );
+    assert!(html.contains(
+        "Largest scene change: 100% of the frame (80% or more makes a frame a scene change)"
+    ));
 }
 
 #[test]
@@ -844,8 +885,10 @@ fn shows_the_area_of_extended_flashing_as_the_area_near_the_limit() {
 fn draws_the_count_above_which_the_relaxed_tier_applies() {
     let html = html();
 
+    // The count that fails comes first, so that "more than 6 fails" is not read as said of the
+    // relaxed tier, which allows more.
     assert!(html.contains(
-        "Relaxed tier for luminance flashes above 6; limit for red flashes: 6; more than 6 fails"
+        "Limit for red flashes: 6, more than 6 fails; relaxed tier for luminance flashes above 6"
     ));
     assert!(html.contains("Limit for luminance flashes: 10; more than 10 fails"));
     assert!(html.contains("Limit for scene changes: 3; more than 3 fails"));

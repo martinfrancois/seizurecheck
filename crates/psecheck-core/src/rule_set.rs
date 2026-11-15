@@ -854,6 +854,25 @@ impl RuleSet {
         }
     }
 
+    /// The reading of `interpretation` that psecheck applies under this rule
+    /// set, in the words a report names it by. It is the interpretation's
+    /// own, but for the pattern rule: where leaving the rule out is a lenient
+    /// reading, the rule applies with numbers from outside its text. The table
+    /// of `docs/adr/0165-a-failure-says-which-interpretations-it-rests-on.md`
+    /// gives the same words, and a test holds the two together.
+    #[must_use]
+    pub fn applied_reading_of(&self, interpretation: &Interpretation) -> &'static str {
+        match self.lenient_of(interpretation) {
+            Lenient::Evaluated(LenientReading::PatternRuleLeftOut) => {
+                interpretation::PATTERN_RULE_WITH_NUMBERS_FROM_OUTSIDE
+            }
+            Lenient::Evaluated(_)
+            | Lenient::AppliedIsLenient
+            | Lenient::NeedsASecondStage(_)
+            | Lenient::NoLenientReading => interpretation.applied_reading,
+        }
+    }
+
     /// The interpretations whose lenient reading psecheck evaluates for this
     /// rule set, each with that reading.
     pub fn evaluated(

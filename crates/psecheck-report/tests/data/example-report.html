@@ -166,8 +166,8 @@ dl.about dd { margin: 0; }
 <li>Flash area: 25.2% of the frame (the limit is 25%; more than 25% fails)</li>
 
 </ul>
-<p class="rests-on">psecheck evaluates no lenient reading for this kind of failure. psecheck does not evaluate the lenient readings of flash-area-per-pixel, so the failure can still rest on one of them.</p>
-<p class="relies-on">61% of the transitions of this failure are balanced. Transitions are balanced where about as many pixels turned brighter as darker in the same frame. Motion makes such transitions, and so do lights that are lit in turn and noise. psecheck counts all of them as flashing. The still frames of the HTML report show which it is.</p>
+<p class="rests-on">psecheck evaluates no lenient reading for this kind of failure. psecheck does not evaluate the lenient readings of these interpretations, so the failure can still rest on one of them: the pixels that each saw too many transitions within one second (flash-area-per-pixel).</p>
+<p class="relies-on">61% of the transitions of this failure are balanced. Transitions are balanced where about as many pixels turned brighter as darker in the same frame. Motion makes such transitions. So do areas that flash in opposite directions, such as words that turn from black to white while their background turns from white to black, or lights that are lit in turn, and so does noise. psecheck counts all of them as flashing, and the verdict is a fail either way. The still frames of this report show which it is.</p>
 
 <div class="stills">
 
@@ -192,7 +192,7 @@ dl.about dd { margin: 0; }
 <li>Flash area: 50% of the frame (the limit is 25%; more than 25% fails)</li>
 
 </ul>
-<p class="rests-on">This failure rests on saturated-red alone: under its lenient reading, psecheck would not report it.</p>
+<p class="rests-on">This failure rests on one interpretation alone, and under its lenient reading psecheck would not report it: a red share of at least 0.8 (saturated-red).</p>
 
 
 </article>
@@ -231,7 +231,7 @@ dl.about dd { margin: 0; }
 <h3>Interpretations this verdict relies on</h3>
 
 <ul class="entries">
-<li><a href="https://github.com/martinfrancois/psecheck/blob/main/docs/adr/0045-flash-area-is-the-pixels-that-each-exceed-the-limit.md">Flash area is the pixels that each exceed the limit</a> <span class="note">(flash-area-per-pixel)</span></li><li><a href="https://github.com/martinfrancois/psecheck/blob/main/docs/adr/0140-motion-stays-in-the-flash-count.md">Transitions are balanced where about as many pixels turned brighter as darker in the same frame. Motion makes such transitions, and so do lights that are lit in turn and noise. psecheck counts all of them as flashing. The still frames of the HTML report show which it is.</a> <span class="note">(motion-counts-as-flashing)</span></li><li><a href="https://github.com/martinfrancois/psecheck/blob/main/docs/adr/0016-iso-red-flash-definition-for-broadcast-standards.md">Saturated red has a red share of at least 0.8</a> <span class="note">(saturated-red)</span></li>
+<li><a href="https://github.com/martinfrancois/psecheck/blob/main/docs/adr/0045-flash-area-is-the-pixels-that-each-exceed-the-limit.md">Flash area is the pixels that each exceed the limit</a> <span class="note">(flash-area-per-pixel)</span></li><li><a href="https://github.com/martinfrancois/psecheck/blob/main/docs/adr/0140-motion-stays-in-the-flash-count.md">Transitions are balanced where about as many pixels turned brighter as darker in the same frame. Motion makes such transitions. So do areas that flash in opposite directions, such as words that turn from black to white while their background turns from white to black, or lights that are lit in turn, and so does noise. psecheck counts all of them as flashing, and the verdict is a fail either way. The still frames of this report show which it is.</a> <span class="note">(motion-counts-as-flashing)</span></li><li><a href="https://github.com/martinfrancois/psecheck/blob/main/docs/adr/0016-iso-red-flash-definition-for-broadcast-standards.md">Saturated red has a red share of at least 0.8</a> <span class="note">(saturated-red)</span></li>
 </ul>
 
 
@@ -333,7 +333,7 @@ dl.about dd { margin: 0; }
 
 <h3>Warnings</h3>
 <ul class="entries">
-<li><span class="warning-text">Warning.</span> Relaxed tier, 0:02.23 to 0:03.50: the video passes only under the tier of this rule set that allows more flashes for a short time. Clause: rule 1 (3). Area: 100% of the frame (the area limit is 25%).</li>
+<li><span class="warning-text">Warning.</span> Relaxed tier, 0:02.23 to 0:03.50: the flashing in this time span stays within the limits only under the tier of this rule set that allows more flashes for a short time. Clause: rule 1 (3). Area: 100% of the frame (the area limit is 25%).</li>
 </ul>
 
 <div class="drawing">
@@ -361,7 +361,7 @@ dl.about dd { margin: 0; }
 <p class="note">Vertical scale: 0 to 11 in one second. The rule set fails above its limit line when the flash area is large enough.</p>
 <ul class="legend">
 <li><svg viewBox="0 0 32 12" aria-hidden="true"><line class="series-luminance" x1="0" y1="6" x2="32" y2="6"/></svg>Luminance flashes</li><li><svg viewBox="0 0 32 12" aria-hidden="true"><line class="series-red" x1="0" y1="6" x2="32" y2="6"/></svg>Red flashes</li><li><svg viewBox="0 0 32 12" aria-hidden="true"><line class="series-scene" x1="0" y1="6" x2="32" y2="6"/></svg>Scene changes</li>
-<li><svg viewBox="0 0 32 12" aria-hidden="true"><line class="limit limit-first" x1="0" y1="6" x2="32" y2="6"/></svg>Limit for scene changes: 3; more than 3 fails</li><li><svg viewBox="0 0 32 12" aria-hidden="true"><line class="limit limit-second" x1="0" y1="6" x2="32" y2="6"/></svg>Relaxed tier for luminance flashes above 6; limit for red flashes: 6; more than 6 fails</li><li><svg viewBox="0 0 32 12" aria-hidden="true"><line class="limit limit-third" x1="0" y1="6" x2="32" y2="6"/></svg>Limit for luminance flashes: 10; more than 10 fails</li>
+<li><svg viewBox="0 0 32 12" aria-hidden="true"><line class="limit limit-first" x1="0" y1="6" x2="32" y2="6"/></svg>Limit for scene changes: 3; more than 3 fails</li><li><svg viewBox="0 0 32 12" aria-hidden="true"><line class="limit limit-second" x1="0" y1="6" x2="32" y2="6"/></svg>Limit for red flashes: 6, more than 6 fails; relaxed tier for luminance flashes above 6</li><li><svg viewBox="0 0 32 12" aria-hidden="true"><line class="limit limit-third" x1="0" y1="6" x2="32" y2="6"/></svg>Limit for luminance flashes: 10; more than 10 fails</li>
 </ul>
 </div>
 <h3>Interpretations this verdict relies on</h3>
@@ -379,7 +379,7 @@ dl.about dd { margin: 0; }
 <dt>Colour</dt><dd>primaries bt709, transfer bt709, matrix bt709, limited range</dd>
 <dt>Viewing condition</dt><dd>default: a 1920 x 1080 CSS-pixel display that the video fills, with patterns seen from 3.2 picture heights</dd>
 <dt>Written by</dt><dd>psecheck 0.1.0</dd>
-<dt>Report format</dt><dd>JSON schema version 2.3</dd>
+<dt>Report format</dt><dd>JSON schema version 2.4</dd>
 
 </dl>
 </section>

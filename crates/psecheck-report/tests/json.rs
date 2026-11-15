@@ -860,7 +860,7 @@ fn a_window_past_the_edge_of_the_frame_keeps_the_whole_window_as_its_region() {
 fn a_report_of_the_whole_file_has_no_time_range() {
     let value = json_value(&example());
 
-    assert_eq!(value["schema_version"], "2.3");
+    assert_eq!(value["schema_version"], "2.4");
     assert!(value["time_range"].is_null());
     assert_eq!(value["video"]["duration"]["seconds"], 10);
 }
@@ -1240,4 +1240,16 @@ fn refuses_findings_that_do_not_fit_the_kind() {
             "{case}"
         );
     }
+}
+
+#[test]
+fn each_interpretation_gives_the_reading_psecheck_applies() {
+    let value = json_value(&example());
+
+    let interpretation = &value["rule_sets"][0]["interpretations"][2];
+    assert_eq!(interpretation["id"], "saturated-red");
+    assert_eq!(
+        interpretation["applied_reading"],
+        "a red share of at least 0.8"
+    );
 }

@@ -127,7 +127,7 @@ fn frame_pixels() -> NonZeroU32 {
 
 /// The title of the interpretation a failure names when at least an eighth of its transitions are
 /// balanced, as the analysis words it.
-pub const MOTION_COUNTS_AS_FLASHING: &str = "Transitions are balanced where about as many pixels turned brighter as darker in the same frame. Motion makes such transitions, and so do lights that are lit in turn and noise. psecheck counts all of them as flashing. The still frames of the HTML report show which it is.";
+pub const MOTION_COUNTS_AS_FLASHING: &str = "Transitions are balanced where about as many pixels turned brighter as darker in the same frame. Motion makes such transitions. So do areas that flash in opposite directions, such as words that turn from black to white while their background turns from white to black, or lights that are lit in turn, and so does noise. psecheck counts all of them as flashing, and the verdict is a fail either way. The still frames of the HTML report show which it is.";
 
 /// `balanced` of `transitions` transitions of a failure.
 fn balanced(transitions: u64, balanced: u64) -> Option<BalancedTransitions> {
@@ -137,7 +137,7 @@ fn balanced(transitions: u64, balanced: u64) -> Option<BalancedTransitions> {
     )
 }
 
-fn interpretation(id: &str, title: &str, record: &str) -> Interpretation {
+fn interpretation(id: &str, title: &str, applied_reading: &str, record: &str) -> Interpretation {
     let lenient_reading = match id {
         "saturated-red" => LenientReading::Evaluated,
         "flash-area-per-pixel" => LenientReading::NotEvaluated,
@@ -146,9 +146,34 @@ fn interpretation(id: &str, title: &str, record: &str) -> Interpretation {
     Interpretation {
         id: id.to_owned(),
         title: title.to_owned(),
+        applied_reading: applied_reading.to_owned(),
         record: record.to_owned(),
         lenient_reading,
     }
+}
+
+/// The interpretations the ITU-R result of `itu` relies on, in the order of their ids.
+fn itu_interpretations() -> Vec<Interpretation> {
+    vec![
+        interpretation(
+            "flash-area-per-pixel",
+            "Flash area is the pixels that each exceed the limit",
+            "the pixels that each saw too many transitions within one second",
+            "docs/adr/0045-flash-area-is-the-pixels-that-each-exceed-the-limit.md",
+        ),
+        interpretation(
+            "motion-counts-as-flashing",
+            MOTION_COUNTS_AS_FLASHING,
+            "motion counts as flashing",
+            "docs/adr/0140-motion-stays-in-the-flash-count.md",
+        ),
+        interpretation(
+            "saturated-red",
+            "Saturated red has a red share of at least 0.8",
+            "a red share of at least 0.8",
+            "docs/adr/0016-iso-red-flash-definition-for-broadcast-standards.md",
+        ),
+    ]
 }
 
 pub fn itu() -> RuleSetResult {
@@ -209,23 +234,7 @@ pub fn itu() -> RuleSetResult {
             },
         ],
         warnings: vec![],
-        interpretations: vec![
-            interpretation(
-                "flash-area-per-pixel",
-                "Flash area is the pixels that each exceed the limit",
-                "docs/adr/0045-flash-area-is-the-pixels-that-each-exceed-the-limit.md",
-            ),
-            interpretation(
-                "motion-counts-as-flashing",
-                MOTION_COUNTS_AS_FLASHING,
-                "docs/adr/0140-motion-stays-in-the-flash-count.md",
-            ),
-            interpretation(
-                "saturated-red",
-                "Saturated red has a red share of at least 0.8",
-                "docs/adr/0016-iso-red-flash-definition-for-broadcast-standards.md",
-            ),
-        ],
+        interpretations: itu_interpretations(),
         transition_counts: vec![
             CountStretch {
                 kind: FailureKind::LuminanceFlash,

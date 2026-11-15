@@ -1,5 +1,5 @@
 {
-  "schema_version": "2.3",
+  "schema_version": "2.4",
   "tool_version": "0.1.0",
   "input": {
     "name": "clip.mp4",
@@ -149,18 +149,21 @@
         {
           "id": "flash-area-per-pixel",
           "title": "Flash area is the pixels that each exceed the limit",
+          "applied_reading": "the pixels that each saw too many transitions within one second",
           "record": "docs/adr/0045-flash-area-is-the-pixels-that-each-exceed-the-limit.md",
           "lenient_reading": "not_evaluated"
         },
         {
           "id": "motion-counts-as-flashing",
-          "title": "Transitions are balanced where about as many pixels turned brighter as darker in the same frame. Motion makes such transitions, and so do lights that are lit in turn and noise. psecheck counts all of them as flashing. The still frames of the HTML report show which it is.",
+          "title": "Transitions are balanced where about as many pixels turned brighter as darker in the same frame. Motion makes such transitions. So do areas that flash in opposite directions, such as words that turn from black to white while their background turns from white to black, or lights that are lit in turn, and so does noise. psecheck counts all of them as flashing, and the verdict is a fail either way. The still frames of the HTML report show which it is.",
+          "applied_reading": "motion counts as flashing",
           "record": "docs/adr/0140-motion-stays-in-the-flash-count.md",
           "lenient_reading": "none"
         },
         {
           "id": "saturated-red",
           "title": "Saturated red has a red share of at least 0.8",
+          "applied_reading": "a red share of at least 0.8",
           "record": "docs/adr/0016-iso-red-flash-definition-for-broadcast-standards.md",
           "lenient_reading": "evaluated"
         }

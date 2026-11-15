@@ -68,10 +68,12 @@ A pattern failure also gives the period of its stripes and when the pattern came
 
 A warning never changes a verdict. It marks something a reader should look at: extended flashing
 under ITU-R BT.1702-3, Ofcom and ISO 9241-391 (frames near the limit that fill at least 80% of a
-five-second span), a pass under the NHK/JBA guideline that needed its relaxed tier, patterns that
+five-second span), flashing under the NHK/JBA guideline that stays within the limits only under
+its relaxed tier, patterns that
 are each within the limit but together over it, stripes psecheck did not count, a flowing pattern
 the text exempts, or a pattern that left before it had been on screen for 0.5 s. Each warning gives
-its time span, its clause and the area it is about.
+its time span, its clause and the area it is about. The relaxed-tier warning speaks of its own
+time span only: the video can still fail on flashing elsewhere, and the verdict then says fail.
 
 ## Which interpretations a failure rests on
 
@@ -83,15 +85,20 @@ is nine frames of the video. Under each failure the summary and the HTML report 
 things:
 
 - The failure rests on an interpretation alone: under its lenient reading psecheck would not
-  report it. For example, "This failure rests on nine-frames-are-360-ms alone: under its lenient
-  reading, psecheck would not report it." When several readings each remove it alone, the report
-  names them all.
+  report it. For example, "This failure rests on one interpretation alone, and under its lenient
+  reading psecheck would not report it: the 9 frames are 360 ms, 9 frames at 25 frames per second
+  (nine-frames-are-360-ms)." When several readings each remove it alone, the report names them
+  all.
 - No lenient reading alone removes the failure, but all those psecheck evaluates for it remove it
   together.
 - The failure remains under every lenient reading psecheck evaluates for it, or psecheck evaluates
   no lenient reading for that kind of failure. The report then names the interpretations whose
   lenient readings psecheck does not evaluate, because they would need a stage of the analysis to
   run a second time or the file decoded again, and the failure can still rest on one of them.
+
+Each of these sentences names an interpretation by the reading psecheck applies, with its
+identifier in parentheses, so that a reader can look it up in the list of interpretations under the
+rule set or in the JSON report. The JSON report gives that reading in `applied_reading`.
 
 For a rule set the video fails, the report says whether it "would pass under the lenient readings
 psecheck evaluates", or would still fail. That covers the evaluated readings only, never every
@@ -118,9 +125,14 @@ failure names the interpretation `motion-counts-as-flashing`, and the HTML repor
 failure, for example:
 
 > 61% of the transitions of this failure are balanced. Transitions are balanced where about as
-> many pixels turned brighter as darker in the same frame. Motion makes such transitions, and so do
-> lights that are lit in turn and noise. psecheck counts all of them as flashing. The still frames
-> of the HTML report show which it is.
+> many pixels turned brighter as darker in the same frame. Motion makes such transitions. So do
+> areas that flash in opposite directions, such as words that turn from black to white while their
+> background turns from white to black, or lights that are lit in turn, and so does noise. psecheck
+> counts all of them as flashing, and the verdict is a fail either way. The still frames of this
+> report show which it is.
+
+The summary and the JSON report end the note with "The still frames of the HTML report show which
+it is."
 
 The summary gives the share on the failure's line, with "and psecheck counts them as flashing
 whatever makes them", and the rest with the other interpretations under the rule sets.
@@ -129,7 +141,9 @@ The note never changes a verdict, and it does not say that a failure is motion. 
 it too. The stroboscope on a moving arm in the reference footage is one: its LED flashes fail WCAG
 2.3.1 with more than half of their transitions balanced, because the arm moves while it flashes and
 the pixels of the arm outnumber those of the LED. A flash on a moving picture, such as gunfire in a
-film, carries it as well. Look at the still frames to see which it is.
+film, carries it as well, and so does flashing in opposite directions: words that turn from black
+to white on a background that turns from white to black flash, and all of their transitions are
+balanced. Look at the still frames to see which it is.
 
 A failure whose flash area has fewer transitions than one box holds gets no numbers and no note:
 the share of a handful of pixels says nothing. The box is 128 pixels a side at 1920 by 1080.
@@ -145,7 +159,8 @@ sources. The Trace Center 2024 proposal is a proposal, not a standard.
 ## The viewing condition
 
 WCAG 2.3.1 and the Trace Center 2024 proposal limit flashes to a part of the viewer's field of
-view, so their verdicts depend on how large the picture is and how far away the viewer sits. A
+view, and the rule sets with a pattern rule measure stripes in cycles per degree of it, so their
+verdicts depend on how large the picture is and how far away the viewer sits. A
 file says neither. Without `--screen-mm` and `--viewing-distance-mm`, psecheck assumes the video
 fills a display of 1920 by 1080 CSS pixels, and the summary says which verdicts rest on that. To
 get verdicts for your screen, state its picture size and your distance from it in millimetres:

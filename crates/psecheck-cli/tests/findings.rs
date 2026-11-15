@@ -167,7 +167,10 @@ fn a_pass_through_the_relaxed_tier_is_a_warning() {
     );
     assert!(html.contains("Relaxed tier, 0:00."), "{html}");
     assert!(
-        html.contains("Relaxed tier for luminance flashes above 6"),
+        html.contains(
+            "Limit for red flashes: 6, more than 6 fails; relaxed tier for luminance flashes \
+             above 6"
+        ),
         "the chart has no line for the start of the tier"
     );
     let under = lines_under(&summary, "NHK/JBA guideline (revision of 1 April 2020)");
@@ -183,6 +186,64 @@ fn a_pass_through_the_relaxed_tier_is_a_warning() {
         line.contains("Area: 100% of the frame (the area limit is 25%)."),
         "{line}"
     );
+}
+
+/// What a relaxed-tier warning says about the flashing of its time span. The warning comes under
+/// a pass and under a fail alike, so it speaks of that flashing and never of the video.
+const WITHIN_THE_TIER: &str = "the flashing in this time span stays within the limits only under \
+     the tier of this rule set that allows more flashes for a short time.";
+
+#[test]
+fn a_relaxed_tier_warning_under_a_fail_speaks_of_its_flashing_and_not_of_the_video() {
+    let directory = scratch("a_relaxed_tier_warning_under_a_fail");
+    // First the whole frame flashes weakly, 27 cd/m2 a run, within the relaxed tier, as in
+    // `a_pass_through_the_relaxed_tier_is_a_warning`. 3 s later the left half flashes between
+    // `DIM` and white, 157 cd/m2 a run, too strong for the tier.
+    let path = directory.join("tier-then-strong.apng");
+    let strong = whole(DIM).with_rectangle((0, 0, WIDTH / 2, HEIGHT), WHITE);
+    let frames: Vec<Picture> = (0..11)
+        .map(|index| whole(if index % 2 == 1 { LESS_DIM } else { DIM }))
+        .chain(std::iter::repeat_n(whole(DIM), 24))
+        .chain((0..11).map(|index| {
+            if index % 2 == 1 {
+                strong.clone()
+            } else {
+                whole(DIM)
+            }
+        }))
+        .chain(std::iter::repeat_n(whole(DIM), 24))
+        .collect();
+    write_apng(&path, 8, frames.iter());
+
+    let (code, report, html, summary) = nhk_jba(&directory, &path);
+
+    assert_eq!(code, Some(1), "{summary}");
+    let entry = rule_set(&report, "nhk-jba-2020");
+    assert_eq!(entry["verdict"], "fail");
+    assert!(!failures(entry, "relaxed_strength").is_empty(), "{entry}");
+    let warning = entry["warnings"]
+        .as_array()
+        .expect("a list")
+        .iter()
+        .find(|warning| warning["kind"] == "relaxed_tier")
+        .unwrap_or_else(|| panic!("no relaxed-tier warning: {entry}"));
+    assert_eq!(
+        warning["start"]["seconds"].as_f64().map(f64::floor),
+        Some(0.0)
+    );
+    let start = "Relaxed tier, 0:00.";
+    for text in [&html, &summary] {
+        let at = text
+            .find(start)
+            .unwrap_or_else(|| panic!("no relaxed-tier warning in:\n{text}"));
+        let sentence = &text[at..];
+        let words = sentence
+            .split_once(": ")
+            .map(|(_, words)| words)
+            .expect("the warning gives its span first");
+        assert!(words.starts_with(WITHIN_THE_TIER), "{sentence}");
+        assert!(!text.contains("the video passes"), "{text}");
+    }
 }
 
 #[test]
@@ -352,18 +413,32 @@ fn scene_changes_fail_with_their_count_and_the_largest_scene_change() {
     assert_eq!(failure["area"]["share"], 1);
     assert_eq!(failure["area"]["limit"], 0.8);
     assert_eq!(failure["area"]["comparison"], "at_least");
+    // The count is what fails. 80% of the frame is what makes a frame a scene change, and the
+    // measurement already gives the limit, so no line says "Limit: scene changes".
+    let area = "100% of the frame (80% or more makes a frame a scene change)";
     assert!(
-        html.contains("Largest scene change: 100% of the frame"),
+        html.contains(&format!("Largest scene change: {area}")),
+        "{html}"
+    );
+    assert!(
+        html.contains(&format!(
+            "Scene changes: at least 4 scene changes in one second (the limit is 3; more than 3 \
+             fails), over {area}, from 0:00.50 to 0:01.75."
+        )),
         "{html}"
     );
     let under = lines_under(&summary, "NHK/JBA guideline (revision of 1 April 2020)");
     assert!(
         under
             .iter()
-            .any(|line| line.trim_start().starts_with("Scene changes, 0:00.")
-                && line.contains("Limit: scene changes")),
+            .any(|line| line.trim_start().starts_with(
+                "Scene changes, 0:00.50 to 0:01.75, rule 2: at least 4 scene changes"
+            ) && line.contains(&format!("Largest scene change: {area}"))),
         "{summary}"
     );
+    for text in [&html, &summary] {
+        assert!(!text.contains("Limit: scene changes"), "{text}");
+    }
 }
 
 #[test]
@@ -585,11 +660,21 @@ fn flashing_near_the_limit_for_long_is_a_warning_of_extended_flashing() {
 }
 
 /// The words of the interpretation that a failure names when at least an eighth of its
-/// transitions are balanced.
+/// transitions are balanced, as the summary and the JSON report give them.
 const MOTION_COUNTS_AS_FLASHING: &str = "Transitions are balanced where about as many pixels \
-     turned brighter as darker in the same frame. Motion makes such transitions, and so do lights \
-     that are lit in turn and noise. psecheck counts all of them as flashing. The still frames of \
-     the HTML report show which it is.";
+     turned brighter as darker in the same frame. Motion makes such transitions. So do areas \
+     that flash in opposite directions, such as words that turn from black to white while their \
+     background turns from white to black, or lights that are lit in turn, and so does noise. \
+     psecheck counts all of them as flashing, and the verdict is a fail either way. The still \
+     frames of the HTML report show which it is.";
+
+/// The same words in the HTML report, which holds the still frames itself.
+const MOTION_COUNTS_AS_FLASHING_IN_HTML: &str = "Transitions are balanced where about as many \
+     pixels turned brighter as darker in the same frame. Motion makes such transitions. So do \
+     areas that flash in opposite directions, such as words that turn from black to white while \
+     their background turns from white to black, or lights that are lit in turn, and so does \
+     noise. psecheck counts all of them as flashing, and the verdict is a fail either way. The \
+     still frames of this report show which it is.";
 
 /// Six flashes of the whole frame, two frames each at 30 frames per second, their leading edges
 /// `apart` frames apart, in an animated PNG.
@@ -632,8 +717,9 @@ fn a_failure_that_rests_on_an_interpretation_alone_says_so_in_every_report() {
         .find(|interpretation| interpretation["id"] == "nine-frames-are-360-ms")
         .unwrap_or_else(|| panic!("the rule set does not list the interpretation: {entry}"));
     assert_eq!(listed["lenient_reading"], "evaluated");
-    let rests_on = "This failure rests on nine-frames-are-360-ms alone: under its lenient \
-                    reading, psecheck would not report it.";
+    let rests_on = "This failure rests on one interpretation alone, and under its lenient \
+                    reading psecheck would not report it: the 9 frames are 360 ms, 9 frames at 25 \
+                    frames per second (nine-frames-are-360-ms).";
     let would_pass = "The video would pass under the lenient readings psecheck evaluates for this \
                       rule set.";
     assert!(html.contains(rests_on), "{html}");
@@ -680,13 +766,15 @@ fn a_failure_that_remains_names_the_decoders_interpretations_it_can_still_rest_o
         .find(|interpretation| interpretation["id"] == "animated-image-repeated-as-a-loop")
         .unwrap_or_else(|| panic!("the rule set does not list the interpretation: {entry}"));
     assert_eq!(listed["lenient_reading"], "not_evaluated");
-    let names_it = "so the failure can still rest on one of them.";
-    assert!(html.contains("animated-image-repeated-as-a-loop"), "{html}");
-    assert!(html.contains(names_it), "{html}");
+    let not_evaluated = "psecheck does not evaluate the lenient readings of these \
+                         interpretations, so the failure can still rest on one of them: ";
+    let named = "the animated image analysed as a loop (animated-image-repeated-as-a-loop).";
+    assert!(html.contains(not_evaluated), "{html}");
+    assert!(html.contains(named), "{html}");
     assert!(
-        lines_under(&summary, "Ofcom").iter().any(|line| {
-            line.contains("animated-image-repeated-as-a-loop") && line.ends_with(names_it)
-        }),
+        lines_under(&summary, "Ofcom")
+            .iter()
+            .any(|line| line.contains(not_evaluated) && line.ends_with(named)),
         "{summary}"
     );
 }
@@ -733,7 +821,7 @@ fn a_failure_whose_transitions_are_balanced_says_so_in_every_report() {
     assert!(
         html.contains(&format!(
             "<p class=\"relies-on\">100% of the transitions of this failure are balanced. \
-             {MOTION_COUNTS_AS_FLASHING}</p>"
+             {MOTION_COUNTS_AS_FLASHING_IN_HTML}</p>"
         )),
         "{html}"
     );
@@ -751,10 +839,74 @@ fn a_failure_whose_transitions_are_balanced_says_so_in_every_report() {
     );
     assert!(
         summary.contains(&format!(
-            "  {MOTION_COUNTS_AS_FLASHING} (docs/adr/0140-motion-stays-in-the-flash-count.md)"
+            "  {MOTION_COUNTS_AS_FLASHING} (motion-counts-as-flashing, \
+             docs/adr/0140-motion-stays-in-the-flash-count.md)"
         )),
         "{summary}"
     );
+}
+
+/// Square dots of 2 pixels in a checkerboard, black on white, or white on black when
+/// `inverted`. The dots are bold text: they cover half of the frame and half of every box of 4
+/// pixels a side, the box of balanced transitions on this frame.
+fn text_on_its_background(inverted: bool) -> Picture {
+    let mut picture = whole(if inverted { BLACK } else { WHITE });
+    let ink = if inverted { WHITE } else { BLACK };
+    for top in (0..HEIGHT).step_by(2) {
+        for left in (0..WIDTH).step_by(2) {
+            if (left / 2 + top / 2) % 2 == 0 {
+                picture = picture.with_rectangle((left, top, 2, 2), ink);
+            }
+        }
+    }
+    picture
+}
+
+#[test]
+fn text_that_flashes_against_its_background_carries_the_note_in_every_report() {
+    let directory = scratch("text_that_flashes_against_its_background");
+    // The text turns from black to white while its background turns from white to black, 4
+    // times per second. Every pixel flashes, and in every box as many turn brighter as darker.
+    let video = flashes(
+        &directory,
+        "text.apng",
+        (
+            &text_on_its_background(false),
+            &text_on_its_background(true),
+        ),
+        8,
+        11,
+        16,
+    );
+
+    let (code, report, html, summary) = run(&directory, &video, &["--standard", "itu-r-bt1702-3"]);
+
+    assert_eq!(code, Some(1), "{summary}");
+    let entry = rule_set(&report, "itu-r-bt1702-3");
+    assert_eq!(entry["verdict"], "fail");
+    let failure = &entry["failures"][0];
+    assert_eq!(failure["balanced_transitions"]["share"], 1, "{failure}");
+    assert_eq!(
+        failure["interpretations"],
+        serde_json::json!(["motion-counts-as-flashing"])
+    );
+    let listed = entry["interpretations"]
+        .as_array()
+        .expect("a list")
+        .iter()
+        .find(|interpretation| interpretation["id"] == "motion-counts-as-flashing")
+        .unwrap_or_else(|| panic!("the rule set does not list the interpretation: {entry}"));
+    assert_eq!(listed["title"], MOTION_COUNTS_AS_FLASHING);
+    assert!(
+        html.contains(&format!(
+            "100% of the transitions of this failure are balanced. \
+             {MOTION_COUNTS_AS_FLASHING_IN_HTML}"
+        )),
+        "{html}"
+    );
+    // Inside the HTML report the stills are those of the report itself.
+    assert!(!html.contains("the HTML report"), "{html}");
+    assert!(summary.contains(MOTION_COUNTS_AS_FLASHING), "{summary}");
 }
 
 #[test]

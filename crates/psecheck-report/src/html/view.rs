@@ -13,9 +13,9 @@ use super::format;
 use super::palette::{DARK, LIGHT, OUTLINE_INNER, OUTLINE_OUTER, Theme};
 use crate::model::{
     Area, Comparison, CountEffect, CountLimit, CountScope, CountStretch, Curve, Failure,
-    FailureKind, Limit, Measurement, Number, PatternFound, PhotometricModel, Quantity, Region,
-    Report, RuleSetKind, RuleSetResult, SCHEMA_VERSION, StripePeriod, Time, TimeRange,
-    UncountedPixels, Verdict, ViewingCondition, Warning, WarningKind,
+    FailureKind, Interpretation, Limit, Measurement, Number, PatternFound, PhotometricModel,
+    Quantity, Region, Report, RuleSetKind, RuleSetResult, SCHEMA_VERSION, StripePeriod, Time,
+    TimeRange, UncountedPixels, Verdict, ViewingCondition, Warning, WarningKind,
 };
 
 /// The Git reference the links to decision records point at, so the report can link each
@@ -336,7 +336,7 @@ fn summary_row(rule_set: &RuleSetResult) -> SummaryRow {
                     .map(measurement)
                     .collect::<Vec<_>>()
                     .join(", "),
-                area(&first.area),
+                failure_area(first),
                 format::time(first.start),
                 format::time(first.end),
             )
@@ -388,10 +388,11 @@ fn area_label(limit: &Limit) -> &'static str {
 }
 
 /// The limit a failure broke, in a sentence such as "Limit: the flashes of the relaxed tier", or
-/// nothing for the flash limit and the area of a pattern, which the measurements name already.
+/// nothing for the flash limit, the limit on scene changes and the area of a pattern, which the
+/// measurements name already.
 pub(crate) fn limit(failure: &Failure) -> Option<String> {
     match &failure.limit {
-        Limit::FlashLimit | Limit::PatternArea => None,
+        Limit::FlashLimit | Limit::SceneChanges | Limit::PatternArea => None,
         Limit::RelaxedFlashes => Some("Limit: the flashes of the relaxed tier".to_owned()),
         Limit::RelaxedStrength {
             change_cd_m2,
@@ -424,7 +425,6 @@ pub(crate) fn limit(failure: &Failure) -> Option<String> {
             format::time(*since),
             format::time(*until)
         )),
-        Limit::SceneChanges => Some("Limit: scene changes".to_owned()),
     }
 }
 
@@ -473,6 +473,21 @@ pub(crate) fn area(area: &Area) -> String {
     })
 }
 
+/// The area of a failure. The area of a scene change is the share of the frame that made a frame
+/// one, and the count of scene changes is what fails, so its words say what the share does.
+fn failure_area(failure: &Failure) -> String {
+    match failure.limit {
+        Limit::SceneChanges => area_against(&failure.area, |limit| {
+            format!("{limit} or more makes a frame a scene change")
+        }),
+        Limit::FlashLimit
+        | Limit::RelaxedFlashes
+        | Limit::RelaxedStrength { .. }
+        | Limit::RelaxedDuration { .. }
+        | Limit::PatternArea => area(&failure.area),
+    }
+}
+
 /// The area of a warning and the limit it is over. A warning changes no verdict, so the words
 /// leave out which values fail, which next to a pass would read as a failure.
 fn warning_area(area: &Area) -> String {
@@ -490,8 +505,12 @@ fn area_against(area: &Area, limit_words: impl Fn(&str) -> String) -> String {
     match area.region {
         Region::WholeFrame => format!("{share}% of the frame ({limit})"),
         Region::Window(window) => format!(
-            "{share}% of a {} x {} pixel window at column {}, row {} ({limit})",
-            window.width, window.height, window.x, window.y
+            "{share}% of {} {} x {} pixel window at column {}, row {} ({limit})",
+            format::indefinite_article(window.width.get()),
+            window.width,
+            window.height,
+            window.x,
+            window.y
         ),
     }
 }
@@ -578,7 +597,7 @@ fn rule_set_view(
             .iter()
             .map(|interpretation| InterpretationView {
                 url: record_url(&interpretation.record),
-                title: interpretation.title.clone(),
+                title: in_this_report(&interpretation.title),
                 id: interpretation.id.clone(),
             })
             .collect(),
@@ -642,8 +661,9 @@ pub(crate) fn warning_text(warning: &Warning) -> String {
              {clause}."
         ),
         WarningKind::RelaxedTier => format!(
-            "Relaxed tier, {start} to {end}: the video passes only under the tier of this rule \
-             set that allows more flashes for a short time. Clause: {clause}."
+            "Relaxed tier, {start} to {end}: the flashing in this time span stays within the \
+             limits only under the tier of this rule set that allows more flashes for a short \
+             time. Clause: {clause}."
         ),
         WarningKind::PatternsAddUp => format!(
             "Patterns that add up, {start} to {end}: no pattern is over the area limit, but \
@@ -678,7 +698,7 @@ fn failure_view(
     failure: &Failure,
     stills: &[EncodedStill<'_>],
 ) -> FailureView {
-    let titles: Vec<&str> = failure
+    let titles: Vec<String> = failure
         .interpretations
         .iter()
         .filter_map(|id| {
@@ -686,7 +706,7 @@ fn failure_view(
                 .interpretations
                 .iter()
                 .find(|interpretation| &interpretation.id == id)
-                .map(|interpretation| interpretation.title.as_str())
+                .map(|interpretation| in_this_report(&interpretation.title))
         })
         .collect();
     FailureView {
@@ -702,7 +722,7 @@ fn failure_view(
         measurements: failure.measurements.iter().map(measurement).collect(),
         area: labelled_area(failure),
         found: failure.pattern_found_in_words(),
-        lenient: lenient_readings(failure),
+        lenient: lenient_readings(failure, &rule_set.interpretations),
         relies_on: relies_on(failure, &titles),
         stills: stills
             .iter()
@@ -718,15 +738,13 @@ fn failure_view(
 /// alone, or whether the lenient readings psecheck evaluates remove it only together, or that it
 /// remains under all of them. A failure that remains names the interpretations whose lenient
 /// reading psecheck does not evaluate, so that nobody reads it as a failure that rests on no
-/// interpretation. Interpretations go by their identifiers, which the list of the rule set's
-/// interpretations gives with their titles.
-pub(crate) fn lenient_readings(failure: &Failure) -> String {
-    let evaluated = failure.lenient_readings_evaluated.join(", ");
+/// interpretation. Each sentence ends with the interpretations it is about, each by its applied
+/// reading and then its identifier, which `interpretations`, the rule set's list, gives. Why:
+/// `docs/adr/0166-report-sentences-name-an-interpretation-by-its-reading.md`.
+pub(crate) fn lenient_readings(failure: &Failure, interpretations: &[Interpretation]) -> String {
+    let in_words = |ids: &[String]| named(ids, interpretations);
+    let evaluated = in_words(&failure.lenient_readings_evaluated);
     let found = match failure.rests_on.as_slice() {
-        [id] => format!(
-            "This failure rests on {id} alone: under its lenient reading, psecheck would not \
-             report it."
-        ),
         [] if failure.removed_under_lenient_readings => format!(
             "No interpretation alone removes this failure, but psecheck would not report it \
              under the lenient readings it evaluates for it read together: {evaluated}."
@@ -738,19 +756,24 @@ pub(crate) fn lenient_readings(failure: &Failure) -> String {
             "This failure remains under every lenient reading psecheck evaluates for it: \
              {evaluated}."
         ),
-        ids => format!(
-            "This failure rests on each of {} alone: under the lenient reading of any one of \
-             them, psecheck would not report it.",
-            ids.join(", ")
+        [_] => format!(
+            "This failure rests on one interpretation alone, and under its lenient reading \
+             psecheck would not report it: {}.",
+            in_words(&failure.rests_on)
+        ),
+        _ => format!(
+            "This failure rests on each of these interpretations alone, and under the lenient \
+             reading of any one of them psecheck would not report it: {}.",
+            in_words(&failure.rests_on)
         ),
     };
     if failure.removed_under_lenient_readings || failure.lenient_readings_not_evaluated.is_empty() {
         return found;
     }
     format!(
-        "{found} psecheck does not evaluate the lenient readings of {}, so the failure can still \
-         rest on one of them.",
-        failure.lenient_readings_not_evaluated.join(", ")
+        "{found} psecheck does not evaluate the lenient readings of these interpretations, so the \
+         failure can still rest on one of them: {}.",
+        in_words(&failure.lenient_readings_not_evaluated)
     )
 }
 
@@ -769,10 +792,28 @@ pub(crate) fn verdict_under_lenient_readings(rule_set: &RuleSetResult) -> Option
     })
 }
 
+/// The interpretations `ids`, each by its applied reading and then its identifier, joined by
+/// semicolons because a reading can hold a comma. An identifier the list lacks stays bare; a
+/// report refuses a failure that names one its rule set does not list.
+fn named(ids: &[String], interpretations: &[Interpretation]) -> String {
+    ids.iter()
+        .map(|id| {
+            interpretations
+                .iter()
+                .find(|interpretation| &interpretation.id == id)
+                .map_or_else(
+                    || id.clone(),
+                    |interpretation| format!("{} ({id})", interpretation.applied_reading),
+                )
+        })
+        .collect::<Vec<_>>()
+        .join("; ")
+}
+
 /// What the report says under a failure that names interpretations of its own: how many of its
 /// transitions are balanced, where it has the numbers, and then what each interpretation says,
 /// by its title.
-fn relies_on(failure: &Failure, titles: &[&str]) -> Option<String> {
+fn relies_on(failure: &Failure, titles: &[String]) -> Option<String> {
     if titles.is_empty() {
         return None;
     }
@@ -780,9 +821,16 @@ fn relies_on(failure: &Failure, titles: &[&str]) -> Option<String> {
     let sentences: Vec<&str> = balanced
         .as_deref()
         .into_iter()
-        .chain(titles.iter().copied())
+        .chain(titles.iter().map(String::as_str))
         .collect();
     Some(sentences.join(" "))
+}
+
+/// The words of an interpretation as the HTML report prints them. The words are written for
+/// every report, and a sentence that sends the reader to "the HTML report", where the still frames
+/// are, points inside the HTML report at the report itself.
+fn in_this_report(title: &str) -> String {
+    title.replace("the HTML report", "this report")
 }
 
 /// The share of a failure's transitions that are balanced, for a failure that names an
@@ -804,7 +852,7 @@ const PERIOD_PLACES: usize = 4;
 
 /// The area of a failure with the label that says what it counts.
 pub(crate) fn labelled_area(failure: &Failure) -> String {
-    format!("{}: {}", area_label(&failure.limit), area(&failure.area))
+    format!("{}: {}", area_label(&failure.limit), failure_area(failure))
 }
 
 /// The period, the even stripes and the onset of a failing pattern.
@@ -1059,9 +1107,8 @@ fn step_points(
     points.join(" ")
 }
 
-/// One line per value, labelled with every limit at that value: the start of a relaxed tier
-/// first, then the counts that fail. Two limits at one value share a line, so neither hides the
-/// other.
+/// One line per value, labelled with every limit at that value. Two limits at one value share a
+/// line, so neither hides the other.
 fn limit_lines(limits: &[CountLimit]) -> Vec<(u32, String)> {
     let mut by_value: BTreeMap<u32, [Vec<String>; 2]> = BTreeMap::new();
     for limit in limits {
@@ -1078,29 +1125,24 @@ fn limit_lines(limits: &[CountLimit]) -> Vec<(u32, String)> {
         .collect()
 }
 
+/// The label of a limit line. Where a count that fails and the start of a relaxed tier share a
+/// value, the count that fails comes first, so that its "more than ... fails" is not read as said
+/// of the tier, which allows more.
 fn limit_label(value: u32, tier: &[String], fails: &[String]) -> String {
-    let tier = (!tier.is_empty())
-        .then(|| format!("Relaxed tier for {} above {value}", tier.join(" and ")));
-    let fails = (!fails.is_empty()).then(|| {
+    let fails_words = |separator: &str| {
         format!(
-            "limit for {}: {value}; {} fails",
+            "Limit for {}: {value}{separator} {} fails",
             fails.join(" and "),
             format::failing(Comparison::MoreThan, &value.to_string())
         )
-    });
-    match (tier, fails) {
-        (Some(tier), Some(fails)) => format!("{tier}; {fails}"),
-        (Some(tier), None) => tier,
-        (None, Some(fails)) => capitalised(&fails),
-        (None, None) => String::new(),
+    };
+    let tier_words = |start: &str| format!("{start} tier for {} above {value}", tier.join(" and "));
+    match (tier.is_empty(), fails.is_empty()) {
+        (false, false) => format!("{}; {}", fails_words(","), tier_words("relaxed")),
+        (false, true) => tier_words("Relaxed"),
+        (true, false) => fails_words(";"),
+        (true, true) => String::new(),
     }
-}
-
-fn capitalised(text: &str) -> String {
-    let mut characters = text.chars();
-    characters.next().map_or_else(String::new, |first| {
-        first.to_uppercase().chain(characters).collect()
-    })
 }
 
 fn highest(stretches: &[CountStretch]) -> String {
