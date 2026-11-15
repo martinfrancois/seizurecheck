@@ -475,6 +475,9 @@ impl VideoFile {
             let without_data = source.packets_without_data();
             let picture = source.next_picture();
             self.notes.packets_without_data += source.packets_without_data() - without_data;
+            // An MPEG-1 stream is read in one pass, so its source holds the whole count.
+            self.notes.left_out_stuffing =
+                source.left_out_stuffing().or(self.notes.left_out_stuffing);
             match picture.map_err(|fault| damaged(frames, fault))? {
                 Some(picture) => return self.frame(&picture),
                 None if self.repeat()? => {}

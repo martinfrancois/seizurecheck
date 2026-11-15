@@ -24,12 +24,14 @@ use std::sync::{Arc, Once};
 use ffmpeg_next as ffmpeg;
 use ffmpeg_sys_next as sys;
 
-use ffmpeg::packet::Ref as _;
+use ffmpeg::packet::{Mut as _, Ref as _};
 use ffmpeg::util::frame::video::Video;
 use ffmpeg::{Dictionary, Packet, codec, color, decoder, format, media};
 
 use crate::colour::{Tag, Tags};
 use crate::h264::FrameNumbers;
+use crate::info::LeftOutStuffing;
+use crate::stuffing::HeldPackets;
 use log::Sink;
 
 // FFmpeg's libraries take random numbers from this Windows library, and the bindings crate does
@@ -367,6 +369,11 @@ pub(crate) struct Source {
     empty_packet_repeats: bool,
     /// The frame numbers of an H.264 stream, which show a frame that is missing.
     frame_numbers: Option<FrameNumbers>,
+    /// Packets read and not yet sent, which in an MPEG-1 stream wait until their group of
+    /// pictures shows whether zero bytes at their end are stuffing to leave out.
+    held: HeldPackets<Held>,
+    /// The pictures read without the zero stuffing after their last slice.
+    left_out_stuffing: Option<LeftOutStuffing>,
 }
 
 impl Source {
@@ -418,6 +425,12 @@ impl Source {
             packets_without_data: 0,
             empty_packet_repeats: codec == codec::Id::THEORA,
             frame_numbers,
+            left_out_stuffing: None,
+            held: if codec == codec::Id::MPEG1VIDEO {
+                HeldPackets::mpeg1()
+            } else {
+                HeldPackets::passing()
+            },
         };
         source.check().map_err(OpenFault::Damaged)?;
         Ok(source)
@@ -436,6 +449,11 @@ impl Source {
     /// How many packets of the video held no data and were left out so far.
     pub(crate) fn packets_without_data(&self) -> u64 {
         self.packets_without_data
+    }
+
+    /// The pictures read so far without the zero stuffing after their last slice.
+    pub(crate) fn left_out_stuffing(&self) -> Option<LeftOutStuffing> {
+        self.left_out_stuffing
     }
 
     fn fault(&self, message: String) -> Fault {
@@ -494,6 +512,21 @@ impl Source {
     fn feed(&mut self) -> Result<(), Fault> {
         let _entered = self.sink.enter();
         loop {
+            if let Some((mut held, length)) = self.held.release() {
+                if let Some(length) = length {
+                    shorten(&mut held.packet, length);
+                    let left_out = self.left_out_stuffing.get_or_insert(LeftOutStuffing {
+                        pictures: 0,
+                        first_byte: held.byte,
+                    });
+                    left_out.pictures += 1;
+                }
+                self.byte = held.byte;
+                let sent = self.decoder.send_packet(&held.packet);
+                return sent
+                    .map_err(|error| self.failed(error))
+                    .and_then(|()| self.check());
+            }
             let mut packet = Packet::empty();
             match packet.read(&mut self.input) {
                 Ok(()) => {
@@ -530,10 +563,10 @@ impl Source {
                             return Err(self.fault(gap.to_string()));
                         }
                     }
-                    let sent = self.decoder.send_packet(&packet);
-                    return sent
-                        .map_err(|error| self.failed(error))
-                        .and_then(|()| self.check());
+                    self.held.hold(Held {
+                        packet,
+                        byte: self.byte,
+                    });
                 }
                 Err(ffmpeg::Error::Eof) => {
                     self.check()?;
@@ -542,6 +575,10 @@ impl Source {
                             "reading the file failed: {}",
                             ffmpeg::Error::from(code)
                         )));
+                    }
+                    if !self.held.is_empty() {
+                        self.held.end();
+                        continue;
                     }
                     if self.end_sent {
                         return Ok(());
@@ -766,6 +803,32 @@ unsafe fn open_decoder(
         .open_as_with(codec, options)
         .and_then(decoder::Opened::video)
         .map_err(unreadable)
+}
+
+/// A packet read from the file and not yet sent to the decoder.
+struct Held {
+    packet: Packet,
+    /// Where the packet starts in the file, when the container says.
+    byte: Option<u64>,
+}
+
+impl AsRef<[u8]> for Held {
+    fn as_ref(&self) -> &[u8] {
+        self.packet.data().unwrap_or_default()
+    }
+}
+
+/// Lets FFmpeg read only the first `length` bytes of a packet, where the bytes after them are
+/// zero: `HeldPackets::release` gives that length when they are stuffing.
+fn shorten(packet: &mut Packet, length: usize) {
+    if length < packet.size() {
+        let size = c_int::try_from(length).expect("a length below a packet's size fits its type");
+        // SAFETY: the packet is valid and holds `packet.size()` bytes of data followed by
+        // FFmpeg's padding of zero bytes. Its data stays where it is, and a shorter size leaves
+        // only zero bytes after it: the ones left out and the padding, as FFmpeg asks of a
+        // packet's data.
+        unsafe { (*packet.as_mut_ptr()).size = size };
+    }
 }
 
 fn is_video(stream: &format::stream::Stream) -> bool {

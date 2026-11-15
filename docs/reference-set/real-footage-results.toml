@@ -155,7 +155,12 @@ trace-2024 = { verdict = "pass", analysis_version = 4 }
 wcag-2-3-1 = { verdict = "pass", analysis_version = 4 }
 
 [clips."dog-cart-1947-4x3.mpg"]
-no_verdict = "psecheck: dog-cart-1947-4x3.mpg: the file is damaged at frame 56, at or shortly before the packet at byte 286720: mpeg1video: end mismatch left=2598 0 at 0 15; mpeg1video: Warning MVs not available. There is no verdict."
+iso-9241-391 = { verdict = "pass", analysis_version = 7 }
+itu-r-bt1702-3 = { verdict = "pass", analysis_version = 7 }
+nhk-jba-2020 = { verdict = "pass", analysis_version = 5 }
+ofcom-annex-1 = { verdict = "pass", analysis_version = 7 }
+trace-2024 = { verdict = "fail", analysis_version = 4 }
+wcag-2-3-1 = { verdict = "fail", analysis_version = 4 }
 
 [clips."fence-line-prairie.webm"]
 iso-9241-391 = { verdict = "pass", analysis_version = 7 }

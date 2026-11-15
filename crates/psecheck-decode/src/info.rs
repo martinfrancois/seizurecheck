@@ -86,6 +86,18 @@ pub struct PlacedFrames {
     pub last: Timestamp,
 }
 
+/// The zero stuffing left out after the last slice of MPEG-1 pictures, where the groups of
+/// pictures count every picture around it. Why:
+/// `docs/adr/0172-zero-stuffing-after-the-last-slice-of-an-mpeg-1-picture-is-left-out.md`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct LeftOutStuffing {
+    /// How many pictures were read without the zero bytes after their last slice. Each packet
+    /// that loses zero bytes ends in the last slice of one picture.
+    pub pictures: u64,
+    /// Where the packet of the first of them starts in the file, when the container says.
+    pub first_byte: Option<u64>,
+}
+
 /// What the decoder had to decide while it read the frames. A report lists each count above
 /// zero, because each stands for a reading the file did not spell out.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -110,4 +122,6 @@ pub struct Notes {
     /// rounded time, because no time base that fits 32 bits holds every delay of the file. Why:
     /// `docs/adr/0170-animated-png-delays-reach-the-analysis-at-their-stored-fraction.md`.
     pub rounded_frame_delays: u64,
+    /// The zero stuffing left out, when there was any.
+    pub left_out_stuffing: Option<LeftOutStuffing>,
 }

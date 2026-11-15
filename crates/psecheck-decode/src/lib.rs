@@ -27,12 +27,13 @@ mod ffi;
 mod h264;
 mod info;
 mod picture;
+mod stuffing;
 mod timing;
 mod video_file;
 
 pub use colour::ColourTags;
 pub use error::{DecodeError, Position, TimestampProblem};
-pub use info::{Notes, PlacedFrames, Rational, VideoInfo};
+pub use info::{LeftOutStuffing, Notes, PlacedFrames, Rational, VideoInfo};
 pub use picture::Backdrop;
 pub use video_file::{DEFAULT_LOOP_TAIL, Options, VideoFile};
 

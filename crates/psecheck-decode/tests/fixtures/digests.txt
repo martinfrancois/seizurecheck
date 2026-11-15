@@ -1,3 +1,6 @@
+bc28032a9cd6f8a7290ca2e5cd398fda93a4480fad83a70ca668e9f9fd8fa860  accepted-zeros-and-a-matching-time-code-for-the-last-picture.m1v
+88012cfec184251928ad01b3b3a11745d638128c8ddf577602958b16199e1b61  accepted-zeros-for-a-joined-clip.m1v
+88012cfec184251928ad01b3b3a11745d638128c8ddf577602958b16199e1b61  accepted-zeros-for-a-sequence-end-code.m1v
 f55719365336e0b1dedb83b6425a3bb1af1fb8fabad3111e5a8c2bab637f3ceb  apng-delays-of-a-thirtieth.apng
 22db87d966605c175bb6b500619bb7b044f6c2c64108c14b9742219ee89fc110  apng-gray-8.apng
 2d89cfee95cc4c21d7cef7a77147d559379861a29066292afbbcda7742906b96  apng-graya-16.apng
@@ -11,6 +14,8 @@ f23fa571e1a28a77dac7007c54474b1a7b154427b1971a0fdd2044ae0c405eb5  av1-420-8.mp4
 6862264eaa411def3cf537ed1a1f76fc3ae9bdb8a2b635109a0f5c29254281cb  av1.ivf
 8cc8ef49941c8bb59c2aba30cc7660b315e19362404aca7b0273d00cd8e37fdd  avif-444-8.avif
 refused  colour-changes.m2v
+refused  damaged-bit-in-the-stuffing-after-the-last-slice.m1v
+refused  damaged-bits-after-the-last-slice.m1v
 refused  damaged-block-header.mkv
 refused  damaged-data-apng.apng
 refused  damaged-data-ffv1.mkv
@@ -30,6 +35,16 @@ refused  damaged-truncated-before-last-frame.mp4
 refused  damaged-truncated-in-first-frame.mp4
 refused  damaged-truncated-in-last-frame.mp4
 refused  damaged-truncated.mkv
+refused  damaged-zeros-and-a-matching-time-code-before-a-b-picture.m1v
+refused  damaged-zeros-for-a-picture-in-the-middle-of-a-group.m1v
+refused  damaged-zeros-for-a-sequence-header.m1v
+refused  damaged-zeros-for-a-whole-group.m1v
+refused  damaged-zeros-for-the-first-picture-of-a-group.m1v
+refused  damaged-zeros-for-the-first-slice-of-a-picture.m1v
+refused  damaged-zeros-for-the-last-picture-of-a-group.m1v
+refused  damaged-zeros-for-the-last-picture.m1v
+refused  damaged-zeros-for-the-last-slice-of-a-picture.m1v
+refused  damaged-zeros-for-two-pictures.m1v
 2eff36d4a107ff038234839be6ff38c0931fd7bc9d25e0aafa797151c1fc14e6  ffv1-420-16.mkv
 d0d95c9971afd3353c5f5b48fc356eb69aaa6920453d3628d032d2dc32c35824  ffv1-420-8-bt601-525.mkv
 c0d275957f3616751fd3dc766add3f9964679ff5946f3a473fa86f0272be7154  ffv1-420-8-bt601-625.mkv
@@ -61,6 +76,10 @@ d0d95c9971afd3353c5f5b48fc356eb69aaa6920453d3628d032d2dc32c35824  h264.flv
 3f1dd385246fbb8770ef8ac19e04edf9965195ced6e7068c6c138ac8e273d6fd  hevc-420-10-bt2020-pq.mkv
 3003fb8631b31fdf2340b1549a0e28b1cb66c90d135f3e9c0e3c7d623b2c6a9f  hevc-bare.hevc
 9f166409175b22086fac11895b73686f8256a51abdfb7e11716ea82f3c258716  mjpeg-420-full-range.avi
+88012cfec184251928ad01b3b3a11745d638128c8ddf577602958b16199e1b61  mpeg1-joined.m1v
+97482dbd9899b3822397575e4b3f1f868c6c7a0b4be745d974f20c71e2297f59  mpeg1-zero-stuffing-after-the-last-slice.m1v
+97482dbd9899b3822397575e4b3f1f868c6c7a0b4be745d974f20c71e2297f59  mpeg1-zero-stuffing-in-the-middle-of-a-group.m1v
+97482dbd9899b3822397575e4b3f1f868c6c7a0b4be745d974f20c71e2297f59  mpeg1.m1v
 edf170a54ac55ee16920bdf1016b817b0d4ef58ec7fd6de53665ceb0e301ce88  mpeg2-interlaced-bff.ts
 96aabf9941dadea72124c65549eb90726bcf8ea01fbd32e24b93570af545c018  mpeg2-interlaced-tff.ts
 refused  mpeg2-primaries-number-200.m2v
@@ -139,6 +158,8 @@ ae96affa43ec259fdfb1f1a777f6a42c74279367c1fa0c37e94c03a334eee7a0  two-video-stre
 f55719365336e0b1dedb83b6425a3bb1af1fb8fabad3111e5a8c2bab637f3ceb  unnoticed-apng-without-an-end.apng
 45057a22e355da959184e507250ab91b10cbd906cce4e5a1030701dd1e3c0a22  unnoticed-cut-at-a-frame-boundary.h264
 80262962b7a3d1c6c9c5fba2f255822c6830d09eb44fcd1bc3bf12cc49deef67  unnoticed-missing-frame-nothing-depends-on.h264
+refused  unproven-zero-stuffing-after-the-last-picture.m1v
+refused  unproven-zero-stuffing-in-the-last-group.m1v
 refused  unsupported-gbrpf32le.nut
 refused  unsupported-monob.nut
 refused  unsupported-rgb565le.nut

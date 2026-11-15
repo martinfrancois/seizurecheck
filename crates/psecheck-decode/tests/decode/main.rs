@@ -14,6 +14,7 @@ mod facts;
 mod images;
 mod lossless;
 mod refusals;
+mod stuffing;
 mod times;
 
 use std::path::PathBuf;

@@ -481,6 +481,36 @@ fn animated_png_delays_no_time_base_holds_are_listed_as_rounded() {
 }
 
 #[test]
+fn every_verdict_lists_zero_stuffing_that_was_left_out() {
+    let output = psecheck([
+        "--json".as_ref(),
+        "-".as_ref(),
+        fixture("mpeg1-zero-stuffing-after-the-last-slice.m1v").as_os_str(),
+    ]);
+
+    assert!(
+        matches!(output.status.code(), Some(0 | 1)),
+        "{}",
+        stderr(&output)
+    );
+    for entry in json(&output)["rule_sets"].as_array().expect("a list") {
+        let left_out = entry["interpretations"]
+            .as_array()
+            .expect("a list of interpretations")
+            .iter()
+            .find(|interpretation| interpretation["id"] == "zero-stuffing-left-out")
+            .unwrap_or_else(|| panic!("{} lacks zero-stuffing-left-out", entry["id"]));
+        assert!(
+            left_out["title"].as_str().expect("a title").starts_with(
+                "The zero bytes after the last slice of 1 picture of the MPEG-1 stream were read \
+                 as stuffing and left out, in the packet that starts at byte 452"
+            ),
+            "{left_out}"
+        );
+    }
+}
+
+#[test]
 fn the_summary_names_a_second_video_stream() {
     let output = psecheck([fixture("two-video-streams.mkv").as_os_str()]);
 

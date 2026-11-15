@@ -156,7 +156,7 @@ column.
 | `cosmos-laundromat-4k-10bit.mp4` | pass | pass | pass | pass | pass |
 | `lucy-spacecraft-portrait.mp4` | pass | pass | pass | pass | pass |
 | `lucy-dinkinesh-approach-10fps.mp4` | pass | pass | pass | pass | pass |
-| `dog-cart-1947-4x3.mpg` | no verdict | no verdict | no verdict | no verdict | no verdict |
+| `dog-cart-1947-4x3.mpg` | pass | pass | pass | fail | fail |
 | `car-park-portrait-25fps.mpg` | pass | pass | pass | fail | pass |
 | `fence-line-prairie.webm` | pass | pass | pass | pass | pass |
 | `sea-waves-pier.webm` | pass | pass | pass | fail | pass |
@@ -168,9 +168,9 @@ column.
 | `simple-animated-clock.webp` | pass | pass | pass | pass | pass |
 | `lucy-dinkinesh-approach.avif` | pass | pass | pass | pass | pass |
 
-Of the 24 clips, 23 got a verdict. Under the broadcast rule sets 21 pass and 2 fail. Under WCAG 16
-pass and 7 fail; under the Trace proposal 19 pass and 4 fail. 15 pass every rule set. Every fail
-comes from motion, not from a flash (finding 1).
+Every one of the 24 clips got a verdict. Under the broadcast rule sets 22 pass and 2 fail. Under
+WCAG 16 pass and 8 fail; under the Trace proposal 19 pass and 5 fail. 15 pass every rule set.
+Every fail comes from motion, not from a flash (finding 1).
 
 ### Footage that flashes
 
@@ -273,7 +273,7 @@ the count says.
 | `cosmos-laundromat-4k-10bit.mp4` | 4096x2160 | 24 | 204 | 90.9 | 2 | 3795 |
 | `lucy-spacecraft-portrait.mp4` | 1080x1920 | 30 | 241 | 27.6 | 9 | 872 |
 | `lucy-dinkinesh-approach-10fps.mp4` | 1600x700 | 10 | 98 | 2.8 | 36 | 455 |
-| `dog-cart-1947-4x3.mpg` | 352x240 | 30000/1001 | 127 | 0.3 | none, refused | 41 |
+| `dog-cart-1947-4x3.mpg` | 352x240 | 30000/1001 | 127 | 1.5 | 84 | 56 |
 | `car-park-portrait-25fps.mpg` | 720x1280 | 25 | 130 | 6.5 | 20 | 346 |
 | `fence-line-prairie.webm` | 1920x1080 | 30000/1001 | 180 | 13.6 | 13 | 816 |
 | `sea-waves-pier.webm` | 1920x1080 | 30 | 179 | 15.8 | 11 | 814 |
@@ -290,7 +290,8 @@ the count says.
 | `Lightningstorm01.webm` | 1280x720 | 57/4 | 2833 | 98.5 | 29 | 359 |
 | `tears_of_steel_720p.mov` | 1280x534 | 24 | 17620 | 595.4 | 30 | 309 |
 
-The 24 harmless clips took 471 s together, 247 s of it for the two clips at 4K.
+The 24 harmless clips took 472 s together, 247 s of it for the two clips at 4K. The row of
+`dog-cart-1947-4x3.mpg` was measured on its own (finding 2).
 
 ## Findings
 
@@ -349,15 +350,27 @@ like a flash to a viewer, so the expectation stays a pass, and each fail stays a
 until issue 37 settles it. A fix changes verdicts, so nothing here changes the analysis; the
 question is [issue 37](https://github.com/martinfrancois/psecheck/issues/37).
 
-### 2. The decoder refuses an MPEG-1 clip that FFmpeg plays
+### 2. Zero stuffing in an MPEG-1 clip was read as damage
 
-psecheck gives no verdict for `dog-cart-1947-4x3.mpg` and says the file is damaged at frame 56:
-the MPEG-1 decoder found 2598 bits left over at the end of the slice in the last macroblock row.
-FFmpeg 8.1.2 decodes all 127 frames without a message unless `-err_detect bitstream` is set,
-which psecheck sets ([ADR 0080](../adr/0080-an-error-in-ffmpegs-log-ends-the-decoding.md)); with
-it, FFmpeg conceals that slice and marks the frame corrupt. The refusal follows the rule as
-written. Whether the bits are damage or encoder padding is open:
-[issue 38](https://github.com/martinfrancois/psecheck/issues/38).
+psecheck used to give no verdict for `dog-cart-1947-4x3.mpg` and said the file was damaged at
+frame 56. With `-err_detect bitstream`, which psecheck sets
+([ADR 0080](../adr/0080-an-error-in-ffmpegs-log-ends-the-decoding.md)), FFmpeg's MPEG-1 decoder
+found 2598 bits left over after the last macroblock of the picture's last slice. It then conceals
+that slice and marks the frame corrupt. The media repository's FFmpeg 8.1.2 decodes all 127 frames
+without the flag and without a message.
+
+Three pictures of the clip end that way, with 2598, 5888 and 2661 bits left over, and every one
+of those bits is zero. A sequence header follows each of them. ISO/IEC 11172-2 lets an encoder
+put any number of zero bytes before a start code, so these bits are stuffing, not damage. Since
+[ADR 0172](../adr/0172-zero-stuffing-after-the-last-slice-of-an-mpeg-1-picture-is-left-out.md)
+the decoder leaves such zero bytes at the end of an MPEG-1 packet out before FFmpeg reads it,
+where the group time codes and temporal references show that no picture is missing there, and
+FFmpeg still checks every other bit. Each of the three pictures ends a group of 15, and the next
+group's time code is 15 pictures on. The clip now passes the broadcast rule sets and NHK/JBA, and
+fails WCAG and the Trace proposal on the turning wheel of the cart (finding 1). Its row of the
+time table was measured on 2026-11-15 with that change, at a load average of 11 to 15, and not
+with the other rows. [Issue 38](https://github.com/martinfrancois/psecheck/issues/38) has the
+analysis.
 
 Every other file decoded, including the animated WebP that the media repository's own FFmpeg
 8.1.2 can't decode, the interlaced MPEG-2 4:2:2 clip, the 10-bit AV1 clip without colour tags and

@@ -42,6 +42,27 @@ pub fn interpretations(
             "docs/adr/0170-animated-png-delays-reach-the-analysis-at-their-stored-fraction.md",
         ));
     }
+    if let Some(left_out) = notes.left_out_stuffing {
+        let which = if left_out.pictures == 1 {
+            "in"
+        } else {
+            "the first in"
+        };
+        let place = left_out
+            .first_byte
+            .map(|byte| format!(", {which} the packet that starts at byte {byte}"))
+            .unwrap_or_default();
+        found.push(interpretation(
+            "zero-stuffing-left-out",
+            format!(
+                "The zero bytes after the last slice of {} of the MPEG-1 stream were read as \
+                 stuffing and left out{place}, because the groups of pictures around them count \
+                 every picture.",
+                count(left_out.pictures, "picture", "pictures"),
+            ),
+            "docs/adr/0172-zero-stuffing-after-the-last-slice-of-an-mpeg-1-picture-is-left-out.md",
+        ));
+    }
     if notes.transparent_frames > 0 {
         found.push(interpretation(
             "transparent-pixels-on-a-white-backdrop",
@@ -239,7 +260,7 @@ mod tests {
     use std::time::Duration;
 
     use psecheck_core::frame::{FieldOrder, TimeBase, Timestamp};
-    use psecheck_decode::{Notes, Options, PlacedFrames, VideoFile, VideoInfo};
+    use psecheck_decode::{LeftOutStuffing, Notes, Options, PlacedFrames, VideoFile, VideoInfo};
     use psecheck_report::Interpretation;
 
     use super::{has_interlaced_frames, interpretations};
@@ -293,6 +314,10 @@ mod tests {
                 last: at(2_304_000),
             }),
             rounded_frame_delays: 6,
+            left_out_stuffing: Some(LeftOutStuffing {
+                pictures: 7,
+                first_byte: Some(8),
+            }),
         };
         assert_eq!(
             ids(&notes),
@@ -301,6 +326,7 @@ mod tests {
                 "frames-without-a-stored-time",
                 "frame-times-from-the-decoding-times",
                 "frame-delays-rounded",
+                "zero-stuffing-left-out",
                 "transparent-pixels-on-a-white-backdrop",
                 "animated-image-repeated-as-a-loop",
                 "frames-in-another-field-order",
@@ -387,6 +413,48 @@ mod tests {
             "6 frames had a stored time that was not after the time of the frame before, and the \
              decoder placed them one frame after the frame before by the decoding times the file \
              gives, between 0:00.24 and 0:25.64."
+        );
+    }
+
+    #[test]
+    fn the_left_out_stuffing_is_counted_and_located() {
+        let title = |left_out| {
+            let notes = Notes {
+                left_out_stuffing: Some(left_out),
+                ..Notes::default()
+            };
+            found(&notes, &Options::default())
+                .into_iter()
+                .find(|interpretation| interpretation.id == "zero-stuffing-left-out")
+                .expect("the left-out stuffing is an interpretation")
+                .title
+        };
+        assert_eq!(
+            title(LeftOutStuffing {
+                pictures: 1,
+                first_byte: Some(452),
+            }),
+            "The zero bytes after the last slice of 1 picture of the MPEG-1 stream were read as \
+             stuffing and left out, in the packet that starts at byte 452, because the groups of \
+             pictures around them count every picture."
+        );
+        assert_eq!(
+            title(LeftOutStuffing {
+                pictures: 3,
+                first_byte: Some(452),
+            }),
+            "The zero bytes after the last slice of 3 pictures of the MPEG-1 stream were read as \
+             stuffing and left out, the first in the packet that starts at byte 452, because the \
+             groups of pictures around them count every picture."
+        );
+        assert_eq!(
+            title(LeftOutStuffing {
+                pictures: 3,
+                first_byte: None,
+            }),
+            "The zero bytes after the last slice of 3 pictures of the MPEG-1 stream were read as \
+             stuffing and left out, because the groups of pictures around them count every \
+             picture."
         );
     }
 }

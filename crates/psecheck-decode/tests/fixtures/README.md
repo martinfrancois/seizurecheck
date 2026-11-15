@@ -38,6 +38,19 @@ names the image by its digest and the version of the FFmpeg package. It works in
    `times-flash-before-a-repeat.mp4` and `times-flash-before-a-near-repeat.mp4` have the faults of
    `times-repeat-at-a-key-frame.mp4` and `times-near-repeat-before-a-key-frame.mp4` in pictures
    that FFmpeg's `geq` filter turns black or white by frame number.
+   The two `mpeg1-zero-stuffing-` files are undamaged: they are `mpeg1.m1v` with 324 zero bytes
+   after its first group of pictures or after a picture in the middle of its second, which
+   MPEG-1 allows, and all three pin one digest. The two `unproven-` files hold the same bytes in
+   the last group, where nothing counts its pictures. The two `damaged-` files with
+   `after-the-last-slice` in their names hold 324 other bytes there, and the `damaged-zeros-for-`
+   files have zeros in place of pictures, a group, a sequence header or a slice.
+   `damaged-zeros-and-a-matching-time-code-before-a-b-picture.m1v` also has the next group's
+   time code set to count without the picture, which the order of the pictures left still shows.
+   `mpeg1-joined.m1v` joins two encodings whose time codes count on. The two `accepted-zeros-for-`
+   files are that join with zeros in place of a clip between them or of a sequence end code, and
+   all three pin one digest. `accepted-zeros-and-a-matching-time-code-for-the-last-picture.m1v`
+   is the first of those encodings with zeros in place of the last picture of its first group and
+   the next time code set to match, a stream of five pictures with stuffing.
 
 ## What the tests do with them
 

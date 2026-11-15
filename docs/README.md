@@ -235,6 +235,9 @@ Platform, language and decoding:
 - [ADR 0171](adr/0171-a-repeated-frame-time-shown-for-less-than-one-frame-is-placed-one-frame-on.md):
   a repeated frame time whose decoding time is less than one frame on is placed one frame after the
   frame before too
+- [ADR 0172](adr/0172-zero-stuffing-after-the-last-slice-of-an-mpeg-1-picture-is-left-out.md):
+  zero bytes after the last slice of an MPEG-1 picture are left out before FFmpeg reads them,
+  where the groups of pictures show that no picture is missing
 
 Evidence and publication:
 

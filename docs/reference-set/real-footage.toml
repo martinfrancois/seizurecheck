@@ -258,8 +258,12 @@ clip = "sea-waves-pier.webm"
 rule_set = "wcag-2-3-1"
 note = "A pan past a ferris wheel with waves below: 32.7% of the window at 5.27 s. No flash on screen. Issue #37."
 
-# The decoder refuses a file that FFmpeg decodes without error-detection flags (issue #38).
+[[finding]]
+clip = "dog-cart-1947-4x3.mpg"
+rule_set = "wcag-2-3-1"
+note = "The spoked wheel of the cart turns in the lower left: 72.2% of the window from 2.13 s. No flash on screen. Issue #37."
 
 [[finding]]
 clip = "dog-cart-1947-4x3.mpg"
-note = "No verdict: FFmpeg's bitstream check finds 2598 bits left at the end of the last slice of frame 56. FFmpeg 8.1.2 without that check decodes all 127 frames silently. Issue #38."
+rule_set = "trace-2024"
+note = "The same wheel: 0.4% of the frame from 3.23 s. No flash on screen. Issue #37."

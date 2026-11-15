@@ -526,6 +526,169 @@ fi
   tail -c "+$((offset + size + 1))" "$nut"
 } >"$media/damaged-empty-packet.nut"
 
+# --- Zero stuffing after the last slice of an MPEG-1 picture -----------------------------------
+# MPEG-1 video allows zero bytes before a start code. mpeg1.m1v has groups of pictures of three,
+# four and two frames with B pictures, and two slices to a picture; its packets 0 to 8 hold one
+# picture each, with the headers before it. Its group time codes count its pictures, so the
+# decoder can tell stuffing from a picture overwritten with zeros. The high scene change
+# threshold keeps the encoder from starting a group where the picture changes.
+encode mpeg1.m1v yuv420p 64x32 9 -c:v mpeg1video -q:v 2 -g 4 -bf 1 -sc_threshold 1000000000 \
+  -slices 2 -f mpeg1video
+mpeg1="$media/mpeg1.m1v"
+packet "$mpeg1" 3
+# The encoder starts every group with a sequence header, as the clip has one after its stuffing.
+if [ "$(od -An -tx1 -j"$offset" -N4 "$mpeg1" | tr -d ' ')" != "000001b3" ]; then
+  log "the second group of mpeg1.m1v does not start with a sequence header"
+  exit 1
+fi
+stuffing_bytes=324
+# Copies mpeg1.m1v with $stuffing_bytes bytes before one of its packets, or at its end, as an
+# old encoder wrote them in a clip of the media repository. Arguments: the packet, or "end", the
+# bytes as an octal escape for printf, the first one apart, and the name of the copy.
+stuffed() {
+  log "$4"
+  local at
+  at=$(stat -c %s "$mpeg1")
+  if [ "$1" != end ]; then
+    packet "$mpeg1" "$1"
+    at=$offset
+  fi
+  {
+    head -c "$at" "$mpeg1"
+    # shellcheck disable=SC2059 # the format strings are octal escapes of the bytes
+    printf "$2"
+    head -c "$((stuffing_bytes - 1))" /dev/zero | tr '\0' "$3"
+    tail -c "+$((at + 1))" "$mpeg1"
+  } >"$media/$4"
+}
+# After the last picture of the first group, which the second group's time code confirms, and
+# after a picture in the middle of the second group.
+stuffed 3 '\000' '\000' mpeg1-zero-stuffing-after-the-last-slice.m1v
+stuffed 6 '\000' '\000' mpeg1-zero-stuffing-in-the-middle-of-a-group.m1v
+# In the last group, which nothing after it confirms.
+stuffed 8 '\000' '\000' unproven-zero-stuffing-in-the-last-group.m1v
+stuffed end '\000' '\000' unproven-zero-stuffing-after-the-last-picture.m1v
+# Every bit set, and only the first bit set.
+stuffed 3 '\377' '\377' damaged-bits-after-the-last-slice.m1v
+stuffed 3 '\200' '\000' damaged-bit-in-the-stuffing-after-the-last-slice.m1v
+
+# Copies mpeg1.m1v with zeros in place of byte ranges. Arguments: the name of the copy, then
+# offset and size of each range.
+zeroed() {
+  log "$1"
+  local copy="$media/$1"
+  cp "$mpeg1" "$copy"
+  shift
+  while [ "$#" -gt 0 ]; do
+    head -c "$2" /dev/zero | dd of="$copy" bs=1 seek="$1" conv=notrunc 2>/dev/null
+    shift 2
+  done
+}
+# The byte ranges of packets of mpeg1.m1v. Arguments: the packets.
+packets() {
+  local number
+  for number in "$@"; do
+    packet "$mpeg1" "$number"
+    printf '%s %s ' "$offset" "$size"
+  done
+}
+# shellcheck disable=SC2046 # the ranges are words on purpose
+{
+  zeroed damaged-zeros-for-a-picture-in-the-middle-of-a-group.m1v $(packets 5)
+  zeroed damaged-zeros-for-the-first-picture-of-a-group.m1v $(packets 3)
+  zeroed damaged-zeros-for-the-last-picture-of-a-group.m1v $(packets 6)
+  zeroed damaged-zeros-for-a-whole-group.m1v $(packets 3 4 5 6)
+  zeroed damaged-zeros-for-two-pictures.m1v $(packets 5 6)
+  zeroed damaged-zeros-for-the-last-picture.m1v $(packets 8)
+}
+# Where a start code first begins in a packet of an MPEG-1 video file, counted in bytes from the
+# start of the packet. Arguments: the file, the packet, then the start code as hex digits, prefix
+# included.
+bytes_before() {
+  local hex before
+  packet "$1" "$2"
+  hex=$(od -An -v -tx1 -j "$offset" -N "$size" "$1" | tr -d ' \n')
+  before=${hex%%"$3"*}
+  if [ "$before" = "$hex" ] || [ $((${#before} % 2)) -ne 0 ]; then
+    log "packet $2 of $(basename "$1") holds no start code $3"
+    exit 1
+  fi
+  printf '%s' $((${#before} / 2))
+}
+# The two slices of packet 5: the first from its start code to the second's, the second from
+# its start code to the end of the packet.
+first_slice=$(bytes_before "$mpeg1" 5 00000101)
+last_slice=$(bytes_before "$mpeg1" 5 00000102)
+packet "$mpeg1" 5
+zeroed damaged-zeros-for-the-first-slice-of-a-picture.m1v "$((offset + first_slice))" \
+  "$((last_slice - first_slice))"
+zeroed damaged-zeros-for-the-last-slice-of-a-picture.m1v "$((offset + last_slice))" \
+  "$((size - last_slice))"
+# The sequence header that starts packet 3, up to the group header after it. The zeros follow
+# the last picture of the first group as stuffing would, and every picture is still there.
+group_header=$(bytes_before "$mpeg1" 3 000001b8)
+packet "$mpeg1" 3
+zeroed damaged-zeros-for-a-sequence-header.m1v "$offset" "$group_header"
+# Sets the pictures of the time code in the group header of a packet, the 6 bits that end 7 bits
+# before the end of the 4 bytes after the start code, and then zeros in place of another packet.
+# Packets are counted before the zeros, which the parser joins to the packet before them.
+# Arguments: the source, the name of the copy, the packet with the group header, the count and
+# the packet to overwrite.
+recounted() {
+  local copy="$media/$2"
+  log "$2"
+  cp "$1" "$copy"
+  recount "$copy" "$3" "$4"
+  packet "$copy" "$5"
+  head -c "$size" /dev/zero | dd of="$copy" bs=1 seek="$offset" conv=notrunc 2>/dev/null
+}
+# Sets the pictures of the time code in the group header of a packet. Arguments: the file, the
+# packet, the count.
+recount() {
+  local at hex bits
+  at=$(bytes_before "$1" "$2" 000001b8)
+  packet "$1" "$2"
+  at=$((offset + at + 4))
+  hex=$(od -An -tx1 -j "$at" -N4 "$1" | tr -d ' ')
+  bits=$(((16#$hex & ~(63 << 7)) | ($3 << 7)))
+  # shellcheck disable=SC2059 # the format string is octal escapes of the bytes
+  printf "$(printf '\\%03o' $((bits >> 24 & 255)) $((bits >> 16 & 255)) $((bits >> 8 & 255)) \
+    $((bits & 255)))" | dd of="$1" bs=1 seek="$at" conv=notrunc 2>/dev/null
+}
+# Zeros in place of the P picture of the first group, coded I0 P2 B1, and the second group's time
+# code set to 2 to match: the temporal references of what is left are 0 and 1, but the B picture
+# would be shown before the I picture.
+recounted "$mpeg1" damaged-zeros-and-a-matching-time-code-before-a-b-picture.m1v 3 2 1
+
+# Three encodings joined: six pictures in groups at time codes 00:00:00:00 and 00:00:00:03, three
+# whose time code starts again at 00:00:00:00, as an inserted clip may, and three at 00:00:00:06.
+# With zeros in place of the middle one, or of a sequence end code between the first and the
+# last, and the zeros left out, the file is the join of the first and the last byte for byte: a
+# stream that the standard allows as it is, which every player shows the same.
+joined=(-c:v mpeg1video -q:v 2 -g 3 -bf 0 -sc_threshold 1000000000 -f mpeg1video)
+encode "$scratch/joined-first.m1v" yuv420p 64x32 6 "${joined[@]}"
+encode "$scratch/joined-middle.m1v" yuv420p 64x32 3 "${joined[@]}" -timecode 00:00:00:00
+encode "$scratch/joined-last.m1v" yuv420p 64x32 3 "${joined[@]}" -timecode 00:00:00:06
+log mpeg1-joined.m1v
+cat "$scratch/joined-first.m1v" "$scratch/joined-last.m1v" >"$media/mpeg1-joined.m1v"
+log accepted-zeros-for-a-joined-clip.m1v
+{
+  cat "$scratch/joined-first.m1v"
+  head -c "$(stat -c %s "$scratch/joined-middle.m1v")" /dev/zero
+  cat "$scratch/joined-last.m1v"
+} >"$media/accepted-zeros-for-a-joined-clip.m1v"
+log accepted-zeros-for-a-sequence-end-code.m1v
+{
+  cat "$scratch/joined-first.m1v"
+  head -c 4 /dev/zero
+  cat "$scratch/joined-last.m1v"
+} >"$media/accepted-zeros-for-a-sequence-end-code.m1v"
+# Zeros in place of the last picture of the first group, coded I0 P1 P2, and the second group's
+# time code set to 2 to match: with the zeros left out, the time codes count the pictures there
+# are, and every player shows the same five.
+recounted "$scratch/joined-first.m1v" accepted-zeros-and-a-matching-time-code-for-the-last-picture.m1v \
+  3 2 2
+
 # --- Damage that leaves no sign ---------------------------------------------------------------
 # A bare stream has no index and states no length. Cut right before its last packet, it is a
 # shorter stream that is well formed, and the decoder cannot notice the cut.
