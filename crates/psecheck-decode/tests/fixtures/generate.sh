@@ -689,6 +689,119 @@ log accepted-zeros-for-a-sequence-end-code.m1v
 recounted "$scratch/joined-first.m1v" accepted-zeros-and-a-matching-time-code-for-the-last-picture.m1v \
   3 2 2
 
+# --- A sequence end code after the last slice of a picture -------------------------------------
+# MPEG-1 and MPEG-2 video end a sequence with the code 00 00 01 B7, which FFmpeg's encoder does
+# not write. mpeg2.m2v has the groups, pictures and slices of mpeg1.m1v.
+encode mpeg2.m2v yuv420p 64x32 9 -c:v mpeg2video -q:v 2 -g 4 -bf 1 -sc_threshold 1000000000 \
+  -slices 2 -f mpeg2video
+mpeg2="$media/mpeg2.m2v"
+joined_mpeg2=("${joined[@]/mpeg1video/mpeg2video}")
+encode "$scratch/joined-first.m2v" yuv420p 64x32 6 "${joined_mpeg2[@]}"
+encode "$scratch/joined-last.m2v" yuv420p 64x32 3 "${joined_mpeg2[@]}" -timecode 00:00:00:06
+log mpeg2-joined.m2v
+cat "$scratch/joined-first.m2v" "$scratch/joined-last.m2v" >"$media/mpeg2-joined.m2v"
+end_code='\000\000\001\267'
+# Copies a file with bytes put in before one of its packets, or at its end. Arguments: the file,
+# the packet or "end", the bytes as octal escapes for printf, and the name of the copy.
+inserted() {
+  log "$4"
+  local at
+  at=$(stat -c %s "$1")
+  if [ "$2" != end ]; then
+    packet "$1" "$2"
+    at=$offset
+  fi
+  {
+    head -c "$at" "$1"
+    # shellcheck disable=SC2059 # the format string is octal escapes of the bytes
+    printf "$3"
+    tail -c "+$((at + 1))" "$1"
+  } >"$media/$4"
+}
+# Writes the end code fixtures of one video format. Arguments: the plain file, the first and the
+# last part of the joined file, and the extension.
+end_codes() {
+  local plain=$1 first_part=$2 last_part=$3 extension=$4 format
+  format=${extension#m}
+  format="mpeg${format%v}"
+  # At the end of the stream, and between two joined sequences: the same pictures as without.
+  inserted "$plain" end "$end_code" "$format-ending-with-a-sequence-end-code.$extension"
+  log "$format-joined-with-a-sequence-end-code.$extension"
+  {
+    cat "$first_part"
+    # shellcheck disable=SC2059 # the format string is octal escapes of the bytes
+    printf "$end_code"
+    cat "$last_part"
+  } >"$media/$format-joined-with-a-sequence-end-code.$extension"
+  # Before the second group of pictures, which is open: its B picture after the I picture
+  # predicts from the picture before the code.
+  inserted "$plain" 3 "$end_code" "unproven-sequence-end-code-before-an-open-group.$extension"
+  # A set bit between the last slice and the code.
+  inserted "$plain" end "\\200$end_code" "damaged-bit-before-a-sequence-end-code.$extension"
+  # The last slice of the last picture cut in the middle, then the code.
+  log "damaged-cut-in-the-last-slice-before-a-sequence-end-code.$extension"
+  local slice
+  slice=$(bytes_before "$plain" 8 00000102)
+  packet "$plain" 8
+  {
+    head -c "$((offset + (slice + size) / 2))" "$plain"
+    # shellcheck disable=SC2059 # the format string is octal escapes of the bytes
+    printf "$end_code"
+  } >"$media/damaged-cut-in-the-last-slice-before-a-sequence-end-code.$extension"
+  # The code written over 4 bytes in the middle of the last slice of the sixth picture.
+  local copy="$media/damaged-sequence-end-code-in-a-slice.$extension"
+  log "${copy##*/}"
+  cp "$plain" "$copy"
+  slice=$(bytes_before "$plain" 5 00000102)
+  packet "$plain" 5
+  # shellcheck disable=SC2059 # the format string is octal escapes of the bytes
+  printf "$end_code" | dd of="$copy" bs=1 seek="$((offset + (slice + size) / 2))" conv=notrunc \
+    2>/dev/null
+}
+end_codes "$mpeg1" "$scratch/joined-first.m1v" "$scratch/joined-last.m1v" m1v
+end_codes "$mpeg2" "$scratch/joined-first.m2v" "$scratch/joined-last.m2v" m2v
+# Sequences after the code with other parameters than the one before, which FFmpeg reads as a
+# repeat of that one and keeps fields of: a sequence that sets low_delay, after mpeg2.m2v and
+# before it, a sequence of interlaced frames 8 lines high after progressive ones, at a height
+# where FFmpeg sets itself up anew and drops the picture it holds back, and an MPEG-1 sequence
+# after an MPEG-2 one.
+encode "$scratch/low-delay.m2v" yuv420p 64x32 3 "${joined_mpeg2[@]}" -flags +low_delay \
+  -timecode 00:00:00:09
+encode "$scratch/8-lines.m2v" yuv420p 16x8 6 "${joined_mpeg2[@]}"
+encode "$scratch/8-lines-interlaced.m2v" yuv420p 16x8 3 "${joined_mpeg2[@]}" \
+  -flags +ilme+ildct -timecode 00:00:00:06
+for parts in "$mpeg2 $scratch/low-delay.m2v before-a-low-delay-sequence" \
+  "$scratch/low-delay.m2v $mpeg2 after-a-low-delay-sequence" \
+  "$scratch/8-lines.m2v $scratch/8-lines-interlaced.m2v before-interlaced-frames" \
+  "$mpeg2 $scratch/joined-last.m1v before-an-mpeg-1-sequence"; do
+  read -r first_part last_part name <<<"$parts"
+  name="unproven-sequence-end-code-$name.m2v"
+  log "$name"
+  {
+    cat "$first_part"
+    # shellcheck disable=SC2059 # the format string is octal escapes of the bytes
+    printf "$end_code"
+    cat "$last_part"
+  } >"$media/$name"
+done
+# A picture of three rows of macroblocks without the slice of its last row, then the code, zero
+# bytes and a new sequence. The code stays, as zeros follow it, and lets the slice before end
+# cleanly; FFmpeg's error concealment then lets the last row of an MPEG-2 picture go missing
+# without an error when the picture has an odd number of rows.
+three_rows=("${joined_mpeg2[@]}" -vf crop=16:48:0:0)
+encode "$scratch/three-rows.m2v" yuv420p 16x576 6 "${three_rows[@]}"
+encode "$scratch/three-rows-last.m2v" yuv420p 16x576 3 "${three_rows[@]}" -timecode 00:00:00:06
+log damaged-last-row-missing-before-a-sequence-end-code.m2v
+last_row=$(bytes_before "$scratch/three-rows.m2v" 5 00000103)
+packet "$scratch/three-rows.m2v" 5
+{
+  head -c "$((offset + last_row))" "$scratch/three-rows.m2v"
+  # shellcheck disable=SC2059 # the format string is octal escapes of the bytes
+  printf "$end_code"
+  head -c 8 /dev/zero
+  cat "$scratch/three-rows-last.m2v"
+} >"$media/damaged-last-row-missing-before-a-sequence-end-code.m2v"
+
 # --- Damage that leaves no sign ---------------------------------------------------------------
 # A bare stream has no index and states no length. Cut right before its last packet, it is a
 # shorter stream that is well formed, and the decoder cannot notice the cut.

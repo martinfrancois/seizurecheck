@@ -246,6 +246,10 @@ Platform, language and decoding:
 - [ADR 0172](adr/0172-zero-stuffing-after-the-last-slice-of-an-mpeg-1-picture-is-left-out.md):
   zero bytes after the last slice of an MPEG-1 picture are left out before FFmpeg reads them,
   where the groups of pictures show that no picture is missing
+- [ADR 0174](adr/0174-a-sequence-end-code-after-the-last-slice-of-a-picture-is-left-out.md):
+  a sequence end code after the last slice of an MPEG-1 or MPEG-2 picture is left out before
+  FFmpeg reads it, where a new sequence with the same parameters that needs no picture from
+  before it follows
 
 Evidence and publication:
 

@@ -426,10 +426,10 @@ impl Source {
             packets_without_data: 0,
             packet_rule,
             left_out_stuffing: None,
-            held: if codec == codec::Id::MPEG1VIDEO {
-                HeldPackets::mpeg1()
-            } else {
-                HeldPackets::passing()
+            held: match codec {
+                codec::Id::MPEG1VIDEO => HeldPackets::mpeg1(),
+                codec::Id::MPEG2VIDEO => HeldPackets::mpeg2(),
+                _ => HeldPackets::passing(),
             },
         };
         source.check().map_err(OpenFault::Damaged)?;
@@ -512,16 +512,20 @@ impl Source {
     fn feed(&mut self) -> Result<(), Fault> {
         let _entered = self.sink.enter();
         loop {
-            if let Some((mut held, length)) = self.held.release() {
-                if let Some(length) = length {
-                    shorten(&mut held.packet, length);
-                    let left_out = self.left_out_stuffing.get_or_insert(LeftOutStuffing {
-                        pictures: 0,
-                        first_byte: held.byte,
-                    });
-                    left_out.pictures += 1;
-                }
+            if let Some((mut held, sending)) = self.held.release() {
                 self.byte = held.byte;
+                let shortened = sending.map_err(|kept| self.fault(kept.to_string()))?;
+                if let Some(shortened) = shortened {
+                    shorten(&mut held.packet, shortened.length)
+                        .map_err(|error| self.failed(error))?;
+                    if shortened.stuffing {
+                        let left_out = self.left_out_stuffing.get_or_insert(LeftOutStuffing {
+                            pictures: 0,
+                            first_byte: held.byte,
+                        });
+                        left_out.pictures += 1;
+                    }
+                }
                 let sent = self.decoder.send_packet(&held.packet);
                 return sent
                     .map_err(|error| self.failed(error))
@@ -818,17 +822,28 @@ impl AsRef<[u8]> for Held {
     }
 }
 
-/// Lets FFmpeg read only the first `length` bytes of a packet, where the bytes after them are
-/// zero: `HeldPackets::release` gives that length when they are stuffing.
-fn shorten(packet: &mut Packet, length: usize) {
+/// Lets FFmpeg read only the first `length` bytes of a packet: `HeldPackets::release` gives that
+/// length when the bytes after it carry no picture. They become zero bytes, as FFmpeg asks of
+/// the padding after a packet's data, so that a slice read past its end reads the same as at the
+/// end of any other packet.
+fn shorten(packet: &mut Packet, length: usize) -> Result<(), ffmpeg::Error> {
     if length < packet.size() {
         let size = c_int::try_from(length).expect("a length below a packet's size fits its type");
-        // SAFETY: the packet is valid and holds `packet.size()` bytes of data followed by
-        // FFmpeg's padding of zero bytes. Its data stays where it is, and a shorter size leaves
-        // only zero bytes after it: the ones left out and the padding, as FFmpeg asks of a
-        // packet's data.
+        // SAFETY: the packet is valid. FFmpeg copies its data when another packet shares it, so
+        // the bytes written below belong to this packet alone.
+        let made_writable = unsafe { sys::av_packet_make_writable(packet.as_mut_ptr()) };
+        if made_writable < 0 {
+            return Err(ffmpeg::Error::from(made_writable));
+        }
+        if let Some(data) = packet.data_mut() {
+            data[length..].fill(0);
+        }
+        // SAFETY: the packet holds `packet.size()` bytes of data followed by FFmpeg's padding of
+        // zero bytes. Its data stays where it is, and a shorter size leaves only zero bytes
+        // after it: the ones left out and the padding.
         unsafe { (*packet.as_mut_ptr()).size = size };
     }
+    Ok(())
 }
 
 fn is_video(stream: &format::stream::Stream) -> bool {

@@ -53,6 +53,18 @@ names the image by its digest and the version of the FFmpeg package. It works in
    all three pin one digest. `accepted-zeros-and-a-matching-time-code-for-the-last-picture.m1v`
    is the first of those encodings with zeros in place of the last picture of its first group and
    the next time code set to match, a stream of five pictures with stuffing.
+   `mpeg2.m2v` has the groups, pictures and slices of `mpeg1.m1v`, and `mpeg2-joined.m2v` is the
+   join of `mpeg1-joined.m1v` in MPEG-2. The `-ending-with-a-sequence-end-code` and
+   `-joined-with-a-sequence-end-code` files are these with the code `00 00 01 B7` at the end or
+   between the two joined sequences, as the standards allow, and each pins the digest of the file
+   without it. The two `unproven-sequence-end-code-before-an-open-group` files have the code
+   before the second group, whose B picture predicts from the picture before the code. The other
+   `unproven-sequence-end-code-` files join two sequences with other parameters with the code: a
+   sequence with `low_delay` after `mpeg2.m2v` and before it, interlaced after progressive
+   frames, and an MPEG-1 sequence after `mpeg2.m2v`. The `damaged-` files with
+   `sequence-end-code` in their names have a set bit before the code at the end, the last slice
+   cut short before it, the code written into a slice, or the last row of a picture missing
+   before the code and zero bytes after it.
 
 ## What the tests do with them
 

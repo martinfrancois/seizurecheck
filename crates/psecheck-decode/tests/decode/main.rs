@@ -10,6 +10,7 @@
 mod support;
 
 mod digests;
+mod end_codes;
 mod facts;
 mod images;
 mod lossless;
