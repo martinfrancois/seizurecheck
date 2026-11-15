@@ -11,9 +11,16 @@ run and the hosted Linux job execute the same commands with the same tools.
 
 ```sh
 ci/run                                  # every check, as CI runs them
+ci/run cargo xtask fetch-ffmpeg         # once per checkout, before a single command that builds
 ci/run cargo test -p psecheck-cli       # one command with the pinned tools
 ci/run openspec status --change <name>  # OpenSpec without a local install
 ```
+
+`ci/run` alone fetches the FFmpeg libraries as one of its checks. A single command such as
+`ci/run cargo build` does not, and in a new checkout it fails in the build script of the
+`ffmpeg-sys-next` crate with a missing header, `libavutil/avutil.h`. `ci/in-container.sh`, which
+runs every command `ci/run` is given, then prints the command that fetches them. It prints nothing
+when `ci/run` alone fails, since that fetches them in its own step.
 
 `PSECHECK_BROADCASTS=/path/to/directory ci/run` also mounts the owner's copies of real
 broadcasts read-only, for the test that checks them; see
@@ -52,7 +59,7 @@ The checks, in the order `ci/check.sh` runs them:
 | Licences, advisories, bans, sources | `cargo deny --locked check` |
 | Third-party licence list is current | `cargo about generate` writes `release/THIRD-PARTY.txt` again and compares it with the committed file |
 | Workflow lint | `actionlint` |
-| Shell script lint | `shellcheck` on `ci/check.sh`, `ci/run`, the script that generates the decoder fixtures and the Trace vendoring script |
+| Shell script lint | `shellcheck` on `ci/check.sh`, `ci/run`, `ci/in-container.sh`, the script that generates the decoder fixtures and the Trace vendoring script |
 | FFmpeg libraries in place | `cargo xtask fetch-ffmpeg`, which downloads once and then does nothing |
 | Lints | `cargo clippy --locked --workspace --all-targets`, warnings are errors |
 | Tests | `cargo test --locked --workspace` |

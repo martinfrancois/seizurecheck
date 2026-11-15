@@ -47,7 +47,7 @@ portable_checks() {
   step cargo deny --locked check
   step third_party_is_current
   step actionlint
-  step shellcheck ci/check.sh ci/run \
+  step shellcheck ci/check.sh ci/run ci/in-container.sh \
     crates/psecheck-decode/tests/fixtures/generate.sh \
     crates/psecheck-testgen/vendor/update-pse-test-media.sh
 }
