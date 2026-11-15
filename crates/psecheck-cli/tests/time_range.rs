@@ -135,6 +135,50 @@ fn a_failure_that_starts_before_the_range_is_reported_from_where_the_range_start
 }
 
 #[test]
+fn a_scene_change_failure_that_starts_before_the_range_keeps_the_area_of_its_scene_changes() {
+    let directory = scratch("a_scene_change_failure_that_starts_before_the_range_keeps");
+    let video = video(&directory);
+    let json = directory.join("report.json");
+    let html = directory.join("report.html");
+
+    // NHK/JBA fails the scene changes of the flashing from 0:03.15 to 0:04.80, and the frames
+    // from 0:04.70 on are grey: the range holds the end of the failure and none of its scene
+    // changes.
+    let output = psecheck([
+        OsStr::new("--standard"),
+        OsStr::new("nhk-jba-2020"),
+        OsStr::new("--from"),
+        OsStr::new("4.7"),
+        OsStr::new("--to"),
+        OsStr::new("8"),
+        OsStr::new("--json"),
+        json.as_os_str(),
+        OsStr::new("--html"),
+        html.as_os_str(),
+        video.as_os_str(),
+    ]);
+
+    assert_eq!(output.status.code(), Some(1), "{}", stderr(&output));
+    let report: Value =
+        serde_json::from_str(&std::fs::read_to_string(&json).expect("the JSON report is written"))
+            .expect("the report is JSON");
+    let failures = rule_set(&report, "nhk-jba-2020")["failures"]
+        .as_array()
+        .expect("a list of failures");
+    let [failure] = failures.as_slice() else {
+        panic!("one failure: {failures:?}");
+    };
+    assert_eq!(failure["kind"], "scene_change");
+    assert_eq!(failure["start"]["seconds"], 4.7);
+    assert_eq!(failure["area"]["share"], 1);
+    let largest = "Largest scene change: 100% of the frame";
+    let page = std::fs::read_to_string(&html).expect("the HTML report is written");
+    assert!(page.contains(largest), "{page}");
+    let summary = stdout(&output);
+    assert!(summary.contains(largest), "{summary}");
+}
+
+#[test]
 fn a_time_range_before_the_flashing_passes_and_says_first_that_it_covers_the_range_only() {
     let directory = scratch("a_time_range_before_the_flashing_passes_and_says_first");
     let video = video(&directory);

@@ -1142,6 +1142,34 @@ struct SceneState {
     rule: SceneChangeRule,
     changes: SceneChanges,
     spans: Spans,
+    /// The most pixels of one scene change since the count last went over
+    /// the limit, 0 while it is not over.
+    largest: u64,
+}
+
+impl SceneState {
+    /// Takes the newest frame into `largest` and returns the area of its
+    /// failure, or `None` while the count is not over the limit.
+    /// `scene_change_pixels` is the frame's own scene change.
+    ///
+    /// It must see every frame the analysis reads, before the gate. A time
+    /// range reports a failure that began in its margin from the range's
+    /// first frame, and that frame can hold no scene change. Only `largest`
+    /// carries the margin's scene changes into the reported area
+    /// (`docs/adr/0173-a-scene-change-failure-in-a-time-range-takes-its-area-from-its-frames-before-the-range-too.md`).
+    fn track_area(
+        &mut self,
+        window_from: FrameNumber,
+        scene_change_pixels: Option<u64>,
+    ) -> Option<u64> {
+        let over_the_limit = self.changes.are_over_the_limit(window_from);
+        self.largest = if over_the_limit {
+            self.largest.max(scene_change_pixels.unwrap_or(0))
+        } else {
+            0
+        };
+        over_the_limit.then_some(self.largest)
+    }
 }
 
 /// One rule set with what was found so far.
@@ -1482,6 +1510,7 @@ impl Analyzer {
                     rule,
                     changes: SceneChanges::new(rule, rule.strength_for(transfer)),
                     spans: Spans::default(),
+                    largest: 0,
                 }),
                 pattern,
                 extended: rule_set
@@ -2040,11 +2069,11 @@ impl Analyzer {
                 limit: Limit::SceneChanges,
                 transitions: scene.rule.run_limit + 1,
             };
-            let over_the_limit = scene.changes.are_over_the_limit(newest.window_from);
-            scene.spans.track(self.gate.pass(over_the_limit.then(|| {
-                let pixels = taking_part.flatten().unwrap_or(0);
-                newest.failure(found, pixels, whole_frame)
-            })));
+            let area = scene.track_area(newest.window_from, taking_part.flatten());
+            scene.spans.track(
+                self.gate
+                    .pass(area.map(|area| newest.failure(found, area, whole_frame))),
+            );
         }
     }
 

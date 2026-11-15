@@ -1140,3 +1140,35 @@ fn a_range_adds_up_the_balanced_transitions_of_its_own_frames() {
         ((30, 45), (129_600, 129_600))
     );
 }
+
+/// The scene-change failures of `analysis` under its only rule set, as their first and last
+/// frames and the most pixels of one of their scene changes.
+fn scene_change_failures(analysis: &Analysis) -> Vec<(u64, u64, u64)> {
+    analysis.results[0]
+        .failures
+        .iter()
+        .filter(|failure| matches!(failure.limit, Limit::SceneChanges))
+        .map(|failure| (failure.start.frame, failure.end.frame, failure.area_pixels))
+        .collect()
+}
+
+#[test]
+fn a_range_that_starts_inside_a_scene_change_failure_reports_its_scene_changes() {
+    // The whole frame changes between black and white at frames 30, 32, 34 and 36: four scene
+    // changes in a second, which fails rule 2 of the NHK/JBA guideline until the first of them
+    // leaves the counting window. The range starts at frame 45, inside that failure, and its own
+    // frames hold no scene change. The failure's area is still that of its scene changes before
+    // the range, all 16 pixels.
+    let video = Video::full_frame((30, 1), toggling(BLACK, WHITE, &[30, 32, 34, 36], 120));
+    let frames = frames(&video.definition());
+    let whole = analyse_whole(&frames, &[NHK_JBA_2020]);
+    assert_eq!(scene_change_failures(&whole), [(36, 59, 16)]);
+    let (limited, _) = analyse_range(
+        &frames,
+        &[NHK_JBA_2020],
+        range(1_500, None),
+        Margins::for_rule_sets(&[NHK_JBA_2020]),
+    );
+    let limited = limited.expect("frames in the range");
+    assert_eq!(scene_change_failures(&limited), [(45, 59, 16)]);
+}

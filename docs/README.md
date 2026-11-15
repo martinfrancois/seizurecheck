@@ -98,6 +98,7 @@ How flashes are measured, summed up in the [analysis model](architecture/analysi
 - [ADR 0118](adr/0118-the-flash-tests-analyse-without-the-pattern-check-within-a-1-8-gb-limit.md): the flash tests analyse without the pattern check within a 1.8 GB limit
 - [ADR 0123](adr/0123-rule-sets-share-a-counting-stage-while-their-runs-are-the-same.md): rule sets share a counting stage while their runs are the same
 - [ADR 0153](adr/0153-a-time-range-is-analysed-with-margins-the-rule-sets-set.md): what a time range's result means, and the margins the rule sets set around it, superseded by ADR 0157
+- [ADR 0173](adr/0173-a-scene-change-failure-in-a-time-range-takes-its-area-from-its-frames-before-the-range-too.md): a scene-change failure in a time range takes its area from its frames before the range too
 - [ADR 0124](adr/0124-work-on-a-frame-runs-in-bands-of-16-rows.md): work on a frame runs in bands of 16 rows, the same on any number of threads
 
 How regular patterns are measured, summed up in the [pattern model](architecture/pattern-model.md):

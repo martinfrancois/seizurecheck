@@ -8,6 +8,10 @@ informed: [martinfrancois, Future maintainers and coding agents working on this 
 
 # A pixel's last direction expires after the counting window
 
+[ADR 0173](0173-a-scene-change-failure-in-a-time-range-takes-its-area-from-its-frames-before-the-range-too.md)
+narrows one point: a failure for scene changes that reaches into a time range takes its area from
+its frames in the margin before the range too.
+
 ## Context and Problem Statement
 
 [ADR 0044](0044-count-runs-of-transitions-in-a-half-open-second.md) counts runs: consecutive
