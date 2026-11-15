@@ -45,10 +45,9 @@ fn spokes_that_turn_at_one_period_a_second_are_partly_changing() {
     // 60 light spokes, still, fail every rule set in the synthetic set (`radial-60`). Here they
     // turn by 1/30 of a period a frame. The generator moves spokes in 1/64 of a spoke, and one
     // period is two spokes: 128 units a second, 64/15 a frame. Spokes widen with the radius, so
-    // every point of the frame sees one period a second. A known limit of the motion rule: at
-    // the first frame that counts, 41.3% of the frame is in flowing tiles, 37.3% in changing
-    // tiles and the rest of the pattern in stationary ones. The changing tiles fail the limit of
-    // 25%, and with the stationary ones the pattern covers 57.8% against the limit of 40%.
+    // every point of the frame sees one period a second. A known limit of the motion rule: much
+    // of the frame is in flowing tiles, but 36.8% is in changing tiles, over the limit of 25%,
+    // and with the stationary ones the pattern covers 58.0% against the limit of 40%.
     let turning = Layered::hd(
         45,
         vec![layer(
@@ -64,10 +63,13 @@ fn spokes_that_turn_at_one_period_a_second_are_partly_changing() {
         )],
     );
     let analysis = turning.analysis(&WITH_A_PATTERN_RULE);
-    // The prototype measured the same shares: 57.78% and 37.28%.
+    // The prototype measured 57.78% and 37.28%. It dropped the tiles at the border of the
+    // coherent spokes in the frames where they failed the coherence test, so their pixels came
+    // back after an absence, which counts as flashing. The analysis keeps them as edge tiles,
+    // see `docs/adr/0175-a-tile-at-the-edge-of-a-pattern-counts-toward-the-pattern-next-to-it.md`.
     assert_eq!(
         failed_shares(&analysis),
-        [(PatternKind::Stationary, 577), (PatternKind::Changing, 372)]
+        [(PatternKind::Stationary, 579), (PatternKind::Changing, 367)]
     );
     assert_eq!(
         found(&analysis),

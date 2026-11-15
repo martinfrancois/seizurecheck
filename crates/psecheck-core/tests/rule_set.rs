@@ -125,15 +125,17 @@ fn only_iso_9241_391_is_provisional() {
 /// it. The broadcast rule sets raised it once more for their pattern rule,
 /// and NHK/JBA once for its own. Every rule set raised it once for the
 /// counting window that a pixel's last direction expires after, and once for
-/// the exact frame delays of animated PNG files.
+/// the exact frame delays of animated PNG files. The four rule sets with a
+/// pattern rule raised it again when a tile at the edge of a pattern began
+/// to count toward the pattern's area.
 #[test]
-fn the_broadcast_rule_sets_are_at_analysis_version_6_and_the_others_at_4() {
+fn the_broadcast_rule_sets_are_at_analysis_version_7_nhk_jba_at_5_and_the_others_at_4() {
     for rule_set in BROADCAST {
-        assert_eq!(rule_set.analysis_version, 6, "{}", rule_set.standard);
+        assert_eq!(rule_set.analysis_version, 7, "{}", rule_set.standard);
     }
     assert_eq!(WCAG_2_3_1.analysis_version, 4);
     assert_eq!(TRACE_2024.analysis_version, 4);
-    assert_eq!(NHK_JBA_2020.analysis_version, 4);
+    assert_eq!(NHK_JBA_2020.analysis_version, 5);
 }
 
 #[test]

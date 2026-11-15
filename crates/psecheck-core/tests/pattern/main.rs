@@ -14,5 +14,6 @@ mod rule_sets;
 mod shape;
 mod support;
 mod synthetic;
+mod tile_edges;
 mod time;
 mod warnings;

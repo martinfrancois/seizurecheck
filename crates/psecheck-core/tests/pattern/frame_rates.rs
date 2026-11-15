@@ -37,13 +37,14 @@ fn reversing(pattern: Pattern, shape: Shape, every: i64, fps: [u32; 2], frames: 
 }
 
 /// Upright stripes with a period of 10 pixels over `width` x 400 pixels from column 50 and row
-/// 48. The frame has 518,400 pixels, and 324 x 400 are exactly a quarter of them.
+/// 50. The frame has 518,400 pixels, and 324 x 400 are exactly a quarter of them.
 ///
-/// The rows start and end on the edges of the tiles of 8 rows. A tile row that holds only the
-/// last two or three rows of the stripes fails the coherence test, because the last row has no
-/// stripe below it, and those rows do not count toward the area.
+/// The rows end 2 rows after the edge of a tile of 8 rows. That tile row fails the coherence
+/// test on its own, because the last row has no stripe below it, and counts as the edge of the
+/// pattern above it, see
+/// `docs/adr/0175-a-tile-at-the-edge-of-a-pattern-counts-toward-the-pattern-next-to-it.md`.
 fn stripes_over(width: u32) -> (Pattern, Shape) {
-    (upright_stripes(10, 255, 0), rect(50, 48, width, 400))
+    (upright_stripes(10, 255, 0), rect(50, 50, width, 400))
 }
 
 /// Level stripes over 960 x 300 pixels: 5 light stripes with a period of 60

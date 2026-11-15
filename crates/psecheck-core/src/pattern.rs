@@ -132,7 +132,8 @@ pub struct PatternWarning {
     /// The smallest rectangle around the patterns the warning is about, where it is about
     /// patterns.
     pub bounds: Option<Bounds>,
-    /// For an uncounted pattern: of `area_pixels`, those in tiles that failed the coherence test.
+    /// For an uncounted pattern: of `area_pixels`, those in tiles that failed the coherence test
+    /// and are not an edge tile.
     pub incoherent_pixels: u64,
     /// For an uncounted pattern: of `area_pixels`, those in two-directional tiles.
     pub two_directional_pixels: u64,

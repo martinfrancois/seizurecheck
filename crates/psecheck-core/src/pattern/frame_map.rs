@@ -4,6 +4,8 @@
 //! depend on its own samples, and a tile's tests on its own pixels and their neighbours across
 //! the stripes, so the map of a frame depends on that frame alone.
 
+use core::cmp::{Ordering, Reverse};
+
 use super::band::{CHAIN_PERIOD_UNITS, PERIOD_UNITS};
 use super::scan::{Chains, DIRECTIONS, Direction, LEAST_PAIRS};
 use crate::bands::Bands;
@@ -110,12 +112,26 @@ impl Tiles {
 /// period lies in the band.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) struct Dropped {
-    /// In tiles that fail the coherence test or are two-directional.
+    /// In tiles that fail the coherence test and are not an edge tile, or are two-directional.
     pub(crate) either: u64,
-    /// In tiles that fail the coherence test.
+    /// In tiles that fail the coherence test and are not an edge tile.
     pub(crate) incoherent: u64,
     /// In two-directional tiles.
     pub(crate) two_directional: u64,
+}
+
+/// What a tile's pattern pixels do in the pattern area.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum TileRole {
+    /// The tile tests dropped its pixels, or it has none.
+    #[default]
+    Dropped,
+    /// It passed both tile tests. Its pixels count, and it joins the pattern tiles that share a
+    /// side with it into one pattern.
+    Pattern,
+    /// It failed the coherence test as the edge of the pattern tile that is entry `i` of
+    /// [`NEIGHBOURS`]. Its pixels count toward that tile's pattern, and it joins no other tile.
+    Edge(u8),
 }
 
 /// The counts of one tile behind its two tests.
@@ -131,6 +147,9 @@ struct TileTests {
     diagonals: u64,
     /// Of those, the pixels whose period lies in the band.
     fine: u64,
+    /// Per entry of [`NEIGHBOURS`], the strong pixels whose neighbour across the stripe on the
+    /// line before agrees and lies in that tile.
+    continued_from: [u64; NEIGHBOURS.len()],
 }
 
 /// The tile tests of the rows of tiles that one band of rows reaches.
@@ -162,6 +181,9 @@ impl TileTests {
     fn add(&mut self, other: Self) {
         self.strong += other.strong;
         self.agreeing += other.agreeing;
+        for (sum, other) in self.continued_from.iter_mut().zip(other.continued_from) {
+            *sum += other;
+        }
         self.rows_and_columns += other.rows_and_columns;
         self.diagonals += other.diagonals;
         self.fine += other.fine;
@@ -199,8 +221,8 @@ fn across(direction: Direction) -> (isize, isize) {
     }
 }
 
-/// Builds the frame map of a frame from the chains of its four directions, and returns what the
-/// two tile tests dropped.
+/// Builds the frame map of a frame from the chains of its four directions, writes the role of
+/// each tile to `roles`, and returns what the two tile tests dropped.
 ///
 /// The pixels go to the threads of `bands` band by band. Each band counts the tile tests of its
 /// own pixels, and the counts add up in the order of the bands, so the result is the same on any
@@ -211,6 +233,7 @@ pub(crate) fn build(
     rule: MapRule,
     bands: &Bands,
     out: &mut [MapPixel],
+    roles: &mut Vec<TileRole>,
 ) -> Dropped {
     let width = bands.width();
     let height = out.len() / width;
@@ -240,22 +263,16 @@ pub(crate) fn build(
     }
     let kept: Vec<(bool, bool)> = tests
         .iter()
-        .map(|tile| {
-            let (numerator, denominator) = COHERENCE_SHARE;
-            let coherent = denominator * tile.agreeing >= numerator * tile.strong;
-            let (numerator, denominator) = CHECKERBOARD_SHARE;
-            let two_directional = rule.checkerboards_exempt
-                && denominator * tile.rows_and_columns >= numerator * tile.strong
-                && denominator * tile.diagonals >= numerator * tile.strong;
-            (coherent, two_directional)
-        })
+        .map(|tile| (coherent(tile), two_directional(tile, rule)))
         .collect();
+    roles.clear();
+    roles.extend((0..tests.len()).map(|tile| role(tile, &tests, &kept, tiles)));
     let mut dropped = Dropped::default();
-    for (tile, &(coherent, two_directional)) in tests.iter().zip(&kept) {
-        if !coherent || two_directional {
+    for ((tile, &(coherent, two_directional)), &role) in tests.iter().zip(&kept).zip(&*roles) {
+        if role == TileRole::Dropped {
             dropped.either += tile.fine;
         }
-        if !coherent {
+        if !coherent && !matches!(role, TileRole::Edge(_)) {
             dropped.incoherent += tile.fine;
         }
         if two_directional {
@@ -266,14 +283,104 @@ pub(crate) fn build(
         let first_row = first / width;
         for (row, of_row) in (first_row..).zip(of_band.chunks_exact_mut(width)) {
             for (column, map) in of_row.iter_mut().enumerate() {
-                let (coherent, two_directional) = kept[tiles.of(column, row)];
-                if !coherent || two_directional {
+                if roles[tiles.of(column, row)] == TileRole::Dropped {
                     map.pairs = 0;
                 }
             }
         }
     });
     dropped
+}
+
+/// Whether enough of the strong pixels of `tile` have a neighbour across the stripe that agrees.
+fn coherent(tile: &TileTests) -> bool {
+    let (numerator, denominator) = COHERENCE_SHARE;
+    denominator * tile.agreeing >= numerator * tile.strong
+}
+
+/// Whether `tile` has chains of close period in both pairs of crossing directions.
+fn two_directional(tile: &TileTests, rule: MapRule) -> bool {
+    let (numerator, denominator) = CHECKERBOARD_SHARE;
+    rule.checkerboards_exempt
+        && denominator * tile.rows_and_columns >= numerator * tile.strong
+        && denominator * tile.diagonals >= numerator * tile.strong
+}
+
+/// The neighbours of a tile, as `(columns, rows)`: the four that share a side, then the four
+/// that share a corner.
+const NEIGHBOURS: [(isize, isize); 8] = [
+    (-1, 0),
+    (1, 0),
+    (0, -1),
+    (0, 1),
+    (-1, -1),
+    (1, -1),
+    (-1, 1),
+    (1, 1),
+];
+
+/// The first entries of [`NEIGHBOURS`] that share a side with the tile.
+pub(crate) const SIDES: usize = 4;
+
+/// For each entry of [`NEIGHBOURS`], the entry that points back.
+pub(crate) const OPPOSITE: [usize; 8] = [1, 0, 3, 2, 7, 6, 5, 4];
+
+impl Tiles {
+    /// The neighbours of `tile` inside the frame, each with its index in [`NEIGHBOURS`].
+    pub(crate) fn neighbours(self, tile: usize) -> impl Iterator<Item = (usize, usize)> {
+        let (column, row) = (tile % self.columns, tile / self.columns);
+        NEIGHBOURS
+            .into_iter()
+            .enumerate()
+            .filter_map(move |(index, (dx, dy))| {
+                let column = column
+                    .checked_add_signed(dx)
+                    .filter(|&column| column < self.columns)?;
+                let row = row.checked_add_signed(dy).filter(|&row| row < self.rows)?;
+                Some((index, row * self.columns + column))
+            })
+    }
+
+    /// The entry of [`NEIGHBOURS`] that the tile of the pixel `to` is to the tile of the pixel
+    /// `from`, or `None` for the same tile. The pixels must be in the same or neighbouring
+    /// tiles.
+    fn entry(self, from: (usize, usize), to: (usize, usize)) -> Option<usize> {
+        let step = |from: usize, to: usize| match (to / self.side).cmp(&(from / self.side)) {
+            Ordering::Less => -1,
+            Ordering::Equal => 0,
+            Ordering::Greater => 1,
+        };
+        let offset = (step(from.0, to.0), step(from.1, to.1));
+        NEIGHBOURS.iter().position(|&neighbour| neighbour == offset)
+    }
+}
+
+/// The role of `tile` given the tests of every tile and which passed which test.
+///
+/// A pattern's last lines have no stripe beyond them, so a tile that holds only those fails the
+/// coherence test, see
+/// `docs/adr/0175-a-tile-at-the-edge-of-a-pattern-counts-toward-the-pattern-next-to-it.md`.
+/// Such a tile is the edge of a pattern tile with pixels in the band that it passes the test
+/// with as one block: of those, the one that most of its pixels continue from, and the first on
+/// a tie.
+fn role(tile: usize, tests: &[TileTests], kept: &[(bool, bool)], tiles: Tiles) -> TileRole {
+    match kept[tile] {
+        (true, false) => return TileRole::Pattern,
+        (_, true) => return TileRole::Dropped,
+        (false, false) => {}
+    }
+    let own = tests[tile];
+    tiles
+        .neighbours(tile)
+        .filter(|&(_, neighbour)| {
+            let mut block = own;
+            block.add(tests[neighbour]);
+            kept[neighbour] == (true, false) && tests[neighbour].fine > 0 && coherent(&block)
+        })
+        .min_by_key(|&(index, _)| Reverse(own.continued_from[index]))
+        .map_or(TileRole::Dropped, |(index, _)| {
+            TileRole::Edge(u8::try_from(index).expect("eight neighbours"))
+        })
 }
 
 /// The map pixel at `(column, row)` from the chains of its four directions, with its share of
@@ -322,16 +429,24 @@ fn map_pixel(
     let tile = tests.of(tiles, column, row);
     tile.strong += 1;
     tile.fine += u64::from(fine);
+    // The pixel `(dx, dy)` away when it is in the frame and its chain agrees with this one.
+    let agreeing = |(dx, dy): (isize, isize)| {
+        column
+            .checked_add_signed(dx)
+            .filter(|&column| column < width)
+            .zip(row.checked_add_signed(dy).filter(|&row| row < height))
+            .filter(|&(column, row)| {
+                let neighbour = chains.at(primary, column, row);
+                neighbour.pairs >= rule.strong_pairs && neighbour.light() == chain.light()
+            })
+    };
     let (dx, dy) = across(primary);
-    let neighbour = column
-        .checked_add_signed(dx)
-        .filter(|&column| column < width)
-        .zip(row.checked_add_signed(dy).filter(|&row| row < height))
-        .map(|(column, row)| chains.at(primary, column, row));
-    if neighbour.is_some_and(|neighbour| {
-        neighbour.pairs >= rule.strong_pairs && neighbour.light() == chain.light()
-    }) {
+    if agreeing((dx, dy)).is_some() {
         tile.agreeing += 1;
+    }
+    if let Some(entry) = agreeing((-dx, -dy)).and_then(|before| tiles.entry((column, row), before))
+    {
+        tile.continued_from[entry] += 1;
     }
     let weak = samples.map(|sample| usize::from(sample.pairs) >= LEAST_PAIRS);
     let crossing = |one: Direction, other: Direction| {
@@ -346,7 +461,9 @@ fn map_pixel(
 
 #[cfg(test)]
 mod tests {
-    use super::{MapPixel, MapRule, Tiles, build, close};
+    use super::{
+        Dropped, MapPixel, MapRule, NEIGHBOURS, OPPOSITE, SIDES, TileRole, Tiles, build, close,
+    };
     use crate::bands::Bands;
     use crate::pattern::scan::{ChainSample, Chains};
 
@@ -382,6 +499,7 @@ mod tests {
             rule,
             &Bands::new(16),
             &mut out,
+            &mut Vec::new(),
         );
         (out, dropped)
     }
@@ -407,5 +525,91 @@ mod tests {
         let (out, dropped) = rows_map(6, 4, true);
         assert_eq!(out[0].pairs, 0);
         assert_eq!(dropped.two_directional, 256);
+    }
+
+    #[test]
+    fn opposite_entries_point_back_and_the_sides_come_first() {
+        for (entry, &(dx, dy)) in NEIGHBOURS.iter().enumerate() {
+            assert_eq!(NEIGHBOURS[OPPOSITE[entry]], (-dx, -dy));
+            assert_eq!(entry < SIDES, dx == 0 || dy == 0);
+        }
+    }
+
+    /// The map, the tile roles and what was dropped for a frame of `width` by `height` pixels,
+    /// in tiles of 16, whose pixels where `striped` holds have upright stripes 4 pixels wide that
+    /// make chains of 6 pairs along the rows.
+    fn upright(
+        width: usize,
+        height: usize,
+        striped: impl Fn(usize, usize) -> bool,
+    ) -> (Vec<MapPixel>, Vec<TileRole>, Dropped) {
+        let pixels = width * height;
+        let rows: Vec<ChainSample> = (0..pixels)
+            .map(|pixel| {
+                let (column, row) = (pixel % width, pixel / width);
+                if striped(column, row) {
+                    ChainSample::striped(6, 128, (column / 4).is_multiple_of(2))
+                } else {
+                    ChainSample::default()
+                }
+            })
+            .collect();
+        let none = vec![ChainSample::default(); pixels];
+        let chains = Chains::of(width, [rows, none.clone(), none.clone(), none]);
+        let mut out = vec![MapPixel::default(); pixels];
+        let mut roles = Vec::new();
+        let rule = MapRule {
+            strong_pairs: 6,
+            finest: 835,
+            checkerboards_exempt: true,
+        };
+        let dropped = build(
+            &chains,
+            Tiles::new(16, width, height),
+            rule,
+            &Bands::new(width),
+            &mut out,
+            &mut roles,
+        );
+        (out, roles, dropped)
+    }
+
+    #[test]
+    fn a_tile_that_holds_the_last_two_lines_of_a_pattern_is_its_edge() {
+        // Rows 0 to 17: the second tile holds rows 16 and 17, and row 17 has no stripe below
+        // it, so 16 of its 32 pixels agree, under 7/10. With the tile above as one block, 272 of
+        // 288 agree. The tile above is entry 2 of its neighbours.
+        let (out, roles, dropped) = upright(16, 32, |_, row| row < 18);
+        assert_eq!(roles, [TileRole::Pattern, TileRole::Edge(2)]);
+        assert_eq!(out[17 * 16].pairs, 6);
+        assert_eq!(dropped, Dropped::default());
+    }
+
+    #[test]
+    fn an_edge_belongs_to_the_tile_its_lines_continue_not_to_the_first_beside_it() {
+        // The tile at the bottom left holds rows 16 and 17 of the stripes of the tile above it.
+        // The tile at the bottom right is a pattern of its own, entry 1 of the bottom left's
+        // neighbours, before the tile above, entry 2, and the bottom left passes the test as one
+        // block with either. Row 16 continues the tile above.
+        let (_, roles, _) = upright(32, 32, |column, row| {
+            (column < 16 && row < 18) || (column >= 16 && row >= 16)
+        });
+        assert_eq!(
+            roles,
+            [
+                TileRole::Pattern,
+                TileRole::Dropped,
+                TileRole::Edge(2),
+                TileRole::Pattern
+            ]
+        );
+    }
+
+    #[test]
+    fn two_lines_with_no_pattern_tile_beside_them_are_dropped() {
+        let (out, roles, dropped) = upright(16, 16, |_, row| row < 2);
+        assert_eq!(roles, [TileRole::Dropped]);
+        assert_eq!(out[0].pairs, 0);
+        assert_eq!(dropped.incoherent, 32);
     }
 }

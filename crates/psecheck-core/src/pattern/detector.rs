@@ -8,7 +8,7 @@
 
 use super::area::{self, AreaScratch, FramePatterns};
 use super::band::Band;
-use super::frame_map::{self, Dropped, MapPixel, MapRule, Tiles};
+use super::frame_map::{self, Dropped, MapPixel, MapRule, TileRole, Tiles};
 use super::motion::{Class, MotionWindow};
 use super::scan::{Chains, Staging};
 use super::timeline::Timeline;
@@ -61,6 +61,8 @@ pub(crate) struct PatternDetector {
     tiles: Tiles,
     chains: Chains,
     map: Vec<MapPixel>,
+    /// What each tile of `map` does in the pattern area.
+    roles: Vec<TileRole>,
     before: Vec<MapPixel>,
     /// The frame at which each pixel became a pattern pixel, from 1; 0 for never.
     first: Vec<u32>,
@@ -85,6 +87,7 @@ impl PatternDetector {
             tiles,
             chains: Chains::new(width, pixels / width),
             map: vec![MapPixel::default(); pixels],
+            roles: Vec::new(),
             before: Vec::new(),
             first: vec![0; pixels],
             last: vec![0; pixels],
@@ -136,6 +139,7 @@ impl PatternDetector {
             },
             bands,
             &mut self.map,
+            &mut self.roles,
         );
         // An absence counts as a gap while the frame after the last showing started less than
         // the time on screen ago.
@@ -176,6 +180,7 @@ impl PatternDetector {
             &self.first,
             on_screen_from,
             &self.classes,
+            &self.roles,
             self.width,
             self.tiles,
             &self.pairs,

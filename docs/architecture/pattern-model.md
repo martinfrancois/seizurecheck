@@ -345,7 +345,16 @@ checkerboard
     dd = any pixels that are weak in D1 and in D2 with close(per16[D1], per16[D2])
     two-directional tile:  2 * hv >= c and 2 * dd >= c
 
-pattern pixel = fine and in a coherent tile that is not two-directional
+edge
+    kept tile = a coherent tile that is not two-directional
+    edge tile = a tile that is neither coherent nor two-directional, beside a kept tile n with
+                a fine pixel, such that 10 * (agree + agree of n) >= 7 * (c + c of n)
+    owner     = of the tiles n that qualify, the one with the most pixels p of the edge tile
+                whose neighbour across on the line before is strong in primary(p), has p's
+                polarity and lies in n; on a tie the first of left, right, above, below, then
+                the four corners
+
+pattern pixel = fine and in a kept tile or an edge tile
 ```
 
 A pattern pixel carries `pairs`, `primary`, `polarity`, `dl`, `dr` and `even`. Everything after
@@ -359,6 +368,15 @@ those with 9 or more.
   pixels. A lower share drops fewer tiles and is the stricter value. 7/10 is the lowest tenth
   that keeps every negative of the set passing (steps 2 and 3): with 6/10, grey noise in cells
   of 12 pixels fails with 50.9% of the frame in one pattern. With 9/10, five positives pass.
+- Edges ([ADR 0175](../adr/0175-a-tile-at-the-edge-of-a-pattern-counts-toward-the-pattern-next-to-it.md)).
+  The last line of a pattern has no stripe beyond it, so a tile that holds only its last one,
+  two or three lines fails the coherence test on its own: 0/1, 1/2 or 2/3 of its pixels agree.
+  Beside a full tile of the pattern it passes as one block, and its pixels count toward the
+  pattern whose lines it continues, not a pattern that merely lies beside it. Without the
+  edge rule a pattern lost up to 3 lines along its far side, 0.278% of a 1920 x 1080 frame for
+  upright stripes as wide as the frame, and up to 0.567% for slanted stripes with a period of
+  5 pixels, so a pattern just over a limit could pass. Measured on the synthetic set, the rule
+  moves no verdict, and the largest noise pattern grows from 8.35% to 9.71% of the frame.
 - Checkerboards
   ([ADR 0097](../adr/0097-checkerboards-are-not-counted.md)). A checkerboard has chains of
   similar period along rows and columns and along both diagonals. Stripes agree in one of the
@@ -377,7 +395,7 @@ are the largest area of one pattern, as a share of the frame, in full runs of th
 | Fences, railings, blinds, shutters, brick, tiles, striped cloth | Nothing keeps them out. They are the regular patterns the texts mean. They count when they have more than five pairs that differ critically, lie in the band, cover more than the area limit and stay for 0.5 s. A smooth pan across boards and gaps of about equal width is a flowing pattern. Where the gaps are much narrower than the boards, part of the pan is changing, see the known limits | a brick wall over the whole frame fails with 100%; the same wall with joints under 20 cd/m2 from the bricks passes with 0%; the reference clip with a fence line across a prairie: 0.04% |
 | Foliage, grass, fur, gravel | Their edges come at uneven distances, so most chains break before six pairs, and the band, coherence and checkerboard tests drop most of the rest. The prototype did not measure the share of each test | the reference clips named for a forest and a meadow, both from an animated film: 0.15% and 0.10%; the clip of a prairie: 0.04% |
 | Water | Of the six clips that ran in full at wider tolerances, the sea is the first to fail, at 5/8. Generated negatives fail earlier, at 4/8, and they set the 3/8 | the reference clip of sea waves: 0.24% at a tolerance of 3/8, 9.56% at 4/8, and 40.28% at 5/8, which fails |
-| Film grain and compression noise | A difference below the critical difference makes no edge, so grain on a plain ground does nothing. Noise that does cross it has no even period and fails the coherence test | binary and grey noise in cells of 1 to 16 pixels, still and new in every frame: at most 8.35% |
+| Film grain and compression noise | A difference below the critical difference makes no edge, so grain on a plain ground does nothing. Noise that does cross it has no even period and fails the coherence test | binary and grey noise in cells of 1 to 16 pixels, still and new in every frame: at most 9.71% |
 
 - A real fence, blind or brick wall that fails does so under the texts as written, which name
   no exception for photographed patterns. The result shows the pattern's bounds, pair count and
@@ -502,8 +520,8 @@ flashes is changing, whatever its flips say.
 - A pattern that turns about a point in one sense flows where the flips of a tile have a side
   in one direction. The words "into, or out of the screen" (Ofcom, paragraph 5; ITU-R,
   Attachment 1 to Annex 1) cover motion whose direction differs over the frame. The rules above
-  do not make every such turn flow: 60 spokes turning at one period per second are flowing in
-  41.3% of the frame and changing in 37.3%, and they fail (known limits).
+  do not make every such turn flow: 60 spokes turning at one period per second are changing in
+  36.8% of the frame, and they fail (known limits).
 - A flip has a side only when the pixel leaves the wider of the two stripes. Where the light and
   the dark stripes differ much in width, the flips at the edges where the wider stripe advances
   have none, and tiles that only those edges cross within 0.5 s are changing (known limits).
@@ -523,7 +541,11 @@ Decision record:
 [ADR 0099](../adr/0099-pattern-area-is-the-pixels-of-one-connected-pattern.md).
 
 A pattern tile is a tile with at least one pattern pixel that has 6 or more pairs and is on
-screen. Pattern tiles that share a side form one pattern. For each pattern and rule set, with
+screen. Kept pattern tiles that share a side form one pattern. An edge tile counts toward the
+pattern of the kept tile it is the edge of and joins no other tile, so that it never joins two
+patterns into one: an edge tile that joined every pattern it continues joined grey noise in
+cells of 12 pixels into one pattern of 54.4% of the frame
+([ADR 0175](../adr/0175-a-tile-at-the-edge-of-a-pattern-counts-toward-the-pattern-next-to-it.md)). For each pattern and rule set, with
 `ps` and `pc` the pairs a stationary and a changing pattern need (9 and 6 for ISO, 6 and 6 for
 the others) and `total` the pixels of the frame:
 
@@ -578,7 +600,7 @@ decided (step 4):
 | Warning | Raised when | Rule sets |
 | --- | --- | --- |
 | Patterns add up | no pattern fails at a frame, and the sums of `S + Cs` or of `C` over all patterns of the frame exceed the limit | all four |
-| Uncounted pattern | for 0.5 s or longer without a break, the `fine` pixels in tiles that fail the coherence test or are two-directional are more than 25% of the frame, the lower of the two area limits. The warning gives both shares | all four |
+| Uncounted pattern | for 0.5 s or longer without a break, the `fine` pixels in tiles that fail the coherence test and are not an edge tile, or are two-directional, are more than 25% of the frame, the lower of the two area limits. The warning gives both shares | all four |
 | Flowing pattern | a pattern has `4 * W > total` at a frame | all four |
 | Short pattern | pattern pixels with 6 or more pairs that are not yet on screen are more than 25% of the frame, no failure of the rule set starts within the next 0.5 s, and the pattern left: at the first frame after the span the pattern pixels on screen are 25% of the frame or less ([ADR 0116](../adr/0116-a-short-pattern-is-one-that-left-before-its-time-on-screen.md)) | ITU-R, Ofcom, NHK/JBA |
 
@@ -723,8 +745,10 @@ Analysis         failures of kind stationary pattern and changing pattern, and t
 | Motion per tile | Stripes wider than a tile are part stationary until their edges cross every tile within 0.5 s, so a coarse pattern flows as a whole only from about one period per second | `drift-coarse-1-period-per-second`, `drift-coarse-half-period-per-second` |
 | A fast drift | Past about a sixth of a period per frame, a fifth at a period of 20 pixels, a drift is a changing pattern, not a flowing one. At the limit itself part of the frame is changing, at most 21.7% at seven frame rates from 20 to 60 frames per second | `drift-4-of-20-per-frame`, `drift-5-of-20-per-frame` |
 | Square arrangements of large dots, square grids of lines | Where the checkerboard test draws the line has no source. On a spacing of 20 pixels, round dots up to 13 pixels wide count and from 14 pixels they do not. A grid of lines 3 pixels wide every 24 pixels passes, with 4.6% of the frame in its largest pattern, and with lines 6 pixels wide it fails with 99.9%. A fine grid, 2 pixels every 12, passes because the chains along its diagonals fail the coherence test. Each pass carries the warning for an uncounted pattern. The [pattern prototype](../research/pattern-prototype.md#square-arrangements-and-the-checkerboard-rule) has the table | `dots-square-16-of-20`, `grid-3-of-24` |
-| Turning patterns | A pattern that turns about a point flows only where the flips of a tile have a side in one direction. 60 spokes turning at one period per second are 41.3% flowing, 37.3% changing and 20.5% stationary at the first frame that counts, and fail both limits. The prototype gives the same shares ([ADR 0117](../adr/0117-turning-patterns-and-pans-across-unequal-stripes-stay-partly-changing.md)) | `spokes_that_turn_at_one_period_a_second_are_partly_changing` in the core's pattern tests |
+| Turning patterns | A pattern that turns about a point flows only where the flips of a tile have a side in one direction. 60 spokes turning at one period per second are 36.8% changing and 58.0% changing or stationary, and fail both limits. The prototype gives 37.3% and 57.8% ([ADR 0117](../adr/0117-turning-patterns-and-pans-across-unequal-stripes-stay-partly-changing.md)), because it drops the tiles at the border of the spokes in the frames where they fail the coherence test, and their return counts as flashing; the analysis keeps them as edge tiles ([ADR 0175](../adr/0175-a-tile-at-the-edge-of-a-pattern-counts-toward-the-pattern-next-to-it.md)) | `spokes_that_turn_at_one_period_a_second_are_partly_changing` in the core's pattern tests |
 | Pans across stripes of unequal width | A flip has a side only when the pixel leaves the wider stripe. A smooth pan at one period per second across a fence of boards 24 pixels wide and gaps of 12 is changing in up to 34.2% of the frame and fails. With boards and gaps of 18 pixels it flows. The prototype gives the same shares ([ADR 0117](../adr/0117-turning-patterns-and-pans-across-unequal-stripes-stay-partly-changing.md)) | `a_pan_across_a_fence_with_narrow_gaps_is_partly_changing` and `a_pan_across_a_fence_of_equal_boards_and_gaps_flows` in the core's pattern tests |
+| Corners of slanted patterns at small tiles | A kept tile at the corner of a pattern whose only links to the rest are edge tiles is a pattern of its own. At 640 x 360, with tiles of 8 pixels, slanted stripes lose up to 0.286% of the frame that way; at 1920 x 1080 and 3840 x 2160 no loss was measured ([ADR 0175](../adr/0175-a-tile-at-the-edge-of-a-pattern-counts-toward-the-pattern-next-to-it.md)) | none |
+| End tiles of a reversing pattern | A tile at the start or the end of the scan lines that holds only the few pixels nearest one end of their stripes sees no deep flip on a reversal and is flowing, so it counts toward no limit ([issue 92](https://github.com/martinfrancois/psecheck/issues/92)) | the tests in `tile_edges.rs` start their changing patterns 6 lines before a tile edge |
 | Stripes with fine texture or grain on them | Texture that crosses the critical difference inside a stripe makes extra edges and breaks the chain, so a noisy pattern can pass where a clean one fails | none |
 | Interlaced video | Frames are analysed as decoded. Combing on moving edges is a pattern with a period of 2 lines. At the default viewing condition that is inside the band for frames of fewer than about 660 lines, such as standard definition, and outside it for larger ones. The interlaced clip of the reference media passes | the reference clip |
 
@@ -739,6 +763,7 @@ failed.
 | --- | --- | --- |
 | Regularity tolerance | `similar` in the scan | 3/8, the strictest value that keeps every negative passing |
 | Coherence share | frame map | 7/10 |
+| The block test of an edge tile | frame map | the coherence share of the tile and one kept neighbour together |
 | Checkerboard shares and period tolerance | frame map | 1/2, 1/2 and 1/4 |
 | Tile size, which decides what splits a pattern | band setup | 16 pixels at 1920 x 1080 |
 | Speed at which a drift becomes smooth flow | motion | half a period per second for stripes narrower than a tile, up to about one period per second for coarse ones |
@@ -749,7 +774,7 @@ failed.
 | Stripes on a plain surround, curved stripes, duty cycle and profile | scan | `k` stripes are `k` pairs, curved stripes count along a straight line, and any duty cycle and profile count |
 | Band ends widened for the scan directions and the rounding of the period | band setup and scan | counted up to 8.2% past the coarse end and 8.6% past the fine end |
 | Real fences, blinds, brick walls and striped cloth that fill a large part of the frame | the whole check | no exemption. The reference set holds no such clip |
-| A pattern that turns about a point | motion | flowing where the flips of a tile have a side; 60 spokes at one period per second are 37.3% changing and fail |
+| A pattern that turns about a point | motion | flowing where the flips of a tile have a side; 60 spokes at one period per second are 36.8% changing and fail |
 | A pan across stripes of unequal width | motion | tiles that only the edges where the wider stripe advances cross are changing; a fence of 24-pixel boards and 12-pixel gaps at one period per second is up to 34.2% changing and fails |
 | Film grain and compression noise that add edges inside stripes | the spatial pre-filter stage of the analysis model | no filter |
 | Whether separate patterns add up | pattern area | each on its own, with a warning |
@@ -832,6 +857,7 @@ The prototype ran on sRGB content at 30 frames per second only. The implementati
 | Neighbouring periods may differ by 3/8 | steps 2 and 3 | [ADR 0096](../adr/0096-find-patterns-by-chains-of-edges-along-scan-lines.md) |
 | `k` stripes on a plain surround are `k` pairs; curved stripes count along a straight line; any duty cycle and profile count | stricter reading | [ADR 0096](../adr/0096-find-patterns-by-chains-of-edges-along-scan-lines.md) |
 | Stripes must continue on 7/10 of the neighbouring line | steps 2 and 3 | [ADR 0096](../adr/0096-find-patterns-by-chains-of-edges-along-scan-lines.md) |
+| A tile that holds a pattern's last lines counts toward the pattern next to it and joins no other tile | the texts' area, which a pattern's last lines belong to; steps 2 and 3 for the block test | [ADR 0175](../adr/0175-a-tile-at-the-edge-of-a-pattern-counts-toward-the-pattern-next-to-it.md) |
 | A stripe that the frame's edge cuts is a stripe | stricter reading: steps 1a to 1d give nothing, and the 23 clips pass in full runs with the rule and, before it was added, without it | [ADR 0096](../adr/0096-find-patterns-by-chains-of-edges-along-scan-lines.md) |
 | No kind of picture is exempt: fences, blinds, brick and cloth count when they meet the limits | the texts, which name no exception | [ADR 0096](../adr/0096-find-patterns-by-chains-of-edges-along-scan-lines.md) |
 | Checkerboards are not counted | ISO's note for ISO; step 1a for the others | [ADR 0097](../adr/0097-checkerboards-are-not-counted.md) |

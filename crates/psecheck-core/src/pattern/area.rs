@@ -5,7 +5,7 @@
 //! searched in row order and sums are added in tile order, so the result does not depend on how
 //! the frame was scanned.
 
-use super::frame_map::{MapPixel, Tiles};
+use super::frame_map::{MapPixel, OPPOSITE, SIDES, TileRole, Tiles};
 use super::motion::Class;
 use crate::flash::counting::Bounds;
 
@@ -99,7 +99,7 @@ pub(crate) struct AreaScratch {
 /// Finds the patterns of the frame whose map is `map` and sums their pixels. A pattern pixel
 /// is on screen when it became one at frame `on_screen_from` or before, as `first` holds.
 /// `pairs` are the pair counts asked for, the fewest first: a pattern tile has a pixel with the
-/// fewest.
+/// fewest. `roles` says which tiles join into patterns and which are the edge of one.
 #[expect(
     clippy::too_many_arguments,
     reason = "one stage with its inputs; a struct for them would be built for this call alone"
@@ -109,6 +109,7 @@ pub(crate) fn find(
     first: &[u32],
     on_screen_from: u32,
     classes: &[Class],
+    roles: &[TileRole],
     width: usize,
     tiles: Tiles,
     pairs: &[u8],
@@ -143,8 +144,9 @@ pub(crate) fn find(
     let height = map.len() / width;
     scratch.labels.clear();
     scratch.labels.resize(tiles.count(), 0);
+    let counted = |tile: usize| base[tile].pixels > 0;
     for start in 0..tiles.count() {
-        if base[start].pixels == 0 || scratch.labels[start] != 0 {
+        if !counted(start) || roles[start] != TileRole::Pattern || scratch.labels[start] != 0 {
             continue;
         }
         let label = u32::try_from(out.patterns.len() + 1).expect("fewer patterns than tiles");
@@ -158,25 +160,42 @@ pub(crate) fn find(
             pattern.bounds = pattern
                 .bounds
                 .union(tile_bounds(tile, tiles, width, height));
-            let class = class_index(classes[tile]);
-            for (sums, counts) in pattern.counts.iter_mut().zip(&scratch.tiles) {
-                sums[class].add(&counts[tile]);
-            }
-            let (column, row) = (tile % tiles.columns, tile / tiles.columns);
-            let neighbours = [
-                (column > 0).then(|| tile - 1),
-                (column + 1 < tiles.columns).then(|| tile + 1),
-                (row > 0).then(|| tile - tiles.columns),
-                (row + 1 < tiles.rows).then(|| tile + tiles.columns),
-            ];
-            for neighbour in neighbours.into_iter().flatten() {
-                if base[neighbour].pixels > 0 && scratch.labels[neighbour] == 0 {
+            add_tile(
+                &mut pattern,
+                tile,
+                class_index(classes[tile]),
+                &scratch.tiles,
+            );
+            for (index, neighbour) in tiles.neighbours(tile) {
+                if !counted(neighbour) || scratch.labels[neighbour] != 0 {
+                    continue;
+                }
+                if joins(roles[tile], roles[neighbour], index) {
                     scratch.labels[neighbour] = label;
                     scratch.stack.push(neighbour);
                 }
             }
         }
         out.patterns.push(pattern);
+    }
+}
+
+/// Whether a tile of role `from` takes its neighbour of role `to`, which is entry `index` of
+/// its neighbours, into its pattern. Pattern tiles join where they share a side. An edge tile
+/// joins only the pattern tile it is the edge of, so that it never joins two patterns into one,
+/// see `docs/adr/0175-a-tile-at-the-edge-of-a-pattern-counts-toward-the-pattern-next-to-it.md`.
+fn joins(from: TileRole, to: TileRole, index: usize) -> bool {
+    match (from, to) {
+        (TileRole::Pattern, TileRole::Pattern) => index < SIDES,
+        (TileRole::Pattern, TileRole::Edge(of)) => usize::from(of) == OPPOSITE[index],
+        _ => false,
+    }
+}
+
+/// Adds the counted pixels of `tile`, of motion class index `class`, to `pattern`.
+fn add_tile(pattern: &mut Pattern, tile: usize, class: usize, counts: &[Vec<PixelStats>]) {
+    for (sums, counts) in pattern.counts.iter_mut().zip(counts) {
+        sums[class].add(&counts[tile]);
     }
 }
 
@@ -197,12 +216,22 @@ fn tile_bounds(tile: usize, tiles: Tiles, width: usize, height: usize) -> Bounds
 mod tests {
     use super::{AreaScratch, FramePatterns, Pattern, find};
     use crate::flash::counting::Bounds;
-    use crate::pattern::frame_map::{MapPixel, Tiles};
+    use crate::pattern::frame_map::{MapPixel, TileRole, Tiles};
     use crate::pattern::motion::Class;
 
     /// A frame of 4 x 2 tiles of 2 pixels with pattern pixels of `pairs` pairs where `layout`
-    /// has a digit, one per tile.
+    /// has a digit, one per tile, all pattern tiles.
     fn patterns(layout: [&str; 2], first: u32, on_screen_from: u32) -> FramePatterns {
+        with_roles(layout, &[TileRole::Pattern; 8], first, on_screen_from)
+    }
+
+    /// The same frame with the tiles in `roles`.
+    fn with_roles(
+        layout: [&str; 2],
+        roles: &[TileRole],
+        first: u32,
+        on_screen_from: u32,
+    ) -> FramePatterns {
         let (width, height) = (8, 4);
         let tiles = Tiles::new(2, width, height);
         let mut map = vec![MapPixel::default(); width * height];
@@ -224,6 +253,7 @@ mod tests {
             &firsts,
             on_screen_from,
             &classes,
+            roles,
             width,
             tiles,
             &[6, 9],
@@ -265,5 +295,19 @@ mod tests {
         let found = patterns(["66..", "...."], 5, 4);
         assert_eq!(found.patterns, [] as [Pattern; 0]);
         assert_eq!(found.not_on_screen, 8);
+    }
+
+    #[test]
+    fn an_edge_tile_counts_toward_the_one_pattern_it_is_the_edge_of() {
+        // Two pattern tiles with an edge tile between them. The edge tile is the edge of the
+        // tile to its left, entry 0 of its neighbours, and does not join the tile to its right.
+        let mut roles = [TileRole::Dropped; 8];
+        roles[0] = TileRole::Pattern;
+        roles[1] = TileRole::Edge(0);
+        roles[2] = TileRole::Pattern;
+        let found = with_roles(["666.", "...."], &roles, 1, 1);
+        assert_eq!(found.patterns.len(), 2);
+        assert_eq!(found.patterns[0].counts[0][0].pixels, 8);
+        assert_eq!(found.patterns[1].counts[0][0].pixels, 4);
     }
 }

@@ -137,6 +137,8 @@ How regular patterns are measured, summed up in the [pattern model](architecture
 - [ADR 0117](adr/0117-turning-patterns-and-pans-across-unequal-stripes-stay-partly-changing.md): turning patterns and pans across unequal stripes stay partly changing
 - [ADR 0126](adr/0126-the-pattern-scan-hands-out-16-lines-of-a-direction-at-a-time.md): the
   pattern scan hands out 16 lines of a direction at a time, so it runs on bands of rows
+- [ADR 0175](adr/0175-a-tile-at-the-edge-of-a-pattern-counts-toward-the-pattern-next-to-it.md): a
+  tile at the edge of a pattern counts toward the pattern next to it
 
 The program:
 
