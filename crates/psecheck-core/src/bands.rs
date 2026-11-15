@@ -82,6 +82,24 @@ impl Bands {
         plane.chunks_mut(self.pixels)
     }
 
+    /// The bands of `grid`, a grid over the frame whose rows hold
+    /// `row_length` values, at least 1, in order. A band is [`BAND_ROWS`]
+    /// rows of the grid, the last band the rows left over. An integral image
+    /// has one value more per row than the frame has pixels, and the grid of
+    /// a window's positions has fewer rows than the frame, so its bands are
+    /// not the frame's bands of rows.
+    pub(crate) fn of_grid<T>(grid: &[T], row_length: usize) -> core::slice::Chunks<'_, T> {
+        grid.chunks(row_length * BAND_ROWS)
+    }
+
+    /// The bands of `grid`, as [`Self::of_grid`], to write.
+    pub(crate) fn of_grid_mut<T>(
+        grid: &mut [T],
+        row_length: usize,
+    ) -> core::slice::ChunksMut<'_, T> {
+        grid.chunks_mut(row_length * BAND_ROWS)
+    }
+
     /// The first row of the band at `index` in the order of the bands.
     pub(crate) fn first_row(index: usize) -> usize {
         index * BAND_ROWS
@@ -161,6 +179,14 @@ mod tests {
             let found = bands.map(&mut plane, |first, band| (first, band.len()));
             assert_eq!(found, [(0, 80), (80, 80), (160, 15)]);
         }
+    }
+
+    #[test]
+    fn a_grid_has_bands_of_its_own_rows() {
+        // Rows of 6 values, 35 rows: two whole bands and one of 3 rows.
+        let grid = vec![0_u32; 6 * 35];
+        let lengths: Vec<usize> = Bands::of_grid(&grid, 6).map(<[u32]>::len).collect();
+        assert_eq!(lengths, [96, 96, 18]);
     }
 
     #[test]

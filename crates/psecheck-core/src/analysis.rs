@@ -802,7 +802,12 @@ struct CountingStage {
 impl CountingStage {
     /// Takes the transitions of the frame `number`. `synchronised_from` is
     /// the oldest frame within the synchrony interval before it, under an
-    /// admission rule with such an interval.
+    /// admission rule with such an interval. The fine pattern test runs on
+    /// the threads of `bands`.
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "the frame's transitions and times, and the buffers and threads the admission rules work with; a struct would be built for this call alone"
+    )]
     fn offer(
         &mut self,
         found: FrameTransitions<'_>,
@@ -811,6 +816,7 @@ impl CountingStage {
         synchronised_from: Option<FrameNumber>,
         frame: FrameSize,
         scratch: &mut Scratch,
+        bands: &Bands,
     ) {
         let waiting = Waiting {
             number,
@@ -827,7 +833,8 @@ impl CountingStage {
             }
             Admitter::FinePattern { filter, dropped } => {
                 if found.any {
-                    *dropped |= filter.admit(found.of_pixels, frame, scratch, &mut self.admitted);
+                    *dropped |=
+                        filter.admit(found.of_pixels, frame, scratch, &mut self.admitted, bands);
                 }
                 self.waiting = Some(waiting);
             }
@@ -859,7 +866,7 @@ impl CountingStage {
         } = match &mut self.admitter {
             Admitter::All | Admitter::FinePattern { .. } => self.waiting.take(),
             Admitter::SynchronyGate(gate) => gate
-                .next_decided(ended, frame, scratch, &mut self.admitted)
+                .next_decided(ended, frame, scratch, &mut self.admitted, bands)
                 .map(|(number, arrival)| Waiting {
                     number,
                     arrival,
@@ -1634,6 +1641,7 @@ impl RuleState {
         arrival: &Arrival,
         frame: FrameSize,
         scratch: &mut Scratch,
+        bands: &Bands,
     ) -> LenientOutcome {
         LenientOutcome::of_frame(&self.evaluated, |readings| {
             if kind == FlashKind::Red && readings.contains(LenientReading::NoRedRule) {
@@ -1644,7 +1652,7 @@ impl RuleState {
             if area.pixels_under(pixels) == area.pixels {
                 return true;
             }
-            self.over_under(area, pixels, runs, counter, arrival, frame, scratch)
+            self.over_under(area, pixels, runs, counter, arrival, frame, scratch, bands)
         })
     }
 
@@ -1664,6 +1672,7 @@ impl RuleState {
         arrival: &Arrival,
         frame: FrameSize,
         scratch: &mut Scratch,
+        bands: &Bands,
     ) -> bool {
         let flash = &self.rule_set.luminance_flash;
         let kept = area.pixels_under(pixels);
@@ -1678,6 +1687,7 @@ impl RuleState {
                 set.fill(
                     frame.width,
                     frame.height,
+                    bands,
                     counter.has_runs(runs, arrival.window_from, pixels),
                 );
                 let (densest, _) = set.densest_window(window.width, window.height);
@@ -1689,6 +1699,10 @@ impl RuleState {
     /// Whether the flash area `area` of a frame breaks the limits, and with
     /// how many pixels. `area` holds the pixels with at least `runs` runs in
     /// `counter`.
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "the flash area, the rings it comes from and the frame's buffers and threads; a struct would be built for these calls alone"
+    )]
     fn measure(
         &self,
         area: FlashArea,
@@ -1697,6 +1711,7 @@ impl RuleState {
         arrival: &Arrival,
         frame: FrameSize,
         scratch: &mut Scratch,
+        bands: &Bands,
     ) -> Option<OverTheLimit> {
         // A red flash has the area limit of the luminance flash.
         let flash = &self.rule_set.luminance_flash;
@@ -1723,6 +1738,7 @@ impl RuleState {
                 set.fill(
                     frame.width,
                     frame.height,
+                    bands,
                     counter.has_runs(runs, arrival.window_from, RunReadings::default()),
                 );
                 let (pixels, place) = set.densest_window(window.width, window.height);
@@ -1764,7 +1780,7 @@ impl RuleState {
         // A warning rests on no lenient reading.
         let area = counter.flash_area_as_applied(runs, arrival.window_from, bands);
         let near = self
-            .measure(area, runs, counter, arrival, frame, scratch)
+            .measure(area, runs, counter, arrival, frame, scratch, bands)
             .map(|over| Near {
                 area_pixels: over.area_pixels,
                 bounds: over.bounds,
@@ -2631,6 +2647,7 @@ impl Analyzer {
                 stage.admission.interval().map(within),
                 self.frame,
                 &mut self.scratch,
+                &self.bands,
             );
         }
     }
@@ -2668,6 +2685,10 @@ impl Analyzer {
     /// The flash area of each kind is held against the area limit. Where a
     /// rule set has a relaxed tier, the tier decides for luminance flashes
     /// in place of the flash limit.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one pass over the counting stages and every rule set that reads each, which reads the stage, the frame's buffers and the threads at once"
+    )]
     fn count_runs(&mut self, ended: bool) {
         let frame_pixels = frame_pixels(self.frame);
         let gate = self.gate;
@@ -2754,6 +2775,7 @@ impl Analyzer {
                                 &arrival,
                                 self.frame,
                                 &mut self.scratch,
+                                &self.bands,
                             )
                             .map(|over| {
                                 let lenient = rule.lenient_flash_failure(
@@ -2764,6 +2786,7 @@ impl Analyzer {
                                     &arrival,
                                     self.frame,
                                     &mut self.scratch,
+                                    &self.bands,
                                 );
                                 found.failure(arrival.at, over, region_pixels, balanced, lenient)
                             });

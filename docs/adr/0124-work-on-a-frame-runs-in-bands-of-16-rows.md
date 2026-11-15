@@ -8,6 +8,10 @@ informed: [martinfrancois, Future maintainers and coding agents working on this 
 
 # Work on a frame runs in bands of 16 rows
 
+Narrowed by [ADR 0181](0181-sums-over-the-whole-frame-are-counted-on-the-bands-and-carried-down.md):
+the integral images of admission and of the area stage's windows are counted on the bands and
+carried down from band to band, so they no longer stay on one thread.
+
 ## Context and Problem Statement
 
 The analysis ran on one thread. A 1920 by 1080 frame under all six rule sets took 25 ms when

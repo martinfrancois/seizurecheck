@@ -9,6 +9,7 @@ use std::collections::VecDeque;
 use super::clock::FrameNumber;
 use super::detection::Direction;
 use super::window::{Cover, Integral};
+use crate::bands::Bands;
 use crate::rule_set::{AreaLimit, BalanceLimit};
 use crate::viewing_condition::Window;
 
@@ -49,7 +50,8 @@ pub(crate) struct FinePatternFilter {
 
 impl FinePatternFilter {
     /// Copies the transitions of one frame to `admitted` without those of a
-    /// fine, balanced pattern, and returns whether it dropped any.
+    /// fine, balanced pattern, and returns whether it dropped any. The
+    /// integral images it tests with are counted on the threads of `bands`.
     ///
     /// A transition is dropped when the rising and falling transitions in
     /// the box around its pixel are in balance and no block that holds the
@@ -60,6 +62,7 @@ impl FinePatternFilter {
         frame: FrameSize,
         scratch: &mut Scratch,
         admitted: &mut Vec<Option<Direction>>,
+        bands: &Bands,
     ) -> bool {
         admitted.clear();
         admitted.extend_from_slice(transitions);
@@ -69,17 +72,13 @@ impl FinePatternFilter {
         if !has(Direction::Rising) || !has(Direction::Falling) {
             return false;
         }
-        let is = |direction: Direction| {
-            transitions
-                .iter()
-                .map(move |&transition| transition == Some(direction))
-        };
+        let is = |direction: Direction| move |pixel: usize| transitions[pixel] == Some(direction);
         scratch
             .set
-            .fill(frame.width, frame.height, is(Direction::Rising));
+            .fill(frame.width, frame.height, bands, is(Direction::Rising));
         scratch
             .other_set
-            .fill(frame.width, frame.height, is(Direction::Falling));
+            .fill(frame.width, frame.height, bands, is(Direction::Falling));
 
         let side = usize::try_from(self.balance_box).unwrap_or(usize::MAX);
         let before = side / 2;
@@ -118,9 +117,11 @@ impl FinePatternFilter {
             let fits = usize::try_from(self.block)
                 .is_ok_and(|block| block <= frame.width && block <= frame.height);
             let any_block = fits
-                && scratch.cover.mark(set, self.block, self.block, |count| {
-                    u64::from(count) == block_pixels
-                });
+                && scratch
+                    .cover
+                    .mark(set, self.block, self.block, bands, |count| {
+                        u64::from(count) == block_pixels
+                    });
             for (pixel, (transition, kept)) in
                 transitions.iter().zip(admitted.iter_mut()).enumerate()
             {
@@ -213,13 +214,15 @@ impl<T: Copy> SynchronyGate<T> {
     /// Decides the oldest frame that is ready, writes its admitted
     /// transitions to `admitted` and returns its number and payload. A frame
     /// is ready when the newest frame is no longer in step with it, and
-    /// every frame is ready once the video has ended.
+    /// every frame is ready once the video has ended. The integral images
+    /// of the windows are counted on the threads of `bands`.
     pub(crate) fn next_decided(
         &mut self,
         ended: bool,
         frame: FrameSize,
         scratch: &mut Scratch,
         admitted: &mut Vec<Option<Direction>>,
+        bands: &Bands,
     ) -> Option<(FrameNumber, T)> {
         let newest_reaches_back_to = self.frames.back()?.synchronised_from;
         let index = self.frames.iter().position(|frame| !frame.decided)?;
@@ -255,12 +258,9 @@ impl<T: Copy> SynchronyGate<T> {
                 .map(|other| other.transitions.as_slice())
                 .collect();
             let set = &mut scratch.set;
-            set.fill(
-                frame.width,
-                frame.height,
-                (0..frame.width * frame.height)
-                    .map(|pixel| in_step.iter().any(|plane| plane[pixel] == Some(direction))),
-            );
+            set.fill(frame.width, frame.height, bands, |pixel| {
+                in_step.iter().any(|plane| plane[pixel] == Some(direction))
+            });
             let window_pixels = self.window.pixels();
             let limit = self.limit;
             // Where the whole area in step is too small, no window holds
@@ -268,11 +268,12 @@ impl<T: Copy> SynchronyGate<T> {
             if !limit.is_exceeded(u64::from(set.total()), window_pixels) {
                 continue;
             }
-            let any = scratch
-                .cover
-                .mark(set, self.window.width, self.window.height, |count| {
-                    limit.is_exceeded(u64::from(count), window_pixels)
-                });
+            let any =
+                scratch
+                    .cover
+                    .mark(set, self.window.width, self.window.height, bands, |count| {
+                        limit.is_exceeded(u64::from(count), window_pixels)
+                    });
             if !any {
                 continue;
             }

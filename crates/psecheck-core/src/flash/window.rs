@@ -7,6 +7,7 @@
 //! see `docs/adr/0049-flash-area-windows-scale-with-the-frame.md`.
 
 use super::counting::Bounds;
+use crate::bands::Bands;
 
 /// How many pixels of a set lie above and left of each grid corner.
 #[derive(Clone, Debug, Default)]
@@ -19,31 +20,71 @@ pub(crate) struct Integral {
 }
 
 impl Integral {
-    /// Counts the set whose members `cells` names, row by row from the top
-    /// left of a frame of `width` by `height` pixels. The frame must have
-    /// fewer than 2^32 pixels, so that every count fits 32 bits. The
-    /// analysis refuses a larger frame when a rule set measures windows.
+    /// Counts the set of the pixels for which `is_member` holds, each pixel
+    /// named by its index in row order in a frame of `width` by `height`
+    /// pixels. The frame must have fewer than 2^32 pixels, so that every
+    /// count fits 32 bits. The analysis refuses a larger frame when a rule
+    /// set measures windows.
+    ///
+    /// The rows are counted on the threads of `bands`, in the bands of
+    /// [`Bands::of_grid`]: each band first counts its own rows, then adds
+    /// what the bands above it hold. Every sum is a sum of whole numbers, so
+    /// it is the same however the rows were split.
     pub(crate) fn fill(
         &mut self,
         width: usize,
         height: usize,
-        cells: impl IntoIterator<Item = bool>,
+        bands: &Bands,
+        is_member: impl Fn(usize) -> bool + Sync,
     ) {
         let stride = width + 1;
         self.width = width;
         self.height = height;
         self.sums.clear();
         self.sums.resize(stride * (height + 1), 0);
-        let mut cells = cells.into_iter();
-        for row in 0..height {
-            let (above, below) = self.sums.split_at_mut((row + 1) * stride);
-            let above = &above[row * stride..];
-            let mut in_this_row = 0_u32;
-            for column in 0..width {
-                in_this_row += u32::from(cells.next().expect("one cell per pixel"));
-                below[column + 1] = above[column + 1] + in_this_row;
+        // One pass over all rows would put the fill back on the analysis thread, see
+        // docs/adr/0181-sums-over-the-whole-frame-are-counted-on-the-bands-and-carried-down.md.
+        // The first row of sums stays 0, and each band below it starts from 0.
+        let jobs = Bands::of_grid_mut(&mut self.sums[stride..], stride)
+            .enumerate()
+            .collect();
+        bands.run(jobs, |(band, of_band)| {
+            let mut above: Option<&mut [u32]> = None;
+            for (offset, sums) in of_band.chunks_exact_mut(stride).enumerate() {
+                let first_pixel = (Bands::first_row(band) + offset) * width;
+                let mut in_this_row = 0_u32;
+                for column in 0..width {
+                    in_this_row += u32::from(is_member(first_pixel + column));
+                    let in_rows_above = above.as_ref().map_or(0, |above| above[column + 1]);
+                    sums[column + 1] = in_rows_above + in_this_row;
+                }
+                above = Some(sums);
+            }
+        });
+        // What the bands above each band hold, one row per band: 0 for the
+        // first band, then the row above plus the last row of the band above.
+        let mut above_each_band = vec![0_u32; stride];
+        let mut band_ends = Bands::of_grid(&self.sums[stride..], stride);
+        band_ends.next_back();
+        for of_band in band_ends {
+            let last_row = &of_band[of_band.len() - stride..];
+            let start = above_each_band.len();
+            above_each_band.extend_from_within(start - stride..);
+            for (above, sum) in above_each_band[start..].iter_mut().zip(last_row) {
+                *above += sum;
             }
         }
+        let jobs = Bands::of_grid_mut(&mut self.sums[stride..], stride)
+            .zip(above_each_band.chunks_exact(stride))
+            .skip(1)
+            .collect();
+        bands.run(jobs, |(of_band, above): (&mut [u32], &[u32])| {
+            for sums in of_band.chunks_exact_mut(stride) {
+                for (sum, above) in sums.iter_mut().zip(above) {
+                    *sum += above;
+                }
+            }
+        });
     }
 
     /// How many pixels of the set the frame holds.
@@ -134,27 +175,23 @@ pub(crate) struct Cover {
 
 impl Cover {
     /// Tests the count of every position of a window of `width` by `height`
-    /// pixels on `set` with `passes`, and returns whether any position
-    /// passed.
+    /// pixels on `set` with `passes`, on the threads of `bands`, and returns
+    /// whether any position passed.
     pub(crate) fn mark(
         &mut self,
         set: &Integral,
         width: u32,
         height: u32,
-        passes: impl Fn(u32) -> bool,
+        bands: &Bands,
+        passes: impl Fn(u32) -> bool + Sync,
     ) -> bool {
         let positions = set.positions(width, height);
         self.positions = positions;
-        self.passed.fill(
-            positions.columns,
-            positions.rows,
-            (0..positions.rows).flat_map(|top| {
-                let passes = &passes;
-                (0..positions.columns).map(move |left| {
-                    passes(set.count(left, top, left + positions.width, top + positions.height))
-                })
-            }),
-        );
+        self.passed
+            .fill(positions.columns, positions.rows, bands, |position| {
+                let (top, left) = (position / positions.columns, position % positions.columns);
+                passes(set.count(left, top, left + positions.width, top + positions.height))
+            });
         self.passed.total() > 0
     }
 
@@ -173,5 +210,59 @@ impl Cover {
         let right = (column + 1).min(columns);
         let bottom = (row + 1).min(rows);
         left < right && top < bottom && self.passed.count(left, top, right, bottom) > 0
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use core::num::NonZeroUsize;
+
+    use super::*;
+
+    /// Whether the pixel at `index` belongs to a set that no band boundary
+    /// lines up with.
+    fn member(index: usize) -> bool {
+        index.is_multiple_of(3) || index % 7 == 1
+    }
+
+    #[test]
+    fn every_rectangle_holds_the_members_counted_one_by_one_whatever_the_threads() {
+        // Empty frames, frames lower than a band, one band high, and with a
+        // last band of fewer rows.
+        for (width, height) in [
+            (0, 0),
+            (0, 4),
+            (3, 0),
+            (1, 1),
+            (5, 3),
+            (7, 16),
+            (9, 35),
+            (4, 50),
+        ] {
+            for count in [1, 2, 3, 16] {
+                let threads = NonZeroUsize::new(count).expect("at least one thread");
+                let bands = Bands::with_threads(width, threads).expect("threads");
+                let mut set = Integral::default();
+                set.fill(width, height, &bands, member);
+                for top in 0..=height {
+                    for bottom in top..=height {
+                        for left in 0..=width {
+                            for right in left..=width {
+                                let one_by_one = (top..bottom)
+                                    .flat_map(|row| (left..right).map(move |column| (row, column)))
+                                    .filter(|&(row, column)| member(row * width + column))
+                                    .count();
+                                assert_eq!(
+                                    usize::try_from(set.count(left, top, right, bottom))
+                                        .expect("a count fits"),
+                                    one_by_one,
+                                    "{width} x {height} on {count} threads"
+                                );
+                            }
+                        }
+                    }
+                }
+            }
+        }
     }
 }

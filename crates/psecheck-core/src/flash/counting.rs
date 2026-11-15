@@ -511,8 +511,8 @@ impl Counter {
         );
     }
 
-    /// For every pixel in row order, whether it has at least `runs` runs
-    /// among the frames from `window_from` on, under `readings`.
+    /// Whether a pixel, given by its index in row order, has at least
+    /// `runs` runs among the frames from `window_from` on, under `readings`.
     ///
     /// # Panics
     ///
@@ -522,20 +522,19 @@ impl Counter {
         runs: usize,
         window_from: FrameNumber,
         readings: RunReadings,
-    ) -> impl Iterator<Item = bool> + '_ {
+    ) -> impl Fn(usize) -> bool + Sync + '_ {
         let place = runs.checked_sub(1).expect("at least one run");
         // The reading applied keeps every pixel with the runs.
         let close = self.edges.as_ref().map(|edges| edges.close.as_slice());
         let lenient = readings != RunReadings::default();
-        self.places[place]
-            .iter()
-            .enumerate()
-            .map(move |(pixel, &run)| {
-                run.frame() >= window_from
-                    && (!lenient
-                        || kept_under(run, close.map(|close| close[pixel]), window_from)
-                            [readings.index()])
-            })
+        let ring_place = &self.places[place];
+        move |pixel| {
+            let run = ring_place[pixel];
+            run.frame() >= window_from
+                && (!lenient
+                    || kept_under(run, close.map(|close| close[pixel]), window_from)
+                        [readings.index()])
+        }
     }
 
     /// Which pixels have at least `runs` runs among the frames from
