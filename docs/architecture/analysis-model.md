@@ -280,12 +280,13 @@ under
 
 ## Counting
 
-Decision record: [ADR 0044](../adr/0044-count-runs-of-transitions-in-a-half-open-second.md).
+Decision record: [ADR 0157](../adr/0157-a-pixels-last-direction-expires-after-the-counting-window.md).
 
-Each pixel keeps, per detector and per kind (luminance, red), the direction of its last transition
-and the times of its most recent runs. A **run** is one or more consecutive transitions in the
-same direction. A run counts as one transition and is dated by its first member, the frame where
-the critical difference was first reached.
+Each pixel keeps, per detector and per kind (luminance, red), the direction and the time of its
+last transition and the times of its most recent runs. A **run** is one or more consecutive
+transitions in the same direction, each less than one second after the one before. A run counts
+as one transition and is dated by its first member, the frame where the critical difference was
+first reached.
 
 ```text
 limit = 6                      # transitions; a rule set fails above this
@@ -293,8 +294,9 @@ ring  = the newest runs of this pixel, each with a direction and a time; as many
         count a rule set of this detector asks about: limit + 1 = 7, or 11 for NHK/JBA
 
 on transition(t, direction):
-    if direction == last_direction: return           # same run, nothing new to count
-    last_direction = direction
+    continues = direction == last.direction and last.time > t - 1 s
+    last = (direction, t)
+    if continues: return                              # same run, nothing new to count
     previous = newest run in ring with this direction
     if merge is set and previous exists and t - previous.time <= merge:
         previous.time = t                             # fast flash, see below; now the newest run
@@ -327,12 +329,17 @@ What decided each part:
   138.
 - Exact timestamps, no frame counting. At 30,000/1,001 frames per second, 30 frames last
   1.001 s. Seven runs spanning 30 frames pass and seven spanning 29 frames (0.9676 s) fail.
+- A pixel's last direction expires after the counting window (step 2). A transition one second
+  or more after the pixel's last one starts a run whatever its direction, so a rise long after a
+  rise counts like the first rise of a pixel that never changed. No text gives a limit, and with
+  it no result on Trace's media and no verdict on the real footage changes. A run of changes in
+  one direction that are each less than a second apart stays one run, however long it goes on.
 
-`last_direction` has no time limit: a transition can continue a run that began minutes earlier.
-A check of a time range starts without it at the start of its margin, so it can count a run there
-that the whole video continues
-([ADR 0153](../adr/0153-a-time-range-is-analysed-with-margins-the-rule-sets-set.md),
-[issue 66](https://github.com/martinfrancois/psecheck/issues/66)).
+So a count depends on the two seconds before it and on nothing older: the second it counts, and
+the second before each transition in it. A check of a time range reads that much before the
+range, and the intervals the first transitions looked back over, and then reports the flash
+failures the whole video has on the range's frames
+([ADR 0157](../adr/0157-a-pixels-last-direction-expires-after-the-counting-window.md)).
 
 ### Pacing allowances are consequences
 
@@ -895,22 +902,23 @@ What the code has of this today, and where it differs:
   file into frames with exact timestamps and the colour description.
 - Per-pixel state per detector: the luminance samples inside the lookback (one at 30 frames per
   second, three at 60, seven at 120), the same for the red and black flags and the chromaticity, and
-  per kind the last direction and the run ring. The code keeps one frame more than the lookback
+  per kind the last transition and the run ring. The code keeps one frame more than the lookback
   reached, because the time of the next frame is not known, keeps the R'G'B' code values in place
   of the chromaticity, and stores a run as a frame number. At 30 frames per second that is 18
   bytes per pixel for the code values, 15 per photometric model for luminance and the
-  saturated-red flag, 1 per detection stage and 29 per counting stage
+  saturated-red flag, 1 per detection stage and 32 per counting stage: seven ring places of 4
+  bytes and 4 for the last transition
   ([ADR 0065](../adr/0065-run-rings-hold-frame-numbers-in-one-plane-per-ring-place.md),
   [ADR 0067](../adr/0067-red-detection-keeps-code-values-and-measures-chromaticity-on-demand.md)).
 - Admission and windows add to that: 1 byte per pixel and counting stage for the admitted
   transitions of a frame, 1 byte per pixel for each frame a synchrony gate holds, two at 30
   frames per second for each of the two kinds, and 12 bytes per pixel for three integral images
   that all stages share. With all five rule sets, sRGB content has one photometric model and,
-  per kind of flash, two detection stages and four counting stages: 293 bytes per pixel or
-  608 MB for 1920 by 1080. SDR video has two models, three detection stages and five counting
-  stages per kind: 370 bytes per pixel or 767 MB. PQ and HLG content has one model, three
+  per kind of flash, two detection stages and four counting stages: 317 bytes per pixel or
+  657 MB for 1920 by 1080. SDR video has two models, three detection stages and five counting
+  stages per kind: 400 bytes per pixel or 829 MB. PQ and HLG content has one model, three
   detection stages and five counting stages for luminance flashes, and two and four for red
-  flashes: 324 bytes per pixel or 672 MB, at any bit depth, since code values take 16 bits each.
+  flashes: 351 bytes per pixel or 728 MB, at any bit depth, since code values take 16 bits each.
   Eight tenths of each figure are the run rings, which exist for both kinds in every video. HLG
   adds its system gamma table of 256 KiB once per analysis.
 - Time per 1920 by 1080 frame with all five rule sets, measured like the table in ADR 0065 with
@@ -928,12 +936,12 @@ What the code has of this today, and where it differs:
   273.3 ms for noise. 10-bit SDR video took 24.2, 81.7, 222.0 and 288.7 ms in the same run. HDR
   content has one photometry stage where SDR video has two, so it is no slower apart from noise
   under PQ. The peak memory was 688 MB, against 784 MB for 10-bit SDR video.
-- The NHK/JBA guideline adds 59 bytes per pixel to that, 122 MB for 1920 by 1080: a detection
+- The NHK/JBA guideline adds 62 bytes per pixel to that, 129 MB for 1920 by 1080: a detection
   stage of its own with the luminance each transition is measured against (1 and 4), a counting
-  stage with eleven ring places for its luminance transitions (45, and 1 for the admitted
+  stage with eleven ring places for its luminance transitions (48, and 1 for the admitted
   transitions), and the strength of each pixel's runs (8). Its red flashes share the stages of
   ITU-R BT.1702-3, and on PQ and HLG content its luminance transitions share ITU-R's detection
-  stage too, so it adds 58 bytes per pixel there
+  stage too, so it adds 61 bytes per pixel there
   ([ADR 0086](../adr/0086-a-relaxed-tier-measures-strength-and-duration-from-the-run-rings.md)).
   Measured in turn with the five others, all six hold 745 MB on sRGB content, 905 MB on SDR
   video and 807 MB on PQ content, against 623, 782 and 687 MB, and take up to 1.35 times as
@@ -1016,8 +1024,9 @@ The test generator needs definitions for each, on both sides of the limit:
 | A transition must reach the critical difference within 66 ms, under every rule set | step 1a (the Trace proposal's number), step 1b | [ADR 0043](../adr/0043-a-transition-reaches-the-critical-difference-within-66-ms.md) |
 | A transition is a new extreme inside the lookback | stricter reading; not testable at 30 frames per second | [ADR 0043](../adr/0043-a-transition-reaches-the-critical-difference-within-66-ms.md) |
 | A transition is dated at the frames in which the pixel changes | step 1b (Trace's synchrony set), kept at every frame rate | [ADR 0071](../adr/0071-a-transition-is-dated-at-the-frames-in-which-the-pixel-changes.md) |
-| Runs count once, dated by their first member, in a half-open second | step 1b | [ADR 0044](../adr/0044-count-runs-of-transitions-in-a-half-open-second.md) |
-| Pacing allowances need no test of their own; Ofcom's 9 frames are 360 ms | follows from the count; step 1a | [ADR 0044](../adr/0044-count-runs-of-transitions-in-a-half-open-second.md) |
+| Runs count once, dated by their first member, in a half-open second | step 1b | [ADR 0157](../adr/0157-a-pixels-last-direction-expires-after-the-counting-window.md) |
+| A run ends when the pixel's last transition has left the counting window | step 2 | [ADR 0157](../adr/0157-a-pixels-last-direction-expires-after-the-counting-window.md) |
+| Pacing allowances need no test of their own; Ofcom's 9 frames are 360 ms | follows from the count; step 1a | [ADR 0157](../adr/0157-a-pixels-last-direction-expires-after-the-counting-window.md) |
 | Flash area is the pixels that each exceed the limit | step 1b, step 1c (Harding FPA) | [ADR 0045](../adr/0045-flash-area-is-the-pixels-that-each-exceed-the-limit.md) |
 | Trace 2024 admits a transition per pixel through the synchrony gate | step 1b; stricter reading for the untested overlap case | [ADR 0046](../adr/0046-trace-2024-admits-transitions-through-a-synchrony-gate.md) |
 | ISO's upper limit of 65 is a merge of fast flashes | step 1a (the Trace proposal), stricter than counting | [ADR 0047](../adr/0047-fast-flashes-merge-under-iso-and-the-trace-proposal.md) |

@@ -65,7 +65,8 @@ How flashes are measured, summed up in the [analysis model](architecture/analysi
 
 - [ADR 0042](adr/0042-photometric-model-per-standard-and-content-type.md): from stored colour values to cd/m2, per rule set and kind of content
 - [ADR 0043](adr/0043-a-transition-reaches-the-critical-difference-within-66-ms.md): a transition reaches the critical difference within 66 ms
-- [ADR 0044](adr/0044-count-runs-of-transitions-in-a-half-open-second.md): runs of transitions counted in a half-open second
+- [ADR 0044](adr/0044-count-runs-of-transitions-in-a-half-open-second.md): runs of transitions counted in a half-open second, superseded by ADR 0157
+- [ADR 0157](adr/0157-a-pixels-last-direction-expires-after-the-counting-window.md): a pixel's last direction expires after the counting window, so a run ends after a second without a transition and a time range reports the whole file's flash failures
 - [ADR 0045](adr/0045-flash-area-is-the-pixels-that-each-exceed-the-limit.md): flash area is the pixels that each exceed the limit
 - [ADR 0046](adr/0046-trace-2024-admits-transitions-through-a-synchrony-gate.md): the synchrony gate of the Trace 2024 rule set
 - [ADR 0047](adr/0047-fast-flashes-merge-under-iso-and-the-trace-proposal.md): fast flashes merge under ISO and the Trace proposal
@@ -95,7 +96,7 @@ How flashes are measured, summed up in the [analysis model](architecture/analysi
 - [ADR 0089](adr/0089-the-flash-tests-analyse-within-a-memory-limit.md): the flash tests analyse within a memory limit, superseded by ADR 0118
 - [ADR 0118](adr/0118-the-flash-tests-analyse-without-the-pattern-check-within-a-1-8-gb-limit.md): the flash tests analyse without the pattern check within a 1.8 GB limit
 - [ADR 0123](adr/0123-rule-sets-share-a-counting-stage-while-their-runs-are-the-same.md): rule sets share a counting stage while their runs are the same
-- [ADR 0153](adr/0153-a-time-range-is-analysed-with-margins-the-rule-sets-set.md): what a time range's result means, and the margins the rule sets set around it
+- [ADR 0153](adr/0153-a-time-range-is-analysed-with-margins-the-rule-sets-set.md): what a time range's result means, and the margins the rule sets set around it, superseded by ADR 0157
 - [ADR 0124](adr/0124-work-on-a-frame-runs-in-bands-of-16-rows.md): work on a frame runs in bands of 16 rows, the same on any number of threads
 
 How regular patterns are measured, summed up in the [pattern model](architecture/pattern-model.md):

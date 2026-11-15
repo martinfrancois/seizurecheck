@@ -1,5 +1,5 @@
 ---
-status: accepted
+status: superseded by [ADR 0157](0157-a-pixels-last-direction-expires-after-the-counting-window.md)
 date: 2026-11-14
 decision-makers: ["implementing coding agent, under the owner's autonomy rule of 2026-11-13"]
 consulted: []
@@ -7,6 +7,9 @@ informed: [martinfrancois, Future maintainers and coding agents working on this 
 ---
 
 # A time range is analysed with margins the rule sets set
+
+[ADR 0157](0157-a-pixels-last-direction-expires-after-the-counting-window.md) replaces this decision: it
+keeps the meaning of a time range and widens the margin before it by one counting window.
 
 ## Context and Problem Statement
 

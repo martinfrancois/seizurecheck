@@ -57,8 +57,8 @@ pub const TRANSITION_LOOKBACK: Interval = Interval::milliseconds(66);
 /// in ISO 9241-391 5.2.1 (2014 draft), a "one-second span" in the Trace
 /// Center 2024 proposal, and one second in rules 1 and 2 of the NHK/JBA
 /// guideline. A transition exactly one second after another is outside it,
-/// see
-/// `docs/adr/0044-count-runs-of-transitions-in-a-half-open-second.md`.
+/// and a run ends when a pixel's last transition has left it, see
+/// `docs/adr/0157-a-pixels-last-direction-expires-after-the-counting-window.md`.
 pub const COUNTING_WINDOW: Interval = Interval::fraction(1, 1);
 
 /// A flash is a pair of opposing transitions, in every rule set's text.

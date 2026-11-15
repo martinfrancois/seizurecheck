@@ -45,8 +45,8 @@ for HDR content.
 _Avoid_: Delta, step size
 
 **Run**:
-One or more consecutive transitions of one pixel in the same direction. A run counts as one
-transition, at the time of its first member.
+One or more consecutive transitions of one pixel in the same direction, each less than one second
+after the one before. A run counts as one transition, at the time of its first member.
 _Avoid_: Streak, group
 
 **Flash**:

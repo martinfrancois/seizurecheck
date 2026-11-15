@@ -483,9 +483,10 @@ fn viewing(condition: &ViewingCondition) -> Viewing {
 }
 
 /// The note that the verdicts cover a time range only, which the report and the summary print
-/// first. The analysis read the range as a video that begins where the margin before it begins,
-/// so the whole file can give another result there, see
-/// `docs/adr/0153-a-time-range-is-analysed-with-margins-the-rule-sets-set.md`.
+/// first. The analysis read the range as a video that begins where the margin before it begins.
+/// A flash failure in the range is the whole file's, but a warning or a pattern result at an edge
+/// of the range can differ, see
+/// `docs/adr/0157-a-pixels-last-direction-expires-after-the-counting-window.md`.
 pub(crate) fn time_range_note(range: TimeRange) -> String {
     format!(
         "Only part of the file was checked: from {} to {}, as if the file began at {}. Each \

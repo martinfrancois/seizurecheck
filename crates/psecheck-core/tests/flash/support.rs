@@ -392,7 +392,7 @@ fn rendered(
 /// megabytes, so without a limit the memory of the binary grows with the
 /// number of cores. Two analyses of a 1920 by 1080 sRGB frame against the
 /// three broadcast rule sets and NHK/JBA with their pattern rules fit, as
-/// the Trace tests run them, at 871 MB each. An analysis that is larger than
+/// the Trace tests run them, at 896 MB each. An analysis that is larger than
 /// the limit runs alone. A test that analyses a large frame must go through
 /// `analyse_frames`, `analyse_frames_with_patterns` or
 /// `analyse_frames_on_threads`. See
@@ -413,11 +413,15 @@ impl AnalysisMemory {
     /// the ones that are running.
     ///
     /// The estimate is 70 bytes per pixel for the code values and two
-    /// photometric models, and 60 more per rule set. That is above every
+    /// photometric models, and 63 more per rule set. That is above every
     /// figure measured in
     /// `docs/adr/0067-red-detection-keeps-code-values-and-measures-chromaticity-on-demand.md`
     /// and
-    /// `docs/adr/0086-a-relaxed-tier-measures-strength-and-duration-from-the-run-rings.md`.
+    /// `docs/adr/0086-a-relaxed-tier-measures-strength-and-duration-from-the-run-rings.md`,
+    /// the largest of them the 59 that NHK/JBA added to the five others,
+    /// with the 3 bytes its counting stage has held since it keeps the frame
+    /// of each pixel's last transition
+    /// (`docs/adr/0157-a-pixels-last-direction-expires-after-the-counting-window.md`).
     /// Each pattern detector adds 55, above the 53 that one held on sRGB
     /// frames of 1920 by 1080 once it scanned on bands, with its staging
     /// plane, by `pattern_speed`.
@@ -425,7 +429,7 @@ impl AnalysisMemory {
         let pixels = u64::from(format.width) * u64::from(format.height);
         let count = |items: usize| u64::try_from(items).expect("a count fits in u64");
         let bytes = pixels
-            * (70 + 60 * count(rule_sets.len()) + 55 * count(pattern_detectors(format, rule_sets)));
+            * (70 + 63 * count(rule_sets.len()) + 55 * count(pattern_detectors(format, rule_sets)));
         let mut held = ANALYSIS_BYTES_HELD
             .lock()
             .unwrap_or_else(PoisonError::into_inner);

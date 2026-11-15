@@ -60,12 +60,12 @@ every span this page discusses, each with at least 3 s on both sides, and some t
 
 A range's result is the result of a video holding only the frames psecheck read for it, from its
 margin before to its margin after
-([ADR 0153](../adr/0153-a-time-range-is-analysed-with-margins-the-rule-sets-set.md)). The whole
-file can give another result in the same range, because the analysis remembers each pixel's last
-direction of change for the whole file, and two ranges do differ today, see
-[Results in time ranges](#results-in-time-ranges). The pins are there to show which clips change
-when the analysis changes, and a range shows that as well as the whole file does. Don't widen a
-range to make it agree with the whole file.
+([ADR 0157](../adr/0157-a-pixels-last-direction-expires-after-the-counting-window.md)). The margin
+before holds two counting windows, so a range reports the flash failures the whole file has on
+its frames, see [Results in time ranges](#results-in-time-ranges). The pins are there to show
+which clips change when the analysis changes, and a range shows that as well as the whole file
+does. When a range differs from the whole file in a flash failure, find out why. Don't widen the
+range to make it agree.
 
 `--whole-file` checks every file whole and compares with the results of the whole files, which
 stay pinned. Run it before a release, and when a change could move a failure into a part of a long
@@ -222,42 +222,33 @@ the stills can't settle.
 The results above come from whole files. A run without `--whole-file` checks the three long files
 that flash in their time ranges instead, 23 ranges in all, and `Lightningblackout1.webm` and
 `Arm-Stroboscope_RaumZeitPiraten.mp4` whole: the first is 15 s long, and the second fails almost
-throughout its 47 s, so its ranges would cover the whole file. The ranges were compared with the
-whole files on the branch that added them, failure by failure:
+throughout its 47 s, so its ranges would cover the whole file.
 
-| File | Ranges | Same failures as the whole file | Where the range finds more |
+Since a pixel's last direction expires after the counting window
+([ADR 0157](../adr/0157-a-pixels-last-direction-expires-after-the-counting-window.md)), every range
+reports what the whole file reports on its frames. With all six rule sets, 163 failures and
+warnings of the three whole files reach into a range, and each of them is in the range's report
+with every value equal: times, counts, area and bounds. None crosses an edge of its range.
+
+| File | Ranges | Failures in the ranges | Different from the whole file |
 | --- | --- | --- | --- |
-| `DOD_100849516-720x406-800k.mp4` | 3 | 1:00 to 1:10, 2:21 to 2:36 | 3:04 to 3:11: WCAG fails at 187.05 to 187.42 s on 4,975 pixels, where the whole file passes WCAG; the Trace failure there covers 5,410 pixels instead of 3,079 |
-| `Lightningstorm01.webm` | 3 | 0:59 to 1:13, 2:00 to 2:10 | 3:11 to 3:18: the failures at 194.32 to 194.81 s cover up to 1.3% more pixels under ITU-R, Ofcom, ISO and Trace |
-| `tears_of_steel_720p.mov` | 17 | 0:08 to 0:17, 3:27 to 3:35, 11:50 to 11:57 | the other 14: a larger area for at least one failure, up to 151,056 pixels instead of 105,885 for the Trace failure on the hologram at 308.4 s; in five ranges a failure starts one frame earlier, and in one a WCAG failure ends one frame later |
+| `DOD_100849516-720x406-800k.mp4` | 3 | 4 | none |
+| `Lightningstorm01.webm` | 3 | 17 | none |
+| `tears_of_steel_720p.mov` | 17 | 130 | none |
 
-Every verdict is the same as the whole file's, except WCAG in DOD 3:04 to 3:11. Both are pinned:
-the whole file fails WCAG for the flashes at 151.7 s, and the range fails it for 187.05 s. In
-none of the ranges is a failure of the whole file missing, shorter or smaller.
+Before that, the analysis kept each pixel's last direction for the whole file. A range starts
+without it at its margin, so it counted a run where the whole file continued one, and 16 of the 23
+ranges found more than the whole file: a larger area, a failure one frame longer or earlier, or one
+more failure. The largest was the Trace failure on the hologram at 308.42 s of Tears of Steel,
+151,056 pixels in the range 5:05 to 5:13 and 105,885 in the whole file. In DOD 3:04 to 3:11 WCAG
+failed at 187.05 s, where the whole file passed it
+([issue 66](https://github.com/martinfrancois/psecheck/issues/66)). The whole files now give the
+ranges' numbers: 151,056 pixels for the hologram, and the WCAG failure at 187.05 to 187.42 s on
+4,975 pixels.
 
-The cause is the direction each pixel's last change took. The analysis keeps it for the whole
-file, so in the whole file a change can continue a run that began long before, and does not count
-again. A range starts without it, from its margin before, and counts that change as a new run.
-Starting earlier removes the difference: DOD from 3:00 instead of 3:04, and Lightningstorm from
-2:30 instead of 3:11, give the whole file's failures, while Lightningstorm from 3:05 still finds
-more. That a range finds more and never less is what these comparisons show for today's analysis,
-not a promise. [Issue 66](https://github.com/martinfrancois/psecheck/issues/66) asks whether the
-direction should expire.
-
-After the pattern check merged, the ranges' reports were made again: their failures and warnings
-did not change, and none holds a pattern failure or warning. DOD and Lightningstorm, analysed whole
-again, hold none either and give the same differences.
-
-Once the command offered the NHK/JBA guideline, a run of all six rule sets read 4.066 s before
-each range, the margin of its relaxed tier, instead of 1.101 s. With the extended-flashing warning
-it reads about 6.081 s, the margin ISO 9241-391 needs for the five seconds of the warning's span
-([ADR 0149](../adr/0149-extended-flashing-is-timed-on-whole-frames.md)), and no verdict of a range
-or a whole file moved with it. DOD 3:04 to 3:11 then starts at 2:57.91, and WCAG passes there as it
-does on the whole file; WCAG alone still reads from 3:02.91 and fails. The table above comes from
-the 1.101 s margin. The NHK/JBA verdict of each range is the ITU-R BT.1702-3 verdict, except
-Lightningstorm 2:00 to 2:10: NHK/JBA fails it on scene changes from 2:04.98 to 2:05.75 over 96.2%
-of the frame, a limit ITU-R BT.1702-3 doesn't have, and the whole file fails NHK/JBA in the same
-span.
+The NHK/JBA verdict of each range is the ITU-R BT.1702-3 verdict, except Lightningstorm 2:00 to
+2:10: NHK/JBA fails it on scene changes from 2:04.98 to 2:05.75 over 96.2% of the frame, a limit
+ITU-R BT.1702-3 doesn't have, and the whole file fails NHK/JBA in the same span.
 
 ### Time and peak memory
 
@@ -405,8 +396,9 @@ side by side, the whole run took 11 min 40 s on the branch that added them, agai
 whole files one at a time on `main` at 613346f, though the machine was less loaded in the second
 run ([ADR 0155](../adr/0155-the-real-footage-check-reads-time-ranges-side-by-side.md)). The 17
 ranges of Tears of Steel took 94 s at most each. Both runs came before the pattern check, which
-reads every pixel of every frame; with it, the run in ranges took 24 min 22 s. A range can find
-more than the whole file in the same span, see [Results in time ranges](#results-in-time-ranges).
+reads every pixel of every frame; with it, the run in ranges took 24 min 22 s. A range reports
+the whole file's flash failures on its frames, see
+[Results in time ranges](#results-in-time-ranges).
 
 ## Licences
 

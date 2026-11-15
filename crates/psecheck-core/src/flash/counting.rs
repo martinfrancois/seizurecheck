@@ -2,19 +2,22 @@
 //! add up to.
 //!
 //! A run is one or more consecutive transitions of a pixel in the same
-//! direction. It counts once, at the frame of its first member. Each pixel
-//! keeps its newest runs in a ring with one place more than the highest
-//! transition limit a rule asks about, newest first: a pixel has more runs
-//! than a limit exactly when the place of its ring that many runs back holds
-//! a run that started inside the counting window. The rules are decided in
-//! `docs/adr/0044-count-runs-of-transitions-in-a-half-open-second.md` and
+//! direction, each inside the counting window that ends at the next. It
+//! counts once, at the frame of its first member. Each pixel keeps its newest
+//! runs in a ring with one place more than the highest transition limit a
+//! rule asks about, newest first: a pixel has more runs than a limit exactly
+//! when the place of its ring that many runs back holds a run that started
+//! inside the counting window. The rules are decided in
+//! `docs/adr/0157-a-pixels-last-direction-expires-after-the-counting-window.md`
+//! and
 //! `docs/adr/0045-flash-area-is-the-pixels-that-each-exceed-the-limit.md`.
 
 use super::clock::{FrameNumber, LAST_FRAME_NUMBER};
 use super::detection::Direction;
 use crate::bands::Bands;
 
-/// One run: the frame of its first member and its direction, packed into 32
+/// One run, or a pixel's last transition: the frame of the run's first member
+/// or of the transition, and its direction, packed into 32
 /// bits so that a ring place costs four bytes per pixel. The memory per pixel
 /// is measured in
 /// `docs/adr/0065-run-rings-hold-frame-numbers-in-one-plane-per-ring-place.md`.
@@ -37,7 +40,8 @@ impl Run {
         Self(frame << 1 | bit)
     }
 
-    /// The frame of the run's first member, or 0 for an empty place.
+    /// The frame of the run's first member, or of the transition for a pixel's
+    /// last transition, or 0 for an empty place.
     fn frame(self) -> FrameNumber {
         self.0 >> 1
     }
@@ -142,8 +146,10 @@ pub(crate) struct Counter {
     /// count can find, and many videos never have a red transition, so the
     /// memory is taken only once a run needs it.
     places: Vec<Vec<Run>>,
-    /// The direction of each pixel's last transition, empty with `places`.
-    last: Vec<Option<Direction>>,
+    /// Each pixel's last transition, kept as a run of that transition
+    /// alone: its frame and its direction in four bytes. Empty with
+    /// `places`.
+    last: Vec<Run>,
     /// Whether any run merged into an earlier one.
     merged: bool,
     /// The ring places that answer the limits the rings were made for.
@@ -198,6 +204,14 @@ impl Counter {
 
     /// Takes the transitions of frame `now`.
     ///
+    /// `window_from` is the oldest frame inside the counting window that ends
+    /// at `now`. A transition continues the run before it only when the
+    /// pixel's last transition has its direction and is that recent. After a
+    /// longer pause it starts a run, so whether a transition counts depends
+    /// on the counting window before it and on nothing older. Without the
+    /// test of the frame, a change minutes earlier decides a count, see
+    /// `docs/adr/0157-a-pixels-last-direction-expires-after-the-counting-window.md`.
+    ///
     /// `merge_from` is the oldest frame within the merge interval of `now`,
     /// when the rule has one: a run that starts while the newest run of the
     /// same direction is that recent adds no run and takes the place of the
@@ -208,6 +222,7 @@ impl Counter {
         &mut self,
         transitions: &[Option<Direction>],
         now: FrameNumber,
+        window_from: FrameNumber,
         merge_from: Option<FrameNumber>,
         bands: &Bands,
     ) {
@@ -217,7 +232,7 @@ impl Counter {
                 return;
             }
             self.places = vec![vec![Run::NONE; self.pixels]; self.ring];
-            self.last = vec![None; self.pixels];
+            self.last = vec![Run::NONE; self.pixels];
         }
         let mut planes: Vec<_> = self
             .places
@@ -237,7 +252,9 @@ impl Counter {
             })
             .collect();
         let asked: Vec<usize> = self.asked.iter().map(|asked| asked.place).collect();
-        let recorded = bands.run(jobs, |band| band.record(now, merge_from, &asked));
+        let recorded = bands.run(jobs, |band| {
+            band.record(now, window_from, merge_from, &asked)
+        });
         // A merge anywhere and the newest frame anywhere: the order of the
         // bands does not matter, and it is kept all the same.
         for of_band in recorded {
@@ -414,7 +431,7 @@ fn visit_runs_from(
 struct RingBand<'a> {
     /// One slice per ring place, as in [`Counter`].
     places: Vec<&'a mut [Run]>,
-    last: &'a mut [Option<Direction>],
+    last: &'a mut [Run],
     transitions: &'a [Option<Direction>],
 }
 
@@ -432,6 +449,7 @@ impl RingBand<'_> {
     fn record(
         mut self,
         now: FrameNumber,
+        window_from: FrameNumber,
         merge_from: Option<FrameNumber>,
         asked: &[usize],
     ) -> Recorded {
@@ -443,12 +461,12 @@ impl RingBand<'_> {
             let Some(direction) = *transition else {
                 continue;
             };
-            if self.last[pixel] == Some(direction) {
+            let run = Run::new(now, direction);
+            let last = core::mem::replace(&mut self.last[pixel], run);
+            if last.has_direction(direction) && last.frame() >= window_from {
                 // The same run goes on. It was counted at its first member.
                 continue;
             }
-            self.last[pixel] = Some(direction);
-            let run = Run::new(now, direction);
             let merged_into =
                 merge_from.and_then(|from| self.place_to_merge_into(pixel, direction, from));
             // A merge drops the run it refreshes, a new run the oldest.

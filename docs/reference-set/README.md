@@ -112,11 +112,10 @@ may start anywhere in the broadcast. [ADR 0104](../adr/0104-the-list-of-real-bro
 records these choices.
 
 A long recording could be checked in its failing part only, as the real footage is, with the
-analysis's time range ([ADR 0153](../adr/0153-a-time-range-is-analysed-with-margins-the-rule-sets-set.md)).
+analysis's time range ([ADR 0157](../adr/0157-a-pixels-last-direction-expires-after-the-counting-window.md)).
 That needs the time range in the file's own time, so each entry would first need the offset of its
-file into the broadcast. A range's verdict can also differ from the whole file's in the same span,
-so a broadcast whose documented outcome is a pass needs care. The test reads every file whole
-until then.
+file into the broadcast. A range's verdict covers the range only, so a broadcast whose documented
+outcome is a pass still needs the whole file. The test reads every file whole until then.
 
 ## Rebuilds
 

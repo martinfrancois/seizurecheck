@@ -111,8 +111,9 @@ struct Arguments {
     /// Check only the part of the file from TIME on, counted from the first frame: seconds,
     /// such as 90 or 90.5, minutes and seconds, such as 1:30.5, or hours, minutes and seconds,
     /// such as 1:01:30. The part is checked as if the
-    /// file began a few seconds before it. Each verdict then covers that part only, is not the
-    /// file's verdict, and can differ from what a check of the whole file finds there.
+    /// file began a few seconds before it, far enough back that a flash in the part counts as
+    /// it does in a check of the whole file. Each verdict then covers that part only and is not
+    /// the file's verdict. A warning at an edge of the part can differ from the whole file's.
     #[arg(long, value_name = "TIME", value_parser = time_range::time)]
     from: Option<Seconds>,
 

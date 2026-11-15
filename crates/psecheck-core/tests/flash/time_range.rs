@@ -12,13 +12,15 @@
 //! without that code, that the range reports every failure the plain
 //! analysis of the cut-out video has on the range's frames. On the same
 //! videos they also compare each range with the analysis of the whole video,
-//! which reports the same failures there. That second comparison is an
-//! observation about these videos, not part of the definition: the analysis
-//! keeps each pixel's last direction of change for the whole video, so a
-//! range can count a run the whole video does not, as the last test shows.
+//! which reports the same failures there. A count looks back over no more
+//! than the margin before a range covers: a pixel's last direction of change
+//! expires after the counting window, so the margin holds one counting window
+//! for the runs a frame counts and one more for the direction each of those
+//! runs began against. The tests of a rise long before the flashing show it
+//! on a video whose first change lies long before the range.
 
 use core::mem::discriminant;
-use core::num::NonZeroU64;
+use core::num::{NonZeroU64, NonZeroUsize};
 use std::thread;
 
 use psecheck_core::analysis::{
@@ -36,8 +38,8 @@ use psecheck_testgen::{ColourEncoding, VideoDefinition};
 
 use crate::nhk_jba::{GENTLE_BRIGHT, GENTLE_DARK};
 use crate::support::{
-    BLACK, GREY, RED, Video, WHITE, colour_of, core_frame_as, grey, layered, mask, small_toggling,
-    toggling,
+    BLACK, GREY, RED, Video, WHITE, analyse_frames_on_threads, colour_of, core_frame_as, grey,
+    layered, mask, small_toggling, toggling,
 };
 
 /// The frame rates every range is checked at. At 120 frames per second
@@ -643,7 +645,7 @@ fn the_whole_video_fails_where_the_ranges_look() {
 #[test]
 fn a_range_skips_the_frames_before_its_margin_and_ends_after_it() {
     // At 30 frames per second, 8 s to 9 s under ITU-R BT.1702-3 reads from
-    // the frame on screen 6.066 s before 8 s, frame 58 at 1.933 s, to the
+    // the frame on screen 7.066 s before 8 s, frame 28 at 0.933 s, to the
     // frame at 9 s, frame 270, and stops at the frame after it.
     let frames = frames(&bursts((30, 1)));
     let (analysis, offers) = analyse_range(
@@ -653,8 +655,8 @@ fn a_range_skips_the_frames_before_its_margin_and_ends_after_it() {
         Margins::for_rule_sets(&[ITU_R_BT1702_3]),
     );
     assert!(analysis.is_ok());
-    assert_eq!(offers.skipped, 58);
-    assert_eq!(offers.analysed, 213);
+    assert_eq!(offers.skipped, 28);
+    assert_eq!(offers.analysed, 243);
     assert!(offers.ended);
 }
 
@@ -680,11 +682,12 @@ fn the_margins_come_from_the_rule_sets() {
     let span = |numerator, denominator| {
         Seconds::new(numerator, NonZeroU64::new(denominator).expect("not 0"))
     };
-    // The counting window of 1 s and the lookback of 66 ms.
+    // The counting window of 1 s, one more for the direction a run began
+    // against, and the lookback of 66 ms.
     assert_eq!(
         Margins::for_rule_sets(&[WCAG_2_3_1]),
         Margins {
-            before: span(1_066, 1_000),
+            before: span(2_066, 1_000),
             after: span(0, 1),
         }
     );
@@ -693,7 +696,7 @@ fn the_margins_come_from_the_rule_sets() {
         assert_eq!(
             Margins::for_rule_sets(&[rule_set]),
             Margins {
-                before: span(6_066, 1_000),
+                before: span(7_066, 1_000),
                 after: span(0, 1),
             },
             "{}",
@@ -703,21 +706,21 @@ fn the_margins_come_from_the_rule_sets() {
     // And the merge interval of 1/65 s.
     assert_eq!(
         Margins::for_rule_sets(&[ISO_9241_391]).before,
-        span(6_066 * 65 + 1_000, 65_000)
+        span(7_066 * 65 + 1_000, 65_000)
     );
     // And the merge interval of 15 ms and the synchrony interval of 20 ms,
     // which is also the margin after the range.
     assert_eq!(
         Margins::for_rule_sets(&[TRACE_2024]),
         Margins {
-            before: span(1_101, 1_000),
+            before: span(2_101, 1_000),
             after: span(20, 1_000),
         }
     );
     // And the 2 s the relaxed tier allows and one more counting window.
     assert_eq!(
         Margins::for_rule_sets(&[NHK_JBA_2020]).before,
-        span(4_066, 1_000)
+        span(5_066, 1_000)
     );
     // A pattern rule needs its time on screen and the 0.5 s over which the
     // motion of a pattern is judged, 1 s, less than the flash rule of the
@@ -725,17 +728,17 @@ fn the_margins_come_from_the_rule_sets() {
     // pattern rule of ITU-R BT.1702-3 here, since it names no extended flashing.
     let mut slow_patterns = WCAG_2_3_1;
     let mut pattern = ITU_R_BT1702_3.pattern.expect("a pattern rule");
-    pattern.time_on_screen = Interval::milliseconds(1_500);
+    pattern.time_on_screen = Interval::milliseconds(2_500);
     slow_patterns.pattern = Some(pattern);
     assert_eq!(
         Margins::for_rule_sets(&[slow_patterns]).before,
-        span(2_000, 1_000)
+        span(3_000, 1_000)
     );
     // Several rule sets take the widest margin on each side.
     assert_eq!(
         Margins::for_rule_sets(&RULE_SETS),
         Margins {
-            before: span(6_066 * 65 + 1_000, 65_000),
+            before: span(7_066 * 65 + 1_000, 65_000),
             after: span(20, 1_000),
         }
     );
@@ -935,40 +938,129 @@ fn a_range_of_a_pattern_gets_what_its_frames_get_as_a_video_of_their_own() {
     });
 }
 
-#[test]
-fn a_range_counts_a_run_that_the_whole_video_continues() {
-    // Where a range differs from the whole video. The whole frame rises
-    // from black to grey 108 at 1 s and holds it. At 9 s it rises again, to
-    // grey 142, 24 cd/m2 more, and then changes between the two every 100 ms
-    // up to 9.6 s. The whole video counts the rise at 9 s as part of the run
-    // that began at 1 s, 8 s earlier, so it counts six runs within a second
-    // and passes. A range from 8.5 s starts reading at 7.4 s, where nothing
-    // tells the pixel's last direction, so the rise at 9 s starts a run:
-    // seven runs, a fail. The range gives what the frames from 7.4 s give as
-    // a video of their own.
-    let colours = |time: u64| match time {
-        0..1_000_000 => BLACK,
-        1_000_000..9_000_000 => grey(108),
-        9_000_000..9_700_000 if toggled(time, 9_000_000, 100_000) => grey(108),
-        _ => grey(142),
+/// 11 s in which the first change lies long before the last ones. The left
+/// half of the frame rises from black to grey 108 at 1 s and holds it, and
+/// the right half shows grey 108 from the start. At 9 s the whole frame
+/// rises to grey 142, 24 cd/m2 more, and then changes between the two greys
+/// every 100 ms up to 9.6 s: seven changes, the first of them a rise.
+fn a_rise_long_before_the_flashing(frame_rate: (u32, u32)) -> VideoDefinition {
+    a_rise_long_before_the_flashing_on((4, 4), |column, _| column < 2, frame_rate)
+}
+
+/// The video of [`a_rise_long_before_the_flashing`] on a frame of `size`,
+/// width and height, where the pixels that `early` names by column and row
+/// rise at 1 s and the others show grey 108 from the start.
+fn a_rise_long_before_the_flashing_on(
+    (width, height): (u32, u32),
+    early: impl Fn(u32, u32) -> bool + Copy,
+    frame_rate: (u32, u32),
+) -> VideoDefinition {
+    let (numerator, denominator) = frame_rate;
+    let count = (11 * u64::from(numerator)).div_ceil(u64::from(denominator));
+    let colours = |early: [u16; 3]| -> Vec<[u16; 3]> {
+        (0..usize::try_from(count).expect("a frame count fits in usize"))
+            .map(|index| match microseconds_of(index, frame_rate) {
+                0..1_000_000 => early,
+                1_000_000..9_000_000 => grey(108),
+                time @ 9_000_000..9_700_000 if toggled(time, 9_000_000, 100_000) => grey(108),
+                _ => grey(142),
+            })
+            .collect()
     };
-    let frames = frames(&by_time((30, 1), 11_000, colours));
+    layered(
+        frame_rate,
+        vec![
+            (mask(width, height, early), colours(BLACK)),
+            (
+                mask(width, height, |column, row| !early(column, row)),
+                colours(grey(108)),
+            ),
+        ],
+    )
+}
+
+#[test]
+fn a_rise_long_after_the_last_rise_starts_a_run_in_the_whole_video_as_in_a_range() {
+    // The rise of the left half at 9 s comes 8 s after its rise at 1 s,
+    // which has long left the counting window. It starts a run, as the rise
+    // of the right half does, which never changed before: both halves have
+    // seven runs within a second from the change at 9.6 s on, frame 288,
+    // and the whole frame fails.
+    let frames = frames(&a_rise_long_before_the_flashing((30, 1)));
     let whole = analyse_whole(&frames, &[ITU_R_BT1702_3]);
-    assert!(
-        whole.results[0].failures.is_empty(),
-        "{:#?}",
-        whole.results[0]
+    let failures = &whole.results[0].failures;
+    assert_eq!(failures.len(), 1, "{failures:#?}");
+    assert_eq!(
+        (
+            failures[0].start.frame,
+            failures[0].transitions,
+            failures[0].area_pixels
+        ),
+        (288, 7, 16)
     );
+    // A range from 8.5 s starts reading at 1.434 s, after the rise at 1 s,
+    // and reports the same failure.
     let Checked { limited, .. } = check_against_the_frames_read(
-        "a run the whole video continues",
+        "a rise long after the last rise",
         &frames,
         &[ITU_R_BT1702_3],
         range(8_500, Some(10_000)),
         Margins::for_rule_sets(&[ITU_R_BT1702_3]),
     );
     let limited = limited.expect("frames in the range");
-    assert_eq!(limited.results[0].failures.len(), 1);
-    assert_eq!(limited.results[0].failures[0].start.frame, 288);
+    assert_eq!(&limited.results[0].failures, failures);
+}
+
+#[test]
+fn a_rise_long_after_the_last_rise_starts_a_run_on_any_number_of_threads() {
+    // 40 rows are two bands of 16 rows and one of 8, which the threads share
+    // out. Every other row rose at 1 s, so each band holds pixels whose last
+    // transition is 8 s old next to pixels without one. All 320 pixels have
+    // seven runs from the change at 9.6 s on, frame 288.
+    let frames = frames(&a_rise_long_before_the_flashing_on(
+        (8, 40),
+        |_, row| row % 2 == 0,
+        (30, 1),
+    ));
+    let on = |threads: usize| {
+        analyse_frames_on_threads(
+            ViewingCondition::Default,
+            frames.iter().cloned(),
+            &RULE_SETS,
+            NonZeroUsize::new(threads).expect("at least one thread"),
+        )
+    };
+    let on_one_thread = on(1);
+    let itu_r = on_one_thread
+        .results
+        .iter()
+        .find(|result| result.rule_set.standard == ITU_R_BT1702_3.standard)
+        .expect("a result of ITU-R BT.1702-3");
+    assert_eq!(itu_r.failures.len(), 1, "{:#?}", itu_r.failures);
+    assert_eq!(
+        (itu_r.failures[0].start.frame, itu_r.failures[0].area_pixels),
+        (288, 320)
+    );
+    for threads in [2, 3, 16] {
+        assert!(
+            on(threads) == on_one_thread,
+            "{threads} threads give another analysis than one"
+        );
+    }
+}
+
+#[test]
+fn a_range_gets_what_the_whole_video_gets_after_a_change_long_before_it() {
+    // Every range reports the failures the whole video has on its frames,
+    // each equal in every value when it lies inside the range, whether the
+    // range read the rise at 1 s or began long after it.
+    check_every_range(
+        "a rise long before the flashing",
+        a_rise_long_before_the_flashing,
+        &[
+            0, 500, 3_000, 6_900, 7_900, 8_000, 8_500, 8_950, 9_000, 9_300, 9_650, 10_500,
+        ],
+    );
 }
 
 /// The extended-flashing warnings of ITU-R BT.1702-3 on 17 of 64 pixels that change every 7

@@ -93,29 +93,34 @@ for a check of the whole file.
 
 psecheck reads a little more than the range: a margin before it, so that the flashes and patterns
 just before the range count, and for the Trace Center proposal 20 ms after it. The margins come
-from the rule sets you check, about 1.1 s before the range for the rule sets the command offers
+from the rule sets you check, about 7.1 s before the range for the rule sets the command offers
 today, and the reports give them. Nothing found in a margin is reported. A failure or a warning
 that goes on across an edge of the range is reported for the part inside it. psecheck decides
 whether a pattern draws a warning over every frame it read. A pattern that began in the margin
 can therefore draw a warning for its part inside the range.
 
 The verdict for a range is the verdict a video would get that holds only the frames psecheck read,
-from the start of the margin before to the end of the margin after. A check of the whole file can
-give another result for the same time range. psecheck remembers, for each pixel, whether its last
-change made it brighter or darker, and it keeps that for the whole file however long ago the
-change was. A check of the range starts without it, so a change that continues a run in the whole
-file can start a new run in the range. The margin before is the widest any rule set you check
-needs, so a rule set's verdict on a range can also change when you check other rule sets with it.
-A pattern that appears less than 0.5 s before the end of the frames psecheck read can get a
+from the start of the margin before to the end of the margin after. The margin before is long
+enough for a flash in the range to count as it does in a check of the whole file. A count looks
+back one second, and each change in that second looks back one more second, to see whether it
+continues a change in the same direction. psecheck forgets a pixel's last change after that
+second, so nothing older than the margin decides a flash. A flash failure in the range is then
+the one a check of the whole file reports on the same frames.
+
+A check of the whole file can still give another result at an edge of the range. A failure that
+goes on across an edge is reported for the part inside, with its area taken over those frames. A
+warning of extended flashing needs five seconds of flashing, so one whose five seconds end after
+the range is not in the range's report. A
+pattern that appears less than 0.5 s before the end of the frames psecheck read can get a
 short-pattern warning in the range, where the whole file shows it for longer and fails it after
 the range. An uncounted pattern that appears there gets no warning in the range, where the whole
-file warns once it has lasted 0.5 s.
+file warns once it has lasted 0.5 s. The margin before is the widest any rule set you check needs,
+so psecheck reads more when you check other rule sets with it, and a pattern warning at the start
+of the range can change with that.
 
-In every comparison so far the range found the same failures as the whole file or more, never
-fewer. The reason known is that a range starts a run where the whole file continues one, which
-adds a run and never takes one away. On real footage 16 of 23 ranges found more, see
-`docs/reference-set/real-footage.md`. That is what the analysis does today, not a promise. To know
-the file's verdict, check the whole file.
+On the real footage, each of 23 ranges reports the failures and warnings the whole file has on
+its frames, see `docs/reference-set/real-footage.md`. To know the file's verdict, check the whole
+file.
 
 The frames before the range are decoded and skipped, so a check of a range near the end of a long
 file still takes the time to decode the file up to there. Decoding stops after the margin and the

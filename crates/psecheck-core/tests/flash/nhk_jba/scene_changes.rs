@@ -176,6 +176,35 @@ fn scene_changes_in_one_direction_count_once() {
     assert_eq!(cuts(&[2, 4, 6, 8, 10], 72), BROKE_RULE_2());
 }
 
+/// The whole frame rises from black to grey 127 at frame 2 and to grey 180,
+/// 48.84 cd/m2 more, at `second_rise`. Then it changes to black, to grey 180
+/// and to black, two frames apart.
+fn two_rises_and_three_changes(second_rise: usize) -> Found {
+    let colours = steps(
+        BLACK,
+        &[
+            (2, grey(127)),
+            (second_rise, grey(180)),
+            (second_rise + 2, BLACK),
+            (second_rise + 4, grey(180)),
+            (second_rise + 6, BLACK),
+        ],
+        80,
+    );
+    found_on(THIRTY, TEN_BY_TEN, 100, colours)
+}
+
+#[test]
+fn a_scene_change_a_second_after_the_last_one_in_its_direction_counts() {
+    // The rise at frame 32 comes exactly one second after the rise at frame
+    // 2, which has left the counting window: it is a scene change of its
+    // own, the first of four within 7 frames.
+    assert_eq!(two_rises_and_three_changes(32), BROKE_RULE_2());
+    // At frame 31, 29 frames after, it continues the run of frame 2, and
+    // three runs follow.
+    assert_eq!(two_rises_and_three_changes(31), Found::Nothing);
+}
+
 /// Two areas of a ten by ten frame change between black and white at the
 /// same four frames within a second, in opposite directions: when one goes
 /// up, the other goes down.

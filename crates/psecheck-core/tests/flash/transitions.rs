@@ -113,3 +113,72 @@ fn two_transitions_in_the_same_direction_are_one_run() {
     colours.extend([grey(64); 40]);
     assert_eq!(Video::full_frame((30, 1), colours).verdicts(), ALL_PASS);
 }
+
+// A pixel's last direction expires after the counting window. Greys 64, 109,
+// 139, 162, 182, 200, 218 and 233 are 10.25, 30.59, 51.64, 72.26, 93.56,
+// 115.52, 140.22 and 162.97 cd/m2: every step up is a transition of its own,
+// the smallest 20.33 cd/m2.
+
+#[test]
+fn a_rise_exactly_one_second_after_the_last_rise_starts_a_run() {
+    // The rise at frame 32 comes exactly one second after the rise at frame
+    // 2, which has left the counting window that ends at frame 32. So it
+    // starts a run, the first of seven within 12 frames.
+    let sequence = [
+        (0, 64),
+        (2, 109),
+        (32, 139),
+        (34, 64),
+        (36, 139),
+        (38, 64),
+        (40, 139),
+        (42, 64),
+        (44, 139),
+    ];
+    assert_eq!(levels((30, 1), 80, &sequence), ALL_FAIL);
+}
+
+#[test]
+fn a_rise_one_frame_less_than_a_second_after_the_last_rise_continues_its_run() {
+    // The rise at frame 31 comes 29 frames after the rise at frame 2 and
+    // continues that run, which is dated at frame 2. Six runs follow it
+    // within a second.
+    let sequence = [
+        (0, 64),
+        (2, 109),
+        (31, 139),
+        (33, 64),
+        (35, 139),
+        (37, 64),
+        (39, 139),
+        (41, 64),
+        (43, 139),
+    ];
+    assert_eq!(levels((30, 1), 80, &sequence), ALL_PASS);
+}
+
+#[test]
+fn rises_less_than_a_second_apart_stay_one_run_however_long_they_go_on() {
+    // Seven rises, each 27 frames after the one before: every one continues
+    // the run dated at frame 2, though the last comes 5.4 s after that date.
+    // So the rise at frame 164 starts no run, and the six changes that
+    // follow it make six runs within a second. Had the run ended one second
+    // after its date, the rise at frame 164 would be the first of seven.
+    let sequence = [
+        (0, 64),
+        (2, 109),
+        (29, 139),
+        (56, 162),
+        (83, 182),
+        (110, 200),
+        (137, 218),
+        (164, 233),
+        (166, 64),
+        (168, 233),
+        (170, 64),
+        (172, 233),
+        (174, 64),
+        (176, 233),
+    ];
+    assert_eq!(levels((30, 1), 210, &sequence), ALL_PASS);
+}

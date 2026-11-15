@@ -32,7 +32,8 @@ impl SceneChanges {
     }
 
     /// Takes the transitions of frame `now` and returns how many pixels took
-    /// part in a scene change, when the frame is one.
+    /// part in a scene change, when the frame is one. `window_from` is the
+    /// oldest frame inside the counting window that ends at `now`.
     ///
     /// `origins` holds the luminance each transition is measured from and
     /// `luminance` the luminance at `now`. A pixel takes part with a
@@ -46,6 +47,7 @@ impl SceneChanges {
         luminance: &[u32],
         frame_pixels: u64,
         now: FrameNumber,
+        window_from: FrameNumber,
     ) -> Option<u64> {
         let strength = self.strength;
         let mut rising: u64 = 0;
@@ -69,7 +71,7 @@ impl SceneChanges {
             Direction::Falling
         };
         self.counter
-            .record(&[Some(direction)], now, None, &whole_frame());
+            .record(&[Some(direction)], now, window_from, None, &whole_frame());
         Some(taking_part)
     }
 

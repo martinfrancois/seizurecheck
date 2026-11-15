@@ -123,15 +123,16 @@ fn only_iso_9241_391_is_provisional() {
 /// HDR content gets a verdict where it was refused before, so every rule set
 /// but NHK/JBA, which came with HDR content, raised its analysis version for
 /// it. The broadcast rule sets raised it once more for their pattern rule,
-/// and NHK/JBA once for its own.
+/// and NHK/JBA once for its own. Every rule set raised it once for the
+/// counting window that a pixel's last direction expires after.
 #[test]
-fn the_broadcast_rule_sets_are_at_analysis_version_4_and_the_others_at_2() {
+fn the_broadcast_rule_sets_are_at_analysis_version_5_and_the_others_at_3() {
     for rule_set in BROADCAST {
-        assert_eq!(rule_set.analysis_version, 4, "{}", rule_set.standard);
+        assert_eq!(rule_set.analysis_version, 5, "{}", rule_set.standard);
     }
-    assert_eq!(WCAG_2_3_1.analysis_version, 2);
-    assert_eq!(TRACE_2024.analysis_version, 2);
-    assert_eq!(NHK_JBA_2020.analysis_version, 2);
+    assert_eq!(WCAG_2_3_1.analysis_version, 3);
+    assert_eq!(TRACE_2024.analysis_version, 3);
+    assert_eq!(NHK_JBA_2020.analysis_version, 3);
 }
 
 #[test]

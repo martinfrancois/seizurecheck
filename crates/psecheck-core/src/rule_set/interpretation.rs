@@ -143,15 +143,15 @@ pub(super) const CONSECUTIVE_FRAMES_ARE_ALWAYS_COMPARED: Interpretation = Interp
 
 pub(super) const RUNS_IN_A_HALF_OPEN_SECOND: Interpretation = Interpretation {
     id: "runs-in-a-half-open-second",
-    summary: "Consecutive transitions in one direction count once, at the time of the first, and a transition exactly one second after another is outside its second.",
-    record: "docs/adr/0044-count-runs-of-transitions-in-a-half-open-second.md",
+    summary: "Consecutive transitions in one direction, each less than one second after the one before, count once, at the time of the first, and a transition exactly one second after another is outside its second.",
+    record: "docs/adr/0157-a-pixels-last-direction-expires-after-the-counting-window.md",
     relied_on: ReliedOn::Always,
 };
 
 pub(super) const PACING_FOLLOWS_FROM_THE_COUNT: Interpretation = Interpretation {
     id: "pacing-follows-from-the-count",
     summary: "The allowance for flashes whose leading edges are far enough apart has no test of its own, because such flashes never exceed the count on exact frame times.",
-    record: "docs/adr/0044-count-runs-of-transitions-in-a-half-open-second.md",
+    record: "docs/adr/0157-a-pixels-last-direction-expires-after-the-counting-window.md",
     relied_on: ReliedOn::Always,
 };
 

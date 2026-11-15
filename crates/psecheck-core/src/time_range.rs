@@ -2,13 +2,15 @@
 //! margins of video it reads around that part.
 //!
 //! A window of a rule set that ends inside the range reaches back before
-//! it, and the synchrony gate of the Trace Center 2024 proposal decides a
-//! frame only once the frames just after it have arrived. So the analysis
-//! reads a margin before the range and a margin after it, and reports only
-//! what it finds on the frames of the range itself. The margins come from
-//! the rule sets' own data, so a rule set that looks further back widens
-//! them with no change here. Why it works this way:
-//! `docs/adr/0153-a-time-range-is-analysed-with-margins-the-rule-sets-set.md`
+//! it, each run in that window began against the pixel's last transition in
+//! the counting window before the run, and the synchrony gate of the Trace
+//! Center 2024 proposal decides a frame only once the frames just after it
+//! have arrived. So the analysis reads a margin before the range and a
+//! margin after it, and reports only what it finds on the frames of the
+//! range itself. The margins come from the rule sets' own data, so a rule set
+//! that looks further back widens them with no change here. Why it works
+//! this way:
+//! `docs/adr/0157-a-pixels-last-direction-expires-after-the-counting-window.md`
 //! in the repository.
 
 use core::cmp::Ordering;
@@ -205,19 +207,22 @@ impl Margins {
     /// range looks back over, and every frame its decision waits for, is
     /// read.
     ///
-    /// Before the range: the counting window, which a frame looks back over,
-    /// plus every interval the transitions at the start of that window looked
-    /// back over in turn (the lookback, the merge interval and the synchrony
-    /// interval), plus, for a rule set with a relaxed tier, the longest the
-    /// tier allows flashing and one more counting window, which is how long
-    /// flashing can take to reach the tier. For a rule set with a pattern
-    /// rule, at least the time on screen plus the window the motion of a
-    /// pattern is judged over, which a pattern pixel needs to count. For a
-    /// rule set that names extended flashing, at least the span its warning
-    /// looks back over, plus the window and intervals each frame of that
-    /// span looked back over in turn. After the range: the synchrony
-    /// interval, the only span an analysis waits for before it decides a
-    /// frame.
+    /// Before the range, what a counted frame looks back over: the counting
+    /// window, plus one more counting window, over which a transition at the
+    /// start of the first looked back for the pixel's last transition to
+    /// tell whether it starts a run, plus every interval the transitions at
+    /// the start of that second window looked back over in turn (the
+    /// lookback, the merge interval and the synchrony interval). With less
+    /// than the two counting windows a range counts a run where the whole
+    /// video continues one. For a rule set with a relaxed tier, add the
+    /// longest the tier allows flashing and one more counting window, which
+    /// is how long flashing can take to reach the tier. For a rule set that
+    /// names extended flashing, at least the span its warning looks back
+    /// over plus what each counted frame of that span looks back over. For a
+    /// rule set with a pattern rule, at least the time on screen plus the
+    /// window the motion of a pattern is judged over, which a pattern pixel
+    /// needs to count. After the range: the synchrony interval, the only span
+    /// an analysis waits for before it decides a frame.
     ///
     /// # Panics
     ///
@@ -225,12 +230,12 @@ impl Margins {
     /// billions of seconds.
     #[must_use]
     pub fn for_rule_sets(rule_sets: &[RuleSet]) -> Self {
-        let sum = |parts: &[Option<Interval>]| {
+        let sum = |from: Seconds, parts: &[Option<Interval>]| {
             parts
                 .iter()
                 .flatten()
                 .map(|&interval| Seconds::of_interval(interval))
-                .try_fold(Seconds::ZERO, Seconds::checked_add)
+                .try_fold(from, Seconds::checked_add)
                 .expect("a few seconds fit in 64 bits")
         };
         let mut before = Seconds::ZERO;
@@ -238,29 +243,28 @@ impl Margins {
         for rule_set in rule_sets {
             let rule = &rule_set.luminance_flash;
             let synchrony = synchrony_interval(rule_set);
-            let tier = rule_set.relaxed_tier.map(|tier| tier.longest);
-            let needs = sum(&[
-                Some(COUNTING_WINDOW),
-                Some(rule.lookback),
-                rule.merge_interval,
-                synchrony,
-                tier,
-                tier.map(|_| COUNTING_WINDOW),
-            ]);
-            before = before.max(needs);
-            if let Some(pattern) = rule_set.pattern {
-                before = before.max(sum(&[Some(pattern.time_on_screen), Some(MOTION_WINDOW)]));
-            }
-            if let Some(extended) = rule_set.extended_flashing {
-                before = before.max(sum(&[
-                    Some(extended.span),
+            let counted_frame = sum(
+                Seconds::ZERO,
+                &[
+                    Some(COUNTING_WINDOW),
                     Some(COUNTING_WINDOW),
                     Some(rule.lookback),
                     rule.merge_interval,
                     synchrony,
-                ]));
+                ],
+            );
+            let tier = rule_set.relaxed_tier.map(|tier| tier.longest);
+            before = before.max(sum(counted_frame, &[tier, tier.map(|_| COUNTING_WINDOW)]));
+            if let Some(extended) = rule_set.extended_flashing {
+                before = before.max(sum(counted_frame, &[Some(extended.span)]));
             }
-            after = after.max(sum(&[synchrony]));
+            if let Some(pattern) = rule_set.pattern {
+                before = before.max(sum(
+                    Seconds::ZERO,
+                    &[Some(pattern.time_on_screen), Some(MOTION_WINDOW)],
+                ));
+            }
+            after = after.max(sum(Seconds::ZERO, &[synchrony]));
         }
         Self { before, after }
     }

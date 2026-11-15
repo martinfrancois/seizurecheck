@@ -1,5 +1,5 @@
 ---
-status: accepted
+status: superseded by [ADR 0157](0157-a-pixels-last-direction-expires-after-the-counting-window.md)
 date: 2026-11-13
 decision-makers: ["implementing coding agent; the owner delegated interpretations to the four-step interpretation procedure on 2026-11-13"]
 consulted: []
@@ -7,6 +7,9 @@ informed: [martinfrancois, Future maintainers and coding agents working on this 
 ---
 
 # Count runs of transitions in a half-open one-second window
+
+[ADR 0157](0157-a-pixels-last-direction-expires-after-the-counting-window.md) replaces this decision: it
+keeps the count and ends a run when the pixel's last transition has left the counting window.
 
 ## Context and Problem Statement
 

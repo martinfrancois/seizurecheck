@@ -197,8 +197,9 @@ pub struct TimeRange {
     pub to: Time,
     /// How long before `from` the analysis started to read, so that every window of a rule set
     /// that ends inside the range saw what it looks back over. The verdicts are those of a video
-    /// that begins with the frame on screen then, so the whole file can give another result in
-    /// the range. Nothing found before `from` is reported.
+    /// that begins with the frame on screen then. A flash failure in the range is the one the
+    /// whole file has there, and a warning or a pattern result at an edge of the range can
+    /// differ from the whole file's. Nothing found before `from` is reported.
     pub margin_before: Time,
     /// How long after `to` the analysis went on reading, for the rule sets that decide a frame
     /// only once the frames after it are known. Nothing found there is reported.

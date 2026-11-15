@@ -240,10 +240,11 @@ of ISO at 30 frames per second, and on PQ content those of NHK/JBA, and the time
 The largest parts of the memory now, at 30 frames per second, in bytes per pixel: 12 for the code
 values of two frames, 10 per photometric model for the luminance and saturated-red flags of two
 frames, 1 per detection stage for the transitions and 4 more where a rule set measures strength,
-and, once a counting stage has seen a transition, 29 for its rings of seven places or 45 for
-eleven, plus 1 for the transitions it admitted, and 8 for the strength of the newest runs where
-NHK/JBA measures its relaxed tier. The frames the synchrony gate of the Trace proposal holds back
-and the integral images of the windows come on top.
+and, once a counting stage has seen a transition, 32 for its rings of seven places and each
+pixel's last transition or 48 with eleven places, plus 1 for the transitions it admitted, and 8
+for the strength of the newest runs where NHK/JBA measures its relaxed tier. The frames the
+synchrony gate of the Trace proposal holds back and the integral images of the windows come on
+top.
 
 ### On several threads
 

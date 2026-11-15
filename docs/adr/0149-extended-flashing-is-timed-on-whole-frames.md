@@ -8,6 +8,9 @@ informed: [martinfrancois, Future maintainers and coding agents working on this 
 
 # Extended flashing is timed on whole frames
 
+[ADR 0157](0157-a-pixels-last-direction-expires-after-the-counting-window.md) adds a second
+counting window to the margin before a time range for the warning's span.
+
 ## Context and Problem Statement
 
 [ADR 0051](0051-extended-flashing-warning-at-four-runs-for-80-percent-of-five-seconds.md) set the

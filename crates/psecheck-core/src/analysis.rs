@@ -694,8 +694,13 @@ impl CountingStage {
         }?;
         // A frame without a transition changes no run.
         if has_transitions {
-            self.counter
-                .record(&self.admitted, number, arrival.merge_from, bands);
+            self.counter.record(
+                &self.admitted,
+                number,
+                arrival.window_from,
+                arrival.merge_from,
+                bands,
+            );
         }
         Some(Counted {
             number,
@@ -1706,10 +1711,12 @@ impl Analyzer {
     /// reported for the frames inside the range only, with its measured
     /// values taken over those frames. The result is exactly that of a video
     /// holding only the frames read, from the start of the margin before
-    /// the range to the end of the margin after it. The whole video can give
-    /// another result on the same frames, because a pixel's last direction
-    /// of change from before the margin is not known, see
-    /// `docs/adr/0153-a-time-range-is-analysed-with-margins-the-rule-sets-set.md`.
+    /// the range to the end of the margin after it. With the margins of
+    /// [`Margins::for_rule_sets`] a flash failure is the one the whole video
+    /// has on the same frames, because no count looks back further than the
+    /// margin before. A warning or a pattern result at an edge of the range
+    /// can differ from the whole video's, see
+    /// `docs/adr/0157-a-pixels-last-direction-expires-after-the-counting-window.md`.
     ///
     /// # Errors
     ///
@@ -1964,6 +1971,7 @@ impl Analyzer {
                     luminance,
                     newest.frame_pixels,
                     number,
+                    newest.window_from,
                 )
             });
             let found = Found {

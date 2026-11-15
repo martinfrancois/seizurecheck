@@ -911,7 +911,7 @@
           "$ref": "#/$defs/Time"
         },
         "margin_before": {
-          "description": "How long before `from` the analysis started to read, so that every window of a rule set\nthat ends inside the range saw what it looks back over. The verdicts are those of a video\nthat begins with the frame on screen then, so the whole file can give another result in\nthe range. Nothing found before `from` is reported.",
+          "description": "How long before `from` the analysis started to read, so that every window of a rule set\nthat ends inside the range saw what it looks back over. The verdicts are those of a video\nthat begins with the frame on screen then. A flash failure in the range is the one the\nwhole file has there, and a warning or a pattern result at an edge of the range can\ndiffer from the whole file's. Nothing found before `from` is reported.",
           "$ref": "#/$defs/Time"
         },
         "to": {
