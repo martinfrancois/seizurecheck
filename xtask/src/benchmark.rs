@@ -287,6 +287,7 @@ mod tests {
         use std::fs;
         use std::os::unix::fs::PermissionsExt as _;
         use std::path::PathBuf;
+        use std::process::Command;
 
         use super::super::compare;
 
@@ -321,8 +322,21 @@ mod tests {
                 ];
                 for (program, line) in lines {
                     let path = directory.join(program);
-                    fs::write(&path, format!("#!/bin/sh\necho '{line}'\n"))
-                        .expect("the stand-in can be written");
+                    // A child that another test forks holds this process's open files until it
+                    // runs its program. Running the stand-in in that window fails with "Text file
+                    // busy" (https://github.com/rust-lang/rust/issues/114554). A shell writes it,
+                    // so this process never holds it open.
+                    let written = Command::new("/bin/sh")
+                        .args(["-c", "printf '%s' \"$1\" > \"$2\"", "sh"])
+                        .arg(format!("#!/bin/sh\necho '{line}'\n"))
+                        .arg(&path)
+                        .status()
+                        .expect("a shell starts");
+                    assert!(
+                        written.success(),
+                        "the shell did not write {}: {written}",
+                        path.display()
+                    );
                     fs::set_permissions(&path, fs::Permissions::from_mode(0o755))
                         .expect("the stand-in can be made runnable");
                 }
