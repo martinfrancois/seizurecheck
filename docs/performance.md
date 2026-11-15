@@ -492,3 +492,68 @@ noise on `main` at cd6c5bd, and 19.5 MB and 33.1 MB with the lenient readings: 1
 more, where one and both stages see transitions. With all six rule sets the peak grew by 17 to
 42 MB, 2 to 5%: sRGB flashing from 623 to 643 MB, flashing red from 829 to 871 MB, noise from 780
 to 822 MB.
+
+### Sums over the whole frame on bands
+
+[ADR 0181](adr/0181-sums-over-the-whole-frame-are-counted-on-the-bands-and-carried-down.md) moves
+the integral images of the WCAG fine pattern test, the Trace synchrony gate and the windows of the
+area limit onto the bands, and then the fine pattern test's tests per pixel. Measured with the
+`psecheck` command on the fast cuts clip of Big Buck Bunny (242 frames of 1920 by 1080, all six
+rule sets, `--threads 24`): `main` at af3665b, then the first change alone, then both, each in turn
+per round, 3 rounds.
+
+Other work kept the load average at 33 to 42, more than the 24 processors, so the wall time says
+little. The time on the analysis thread does: it is the CPU time of the thread that hands the bands
+out and runs every step that is not on bands, read from `/proc` while the command runs.
+
+| Build | Analysis thread, fastest | Analysis thread, 3 rounds | User CPU time of all threads | Peak memory |
+| --- | --- | --- | --- | --- |
+| `main` | 17.4 s | 17.4 to 20.4 s | 132.5 to 144.6 s | 1,100 to 1,103 MiB |
+| integral images on bands | 12.0 s | 12.0 to 14.5 s | 140.9 to 156.9 s | 1,100 to 1,101 MiB |
+| and the fine pattern test's pixels | 10.7 s | 10.7 to 12.6 s | 139.2 to 152.5 s | 1,099 to 1,101 MiB |
+
+The analysis thread does 31% less with the first change and 38% less with both. The CPU time of
+all threads, user and system, grows by 9.6 to 11.1% on 24 threads, taking the fastest run of each
+build on each clip below, and by 4.6% on 8 threads: each integral image is written twice, and the
+threads take part in two more hand-outs per image. On 24 threads the first change alone adds 8.9%
+on the fast cuts clip.
+
+Wall time on the fast cuts clip, the builds in turn. On 24 threads each round waited until the
+load was under 12, so the load at the start of a round is 11 to 12 and rose with the runs. The
+rounds on 8 and 16 threads ran at a load of 12 to 19. The load at the start of each run is in
+brackets:
+
+| Threads | Round | `main` | integral images on bands | and the fine pattern test's pixels |
+| --- | --- | --- | --- | --- |
+| 24 | 1 | 26.7 s (11) | 30.4 s (13) | 27.9 s (26) |
+| 24 | 2 | 25.3 s (12) | 22.6 s (12) | 22.0 s (12) |
+| 24 | 3 | 22.0 s (11) | 16.2 s (15) | 15.3 s (15) |
+| 16 | 1 | 36.0 s (19) | | 18.2 s (19) |
+| 16 | 2 | 22.2 s (14) | | 17.3 s (13) |
+| 16 | 3 | 26.7 s (13) | | 18.9 s (13) |
+| 8 | 1 | 31.0 s (19) | | 30.5 s (18) |
+| 8 | 2 | 27.0 s (18) | | 22.5 s (15) |
+| 8 | 3 | 25.6 s (13) | | 24.9 s (13) |
+
+The fastest run with both changes took 30% less time than the fastest on `main` on 24 threads,
+22% less on 16 and 12% less on 8. Both changes were faster in 8 of the 9 rounds.
+
+At a higher load the gain on 24 threads disappears, while on 8 threads both changes stayed
+faster in all three rounds. The fastest of 5 rounds on 24 threads, of 3 on 8, and of 3 or 1 on
+other clips, at a load of 18 to 36:
+
+| Clip | Threads | `main` | integral images on bands | and the fine pattern test's pixels |
+| --- | --- | --- | --- | --- |
+| fast cuts, 1920 by 1080 | 24 | 28.8 s, load 18 | 27.7 s, load 20 | 27.6 s, load 20 |
+| fast cuts, 1920 by 1080 | 8 | 36.2 s, load 28 | 35.6 s, load 27 | 30.8 s, load 36 |
+| meadow, 1920 by 1080, 60 fps, 3 rounds | 24 | 82.4 s, load 24 | | 71.9 s, load 31 |
+| forest, 3840 by 2160, 60 fps, 1 round | 24 | 221.2 s, load 31 | | 284.3 s, load 34 |
+
+There the five rounds of each build on the fast cuts clip overlap, from 27.6 to 45.4 s, and the
+single runs of the forest clip differ in the other direction. A step on bands waits for its
+slowest band, and with every processor of the machine in use one of 24 threads is often waiting
+for a processor. I did not trace this further.
+
+Peak memory stays within 1%: 1,258 to 1,260 MiB on the meadow clip, and 4,851 MiB on `main` and
+4,861 MiB with both changes on the forest clip. `cargo xtask benchmark` on 1 and 4 threads, at a
+load of 31 before and 16 after, gave 90 to 103% of `main`. Every report is the same as on `main`.

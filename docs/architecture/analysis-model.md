@@ -852,7 +852,8 @@ A verdict must be identical on x86-64 and ARM64 and on Linux, macOS and Windows.
   flash area of the whole frame run on bands of 16 rows on as many threads as the caller asks for
   ([ADR 0124](../adr/0124-work-on-a-frame-runs-in-bands-of-16-rows.md)). The integral images
   of admission and of the windows of the area stage are counted on the same bands, each band from
-  0, and then carried down by what the bands above hold
+  0, and then carried down by what the bands above hold; the WCAG fine pattern test also tests its
+  pixels on the bands
   ([ADR 0181](../adr/0181-sums-over-the-whole-frame-are-counted-on-the-bands-and-carried-down.md)).
   The rest of admission, the densest window and scene changes run on one thread.
   [Performance](../performance.md) holds the measured speed.

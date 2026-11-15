@@ -51,7 +51,8 @@ pub(crate) struct FinePatternFilter {
 impl FinePatternFilter {
     /// Copies the transitions of one frame to `admitted` without those of a
     /// fine, balanced pattern, and returns whether it dropped any. The
-    /// integral images it tests with are counted on the threads of `bands`.
+    /// integral images it tests with are counted, and its pixels tested, on
+    /// the threads of `bands`.
     ///
     /// A transition is dropped when the rising and falling transitions in
     /// the box around its pixel are in balance and no block that holds the
@@ -82,24 +83,35 @@ impl FinePatternFilter {
 
         let side = usize::try_from(self.balance_box).unwrap_or(usize::MAX);
         let before = side / 2;
+        let (rising_set, falling_set) = (&scratch.set, &scratch.other_set);
+        let of_bands = bands.map(admitted, |first, of_band| {
+            let mut balanced = [false; 2];
+            for (offset, transition) in of_band.iter_mut().enumerate() {
+                let Some(direction) = *transition else {
+                    continue;
+                };
+                let pixel = first + offset;
+                let (row, column) = (pixel / frame.width, pixel % frame.width);
+                // The box starts half its side before the pixel and is
+                // clipped to the frame.
+                let left = column.saturating_sub(before);
+                let top = row.saturating_sub(before);
+                let right = column.saturating_add(side - before).min(frame.width);
+                let bottom = row.saturating_add(side - before).min(frame.height);
+                let rising = rising_set.count(left, top, right, bottom);
+                let falling = falling_set.count(left, top, right, bottom);
+                if self.balance.is_balanced(rising, falling) {
+                    // Dropped, unless the block test below takes it back.
+                    *transition = None;
+                    balanced[direction.index()] = true;
+                }
+            }
+            balanced
+        });
         let mut balanced = [false; 2];
-        for (pixel, transition) in admitted.iter_mut().enumerate() {
-            let Some(direction) = *transition else {
-                continue;
-            };
-            let (row, column) = (pixel / frame.width, pixel % frame.width);
-            // The box starts half its side before the pixel and is clipped
-            // to the frame.
-            let left = column.saturating_sub(before);
-            let top = row.saturating_sub(before);
-            let right = column.saturating_add(side - before).min(frame.width);
-            let bottom = row.saturating_add(side - before).min(frame.height);
-            let rising = scratch.set.count(left, top, right, bottom);
-            let falling = scratch.other_set.count(left, top, right, bottom);
-            if self.balance.is_balanced(rising, falling) {
-                // Dropped, unless the block test below takes it back.
-                *transition = None;
-                balanced[direction.index()] = true;
+        for of_band in &of_bands {
+            for (any, in_band) in balanced.iter_mut().zip(of_band) {
+                *any |= in_band;
             }
         }
 
@@ -122,22 +134,28 @@ impl FinePatternFilter {
                     .mark(set, self.block, self.block, bands, |count| {
                         u64::from(count) == block_pixels
                     });
-            for (pixel, (transition, kept)) in
-                transitions.iter().zip(admitted.iter_mut()).enumerate()
-            {
-                if *transition != Some(direction) || kept.is_some() {
-                    continue;
-                }
-                if any_block
-                    && scratch
-                        .cover
-                        .covers(pixel % frame.width, pixel / frame.width)
+            let cover = &scratch.cover;
+            let dropped_of_bands = bands.map(admitted, |first, of_band| {
+                let mut dropped = false;
+                let transitions_of_band = &transitions[first..][..of_band.len()];
+                for (offset, (transition, kept)) in transitions_of_band
+                    .iter()
+                    .zip(of_band.iter_mut())
+                    .enumerate()
                 {
-                    *kept = Some(direction);
-                } else {
-                    dropped = true;
+                    if *transition != Some(direction) || kept.is_some() {
+                        continue;
+                    }
+                    let pixel = first + offset;
+                    if any_block && cover.covers(pixel % frame.width, pixel / frame.width) {
+                        *kept = Some(direction);
+                    } else {
+                        dropped = true;
+                    }
                 }
-            }
+                dropped
+            });
+            dropped |= dropped_of_bands.contains(&true);
         }
         dropped
     }
