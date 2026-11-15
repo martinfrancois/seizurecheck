@@ -172,6 +172,25 @@ fn a_time_that_repeats_at_a_key_frame_takes_its_decoding_time() {
 }
 
 #[test]
+fn a_repeated_time_whose_decoding_time_is_one_tick_later_is_placed_one_frame_on() {
+    // Frame 8 repeats the time of frame 7, 25,200, and its decoding time is 25,201. Frame 9 is at
+    // 32,400, two frames after frame 7, so frame 8 is placed at 28,800. Frame 3 steps back and
+    // takes its decoding time, 10,800, which is one frame on.
+    let name = "times-near-repeat-before-a-key-frame.mp4";
+    let (times, base, end) = times(name);
+    assert_eq!(base, time_base(1, 90_000));
+    assert_eq!(times, every_frame_from(0, 18));
+    assert_eq!(end, Some(18 * 3600));
+    let mut video = open(name, &once());
+    assert!(video.by_ref().all(|frame| frame.is_ok()));
+    let placed = video
+        .notes()
+        .placed_frames
+        .map(|placed| (placed.count, placed.first.pts, placed.last.pts));
+    assert_eq!(placed, Some((2, 10_800, 28_800)));
+}
+
+#[test]
 fn a_gap_at_a_join_is_kept() {
     // HLS segments of 9 frames each, joined without the middle one. A player holds the last
     // frame before the join until the next one, and so does the analysis.

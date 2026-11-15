@@ -73,9 +73,9 @@ pub struct VideoInfo {
     pub animated_image: bool,
 }
 
-/// The frames whose stored time was not after the time of the frame before and that got the
-/// decoding time FFmpeg gives them, which put each one frame after the frame before. Why:
-/// `docs/adr/0169-a-frame-time-that-does-not-rise-takes-its-decoding-time-one-frame-on.md`.
+/// The frames whose stored time was not after the time of the frame before and that the decoding
+/// times FFmpeg gives put one frame after the frame before. Why:
+/// `docs/adr/0171-a-repeated-frame-time-shown-for-less-than-one-frame-is-placed-one-frame-on.md`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct PlacedFrames {
     /// How many frames were placed.

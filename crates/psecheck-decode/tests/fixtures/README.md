@@ -32,10 +32,12 @@ names the image by its digest and the version of the FFmpeg package. It works in
    second half of a stream, and it must decode although its first picture is no IDR picture.
    The files whose names start with `times-` have frame times that repeat, step back or jump,
    rewritten with FFmpeg's `setts` bitstream filter or made by joining segments.
-   `times-step-back-after-key-frames.mp4` and `times-repeat-at-a-key-frame.mp4` come from one
-   file with different faults, and both pin its digest: the decoder gives each frame its time
-   back. `times-flash-before-a-repeat.mp4` has the fault of `times-repeat-at-a-key-frame.mp4` in
-   pictures that FFmpeg's `geq` filter turns black or white by frame number.
+   `times-step-back-after-key-frames.mp4`, `times-repeat-at-a-key-frame.mp4` and
+   `times-near-repeat-before-a-key-frame.mp4` come from one file with different faults, and all
+   three pin its digest: the decoder gives each frame its time back.
+   `times-flash-before-a-repeat.mp4` and `times-flash-before-a-near-repeat.mp4` have the faults of
+   `times-repeat-at-a-key-frame.mp4` and `times-near-repeat-before-a-key-frame.mp4` in pictures
+   that FFmpeg's `geq` filter turns black or white by frame number.
 
 ## What the tests do with them
 

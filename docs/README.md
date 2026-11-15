@@ -227,9 +227,12 @@ Platform, language and decoding:
   frame missing from an H.264 stream ends the decoding
 - [ADR 0169](adr/0169-a-frame-time-that-does-not-rise-takes-its-decoding-time-one-frame-on.md): a
   frame time that repeats or steps back takes its decoding time when that is one frame on, or ends
-  the decoding
+  the decoding, superseded by ADR 0171
 - [ADR 0170](adr/0170-animated-png-delays-reach-the-analysis-at-their-stored-fraction.md):
   animated PNG delays reach the analysis at the fraction the file states
+- [ADR 0171](adr/0171-a-repeated-frame-time-shown-for-less-than-one-frame-is-placed-one-frame-on.md):
+  a repeated frame time whose decoding time is less than one frame on is placed one frame after the
+  frame before too
 
 Evidence and publication:
 

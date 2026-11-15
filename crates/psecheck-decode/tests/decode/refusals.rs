@@ -337,29 +337,3 @@ fn a_time_that_steps_back_at_a_join_is_refused() {
         "{problem}"
     );
 }
-
-#[test]
-fn a_repeated_time_whose_decoding_time_is_one_tick_later_is_refused() {
-    // Frame 8 repeats the time of frame 7, and its decoding time is one tick later, so a player
-    // that follows the decoding times shows frame 7 for one tick and frame 8 for two frames. Where
-    // frame 8 belongs is open: see issue 86.
-    let (decoded, error) = error_of("times-near-repeat-before-a-key-frame.mp4");
-    assert_eq!(decoded, 8);
-    let DecodeError::Timestamp { position, problem } = error else {
-        panic!("gives {error:?}");
-    };
-    assert_eq!(position.frame, 8);
-    assert_eq!(
-        problem,
-        TimestampProblem::NotIncreasing {
-            previous: 25_200,
-            current: 25_200,
-        }
-    );
-    assert!(
-        problem
-            .to_string()
-            .contains("when the frame is shown is unclear"),
-        "{problem}"
-    );
-}

@@ -347,6 +347,40 @@ fn a_flash_on_the_frame_before_a_repeated_time_is_counted() {
 }
 
 #[test]
+fn a_flash_on_the_frame_before_a_near_repeat_is_counted() {
+    // Frame 8 repeats the time of frame 7, and its decoding time is one tick later, so players
+    // show frame 7, the only black frame between white ones, for one tick. psecheck places frame
+    // 8 one frame on and analyses frame 7 for one frame duration, which gives 7 transitions in
+    // one second, more than the 6 of ITU-R BT.1702-3. Without frame 7 the second holds 5.
+    let output = psecheck([
+        "--json".as_ref(),
+        "-".as_ref(),
+        fixture("times-flash-before-a-near-repeat.mp4").as_os_str(),
+    ]);
+
+    assert_eq!(output.status.code(), Some(1), "{}", stderr(&output));
+    let report = json(&output);
+    let itu = rule_set(&report, "itu-r-bt1702-3");
+    assert_eq!(itu["verdict"], "fail");
+    let failure = &itu["failures"][0];
+    assert_eq!(failure["kind"], "luminance_flash");
+    assert_eq!(failure["measurements"][0]["measured"], 7);
+    let placed = itu["interpretations"]
+        .as_array()
+        .expect("a list")
+        .iter()
+        .find(|entry| entry["id"] == "frame-times-from-the-decoding-times")
+        .expect("the placed frames are listed");
+    assert!(
+        placed["title"]
+            .as_str()
+            .expect("a title")
+            .starts_with("2 frames had a stored time"),
+        "{placed}"
+    );
+}
+
+#[test]
 fn what_the_decoder_decided_is_listed_as_an_interpretation() {
     for (file, interpretation) in [
         ("apng-rgb-8.apng", "animated-image-repeated-as-a-loop"),

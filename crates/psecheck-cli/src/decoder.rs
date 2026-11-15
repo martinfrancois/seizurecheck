@@ -97,7 +97,7 @@ pub fn interpretations(
     found
 }
 
-/// The frames whose stored time did not rise and that took their decoding time, with where they
+/// The frames whose stored time did not rise and that the decoding times placed, with where they
 /// are.
 fn placed_by_decoding_time(notes: &Notes, clock: Clock) -> Option<Interpretation> {
     let placed = notes.placed_frames?;
@@ -114,12 +114,13 @@ fn placed_by_decoding_time(notes: &Notes, clock: Clock) -> Option<Interpretation
     Some(interpretation(
         "frame-times-from-the-decoding-times",
         format!(
-            "{} a stored time that was not after the time of the frame before, and took the \
-             decoding time the file gives {}, one frame after the frame before{place}.",
+            "{} a stored time that was not after the time of the frame before, and the decoder \
+             placed {} one frame after the frame before by the decoding times the file \
+             gives{place}.",
             count(placed.count, "frame had", "frames had"),
             if placed.count == 1 { "it" } else { "them" },
         ),
-        "docs/adr/0169-a-frame-time-that-does-not-rise-takes-its-decoding-time-one-frame-on.md",
+        "docs/adr/0171-a-repeated-frame-time-shown-for-less-than-one-frame-is-placed-one-frame-on.md",
     ))
 }
 
@@ -368,9 +369,9 @@ mod tests {
         };
         assert_eq!(
             placed(&one),
-            "1 frame had a stored time that was not after the time of the frame before, and \
-             took the decoding time the file gives it, one frame after the frame before, at \
-             0:00.24."
+            "1 frame had a stored time that was not after the time of the frame before, and the \
+             decoder placed it one frame after the frame before by the decoding times the file \
+             gives, at 0:00.24."
         );
         // 25.64 s and one tick: a time is rounded down, as the HTML report rounds it.
         let several = Notes {
@@ -383,9 +384,9 @@ mod tests {
         };
         assert_eq!(
             placed(&several),
-            "6 frames had a stored time that was not after the time of the frame before, and \
-             took the decoding time the file gives them, one frame after the frame before, \
-             between 0:00.24 and 0:25.64."
+            "6 frames had a stored time that was not after the time of the frame before, and the \
+             decoder placed them one frame after the frame before by the decoding times the file \
+             gives, between 0:00.24 and 0:25.64."
         );
     }
 }

@@ -166,9 +166,9 @@ how to measure it. A verdict lists every interpretation it relied on.
 _Avoid_: Assumption, heuristic, default, working value
 
 **Placed frame**:
-A frame whose stored time is not after the time of the frame before and that the decoder gives
-its decoding time instead, one frame after the frame before. A verdict lists the placed frames as
-an interpretation.
+A frame whose stored time is not after the time of the frame before and that the decoder places
+one frame after the frame before instead, by the decoding times the file gives. A verdict lists
+the placed frames as an interpretation.
 _Avoid_: Repaired frame, fixed timestamp
 
 **Evidence note**:

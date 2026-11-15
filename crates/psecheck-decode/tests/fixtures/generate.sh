@@ -467,6 +467,17 @@ ff "${twice[@]}" -frames:v 18 -an -threads 1 -map_metadata -1 -fflags +bitexact 
 ff -i "$scratch/flash-source.mp4" -c copy \
   -bsf:v "setts=pts='if(eq(N\\,9)\\,PTS-3600\\,PTS)':dts='if(eq(N\\,9)\\,PREV_OUTDTS+1\\,DTS)'" \
   -map_metadata -1 -fflags +bitexact "$media/times-flash-before-a-repeat.mp4"
+# The near repeat of times-near-repeat-before-a-key-frame.mp4 in the same kind of picture: frame
+# 7, which players show for one tick, is black between two white frames, and its two transitions
+# make 7 in one second.
+log times-flash-before-a-near-repeat.mp4
+ff "${twice[@]}" -frames:v 18 -an -threads 1 -map_metadata -1 -fflags +bitexact \
+  -flags:v +bitexact \
+  -vf "geq=lum='if(eq(N\\,0)+eq(N\\,2)+eq(N\\,4)+eq(N\\,7)\\,16\\,235)':cb=128:cr=128" \
+  "${with_b_frames[@]}" -f mp4 -video_track_timescale 90000 "$scratch/near-flash-source.mp4"
+ff -i "$scratch/near-flash-source.mp4" -c copy \
+  -bsf:v "setts=pts='if(eq(N\\,1)\\,DTS\\,if(eq(N\\,7)\\,PTS-3600\\,PTS))':dts='if(eq(N\\,9)\\,DTS-3600\\,DTS)'" \
+  -map_metadata -1 -fflags +bitexact "$media/times-flash-before-a-near-repeat.mp4"
 # Two frames that nothing depends on swap their times, so the decoder shows them out of the
 # order their times give.
 retimed times-out-of-order.mp4 \
