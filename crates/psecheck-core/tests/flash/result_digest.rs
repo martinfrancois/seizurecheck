@@ -35,13 +35,13 @@ use crate::trace::results;
 const PINNED: [(RuleSetId, u32, &str); 6] = [
     (
         RuleSetId::ItuRBt1702,
-        8,
-        "deed332fee195c667e1353a75fdb60a62b938715b054c07b6c641fdfd376f1bb",
+        9,
+        "34526a230d98a0f7aa100088836ca21be9472e04667fcf09f54cc21914887104",
     ),
     (
         RuleSetId::OfcomAnnex1,
-        8,
-        "72a9ccc154c51f750b19706d40c30255fbd0b243a480e92544c11a8fb474862c",
+        9,
+        "1f173c6753560a60c9666be8e3a9325be2bc99bf1b7b5b0322cbf5e0fe2b8502",
     ),
     (
         RuleSetId::Wcag2_3_1,
@@ -50,8 +50,8 @@ const PINNED: [(RuleSetId, u32, &str); 6] = [
     ),
     (
         RuleSetId::Iso9241_391,
-        8,
-        "42f2e7933df1a02525c29da53367763fd40945d22d068c47dffa5ec76d36e2f3",
+        9,
+        "99528d553bf8d023111528f5d6aac99160c11c3af0f5cdb1a222fb0c6bd4ce5b",
     ),
     (
         RuleSetId::Trace2024,
@@ -60,8 +60,8 @@ const PINNED: [(RuleSetId, u32, &str); 6] = [
     ),
     (
         RuleSetId::NhkJba,
-        6,
-        "b325dbe7d52513ae216755787c557a8410ccd42a0de65695533565a3c0f10efc",
+        7,
+        "eca7b38ef80d4cade17e13646944bf03b02cd6b2189f9abaf623ec3fc002fe07",
     ),
 ];
 

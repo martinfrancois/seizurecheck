@@ -150,6 +150,9 @@ How regular patterns are measured, summed up in the [pattern model](architecture
 - [ADR 0177](adr/0177-an-end-tile-of-a-pattern-is-judged-with-the-tile-its-stripes-continue-into.md):
   a flowing tile is changing when the tile its stripes continue into turns back, so an
   oscillating pattern's end tiles are changing
+- [ADR 0179](adr/0179-a-tile-whose-stripes-move-to-and-fro-is-changing.md): a
+  tile whose stripes move to and fro is changing, so an oscillating pattern is changing
+  whatever the width of its stripes
 
 The program:
 

@@ -92,7 +92,7 @@ impl PatternDetector {
             first: vec![0; pixels],
             last: vec![0; pixels],
             returned: vec![false; pixels],
-            motion: MotionWindow::new(tiles),
+            motion: MotionWindow::new(tiles, pixels),
             classes: Vec::new(),
             pending: None,
             area: AreaScratch::default(),

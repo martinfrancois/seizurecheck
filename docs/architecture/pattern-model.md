@@ -441,8 +441,9 @@ Decision record:
 
 The texts name three kinds of pattern: stationary, changing (the stripes change direction,
 oscillate, flash or reverse in contrast), and flowing smoothly in one direction, which is
-exempt. psecheck sorts every tile into one of the three from the flips of its pixels. A
-stationary pattern is one whose tiles are neither changing nor flowing.
+exempt. psecheck sorts every tile into one of the three from the flips of its pixels and the
+moves of their stripes' ends. A stationary pattern is one whose tiles are neither changing nor
+flowing.
 
 Per frame and pixel, against the frame before:
 
@@ -458,8 +459,26 @@ back    = sided and not deep and dl < dr
 forward = sided and not deep and dr < dl
 ```
 
+A pixel that keeps its polarity tells how the ends of its stripe moved:
+
+```text
+same    = pattern pixel in both frames, same primary direction, same polarity
+start  += dl of the frame before - dl of this frame   # how far the stripe's start moved forward
+end    += dr of this frame - dr of the frame before   # and its end, in samples along the line
+both    = same and start != 0 and end != 0 and they have the same sign
+resized = same and start != 0 and end != 0 and they have opposite signs
+one end = same and only one of start, end is not 0, and the sample past the other end of the
+          stripe lies outside the frame or is no pattern pixel
+moved back    = (both or one end) and the stripe moved forward
+moved forward = (both or one end) and the stripe moved back
+```
+
+`start` and `end` add up per pixel from frame to frame, and go back to 0 after `both`, `resized`
+or `one end`, and when a frame is not `same`. A stripe that moves forward makes back flips at
+its start, so its move counts as back, with the sense of a flip.
+
 `back` and `forward` are counted per tile and primary direction, `flip`, `deep` and `returned`
-per tile.
+per tile, and the same for `moved back`, `moved forward`, `both` and `resized`.
 
 - A drifting stripe flips the pixels at one end of each stripe, all on the same side.
 - A flip tells a side only from the wider of the two stripes. A thin line that moves by more
@@ -489,10 +508,17 @@ ahead  = the next tile along d*: forward along the scan line when with is B[d*],
          when it is F[d*]
 with', against' = the sums of ahead on the same sides of d* as with and against
 
+MB[d], MF[d] = sums of moved back and moved forward per direction d over the window
+moves  = sum of MB[d] + MF[d] over the four directions
+d**    = the direction with the largest B[d] + F[d] + MB[d] + MF[d]
+with2  = max(B[d**] + MB[d**], F[d**] + MF[d**])   against2 = the other one
+turns  = 4 * (sum of resized) <= sum of both and 2 * (moved + moves) >= present
+         and with2 > 0 and 4 * against2 > with2
+
 flowing    = enough and not flashing and with > 0 and 4 * (with + against) >= moved
              and 4 * against <= with and 4 * deeps <= moved
-             and 4 * (against + against') <= with + with'
-changing   = flashing or (enough and not flowing)
+             and 4 * (against + against') <= with + with' and not turns
+changing   = flashing or turns or (enough and not flowing)
 stationary = neither
 ```
 
@@ -508,6 +534,33 @@ nothing.
   stripe. A drift and an oscillation look alike there. The tile ahead holds the rest of those
   stripes: it flips one way in a drift and both ways in an oscillation
   ([ADR 0177](../adr/0177-an-end-tile-of-a-pattern-is-judged-with-the-tile-its-stripes-continue-into.md)).
+- A pixel flips only when an edge passes it. Stripes that move to and fro by less than their
+  width flip the pixels near their edges, and a tile that lies between the edges sees no flip
+  at all: stripes 60 pixels wide moving by 5 pixels over half of a 1920 x 1080 frame had no
+  changing tile. Every pixel of a stripe sees both its ends move, so `turns` judges a tile by
+  the moves of its stripes as well as its flips, at the shares a moving and a flowing tile
+  already use. A tile whose stripes and flips together go both ways is changing
+  ([ADR 0179](../adr/0179-a-tile-whose-stripes-move-to-and-fro-is-changing.md)).
+- That holds for a tile that is flowing by its flips too. Where a rectangle cuts a stripe
+  narrower than the next one, the edge between them flips pixels with a side only when the
+  wider stripe gives way, so an oscillation flips the end tile with one side only, and its
+  stripe moves show both.
+- A move counts once both ends of the stripe have moved the same way, even in different frames,
+  or the one end inside the pattern has. Noise and compression move the two ends of a stripe
+  each on its own, so they resize a stripe about as often as they move it. A tile whose stripes
+  changed width more than a quarter as often as they moved is not turned by them.
+- A stripe move never makes a tile flow. A slow drift moves every stripe one way and stays
+  stationary, as above.
+- The least movement this sees is one sample along the line the stripes are found on, at every
+  turn: half a pixel each way for upright and level stripes, and 0.71 pixels each way for
+  stripes at 45 degrees, found along a diagonal whose step is 1.41 pixels. A smaller oscillation
+  leaves the ends on some lines where they are, and stripes whose ends never move are a
+  stationary pattern (known limits).
+- Two moves of an end must fall within 0.5 s for the stripe to turn there. At the least
+  movement an end moves once on the way out and once on the way back, which falls within 0.5 s
+  with a cycle of up to 10 frames at 30 frames per second. With a cycle of about a second,
+  upright stripes moving by 1 pixel each way were changing and smaller oscillations were not, and
+  a zoom of coarse stripes can stay stationary (known limits).
 
 - A tile is flowing when at least half of its pattern pixels flipped within 0.5 s, at least a
   quarter of those flips have a side in the main direction, the flips against that direction
@@ -721,9 +774,10 @@ frame map, time on screen, motion and area, as the median of 5 frames.
   ([ADR 0126](../adr/0126-the-pattern-scan-hands-out-16-lines-of-a-direction-at-a-time.md)), so
   they scale with the cores, because lines are independent.
 - Memory per detector, in the plain layout: six bytes per pixel and direction for the maps of
-  the current frame, 12 bytes per pixel for `first`, `last` and the frame before, and eleven
-  counters per tile and frame of the window. At 1920 x 1080 and 30 frames per second that is
-  about 80 MB. The detectors share one staging plane of six bytes per pixel, 12 MB at that size.
+  the current frame, 12 bytes per pixel for `first`, `last` and the frame before, 2 bytes per
+  pixel for the moves of its stripe's ends, and 21 counters per tile and frame of the window. At
+  1920 x 1080 and 30 frames per second that is about 90 MB. The detectors share one staging
+  plane of six bytes per pixel, 12 MB at that size.
 
 ## Shape of the core
 
@@ -770,8 +824,10 @@ Analysis         failures of kind stationary pattern and changing pattern, and t
 | Turning patterns | A pattern that turns about a point flows only where the flips of a tile have a side in one direction. 60 spokes turning at one period per second are 36.8% changing and 58.0% changing or stationary, and fail both limits. The prototype gives 37.3% and 57.8% ([ADR 0117](../adr/0117-turning-patterns-and-pans-across-unequal-stripes-stay-partly-changing.md)), because it drops the tiles at the border of the spokes in the frames where they fail the coherence test, and their return counts as flashing; the analysis keeps them as edge tiles ([ADR 0175](../adr/0175-a-tile-at-the-edge-of-a-pattern-counts-toward-the-pattern-next-to-it.md)) | `spokes_that_turn_at_one_period_a_second_are_partly_changing` in the core's pattern tests |
 | Pans across stripes of unequal width | A flip has a side only when the pixel leaves the wider stripe. A smooth pan at one period per second across a fence of boards 24 pixels wide and gaps of 12 is changing in up to 34.2% of the frame and fails. With boards and gaps of 18 pixels it flows. The prototype gives the same shares ([ADR 0117](../adr/0117-turning-patterns-and-pans-across-unequal-stripes-stay-partly-changing.md)) | `a_pan_across_a_fence_with_narrow_gaps_is_partly_changing` and `a_pan_across_a_fence_of_equal_boards_and_gaps_flows` in the core's pattern tests |
 | Corners of slanted patterns at small tiles | A kept tile at the corner of a pattern whose only links to the rest are edge tiles is a pattern of its own. At 640 x 360, with tiles of 8 pixels, slanted stripes lose up to 0.286% of the frame that way; at 1920 x 1080 and 3840 x 2160 no loss was measured ([ADR 0175](../adr/0175-a-tile-at-the-edge-of-a-pattern-counts-toward-the-pattern-next-to-it.md)) | none |
-| Oscillating slanted stripes at the ends of their scan lines | Where a rectangle cuts slanted stripes, a few end tiles of an oscillating pattern stay out of the changing area. A tile that holds the last 2 columns sees few flips in one scan direction and is stationary, and a tile whose primary direction differs from that of the tile ahead is judged by the flips of its own direction and can flow. With stripes at 45 degrees both sides together lose up to 0.021% of a 1920 x 1080 frame and 0.70% of a 640 x 360 frame. Reversing and flashing patterns lose nothing ([ADR 0177](../adr/0177-an-end-tile-of-a-pattern-is-judged-with-the-tile-its-stripes-continue-into.md)) | the oscillating patterns in `tile_edges.rs` test slanted stripes on tile edges only |
-| Small oscillations | Stripes that move to and fro flip only the pixels their edges pass, and a tile where fewer than half of the pattern pixels flip within 0.5 s is stationary. Stripes 60 pixels wide moving by 5 pixels over half of a 1920 x 1080 frame are changing in no tile at all. Stripes with a period of 20 pixels moving by 1 pixel lose up to 20% of their area from the changing area, upright and level, so a pattern of up to about 31% passes; moving by 2 pixels, an end tile that holds only the middle of a stripe the rectangle cuts never flips, and up to 0.37% of the frame is lost at 30 degrees ([issue 102](https://github.com/martinfrancois/psecheck/issues/102)) | none |
+| Oscillating slanted stripes at the ends of their scan lines | Where a rectangle cuts slanted stripes, a few end tiles of an oscillating pattern stay out of the changing area. A tile that holds the last 2 columns sees few flips in one scan direction and is stationary, and a tile whose primary direction differs from that of the tile ahead is judged by the flips of its own direction and can flow. With stripes at 45 degrees both sides together lost up to 0.021% of a 1920 x 1080 frame and 0.70% of a 640 x 360 frame. The moves of their stripes' ends now make those tiles changing: from the floor up, at most 8 pixels of a 640 x 360 frame stay out, and none at 1920 x 1080 or 3840 x 2160 ([ADR 0179](../adr/0179-a-tile-whose-stripes-move-to-and-fro-is-changing.md)). Reversing and flashing patterns lose nothing ([ADR 0177](../adr/0177-an-end-tile-of-a-pattern-is-judged-with-the-tile-its-stripes-continue-into.md)) | the oscillating patterns in `tile_edges.rs` test slanted stripes on tile edges only |
+| Oscillations by less than half a sample each way | A tile is judged by the moves of its stripes' ends, and an end moves by whole samples along the scan line its stripes are found on. Stripes that move to and fro by less than half a sample each way leave the ends of some lines where they are. Upright and level stripes are found along rows and columns and are changing from half a pixel each way; stripes at 45 degrees are found along a diagonal, whose samples are 1.41 pixels apart, and are changing from 0.71 pixels each way. Stripes at 45 degrees moving by 0.5 pixels each way lost up to 37.5% of their area, 15.8% of a 1920 x 1080 frame ([issue 132](https://github.com/martinfrancois/psecheck/issues/132), [ADR 0179](../adr/0179-a-tile-whose-stripes-move-to-and-fro-is-changing.md)) | `a_pattern_whose_edges_move_by_one_pixel_over_a_quarter_fails` in the core's pattern tests sits on the floor |
+| Slow oscillations by less than one sample | An end that moves once on the way out and once on the way back turns its tile only when both moves fall within 0.5 s. With a cycle of about a second they are about 15 frames apart, so the tiles look like a slow drift and stay stationary, as they did before ADR 0179. With a cycle of 28 or 30 frames at 30 frames per second, upright stripes moving by 0.71 pixels each way and stripes at 45 degrees moving by 1 pixel each way are not changing; upright stripes moving by 1 pixel each way are ([issue 137](https://github.com/martinfrancois/psecheck/issues/137)) | none |
+| Slow zooms of coarse stripes | A zoom moves the two ends of a stripe by different amounts, and the stripes near its centre by little. Upright stripes of 120 pixels over 30.6% of a 1920 x 1080 frame that zoom in and out by 10 pixels at their sides with a cycle of 30 frames are not changing, before and after ADR 0179, though the same with 5 pixels are ([issue 144](https://github.com/martinfrancois/psecheck/issues/144)) | none |
 | Stripes with fine texture or grain on them | Texture that crosses the critical difference inside a stripe makes extra edges and breaks the chain, so a noisy pattern can pass where a clean one fails | none |
 | Interlaced video | Frames are analysed as decoded. Combing on moving edges is a pattern with a period of 2 lines. At the default viewing condition that is inside the band for frames of fewer than about 660 lines, such as standard definition, and outside it for larger ones. The interlaced clip of the reference media passes | the reference clip |
 
@@ -791,7 +847,7 @@ failed.
 | Tile size, which decides what splits a pattern | band setup | 16 pixels at 1920 x 1080 |
 | Speed at which a drift becomes smooth flow | motion | half a period per second for stripes narrower than a tile, up to about one period per second for coarse ones |
 | Step per frame at which a drift stops being smooth | motion | about a sixth of a period per frame |
-| Shares of the flow test | motion | 1/4 of the flips with a side, flips against the direction at most 1/4 of those with it, 1/4 deep |
+| Shares of the flow test | motion | 1/4 of the flips with a side, flips against the direction at most 1/4 of those with it, 1/4 deep; the same 1/2 and 1/4 judge stripe moves and changes of width |
 | Motion judged per tile and not per pattern | motion | per tile; a flowing tile is judged once more with the one tile ahead of it along the scan line, at the share of the flips against the direction |
 | A stripe that the frame's edge cuts | scan | a stripe, when it is no wider than the next one of its sense and its period is similar to the next one |
 | Stripes on a plain surround, curved stripes, duty cycle and profile | scan | `k` stripes are `k` pairs, curved stripes count along a straight line, and any duty cycle and profile count |
@@ -801,7 +857,7 @@ failed.
 | A pan across stripes of unequal width | motion | tiles that only the edges where the wider stripe advances cross are changing; a fence of 24-pixel boards and 12-pixel gaps at one period per second is up to 34.2% changing and fails |
 | Film grain and compression noise that add edges inside stripes | the spatial pre-filter stage of the analysis model | no filter |
 | Whether separate patterns add up | pattern area | each on its own, with a warning |
-| Camera shake on a stationary pattern | motion | changing when half of the pattern pixels flip within 0.5 s |
+| Camera shake on a stationary pattern | motion | changing when half of the pattern pixels flip within 0.5 s, or flip and see their stripes move, both ways |
 | Camera shake on a drifting pattern | motion | flowing or changing by the shares of the flow test. No test covers it |
 | An absence shorter than 0.5 s | time on screen | a flashing pattern, which is changing |
 | Changing tiles and the 40% limit | pattern area | changing tiles count toward it together with stationary ones |
@@ -893,5 +949,6 @@ The prototype ran on sRGB content at 30 frames per second only. The implementati
 | Changing tiles count toward the 40% limit | stricter reading | [ADR 0100](../adr/0100-pattern-motion-classes-from-polarity-flips.md) |
 | A flip that keeps both ends of its stripe is deep: a reversal | agent choice; no drift slower than half a period a frame keeps them, and step 2 found no verdict that changes on the synthetic set or the real footage | [ADR 0176](../adr/0176-a-flip-that-keeps-its-stripe-s-ends-is-a-reversal.md) |
 | A flowing tile is changing when its flips and those of the tile ahead together go against its direction more than a quarter | stricter reading where a drift and an oscillation look the same from the tile; step 2 found no verdict that changes on the synthetic set or the real footage | [ADR 0177](../adr/0177-an-end-tile-of-a-pattern-is-judged-with-the-tile-its-stripes-continue-into.md) |
+| A tile is changing when its flips and the moves of its stripes' ends reach half of its pattern pixels and go against their direction more than a quarter, unless its stripes changed width more than a quarter as often as both ends moved | stricter reading for oscillations of any amplitude down to one sample; agent choice for reusing the shares of a moving and a flowing tile; step 2 found no verdict that changes on the synthetic set or the real footage | [ADR 0179](../adr/0179-a-tile-whose-stripes-move-to-and-fro-is-changing.md) |
 | A turning pattern and a pan across unequal stripes stay partly changing | stricter reading; no footage decides a change of the motion rule | [ADR 0117](../adr/0117-turning-patterns-and-pans-across-unequal-stripes-stay-partly-changing.md) |
 | A short pattern is one that left before its time on screen | agent choice: the warning marks what the time on screen decided | [ADR 0116](../adr/0116-a-short-pattern-is-one-that-left-before-its-time-on-screen.md) |

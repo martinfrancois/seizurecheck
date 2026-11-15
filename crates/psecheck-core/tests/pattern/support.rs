@@ -367,6 +367,23 @@ impl Layered {
 /// What the rule sets with a pattern rule find in an 8-bit sRGB grey video at 30 frames per
 /// second whose code value at column `x` and row `y` of frame `frame` is `grey(frame, x, y)`.
 pub fn drawn(width: u32, height: u32, frames: u32, grey: impl Fn(u32, u32, u32) -> u16) -> Found {
+    found(&drawn_analysis(
+        width,
+        height,
+        frames,
+        grey,
+        &WITH_A_PATTERN_RULE,
+    ))
+}
+
+/// The analysis of the video of [`drawn`] against `rule_sets`.
+pub fn drawn_analysis(
+    width: u32,
+    height: u32,
+    frames: u32,
+    grey: impl Fn(u32, u32, u32) -> u16,
+    rule_sets: &[RuleSet],
+) -> Analysis {
     let format = FrameFormat {
         width,
         height,
@@ -386,11 +403,7 @@ pub fn drawn(width: u32, height: u32, frames: u32, grey: impl Fn(u32, u32, u32) 
         };
         Frame::new(format, timestamp, Pixels::PackedRgb(samples)).expect("a drawn frame is valid")
     });
-    found(&analyse_frames(
-        ViewingCondition::Default,
-        frames,
-        &WITH_A_PATTERN_RULE,
-    ))
+    analyse_frames(ViewingCondition::Default, frames, rule_sets)
 }
 
 /// Upright stripes of `period` pixels, half light and half dark, light at column 0.

@@ -10,6 +10,7 @@
 mod frame_rates;
 mod lenient_readings;
 mod motion;
+mod oscillation;
 mod photometry;
 mod rule_sets;
 mod shape;

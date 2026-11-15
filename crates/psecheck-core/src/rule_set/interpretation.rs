@@ -604,9 +604,12 @@ const ADR_0098: &str =
     "docs/adr/0098-a-pattern-counts-once-it-has-been-on-screen-for-half-a-second.md";
 const ADR_0099: &str = "docs/adr/0099-pattern-area-is-the-pixels-of-one-connected-pattern.md";
 const ADR_0100: &str = "docs/adr/0100-pattern-motion-classes-from-polarity-flips.md";
+const ADR_0175: &str =
+    "docs/adr/0175-a-tile-at-the-edge-of-a-pattern-counts-toward-the-pattern-next-to-it.md";
 const ADR_0176: &str = "docs/adr/0176-a-flip-that-keeps-its-stripe-s-ends-is-a-reversal.md";
 const ADR_0177: &str =
     "docs/adr/0177-an-end-tile-of-a-pattern-is-judged-with-the-tile-its-stripes-continue-into.md";
+const ADR_0179: &str = "docs/adr/0179-a-tile-whose-stripes-move-to-and-fro-is-changing.md";
 
 /// The reading of `four-rule-sets-judge-patterns` under a rule set whose
 /// text gives the pattern rule without its numbers, the rule sets where
@@ -847,6 +850,17 @@ pub(super) const CHANGING_TILES_COUNT_TOWARD_THE_STATIONARY_LIMIT: Interpretatio
         applies_to: Findings::PATTERNS,
     };
 
+pub(super) const AN_EDGE_TILE_COUNTS_TOWARD_THE_PATTERN_NEXT_TO_IT: Interpretation =
+    Interpretation {
+        id: "an-edge-tile-counts-toward-the-pattern-next-to-it",
+        summary: "A tile that holds a pattern's last lines and fails the coherence test counts toward the pattern next to it when it passes the test together with one kept tile of that pattern.",
+        applied_reading: "a tile that holds a pattern's last lines counts toward the pattern next to it when it passes the coherence test together with one kept tile",
+        record: ADR_0175,
+        relied_on: ReliedOn::Always,
+        lenient: Lenient::NeedsASecondStage(Stage::PatternCheck),
+        applies_to: Findings::PATTERNS,
+    };
+
 pub(super) const A_FLIP_THAT_KEEPS_BOTH_STRIPE_ENDS_IS_DEEP: Interpretation = Interpretation {
     id: "a-flip-that-keeps-both-stripe-ends-is-deep",
     summary: "A pixel that flips while its stripe keeps both its ends, as in a reversal of contrast, counts as a flip in the middle of its stripe, so the end tiles of a reversing pattern are changing.",
@@ -866,6 +880,17 @@ pub(super) const AN_END_TILE_IS_JUDGED_WITH_THE_TILE_AHEAD: Interpretation = Int
     lenient: Lenient::NeedsASecondStage(Stage::PatternCheck),
     applies_to: Findings::PATTERNS,
 };
+
+pub(super) const A_TILE_WHOSE_STRIPES_MOVE_TO_AND_FRO_IS_CHANGING: Interpretation =
+    Interpretation {
+        id: "a-tile-whose-stripes-move-to-and-fro-is-changing",
+        summary: "A tile is changing when, counting a stripe as moved once both its ends moved the same way or its one end inside the pattern moved, at least half of its pattern pixels flipped or moved within 0.5 s, those flips and moves go against their main direction by more than a quarter, and its stripes changed width at most a quarter as often as both ends moved.",
+        applied_reading: "a tile whose stripes move to and fro is changing",
+        record: ADR_0179,
+        relied_on: ReliedOn::Always,
+        lenient: Lenient::NeedsASecondStage(Stage::PatternCheck),
+        applies_to: Findings::PATTERNS,
+    };
 
 /// The interpretations of a pattern rule whose text states neither the time on screen nor the
 /// exemption of checkerboards: ITU-R and Ofcom.
@@ -891,6 +916,8 @@ pub(super) const PATTERN_INTERPRETATIONS: &[Interpretation] = &[
     PATTERNS_ARE_ONE_WHEN_TILES_TOUCH,
     MOTION_CLASSES_FROM_POLARITY_FLIPS,
     CHANGING_TILES_COUNT_TOWARD_THE_STATIONARY_LIMIT,
+    AN_EDGE_TILE_COUNTS_TOWARD_THE_PATTERN_NEXT_TO_IT,
     A_FLIP_THAT_KEEPS_BOTH_STRIPE_ENDS_IS_DEEP,
     AN_END_TILE_IS_JUDGED_WITH_THE_TILE_AHEAD,
+    A_TILE_WHOSE_STRIPES_MOVE_TO_AND_FRO_IS_CHANGING,
 ];
