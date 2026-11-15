@@ -557,3 +557,64 @@ for a processor. I did not trace this further.
 Peak memory stays within 1%: 1,258 to 1,260 MiB on the meadow clip, and 4,851 MiB on `main` and
 4,861 MiB with both changes on the forest clip. `cargo xtask benchmark` on 1 and 4 threads, at a
 load of 31 before and 16 after, gave 90 to 103% of `main`. Every report is the same as on `main`.
+
+### The pattern scan reads its lines in order
+
+The pattern scan writes the chains of the columns and both diagonals line by line into a staging
+plane ([ADR 0126](adr/0126-the-pattern-scan-hands-out-16-lines-of-a-direction-at-a-time.md)). Each
+band of rows then copies them to its pixels. That copy went pixel by pixel, so each pixel of a row
+read a different line. The profile is of the `psecheck` command on one thread on the fast cuts
+clip of Big Buck Bunny: 242 frames of 1920 by 1080, all six rule sets, `main` at 8f2ff49. There
+the copy held 21.5% of the samples. Gathering each line's luminance, which worked out every
+sample's pixel with a `match` on the direction, held another 16.8%. The copy now goes line by line,
+reading each line's stretch of the staging plane in order. The gather steps through the frame by
+the direction's stride.
+
+Counted with `perf stat -e cpu_atom/instructions/u,cpu_atom/cycles/u` in the
+`psecheck-perf-profile` container, the command pinned to the efficiency cores with
+`taskset -c 8-23`, `--threads 1`. Each run is listed with the load at its start, and the builds
+ran in turn:
+
+| Build | Instructions | Cycles (load) |
+| --- | --- | --- |
+| `main` | 1,126.6 billion | 414.4 (39), 433.3 (31), 423.1 (28), 424.9 (36), 445.7 (21), 449.0 (29) billion |
+| stride gather alone | 1,090.5 billion | 375.6 (18), 423.7 (25), 408.0 (16) billion |
+| line-by-line copy alone | 976.6 billion | 351.3 (22), 327.9 (23), 323.4 (21), 366.2 (16), 368.4 (23) billion |
+| copy and stride gather | 940.5 billion | 313.3 (40), 318.0 (18), 276.5 (19), 278.9 (16), 306.8 (24), 335.4 (27), 357.0 (41) billion |
+| copy and stride gather, `Line::pixel` from the stride | 941.3 billion | 339.6 (26), 350.1 (29) billion |
+
+The instruction counts repeat to within 0.01%, but the cycles of one build move with the load by
+up to 29%, so the instructions are the measure to compare. Copy and stride gather with
+`Line::pixel` from the stride take 16.4% fewer instructions than `main`. The copy brings most of
+it: 13.3% fewer on its own. The stride gather alone takes 3.2% fewer instructions than `main`, and
+3.7% fewer on top of the copy, under the 5% bar. It stays because in three pairs of runs next to
+each other it took 5.1%, 8.4% and 3.1% fewer cycles than the copy alone, each time at a load 3
+to 18 higher than the run of the copy. Taking `Line::pixel` from the stride moves the count by
+0.1%. In a profile of the copy and the gather, the copy holds 12.8% of the samples and the gather
+15.9%.
+
+Wall time on 24 threads, one run of each build in turn per round, with the load at the start of
+each run:
+
+| Clip | Round | `main` | copy and stride gather | with `Line::pixel` from the stride |
+| --- | --- | --- | --- | --- |
+| fast cuts | 1 | 29.5 s (12) | 27.9 s (20) | |
+| fast cuts | 2 | 28.3 s (20) | 25.9 s (22) | |
+| fast cuts | 3 | 27.1 s (20) | 27.9 s (20) | |
+| fast cuts | 4 | 42.1 s (34) | | 35.2 s (31) |
+| fast cuts | 5 | 64.9 s (25) | | 46.7 s (36) |
+| fast cuts | 6 | 22.7 s (9) | | 22.4 s (8) |
+| fast cuts | 7 | 22.6 s (9) | | 25.6 s (9) |
+| forest, 3840 by 2160, 60 fps | 1 | 300.4 s (25) | | 249.0 s (36) |
+
+On 24 threads the steps on the analysis thread decide most of a frame's time. At a load of 8 to 9,
+in rounds 6 and 7, the change shows no gain beyond the spread between rounds there. The user CPU
+time of the fast cuts clip went from 121.4 to 122.9 s on `main` to 115.4 to 117.7 s in rounds 1 to
+3, from 126.0 and 135.0 s to 118.4 and 125.2 s in rounds 4 and 5, and from 108.7 and 113.9 s to
+106.4 and 109.2 s in rounds 6 and 7. On the forest clip it went from 979.9 to 915.2 s. Peak memory
+is 1,100 to 1,105 MiB on both on the fast cuts clip, and 4,865 MiB on `main` against 4,859 MiB on
+the forest clip. Every report is the same as on `main`.
+
+Gathering a group's 16 lines a step at a time across the lines, so that one step reads pixels
+next to each other, took 5.7% more instructions than the copy and the stride gather. Its cycles
+were the same, 279.4 billion at a load of 21 against 278.9 at a load of 16, so it was dropped.
