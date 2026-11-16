@@ -23,7 +23,7 @@ use core::fmt;
 
 use crate::colour::Transfer;
 use crate::photometry::{
-    CHROMATICITY_UNITS, Chromaticity, LUMINANCE_UNITS_PER_CD_M2, SdrVideoDisplay,
+    ExactChromaticity, LUMINANCE_UNITS_PER_CD_M2, SdrVideoDisplay, SquaredDistance, wide_product,
 };
 
 pub(crate) use interpretation::MOTION_COUNTS_AS_FLASHING;
@@ -440,7 +440,7 @@ pub enum Comparison {
 
 impl Comparison {
     /// Whether `measured` breaks `limit`.
-    fn is_broken(self, measured: u128, limit: u128) -> bool {
+    fn is_broken<T: Ord + Copy>(self, measured: T, limit: T) -> bool {
         match self {
             Self::MoreThan => measured > limit,
             Self::OrMore => measured >= limit,
@@ -475,10 +475,11 @@ impl AreaLimit {
 /// u'v' diagram for a change between them to be a red transition.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ChromaticityDistance {
-    /// The numerator of the distance.
-    pub numerator: u32,
-    /// The denominator of the distance.
-    pub denominator: u32,
+    /// The numerator of the distance. 16 bits keep the exact comparison
+    /// within 256 bits.
+    pub numerator: u16,
+    /// The denominator of the distance, not 0.
+    pub denominator: u16,
     /// Whether a distance of exactly the limit is far enough.
     pub comparison: Comparison,
 }
@@ -488,24 +489,32 @@ impl ChromaticityDistance {
     /// any light. It has no place on the diagram and is far from every
     /// colour: a change between a saturated red and black counts, see
     /// `docs/adr/0048-red-flashes-use-linear-light-and-count-apart-from-luminance.md`.
+    ///
+    /// The distance is compared exactly, on the fractions u' and v' are,
+    /// see `docs/adr/0210-red-distances-are-compared-on-the-exact-fractions.md`.
     #[must_use]
-    pub fn separates(self, one: Option<Chromaticity>, other: Option<Chromaticity>) -> bool {
-        match (one, other) {
-            (Some(one), Some(other)) => self.is_reached(one.distance_squared(other)),
-            _ => true,
-        }
-    }
-
-    /// Whether a squared distance, in square units of 1/65,536, reaches the
-    /// limit: `distance / 65,536` against `numerator / denominator`, squared
-    /// and cross-multiplied.
-    #[must_use]
-    pub fn is_reached(self, distance_squared: u64) -> bool {
-        // Fits 128 bits: the factors are below 2^64, 2^32 and 2^32.
-        let denominator = u128::from(self.denominator);
-        let measured = u128::from(distance_squared) * denominator * denominator;
-        let numerator = u128::from(self.numerator) * u128::from(CHROMATICITY_UNITS);
-        self.comparison.is_broken(measured, numerator * numerator)
+    pub fn separates(
+        self,
+        one: Option<ExactChromaticity>,
+        other: Option<ExactChromaticity>,
+    ) -> bool {
+        let (Some(one), Some(other)) = (one, other) else {
+            return true;
+        };
+        // `distance^2 = n / d^2` against `(numerator / denominator)^2`,
+        // cross-multiplied: `n * denominator^2` against
+        // `(numerator * d)^2`. With `n` below 2^205 and `d` below 2^102 both
+        // sides stay below 2^238.
+        let SquaredDistance {
+            numerator: (high, low),
+            denominator,
+        } = one.distance_squared(other);
+        let scale = u128::from(self.denominator) * u128::from(self.denominator);
+        let (carry, scaled_low) = wide_product(low, scale);
+        let measured = (high * scale + carry, scaled_low);
+        let limit = u128::from(self.numerator) * denominator;
+        self.comparison
+            .is_broken(measured, wide_product(limit, limit))
     }
 }
 

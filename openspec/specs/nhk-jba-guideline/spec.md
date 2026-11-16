@@ -524,10 +524,10 @@ content, without a relaxed tier.
 #### Scenario: Red flashes of PQ content
 
 - **WHEN** half of a frame of 10-bit PQ content in BT.2020 primaries changes seven times within
-  one second between the saturated red (600, 300, 300) and (554, 468, 184), 0.2000002 away on the
-  u'v' diagram and within 9 cd/m2 of the red
+  one second between the saturated red (600, 300, 300) and (544, 457, 311), 0.20000012 away on the
+  u'v' diagram and within 8 cd/m2 of the red
 - **THEN** the rule set fails for red flashes
-- **AND** with (554, 460, 408), 0.1999995 away, it passes without a warning
+- **AND** with (552, 466, 211), 0.19999989 away, it passes without a warning
 
 ### Requirement: Regular patterns over ITU-R's area limits break rule 3
 

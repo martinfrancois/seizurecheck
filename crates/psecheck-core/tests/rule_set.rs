@@ -3,8 +3,11 @@
 
 use std::path::Path;
 
-use psecheck_core::colour::Transfer;
-use psecheck_core::photometry::{Chromaticity, SdrVideoDisplay};
+use psecheck_core::colour::{Primaries, Range, Transfer};
+use psecheck_core::frame::BitDepth;
+use psecheck_core::photometry::{
+    Chromaticity, ExactChromaticity, Photometer, PhotometricModel, SdrVideoDisplay,
+};
 use psecheck_core::rule_set::{
     Admission, AreaLimit, AreaTest, BalanceLimit, COUNTING_WINDOW, ChromaticityDistance,
     Comparison, FinePatternTest, ISO_9241_391, ITU_R_BT1702_3, Interval, Lenient,
@@ -142,15 +145,16 @@ fn only_iso_9241_391_is_provisional() {
 /// at its left edge began to be applied exactly. The four with a pattern rule
 /// raised it again when an edge moved to the middle between its two stripes,
 /// and every rule set once more when each frame of MPEG-1 video in an AVI
-/// file began one frame period after the one before.
+/// file began one frame period after the one before, and again when a red
+/// distance began to be compared on the exact fractions u' and v' are.
 #[test]
-fn the_broadcast_rule_sets_are_at_analysis_version_16_nhk_jba_at_14_and_the_others_at_8() {
+fn the_broadcast_rule_sets_are_at_analysis_version_17_nhk_jba_at_15_and_the_others_at_9() {
     for rule_set in BROADCAST {
-        assert_eq!(rule_set.analysis_version, 16, "{}", rule_set.standard);
+        assert_eq!(rule_set.analysis_version, 17, "{}", rule_set.standard);
     }
-    assert_eq!(WCAG_2_3_1.analysis_version, 8);
-    assert_eq!(TRACE_2024.analysis_version, 8);
-    assert_eq!(NHK_JBA_2020.analysis_version, 14);
+    assert_eq!(WCAG_2_3_1.analysis_version, 9);
+    assert_eq!(TRACE_2024.analysis_version, 9);
+    assert_eq!(NHK_JBA_2020.analysis_version, 15);
 }
 
 #[test]
@@ -426,15 +430,10 @@ fn an_area_limit_can_fail_at_the_limit_itself() {
     assert!(area.is_exceeded(518_400, 2_073_600));
 }
 
-/// The squared distance of 0.2 on the u'v' diagram is 171,798,691.84 square
-/// units of 1/65,536: 2^32 / 25.
-const SQUARED_DISTANCE_BELOW_0_2: u64 = 171_798_691;
-const SQUARED_DISTANCE_ABOVE_0_2: u64 = 171_798_692;
-
 /// Whether `distance` separates two points of the diagram, each given as u'
-/// and v' in units.
+/// and v' in units of 1/65,536.
 fn separates(distance: ChromaticityDistance, one: (u16, u16), other: (u16, u16)) -> bool {
-    let point = |(u, v)| Some(Chromaticity { u, v });
+    let point = |(u, v)| Some(ExactChromaticity::from(Chromaticity { u, v }));
     distance.separates(point(one), point(other))
 }
 
@@ -475,8 +474,11 @@ fn a_red_transition_needs_a_distance_of_0_2_compared_as_each_text_words_it() {
             "{}",
             rule_set.standard
         );
-        assert!(!distance.is_reached(SQUARED_DISTANCE_BELOW_0_2));
-        assert!(distance.is_reached(SQUARED_DISTANCE_ABOVE_0_2));
+        // 0.2 is 13,107.2 units, 171,798,691.84 square units. 10,572 and
+        // 7,748 units are 171,798,688 square units, the largest sum of two
+        // squares under it, and 9,626 and 8,896 units are 171,798,692.
+        assert!(!separates(distance, (20_000, 30_000), (30_572, 37_748)));
+        assert!(separates(distance, (20_000, 30_000), (29_626, 38_896)));
         // 13,107 units are 0.199997 and 13,108 units 0.200012.
         assert!(!separates(distance, (20_000, 30_000), (33_107, 30_000)));
         assert!(separates(distance, (20_000, 30_000), (33_108, 30_000)));
@@ -488,20 +490,6 @@ fn a_red_transition_needs_a_distance_of_0_2_compared_as_each_text_words_it() {
         assert!(separates(distance, (20_000, 30_000), (29_269, 39_269)));
         assert!(!separates(distance, (20_000, 30_000), (20_000, 30_000)));
     }
-}
-
-#[test]
-fn a_distance_of_0_2_or_more_selects_the_same_pairs_as_more_than_0_2() {
-    // The limit of 0.2 squared is no whole number of square units, so no two
-    // points are exactly 0.2 apart and the two comparisons never disagree.
-    // Both stay in the code, because each text states its own.
-    let or_more = ChromaticityDistance {
-        numerator: 1,
-        denominator: 5,
-        comparison: Comparison::OrMore,
-    };
-    assert!(!or_more.is_reached(SQUARED_DISTANCE_BELOW_0_2));
-    assert!(or_more.is_reached(SQUARED_DISTANCE_ABOVE_0_2));
 }
 
 #[test]
@@ -532,10 +520,10 @@ fn black_is_far_from_every_colour() {
     for rule_set in RULE_SETS {
         let distance = rule_set.red_flash.chromaticity_distance;
         // The red primary of BT.709.
-        let red = Some(Chromaticity {
+        let red = Some(ExactChromaticity::from(Chromaticity {
             u: 29_537,
             v: 34_268,
-        });
+        }));
         assert!(distance.separates(None, red));
         assert!(distance.separates(red, None));
     }
@@ -544,16 +532,45 @@ fn black_is_far_from_every_colour() {
 #[test]
 fn a_chromaticity_distance_holds_for_the_largest_values() {
     let distance = ITU_R_BT1702_3.red_flash.chromaticity_distance;
-    assert!(distance.is_reached(u64::MAX));
     assert!(separates(distance, (0, 0), (u16::MAX, u16::MAX)));
-    let widest = ChromaticityDistance {
-        numerator: u32::MAX,
-        denominator: u32::MAX,
+    let one = ChromaticityDistance {
+        numerator: u16::MAX,
+        denominator: u16::MAX,
         comparison: Comparison::OrMore,
     };
     // A distance of 1 is 65,536 units.
-    assert!(!widest.is_reached(65_536 * 65_536 - 1));
-    assert!(widest.is_reached(65_536 * 65_536));
+    assert!(!separates(one, (0, 0), (u16::MAX, 0)));
+    assert!(separates(one, (0, 0), (u16::MAX, 363)));
+    // PQ light of 10,000 cd/m2 makes the denominators of the fractions nearly
+    // the largest any content gives, and white the largest of them. A limit over
+    // 65,535 scales the comparison the most.
+    let pq = Photometer::new(
+        PhotometricModel::Pq,
+        BitDepth::new(16).expect("16 bits"),
+        Range::Full,
+        Primaries::Bt2020,
+    );
+    let white = pq.chromaticity([u16::MAX; 3]);
+    let red = pq.chromaticity([u16::MAX, 0, 0]);
+    let blue = pq.chromaticity([0, 0, u16::MAX]);
+    // Every red has the chromaticity of the red primary.
+    let dim_red = pq.chromaticity([32_768, 0, 0]);
+    let a_fifth = ChromaticityDistance {
+        numerator: 13_107,
+        denominator: 65_535,
+        comparison: Comparison::MoreThan,
+    };
+    let widest = ChromaticityDistance {
+        numerator: u16::MAX,
+        denominator: 1,
+        comparison: Comparison::OrMore,
+    };
+    assert!(a_fifth.separates(white, red));
+    assert!(!a_fifth.separates(white, white));
+    assert!(distance.separates(red, blue));
+    assert!(!distance.separates(red, dim_red));
+    assert!(!widest.separates(red, blue));
+    assert!(widest.separates(red, None));
 }
 
 #[test]

@@ -1,7 +1,9 @@
 //! Rule 1 (1): red flashes get no relaxed tier. More than 3 within one
 //! second on more than a quarter of the frame fail, whatever their strength.
 
-use super::{Broken, EIGHT_BY_EIGHT, Found, THIRTY, found_in, found_on, result, video};
+use psecheck_testgen::ColourEncoding;
+
+use super::{Broken, EIGHT_BY_EIGHT, Found, THIRTY, found, found_in, found_on, result, video};
 use crate::red::{CYAN, JUST_OVER_0_2, JUST_RED, JUST_UNDER_0_2, NEARLY_RED};
 use crate::support::{RED, grey, toggling};
 
@@ -83,4 +85,21 @@ fn a_saturated_red_and_the_distance_from_it_are_those_of_the_other_rule_sets() {
     assert_eq!(flashing((NEARLY_RED, CYAN)), Found::Nothing);
     assert_eq!(flashing(JUST_OVER_0_2), fails);
     assert_eq!(flashing(JUST_UNDER_0_2), Found::Nothing);
+}
+
+#[test]
+fn a_red_change_just_over_0_2_on_sdr_video_fails() {
+    // On the BT.1886 display of the rule set, (210, 25, 29) and (173, 105, 144) are 0.2000166
+    // apart from the integer tristimulus values. Rounding u' and v' would put them at 0.1999990.
+    let mut flashing = video(
+        THIRTY,
+        EIGHT_BY_EIGHT,
+        64,
+        toggling([210, 25, 29], [173, 105, 144], &[2, 3, 4, 5, 6, 7, 8], 40),
+    );
+    flashing.colour_encoding = ColourEncoding::Bt709Video;
+    assert_eq!(
+        found(&flashing.definition()),
+        Found::Broke(vec![Broken::RedFlashes])
+    );
 }

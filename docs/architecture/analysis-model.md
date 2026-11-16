@@ -165,7 +165,7 @@ Where the numbers come from:
 | `L` | unsigned 32 bit | 1/65,536 cd/m2 | luminance transitions |
 | `red` | 1 bit | saturated red or not | red transitions |
 | `black` | 1 bit | no light at all | red transitions |
-| `u`, `v` | unsigned 16 bit each | 1/65,536 on the CIE 1976 u'v' diagram | red transitions |
+| `4X`, `9Y`, `d` | unsigned 64 bit each | the numerators and the denominator of u' and v' | red transitions |
 
 The steps, all in integers ([ADR
 0053](../adr/0053-integer-photometry-and-pixel-counts-for-identical-verdicts.md)):
@@ -190,8 +190,12 @@ The steps, all in integers ([ADR
 5. A black pixel has no chromaticity, and photometry gives it no `u` and `v`. Otherwise `X`, `Y`,
    `Z` come from the linear values with the integer matrix of the content's primaries, in units of
    1/65,536. For BT.709 and sRGB primaries it is the matrix of WCAG's Understanding page for
-   2.3.1. Then `d = X + 15 * Y + 3 * Z`, `u = round(4 * X * 65,536 / d)` and
-   `v = round(9 * Y * 65,536 / d)`, rounding half up.
+   2.3.1. Then `d = X + 15 * Y + 3 * Z`, and u' and v' are the exact fractions `4 * X / d` and
+   `9 * Y / d`. A distance is compared on them: over the common denominator `d1 * d2` of two
+   colours, the squared differences of the numerators against the limit, cross-multiplied in
+   256 bits ([ADR 0210](../adr/0210-red-distances-are-compared-on-the-exact-fractions.md)).
+   For reading, `u = round(4 * X * 65,536 / d)` and `v = round(9 * Y * 65,536 / d)`, rounding
+   half up; no comparison uses them.
 
 HLG needs one more step because its display light depends on the pixel's own luminance: the
 system gamma is applied through a second table indexed by scene luminance
@@ -743,8 +747,8 @@ limit.
 ### Boundaries as encoded
 
 Each wording below was checked in the published text itself. A boundary test for each row sits
-at the limit and on both sides of it. `lo` and `hi` are the darker and brighter luminance, `d2`
-the squared chromaticity distance in units of 1/65,536.
+at the limit and on both sides of it. `lo` and `hi` are the darker and brighter luminance, `dist2`
+the squared chromaticity distance as an exact fraction.
 
 | Rule set | Wording | Encoded as |
 | --- | --- | --- |
@@ -752,7 +756,7 @@ the squared chromaticity distance in units of 1/65,536.
 | ITU-R BT.1702-3, Guideline 1 | HDR, darker image "not less than 160 cd/m2", "more than 1/17" | `lo >= 160` and `17 * (hi - lo) > hi + lo` |
 | ITU-R BT.1702-3, Guideline 1 | "more than 25%", "more than three flashes" | `4 * area > total`, more than 6 runs |
 | Ofcom Annex 1, paragraphs 3 and 3.1.1 | 20 cd/m2 "or more", darker "below 160", "more than one quarter", "more than three" | the same forms |
-| ISO 9241-391, 5.2.1 and 5.2.3 | at least 20 cd/m2, darker below 160, more than a quarter, more than 3 and fewer than 65, more than 0.2 | the same forms; `25 * d2 > 2^32` |
+| ISO 9241-391, 5.2.1 and 5.2.3 | at least 20 cd/m2, darker below 160, more than a quarter, more than 3 and fewer than 65, more than 0.2 | the same forms; `25 * dist2 > 1` |
 | WCAG 2.2, 2.3.1 | "10% or more", darker "below 0.80", "no more than" 25% passes, "more than 0.2" | `>=`, `<`, fail on `>`, `>` |
 | WCAG 2.2, Understanding 2.3.1 | HDR: Michelson contrast "1/17 or greater" | `17 * (hi - lo) >= hi + lo` |
 | Trace 2024 proposal | 1/17 "or greater", area "equals or exceeds", red "0.2 or greater" | `>=` in all three |
@@ -872,7 +876,7 @@ A verdict must be identical on x86-64 and ARM64 and on Linux, macOS and Windows.
 - Everything after the lookup tables is integer arithmetic. Luminance, chromaticity, the red
   test, critical differences, counts, areas and time comparisons use the forms shown on this page.
   Ratios are compared by cross-multiplication in 64 bits: `17 * (hi - lo) > hi + lo`,
-  `4 * area > total`, `25 * d2 > 2^32`.
+  `4 * area > total`. The squared red distance `25 * dist2 > 1` is cross-multiplied in 256 bits.
 - Lookup tables are the only place with floating point. A table is built at first use from
   the transfer function with the `libm` crate's functions in 64-bit floats and rounded half up to
   an integer. A test pins the SHA3-256 digest of every table, so a platform that builds a

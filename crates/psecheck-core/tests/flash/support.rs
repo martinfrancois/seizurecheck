@@ -781,7 +781,7 @@ pub const CONTENTS: [Content; 4] = [
     },
     // Code 509 is 99.91 cd/m2. Code 400 lies between code 377, 20.07 cd/m2,
     // and code 431, 39.86 (`hdr.rs`, `nhk_jba/hdr.rs`). The red is 76.69
-    // cd/m2, and (554, 468, 184) is 0.2000002 from it and within 9 cd/m2.
+    // cd/m2, and (554, 468, 184) is 0.2000126 from it and within 9 cd/m2.
     Content {
         encoding: ColourEncoding::Bt2100Pq,
         bit_depth: 10,

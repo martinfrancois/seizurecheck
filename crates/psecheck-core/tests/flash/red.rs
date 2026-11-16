@@ -4,8 +4,8 @@
 //!
 //! The rule sets share one definition: a red share of at least 0.8 of the
 //! linear light, and a distance of more than 0.2, or of 0.2 or more under
-//! the Trace Center 2024 proposal. In the units of the analysis the distance
-//! limit is a squared distance of 171,798,691.84.
+//! the Trace Center 2024 proposal, compared on the exact fractions u' and v'
+//! are.
 
 use psecheck_core::analysis::{Bounds, Failure, FrameTime, Verdict};
 use psecheck_core::frame::{TimeBase, Timestamp};
@@ -36,12 +36,12 @@ pub const NEARLY_RED: [u16; 3] = [204, 78, 78];
 /// 0.2058 away and as bright, so only the colour changes.
 pub const JUST_RED: [u16; 3] = [205, 78, 78];
 
-/// (197, 96, 37), red share 0.8047, and (194, 66, 217): a squared distance
-/// of 171,798,692 units, 40.74 and 40.75 cd/m2.
+/// (197, 96, 37), red share 0.8047, and (194, 66, 217): 0.20000023 apart, 40.74 and
+/// 40.75 cd/m2.
 pub const JUST_OVER_0_2: ([u16; 3], [u16; 3]) = ([197, 96, 37], [194, 66, 217]);
 
-/// (210, 96, 56), red share 0.8046, and (197, 73, 230): a squared distance
-/// of 171,798,688 units, 44.71 and 44.70 cd/m2.
+/// (210, 96, 56), red share 0.8046, and (197, 73, 230): 0.19999620 apart, 44.71 and
+/// 44.70 cd/m2.
 pub const JUST_UNDER_0_2: ([u16; 3], [u16; 3]) = ([210, 96, 56], [197, 73, 230]);
 
 /// Seven changes between two colours within a quarter of a second, over the
@@ -101,13 +101,10 @@ fn a_red_share_one_code_value_below_0_8_is_no_saturated_red() {
     assert_eq!(video.verdicts(), ALL_PASS);
 }
 
-// The chromaticity distance. No two points of the diagram are exactly 0.2
-// apart: the limit is a squared distance of 171,798,691.84 units, and
-// 171,798,689 to 171,798,691 are no sum of two squares. So 171,798,688 and
-// 171,798,692 are the nearest squared distances on each side at any bit
-// depth, and both are found among the 8-bit colours. "More than 0.2" and
-// the "0.2 or more" of the Trace Center 2024 proposal therefore give the
-// same verdict on every video, and the two tests below hold both to it.
+// The chromaticity distance, compared on the exact fractions u' and v' are. The two pairs
+// below are the nearest to 0.2 on each side among the 8-bit colours once u' and v' are rounded
+// to 1/65,536: 171,798,692 and 171,798,688 square units, around the limit of 171,798,691.84.
+// Their exact distances are on the same sides.
 
 #[test]
 fn a_distance_just_above_0_2_is_a_red_transition() {
@@ -124,25 +121,26 @@ fn a_distance_just_below_0_2_is_no_red_transition() {
 }
 
 /// The kinds of flash `rule_set` fails for with a chromaticity distance of
-/// `units` units of 1/65,536 in place of 0.2, compared the way its own text
-/// says. The whole frame changes seven times between (246, 20, 54), a
-/// saturated red at (28,304, 33,319) on the diagram, and (160, 115, 83) at
-/// (16,139, 33,319): exactly 12,165 units apart, and both 40.72 cd/m2.
-fn kinds_at_a_distance_of(mut rule_set: RuleSet, units: u32) -> Vec<FlashKind> {
+/// `units` / 65,535 in place of 0.2, compared the way its own text says. The
+/// whole frame changes seven times between (246, 20, 54), a saturated red,
+/// and (160, 115, 83): 0.18562241 apart, between 12,164 / 65,535 and
+/// 12,165 / 65,535, and both 40.72 cd/m2.
+fn kinds_at_a_distance_of(mut rule_set: RuleSet, units: u16) -> Vec<FlashKind> {
     rule_set.red_flash.chromaticity_distance.numerator = units;
-    rule_set.red_flash.chromaticity_distance.denominator = 65_536;
+    rule_set.red_flash.chromaticity_distance.denominator = 65_535;
     let video = flashing(8, [246, 20, 54], [160, 115, 83]);
     kinds_under(&video.definition(), &rule_set)
 }
 
 #[test]
-fn a_distance_of_exactly_the_limit_is_far_enough_under_the_proposal_alone() {
-    // The comparisons of the two texts differ only at a limit that two
-    // colours can be apart by, which 0.2 is not.
-    assert_eq!(kinds_at_a_distance_of(TRACE_2024, 12_165), [Red]);
-    assert_eq!(kinds_at_a_distance_of(TRACE_2024, 12_166), []);
-    assert_eq!(kinds_at_a_distance_of(WCAG_2_3_1, 12_165), []);
-    assert_eq!(kinds_at_a_distance_of(WCAG_2_3_1, 12_164), [Red]);
+fn a_distance_is_compared_exactly_under_either_comparison() {
+    // Two colours of a video are exactly as far apart as a limit only by
+    // chance: their distance is a fraction whose denominator is near 2^100.
+    // `tests/rule_set.rs` checks the two comparisons at the limit itself.
+    for rule_set in [TRACE_2024, WCAG_2_3_1] {
+        assert_eq!(kinds_at_a_distance_of(rule_set, 12_164), [Red]);
+        assert_eq!(kinds_at_a_distance_of(rule_set, 12_165), []);
+    }
 }
 
 // Black.

@@ -65,7 +65,7 @@ pub(super) fn build(model: PhotometricModel, bit_depth: BitDepth, range: Range) 
         .collect();
     debug_assert!(
         table.iter().all(|&entry| entry <= MAX_LIGHT),
-        "a table entry above MAX_LIGHT overflows the chromaticity division"
+        "a table entry above MAX_LIGHT overflows the exact chromaticity comparison"
     );
     table
 }

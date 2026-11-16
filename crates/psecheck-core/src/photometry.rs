@@ -45,9 +45,10 @@ pub const HLG_PEAK_CD_M2: u32 = 1_000;
 /// The largest light a lookup table may hold, 16,384 cd/m2.
 ///
 /// PQ reaches 10,000 cd/m2, 655,360,000 units, the most of any model; the
-/// SDR tables stay below 250 cd/m2. A weighted sum of three such values fits
-/// 64 bits with room to spare, and the chromaticity division multiplies them
-/// by up to `9 * 65,536 * 65,536` in 128 bits.
+/// SDR tables stay below 250 cd/m2. The weights of the matrix to X, Y and Z
+/// add up to less than 2^21 in `X + 15Y + 3Z`, so the numerators and the
+/// denominator of u' and v' stay below 2^51. That keeps the exact comparison
+/// of a red distance within 256 bits, see [`ExactChromaticity`].
 pub const MAX_LIGHT: u32 = 1 << 30;
 
 /// The u'v' diagram is measured in units of 1/65,536.
@@ -145,7 +146,9 @@ impl PhotometricModel {
     }
 }
 
-/// A point on the CIE 1976 u'v' diagram, in units of 1/65,536.
+/// A point on the CIE 1976 u'v' diagram, rounded to units of 1/65,536 for
+/// reading. A distance is compared on the [`ExactChromaticity`] it is
+/// rounded from.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Chromaticity {
     /// The u' coordinate.
@@ -154,32 +157,97 @@ pub struct Chromaticity {
     pub v: u16,
 }
 
-impl Chromaticity {
-    /// The squared distance to `other`, in square units.
-    ///
-    /// A distance of 0.2 is 13,107.2 units, so `25 * distance_squared` equals
-    /// `2^32` there. No two points are exactly that far apart, because 2^32 is
-    /// not a multiple of 25: "more than 0.2" and "0.2 or more" pick the same
-    /// pairs.
+/// A point on the CIE 1976 u'v' diagram, held exactly as the two fractions
+/// `u' = 4X / (X + 15Y + 3Z)` and `v' = 9Y / (X + 15Y + 3Z)` of the integer
+/// tristimulus values.
+///
+/// A rule set compares distances on these fractions, so no rounding of u'
+/// and v' can move a pair of colours across its limit, see
+/// `docs/adr/0210-red-distances-are-compared-on-the-exact-fractions.md`.
+#[derive(Clone, Copy, Debug)]
+pub struct ExactChromaticity {
+    /// `4X`, the numerator of u'.
+    u_numerator: u64,
+    /// `9Y`, the numerator of v'.
+    v_numerator: u64,
+    /// `X + 15Y + 3Z`, never 0, and above each numerator because every
+    /// primary has u' and v' below 1. Below 2^51: a table entry is at most
+    /// [`MAX_LIGHT`], 2^30, and the entries of every matrix weigh less than
+    /// 2^21 in this sum.
+    denominator: u64,
+}
+
+impl ExactChromaticity {
+    /// The point rounded to units of 1/65,536, half up.
     #[must_use]
-    pub fn distance_squared(self, other: Self) -> u64 {
-        let u = u64::from(self.u.abs_diff(other.u));
-        let v = u64::from(self.v.abs_diff(other.v));
-        u * u + v * v
+    pub fn rounded(self) -> Chromaticity {
+        Chromaticity {
+            u: rounded_share(self.u_numerator, self.denominator),
+            v: rounded_share(self.v_numerator, self.denominator),
+        }
+    }
+
+    /// The squared distance to `other` as an exact fraction. The two
+    /// differences of the coordinates over the common denominator
+    /// `d1 * d2`, which is below 2^102, are less than it, so their squares
+    /// stay below 2^204 and the sum of the squares below 2^205.
+    pub(crate) fn distance_squared(self, other: Self) -> SquaredDistance {
+        let difference = |one: u64, another: u64| {
+            (u128::from(one) * u128::from(other.denominator))
+                .abs_diff(u128::from(another) * u128::from(self.denominator))
+        };
+        let du = difference(self.u_numerator, other.u_numerator);
+        let dv = difference(self.v_numerator, other.v_numerator);
+        SquaredDistance {
+            numerator: wide_sum(wide_product(du, du), wide_product(dv, dv)),
+            denominator: u128::from(self.denominator) * u128::from(other.denominator),
+        }
     }
 
     /// The chromaticity of light with these tristimulus values, or `None`
     /// when there is no light.
     fn of_tristimulus([x, y, z]: [u64; 3]) -> Option<Self> {
-        let sum = x + 15 * y + 3 * z;
-        if sum == 0 {
-            return None;
-        }
-        Some(Self {
-            u: rounded_share(4 * x, sum),
-            v: rounded_share(9 * y, sum),
+        let denominator = x + 15 * y + 3 * z;
+        (denominator != 0).then_some(Self {
+            u_numerator: 4 * x,
+            v_numerator: 9 * y,
+            denominator,
         })
     }
+}
+
+/// A rounded point is the exact point at its units.
+impl From<Chromaticity> for ExactChromaticity {
+    fn from(rounded: Chromaticity) -> Self {
+        Self {
+            u_numerator: u64::from(rounded.u),
+            v_numerator: u64::from(rounded.v),
+            denominator: u64::from(CHROMATICITY_UNITS),
+        }
+    }
+}
+
+/// The squared distance between two points of the u'v' diagram as an exact
+/// fraction, `numerator / denominator^2`.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct SquaredDistance {
+    /// A 256-bit number, as its high and low halves, below 2^205.
+    pub(crate) numerator: (u128, u128),
+    /// Below 2^102.
+    pub(crate) denominator: u128,
+}
+
+/// The 256-bit product of two 128-bit numbers, as its high and low halves.
+/// Comparing two such pairs compares the numbers.
+pub(crate) fn wide_product(one: u128, other: u128) -> (u128, u128) {
+    let (low, high) = one.carrying_mul(other, 0);
+    (high, low)
+}
+
+/// The sum of two 256-bit numbers whose sum stays below 2^256.
+fn wide_sum((one_high, one_low): (u128, u128), (high, low): (u128, u128)) -> (u128, u128) {
+    let (sum_low, carry) = one_low.overflowing_add(low);
+    (one_high + high + u128::from(carry), sum_low)
 }
 
 /// `part / whole` in units of 1/65,536, rounded half up. A share above the
@@ -443,10 +511,9 @@ impl Photometer {
         PixelPhotometry {
             luminance: self.luminance_of(light),
             saturated_red: is_saturated_red(light),
-            chromaticity: Chromaticity::of_tristimulus(tristimulus(
-                &constants(self.primaries).xyz,
-                light,
-            )),
+            chromaticity: self
+                .exact_chromaticity(light)
+                .map(ExactChromaticity::rounded),
         }
     }
 
@@ -468,11 +535,14 @@ impl Photometer {
 
     /// Where the colour of one pixel lies on the CIE 1976 u'v' diagram, or
     /// `None` for a pixel without any light: the `chromaticity` of
-    /// [`Self::measure`] without the rest.
+    /// [`Self::measure`] before its rounding, without the rest.
     #[must_use]
-    pub fn chromaticity(&self, rgb: [u16; 3]) -> Option<Chromaticity> {
-        let light = rgb.map(|code| self.light(code));
-        Chromaticity::of_tristimulus(tristimulus(&constants(self.primaries).xyz, light))
+    pub fn chromaticity(&self, rgb: [u16; 3]) -> Option<ExactChromaticity> {
+        self.exact_chromaticity(rgb.map(|code| self.light(code)))
+    }
+
+    fn exact_chromaticity(&self, light: [u64; 3]) -> Option<ExactChromaticity> {
+        ExactChromaticity::of_tristimulus(tristimulus(&constants(self.primaries).xyz, light))
     }
 
     /// Measures every pixel of `frame` into `planes`, replacing what they
@@ -587,3 +657,23 @@ impl fmt::Display for PhotometryError {
 }
 
 impl core::error::Error for PhotometryError {}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_wide_product_keeps_the_high_half() {
+        assert_eq!(wide_product(0, u128::MAX), (0, 0));
+        assert_eq!(wide_product(1 << 64, 1 << 64), (1, 0));
+        // (2^128 - 1)^2 = 2^256 - 2^129 + 1.
+        assert_eq!(wide_product(u128::MAX, u128::MAX), (u128::MAX - 1, 1));
+    }
+
+    #[test]
+    fn the_wide_sum_carries_into_the_high_half() {
+        assert_eq!(wide_sum((0, u128::MAX), (0, 1)), (1, 0));
+        assert_eq!(wide_sum((2, u128::MAX), (3, u128::MAX)), (6, u128::MAX - 1));
+        assert_eq!(wide_sum((2, 5), (3, 7)), (5, 12));
+    }
+}

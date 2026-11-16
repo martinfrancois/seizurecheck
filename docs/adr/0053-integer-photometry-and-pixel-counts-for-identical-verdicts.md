@@ -8,6 +8,12 @@ informed: [martinfrancois, Future maintainers and coding agents working on this 
 
 # Integer photometry and pixel counts keep verdicts identical on every platform
 
+Narrowed by [ADR 0210](0210-red-distances-are-compared-on-the-exact-fractions.md): a red distance is
+compared on the exact fractions u' and v' are, in 256 bits, and no longer on u' and v' rounded to
+1/65,536.
+It also measures which way the rounding of luminance errs: both ways, less than one unit for a
+luminance, so less than two for the difference of two that a comparison takes.
+
 ## Context and Problem Statement
 
 A verdict must be the same on x86-64 and ARM64 and on Linux, macOS and Windows. Transfer

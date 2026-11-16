@@ -77,13 +77,13 @@ fn a_brighter_red_against_video_black_fails_under_every_rule_set() {
     assert!(!interpretation_ids(&video, &ISO_9241_391).contains(&"red-against-black-counts"));
 }
 
-// The distance of 0.2. psecheck rounds u' and v' to 1/65,536 and compares the squared distance
-// in square units, where 0.2 lies between 171,798,691 and 171,798,692. 171,798,688 is the
-// largest square distance under it that two points can have, because 689, 690 and 691 are no
-// sum of two squares. On each display one pair below sits at 688 and one at 692, and their
-// distances without any rounding lie on the same side of 0.2. Every colour of the pairs is a
-// saturated red, or a colour with a red share under 0.6, on both displays, and the two states
-// differ by less than 14 cd/m2.
+// The distance of 0.2. Rounded to 1/65,536, u' and v' put 0.2 between 171,798,691 and
+// 171,798,692 square units. 171,798,688 is the largest square distance under it that two
+// rounded points can have, because 689, 690 and 691 are no sum of two squares. On each display
+// one pair below sits at 688 and one at 692. psecheck compares the exact fractions instead, and
+// their distances, with and without the rounding of the lookup tables and the matrix, lie on the
+// same side of 0.2 as the rounded ones. Every colour of the pairs is a saturated red, or a colour
+// with a red share under 0.6, on both displays, and the two states differ by less than 14 cd/m2.
 
 /// ITU-R BT.1702-3, WCAG 2.3.1 and the Trace Center 2024 proposal pass on a BT.1886 display, and
 /// Ofcom and ISO 9241-391 fail on Ofcom's table.
@@ -117,18 +117,17 @@ fn on_ofcoms_table_the_nearest_distances_to_0_2_pass_and_fail() {
 }
 
 #[test]
-#[ignore = "issue 173: a distance just over 0.2 can round to one under it"]
 fn a_distance_just_over_0_2_fails_after_the_rounding() {
-    // On a BT.1886 display (210, 25, 29) and (173, 105, 144) are 0.2000196 apart, and the
-    // rounding makes them 0.1999990 apart, 171,796,986 square units. On Ofcom's table they are
-    // 0.2034 apart.
+    // On a BT.1886 display (210, 25, 29) and (173, 105, 144) are 0.2000196 apart, 0.2000166
+    // from the integer tristimulus values, and rounding u' and v' would make them 0.1999990
+    // apart, 171,796,986 square units. On Ofcom's table they are 0.2034 apart.
     assert_eq!(
         flashing([210, 25, 29], [173, 105, 144]).verdicts(),
         ALL_FAIL
     );
-    // On Ofcom's table (129, 16, 16) and (111, 63, 92) are 0.2000220 apart, and the rounding
-    // makes them 0.1999999, 171,798,548 square units. On a BT.1886 display they are 0.1916
-    // apart.
+    // On Ofcom's table (129, 16, 16) and (111, 63, 92) are 0.2000220 apart, 0.2000189 from the
+    // integer tristimulus values, and rounding would make them 0.1999999, 171,798,548 square
+    // units. On a BT.1886 display they are 0.1916 apart.
     assert_eq!(
         flashing([129, 16, 16], [111, 63, 92]).verdicts(),
         ONLY_OFCOMS_TABLE

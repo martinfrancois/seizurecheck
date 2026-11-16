@@ -256,15 +256,15 @@ const PQ_RED: [u16; 3] = [600, 300, 300];
 
 #[test]
 fn pq_red_flashes_fail_without_a_tier() {
-    // Against `PQ_RED`, (554, 468, 184) is 0.2000002 away on the u'v'
-    // diagram and (554, 460, 408) 0.1999995. Both are within 9 cd/m2 of the
+    // Against `PQ_RED`, (544, 457, 311) is 0.20000012 away on the u'v'
+    // diagram and (552, 466, 211) 0.19999989. Both are within 8 cd/m2 of the
     // red, so no luminance transition happens.
     assert_eq!(
-        flashing_colours(PQ, PQ_RED, [554, 468, 184]),
+        flashing_colours(PQ, PQ_RED, [544, 457, 311]),
         Found::Broke(vec![Broken::RedFlashes])
     );
     assert_eq!(
-        flashing_colours(PQ, PQ_RED, [554, 460, 408]),
+        flashing_colours(PQ, PQ_RED, [552, 466, 211]),
         Found::Nothing
     );
 }

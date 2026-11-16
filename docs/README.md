@@ -92,9 +92,11 @@ How flashes are measured, summed up in the [analysis model](architecture/analysi
 - [ADR 0067](adr/0067-red-detection-keeps-code-values-and-measures-chromaticity-on-demand.md):
   red detection keeps code values and measures chromaticity only where it needs it
 - [ADR 0068](adr/0068-a-red-flash-rule-holds-what-differs-from-the-luminance-rule.md): a red
-  flash rule holds only what differs from the luminance rule
+  flash rule holds only what differs from the luminance rule, narrowed by ADR 0210
 - [ADR 0069](adr/0069-a-result-names-what-the-red-rule-rests-on.md): a result names what the red
   rule rests on
+- [ADR 0210](adr/0210-red-distances-are-compared-on-the-exact-fractions.md): a red distance is
+  compared on the exact fractions u' and v' are, not on their rounding
 - [ADR 0049](adr/0049-flash-area-windows-scale-with-the-frame.md): flash area windows scale with the frame
 - [ADR 0050](adr/0050-nhk-jba-limits-in-candela-with-a-relaxed-tier-and-scene-changes.md): the NHK/JBA limits in cd/m2, the relaxed tier and scene changes
 - [ADR 0051](adr/0051-extended-flashing-warning-at-four-runs-for-80-percent-of-five-seconds.md): the level and span of the extended-flashing warning
@@ -113,7 +115,7 @@ How flashes are measured, summed up in the [analysis model](architecture/analysi
   fields, as not checked
 - [ADR 0193](adr/0193-a-pass-names-its-limits-on-one-page-that-a-test-ties-to-the-code.md): every
   report links one page of what a pass does not cover, and a test ties the page to the code
-- [ADR 0053](adr/0053-integer-photometry-and-pixel-counts-for-identical-verdicts.md): integer photometry and pixel counts
+- [ADR 0053](adr/0053-integer-photometry-and-pixel-counts-for-identical-verdicts.md): integer photometry and pixel counts, narrowed by ADR 0210
 - [ADR 0054](adr/0054-one-pass-core-with-rule-sets-as-data.md): a one-pass core with rule sets as data
 - [ADR 0059](adr/0059-frames-own-their-samples-as-16-bit-values-and-are-checked-once.md): a frame owns 16-bit samples and is checked when it is built
 - [ADR 0058](adr/0058-convert-ycbcr-to-rgb-code-values-of-the-same-depth-and-range.md): Y'CbCr becomes R'G'B' code values of the same depth and range

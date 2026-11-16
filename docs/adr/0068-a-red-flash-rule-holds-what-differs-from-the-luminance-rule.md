@@ -8,6 +8,10 @@ informed: [martinfrancois, Future maintainers and coding agents working on this 
 
 # A red flash rule holds what differs from the luminance rule
 
+Narrowed by [ADR 0210](0210-red-distances-are-compared-on-the-exact-fractions.md): the distance is
+compared on the exact fractions u' and v' are, and its numerator and denominator are 16-bit
+numbers.
+
 ## Context and Problem Statement
 
 A rule set is data ([ADR 0054](0054-one-pass-core-with-rule-sets-as-data.md)), and its rule for

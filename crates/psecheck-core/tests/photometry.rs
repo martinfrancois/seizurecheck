@@ -14,6 +14,7 @@ use psecheck_core::photometry::{
     Chromaticity, LUMINANCE_UNITS_PER_CD_M2, Photometer, PhotometricModel, PhotometryError,
     PhotometryPlanes, PixelPhotometry, SDR_WHITE_CD_M2, SdrVideoDisplay,
 };
+use psecheck_core::rule_set::WCAG_2_3_1;
 
 /// 20 cd/m2, the critical difference of ITU-R BT.1702-3, Ofcom and ISO
 /// 9241-391, and 10% of the maximum relative luminance of WCAG 2.2.
@@ -26,8 +27,6 @@ const BT709_WHITE: Chromaticity = Chromaticity {
     u: 12_966,
     v: 30_693,
 };
-/// 0.2 on the u'v' diagram, squared, times 25: `25 * d^2` against `2^32`.
-const FAR: u64 = 1 << 32;
 
 fn depth(bits: u8) -> BitDepth {
     BitDepth::new(bits).expect("a supported bit depth")
@@ -472,42 +471,32 @@ fn black_of_the_ofcom_table_has_the_chromaticity_of_grey() {
 #[test]
 fn chromaticity_distance_on_both_sides_of_0_2() {
     let photometer = srgb();
-    let chromaticity = |rgb| {
-        photometer
-            .measure(rgb)
-            .chromaticity
-            .expect("the colour has light")
+    let separated = |first, second| {
+        WCAG_2_3_1.red_flash.chromaticity_distance.separates(
+            photometer.chromaticity(first),
+            photometer.chromaticity(second),
+        )
     };
-    let distance = |first, second| chromaticity(first).distance_squared(chromaticity(second));
 
-    let near = distance([139, 50, 50], [60, 132, 132]);
-    let far = distance([101, 34, 34], [9, 63, 63]);
-    let red_to_grey = distance([255, 0, 0], [1, 1, 1]);
-
-    assert_eq!(near, 164_101_288);
-    assert_eq!(far, 181_938_250);
-    assert_eq!(red_to_grey, 287_378_666);
-    assert!(25 * near < FAR);
-    assert!(25 * far > FAR);
-    assert!(25 * red_to_grey > FAR);
+    assert!(!separated([139, 50, 50], [60, 132, 132]));
+    assert!(separated([101, 34, 34], [9, 63, 63]));
+    assert!(separated([255, 0, 0], [1, 1, 1]));
 }
 
 #[test]
 fn chromaticity_distance_is_the_same_in_both_directions() {
-    let red = Chromaticity {
-        u: 29_537,
-        v: 34_268,
-    };
-
-    assert_eq!(red.distance_squared(BT709_WHITE), 287_378_666);
-    assert_eq!(BT709_WHITE.distance_squared(red), 287_378_666);
-    assert_eq!(
-        Chromaticity { u: 0, v: 0 }.distance_squared(Chromaticity {
-            u: 65_535,
-            v: 65_535
-        }),
-        8_589_672_450
-    );
+    let photometer = srgb();
+    let distance = WCAG_2_3_1.red_flash.chromaticity_distance;
+    for (one, other) in [
+        ([139, 50, 50], [60, 132, 132]),
+        ([101, 34, 34], [9, 63, 63]),
+    ] {
+        let (one, other) = (photometer.chromaticity(one), photometer.chromaticity(other));
+        assert_eq!(
+            distance.separates(one, other),
+            distance.separates(other, one)
+        );
+    }
 }
 
 /// Red, green and blue at nominal white of a narrow-range 10-bit signal:

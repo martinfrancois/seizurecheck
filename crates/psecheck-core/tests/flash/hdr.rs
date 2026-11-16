@@ -182,15 +182,23 @@ fn hlg_12_bit_20_cd_m2_above_black() {
 const PQ_RED: [u16; 3] = [600, 300, 300];
 
 /// The red share and the chromaticity come from the content's own
-/// primaries (ADR 0048). Against `PQ_RED`, (554, 468, 184) is 0.2000002
-/// away on the u'v' diagram and (554, 460, 408) 0.1999995. Both are within
-/// 9 cd/m2 of the red, so no luminance transition happens.
+/// primaries (ADR 0048). Against `PQ_RED`, (544, 457, 311) is 0.20000012
+/// away on the u'v' diagram and (552, 466, 211) 0.19999989. Both are within
+/// 8 cd/m2 of the red, so no luminance transition happens.
 #[test]
 fn pq_red_flash_on_both_sides_of_a_distance_of_0_2_in_bt2020_primaries() {
-    let far = video(PQ, 10, PQ_RED, [554, 468, 184]);
+    let far = video(PQ, 10, PQ_RED, [544, 457, 311]);
     assert_eq!(far.verdicts(), ALL_FAIL);
     assert_eq!(far.kinds(), all_fail_for(&[FlashKind::Red]));
-    assert_eq!(colours(PQ, PQ_RED, [554, 460, 408]), ALL_PASS);
+    assert_eq!(colours(PQ, PQ_RED, [552, 466, 211]), ALL_PASS);
+}
+
+/// (554, 460, 408) is 0.2000082 from `PQ_RED`. Rounded to 1/65,536, u' and
+/// v' put it 0.1999995 away, under the limit, see
+/// `docs/adr/0210-red-distances-are-compared-on-the-exact-fractions.md`.
+#[test]
+fn a_pq_red_flash_just_over_0_2_fails_where_rounding_would_pass_it() {
+    assert_eq!(colours(PQ, PQ_RED, [554, 460, 408]), ALL_FAIL);
 }
 
 /// The same code values in BT.709 primaries are 0.149 apart, too close for a
