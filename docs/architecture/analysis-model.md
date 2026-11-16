@@ -5,15 +5,17 @@ verdict. This page is the design the analysis code in `psecheck-core` implements
 implement the analysis from it, or audit the code against it, with no other source than the
 standards themselves.
 
-Status: design, written before the analysis code. `psecheck-core` implements the luminance flashes
-and the red flashes of ITU-R BT.1702-3, Ofcom, ISO 9241-391, WCAG 2.3.1, the Trace Center 2024
-proposal and the NHK/JBA guideline on SDR and HDR content, with the viewing condition and the
-windows, under the NHK/JBA guideline the relaxed tier with its warning and the scene changes, and
-under ITU-R, Ofcom and ISO the warning for extended flashing. A throwaway prototype tested every
-choice on this page that Trace's test media can test.
-[Trace test media](../research/trace-test-media.md) holds the results. Regular patterns are out of
-scope here and have their own page, the [pattern model](pattern-model.md); the section on the shape
-of the core says what this design leaves ready for them.
+Status: written as the design before the analysis code, and corrected against the code since.
+`psecheck-core` implements the luminance flashes and the red flashes of ITU-R BT.1702-3, Ofcom, ISO
+9241-391, WCAG 2.3.1, the Trace Center 2024 proposal and the NHK/JBA guideline on SDR and HDR
+content, with the viewing condition and the windows, under the NHK/JBA guideline the relaxed tier
+with its warning and the scene changes, and under ITU-R, Ofcom and ISO the warning for extended
+flashing. A throwaway prototype, which is not in the repository, tested every choice on this page
+that Trace's test media can test. [Trace test media](../research/trace-test-media.md) holds its
+results. The Trace tests in `crates/psecheck-core/tests/flash/trace.rs` check the same choices on
+the code of today. Regular patterns are out of scope here and have their own page, the
+[pattern model](pattern-model.md); the section on the shape of the core says what this design
+leaves ready for them.
 
 What each standard says, clause by clause, is in the digests under [standards](../standards/).
 The published sources for each gap are in
@@ -56,12 +58,27 @@ frame (code values, timestamp, colour description)
   -> counting                 per pixel, per detector: runs of transitions in the last second
   -> flash area               per rule set: which pixels exceed the limit, and how much area
   -> events                   per rule set: failures and warnings with time, place and numbers
-  -> verdict                  per rule set: fail if any failure, else pass
+  -> verdict                  per rule set: fail if any failure, else pass, and the verdict
+                               under the lenient readings psecheck evaluates
 ```
 
-Three stages before photometry exist as named places in the pipeline and do nothing yet:
-de-interlacing, spatial pre-filtering and motion compensation.
-[Open points](#open-points-for-measurement-on-real-footage) says why.
+Three stages before photometry are places in this design that the code does not have:
+de-interlacing, spatial pre-filtering and motion compensation. No stage, type or function stands
+for them; the comment on `Analyzer::push` says where they would go.
+[Open points](#open-points-for-measurement-on-real-footage) says why they are open.
+
+The verdict under the lenient readings is the verdict with each lenient reading that psecheck
+evaluates read in place of the one it applies, all together
+([ADR 0165](../adr/0165-a-failure-says-which-interpretations-it-rests-on.md)). It never changes
+the verdict. [Shape of the core](#shape-of-the-core) says what a failure holds for it.
+
+Colour conversion, photometry, detection, counting and the flash area of the whole frame run on
+bands of 16 rows, and so do the sums over the whole frame that admission and the windows need
+([ADR 0181](../adr/0181-sums-over-the-whole-frame-are-counted-on-the-bands-and-carried-down.md))
+and the pattern detector's per-pixel steps
+([ADR 0182](../adr/0182-the-pattern-detectors-per-pixel-steps-run-on-the-bands.md)).
+[Numbers and determinism](#numbers-and-determinism) says how the bands keep a result the same on
+any number of threads.
 
 A **photometric model** maps stored colour values to screen luminance and chromaticity. Rule sets
 that share a photometric model share its output. A **detector** is one combination of photometric
@@ -323,7 +340,7 @@ What decided each part:
   expects a pass. Counting a run while any member is inside the window agrees with 126 of 138.
   Dating by the last member agrees on the broadcast sets but fails
   `trace24_30fps_area_combo01/04m90c032_04n10f037`.
-- The one-second window is half open (step 1b). Seven runs spanning exactly 1.000 s pass,
+- The counting window is half open (step 1b). Seven runs spanning exactly 1.000 s pass,
   seven spanning 29 frames at 30 frames per second fail: Trace's `c` patterns put the seventh
   transition 30 frames after the first, the `f` patterns 29. A closed window agrees with 108 of
   138.
@@ -776,9 +793,13 @@ smaller square never does. The balance test keeps fine detail that flashes in on
 as thin lines. A uniformly flashing area has `down = 0` and is never dropped, also at its edge, so
 Trace's WCAG area sets are unaffected.
 
-A prototype on synthetic frames at `k = 1`, in which every pixel has a transition: checkerboards
-with squares of 1, 2 and 3 pixels lose every transition, squares of 4 to 8 pixels keep every one,
-and white noise keeps about 14%. The balance test alone would also drop squares of 4 pixels, which
+A prototype, which is not in the repository, on synthetic frames at `k = 1`, in which every pixel
+has a transition: checkerboards with squares of 1, 2 and 3 pixels lose every transition, squares of
+4 to 8 pixels keep every one, and white noise keeps about 14%. Today
+`checkerboards_with_squares_of_1_to_3_pixels_do_not_count_under_wcag` and
+`checkerboards_with_squares_of_4_and_5_pixels_count_in_full` in
+`crates/psecheck-core/tests/flash/fine_patterns.rs` hold the checkerboards; no test holds the
+share of white noise. The balance test alone would also drop squares of 4 pixels, which
 is why the block test exists. The limit of 1/4 has no published source and goes to measurement on
 the reference set.
 
@@ -880,9 +901,11 @@ Detector         photometric model + critical difference + lookback + merge inte
 Analyzer         new(rule sets, viewing condition, first frame's description)
                  push(frame) -> () or an error
                  finish() -> Analysis or an error
-Analysis         per rule set: verdict, provisional flag, analysis version,
+Analysis         per rule set: verdict, verdict under the lenient readings, provisional flag,
+                 analysis version,
                  failures (clause, kind, start, end, count, area in pixels and as a share,
-                           window position, limit), warnings, interpretations relied on,
+                           window position, limit, lenient outcome), warnings,
+                 interpretations relied on,
                  plus the viewing condition and the colour description used
 ```
 
@@ -895,12 +918,14 @@ What the code has of this today, and where it differs:
   area limit to each transition and fails on any pixel over the count, every other rule set
   compares the flash area with its limit, on the whole frame or in every window.
 - `push` refuses a frame of another format, another time base or a timestamp that does not rise,
-  and leaves the analysis as it was. `finish` refuses a video without frames, which gets no
-  verdict.
+  and leaves the analysis as it was. It also refuses the frame after frame 2^30 - 1, because a run
+  stores its frame number in 30 bits (`AnalysisError::TooManyFrames`). `finish` refuses a video
+  without frames, which gets no verdict.
 - The detector is three kinds of stage: photometry per photometric model, detection per
   photometric model, lookback and critical difference or chromaticity distance, and counting per
-  detection, limit, ring size, merge interval and admission rule. Luminance and red each have
-  their detection and counting stages.
+  detection, transition limit, merge interval and admission rule. One ring, as long as the
+  highest limit needs, serves every limit of every rule set that counts in a stage. Luminance and
+  red each have their detection and counting stages.
 - The relaxed tier and the scene changes of the NHK/JBA guideline are evaluated per rule set:
   the scene changes after detection, the tier after counting. The tier reads the eleven-place
   rings of the guideline's luminance transitions and keeps the strength of each pixel's newest
@@ -927,16 +952,31 @@ What the code has of this today, and where it differs:
   it measured, so a report can say which display a verdict assumed. A file with wrong tags is
   measured as its tags say: PQ content without tags is read as SDR video.
 - A failure names the limit it breaks: the flash limit, one of the three limits of the relaxed
-  tier, or the limit on scene changes. A result lists warnings, so far only for a pass through
-  the relaxed tier
-  ([ADR 0087](../adr/0087-a-failure-names-the-limit-it-breaks-and-a-pass-through-a-tier-is-a-warning.md)).
+  tier, or the limit on scene changes. A result lists warnings: a pass through the relaxed tier
+  ([ADR 0087](../adr/0087-a-failure-names-the-limit-it-breaks-and-a-pass-through-a-tier-is-a-warning.md))
+  and [extended flashing](#extended-flashing).
 - A result lists the interpretations it relied on: those of the content's kind, the merge of fast
   flashes only when a run merged, the rule for the frame before only when two frames were
   more than 66 ms apart, the rule for red against black only when a red transition against
   black was found
   ([ADR 0069](../adr/0069-a-result-names-what-the-red-rule-rests-on.md)), the scaled window or
-  the square of a stated screen, whichever sized the window, and the fine pattern test only when
-  it dropped a transition.
+  the square of a stated screen, whichever sized the window, the fine pattern test only when
+  it dropped a transition, the rules of the relaxed tier only when the tier decided, the start
+  of the tier's duration only when a pixel had more transitions in the tier's first second than
+  its ring keeps, and that motion counts as flashing only when enough of a failure's
+  transitions balance ([balanced transitions](#balanced-transitions-of-a-failure)).
+- A failure says which interpretations it rests on: `Failure::lenient` holds the lenient readings
+  that each remove it alone, which the result names in `rests_on`, and whether the lenient readings
+  the rule set evaluates remove it together. The result gives the verdict under those readings in
+  `verdict_under_lenient_readings`. psecheck evaluates eight lenient readings, the variants of
+  `LenientReading`: four for flashes (leading edges far enough apart, a direction that never
+  expires, no red rule, and the relaxed tier's duration from the oldest run) and four for patterns.
+  Every other interpretation is classed as having no lenient reading to test, as needing a stage of
+  the analysis run a second time, or as already applying the more lenient reading. To evaluate them,
+  a run carries a bit for whether it started after a pause, a counting stage of Ofcom keeps the
+  newest close pair of leading edges per direction, and the relaxed tier keeps whether its newest
+  strong run started after a pause
+  ([ADR 0165](../adr/0165-a-failure-says-which-interpretations-it-rests-on.md)).
 
 - `psecheck-core` takes frames and knows nothing about files or FFmpeg. The decoder crate turns a
   file into frames with exact timestamps and the colour description.
@@ -944,12 +984,16 @@ What the code has of this today, and where it differs:
   second, three at 60, seven at 120), the same for the red and black flags and the chromaticity, and
   per kind the last transition and the run ring. The code keeps one frame more than the lookback
   reached, because the time of the next frame is not known, keeps the R'G'B' code values in place
-  of the chromaticity, and stores a run as a frame number. At 30 frames per second that is 18
+  of the chromaticity, and stores a run as its frame number shifted left by two, with a bit for
+  its direction and one for whether it started after a pause. At 30 frames per second that is 18
   bytes per pixel for the code values, 15 per photometric model for luminance and the
   saturated-red flag, 1 per detection stage and 32 per counting stage: seven ring places of 4
   bytes and 4 for the last transition
   ([ADR 0065](../adr/0065-run-rings-hold-frame-numbers-in-one-plane-per-ring-place.md),
   [ADR 0067](../adr/0067-red-detection-keeps-code-values-and-measures-chromaticity-on-demand.md)).
+  A counting stage that Ofcom's rule set uses keeps 8 bytes per pixel more for its close pairs
+  of leading edges ([ADR 0165](../adr/0165-a-failure-says-which-interpretations-it-rests-on.md)).
+  The totals and the measured figures below come from builds before that change.
 - Admission and windows add to that: 1 byte per pixel and counting stage for the admitted
   transitions of a frame, 1 byte per pixel for each frame a synchrony gate holds, two at 30
   frames per second for each of the two kinds, and 12 bytes per pixel for three integral images
@@ -963,28 +1007,31 @@ What the code has of this today, and where it differs:
   adds its system gamma table of 256 KiB once per analysis.
 - Time per 1920 by 1080 frame with all five rule sets, measured like the table in ADR 0065 with
   `cargo run --release -p psecheck-core --example analysis_speed` on one core of a shared x86-64
-  machine: 27 ms for a still picture, 129 ms when the whole frame flashes between black and
+  machine, on the code of the commit that added these lines, before the NHK/JBA guideline:
+  27 ms for a still picture, 129 ms when the whole frame flashes between black and
   white, 279 ms between black and red and 302 ms for new noise in every frame, on sRGB content.
   SDR video takes 25, 85, 224 and 305 ms. The machine ran other work at the time: the same run
   measured ITU-R, Ofcom and ISO together at 15, 56, 128 and 126 ms, about twice their figures in
   ADR 0067, so the five rule sets take 1.8 to 2.4 times as long as those three. The peak memory
   was 624 MB and 784 MB. On noise every pixel goes through the fine pattern test or the gate at
-  every frame.
+  every frame. The same command measures the code of today, and
+  [Performance](../performance.md) holds newer figures.
 - 10-bit PQ and HLG content with all five rule sets, in one run on the same machine at a load
   of about 2.5: 18.9 and 20.6 ms for a still picture, 76.0 and 77.6 ms when the whole frame
   flashes between black and white, 174.9 and 175.4 ms between black and red, and 312.0 and
   273.3 ms for noise. 10-bit SDR video took 24.2, 81.7, 222.0 and 288.7 ms in the same run. HDR
   content has one photometry stage where SDR video has two, so it is no slower apart from noise
   under PQ. The peak memory was 688 MB, against 784 MB for 10-bit SDR video.
-- The NHK/JBA guideline adds 62 bytes per pixel to that, 129 MB for 1920 by 1080: a detection
+- The NHK/JBA guideline adds 63 bytes per pixel to that, 131 MB for 1920 by 1080: a detection
   stage of its own with the luminance each transition is measured against (1 and 4), a counting
   stage with eleven ring places for its luminance transitions (48, and 1 for the admitted
-  transitions), and the strength of each pixel's runs (8). Its red flashes share the stages of
-  ITU-R BT.1702-3, and on PQ and HLG content its luminance transitions share ITU-R's detection
-  stage too, so it adds 61 bytes per pixel there
+  transitions), and the strength of each pixel's runs (9, with the byte ADR 0165 added). Its red
+  flashes share the stages of ITU-R BT.1702-3, and on PQ and HLG content its luminance
+  transitions share ITU-R's detection stage too, so it adds 62 bytes per pixel there
   ([ADR 0086](../adr/0086-a-relaxed-tier-measures-strength-and-duration-from-the-run-rings.md)).
-  Measured in turn with the five others, all six hold 745 MB on sRGB content, 905 MB on SDR
-  video and 807 MB on PQ content, against 623, 782 and 687 MB, and take up to 1.35 times as
+  Measured in turn with the five others, on the code of ADR 0086, before that byte, all six hold
+  745 MB on sRGB content, 905 MB on SDR video and 807 MB on PQ content, against 623, 782 and
+  687 MB, and take up to 1.35 times as
   long: 21 ms for a still picture, 106 ms when the whole frame flashes between black and white,
   216 ms between black and red and 288 ms for noise on sRGB content. The five others take about
   a tenth to a quarter longer than before the guideline's change on frames in which every pixel
@@ -1013,7 +1060,7 @@ one stage or one number.
 
 | Open point | Where it lives | State until measured |
 | --- | --- | --- |
-| Camera motion: a pan across a high-contrast edge makes per-pixel transitions | motion compensation stage before photometry | stage does nothing; a candidate that drops transitions which balance inside a box was measured and not adopted, because it passes lights that are lit in turn and coarse noise ([ADR 0140](../adr/0140-motion-stays-in-the-flash-count.md), [motion prototype](../research/motion-prototype.md)); a second one, a shift test with a return test, keeps what flashes failing and was not adopted, because it changes one harmless clip under the broadcast rule sets for eleven chosen values without a source ([ADR 0156](../adr/0156-a-shift-test-with-a-return-test-is-not-adopted-either.md), [motion, second attempt](../research/motion-second-attempt.md)); a third one, one shift for the whole picture, passes flashes that the tests pin in every form it took and was not adopted ([ADR 0178](../adr/0178-one-shift-for-the-whole-picture-is-not-adopted-either.md), [motion, third attempt](../research/motion-third-attempt.md)); a failure says how many of its transitions balance and, from an eighth on, names that motion counts as flashing ([ADR 0158](../adr/0158-a-luminance-flash-failure-says-how-many-of-its-transitions-balance.md)); a patch that flashes while it moves fast enough passes, and every report names flashes on a moving object as not checked ([ADR 0159](../adr/0159-the-report-names-moving-flashes-and-interlaced-fields-as-not-checked.md)) |
+| Camera motion: a pan across a high-contrast edge makes per-pixel transitions | motion compensation stage before photometry | the code has no such stage; a candidate that drops transitions which balance inside a box was measured and not adopted, because it passes lights that are lit in turn and coarse noise ([ADR 0140](../adr/0140-motion-stays-in-the-flash-count.md), [motion prototype](../research/motion-prototype.md)); a second one, a shift test with a return test, keeps what flashes failing and was not adopted, because it changes one harmless clip under the broadcast rule sets for eleven chosen values without a source ([ADR 0156](../adr/0156-a-shift-test-with-a-return-test-is-not-adopted-either.md), [motion, second attempt](../research/motion-second-attempt.md)); a third one, one shift for the whole picture, passes flashes that the tests pin in every form it took and was not adopted ([ADR 0178](../adr/0178-one-shift-for-the-whole-picture-is-not-adopted-either.md), [motion, third attempt](../research/motion-third-attempt.md)); a failure says how many of its transitions balance and, from an eighth on, names that motion counts as flashing ([ADR 0158](../adr/0158-a-luminance-flash-failure-says-how-many-of-its-transitions-balance.md)); a patch that flashes while it moves fast enough passes, and every report names flashes on a moving object as not checked ([ADR 0159](../adr/0159-the-report-names-moving-flashes-and-interlaced-fields-as-not-checked.md)) |
 | Film grain and compression noise | spatial pre-filter stage; a tolerance in the new-extreme test of the detector | no filter, tolerance 0 |
 | Interlaced video | de-interlacing stage; ITU-R Annex 3 says to de-interlace first | frames are analysed as decoded, both fields woven into one picture; the report names flashes between the fields as not checked ([ADR 0159](../adr/0159-the-report-names-moving-flashes-and-interlaced-fields-as-not-checked.md)) |
 | Spatial pre-filtering in general | spatial pre-filter stage | none; a blur would move Trace's WCAG area results across the limit |
@@ -1034,9 +1081,11 @@ The test generator needs definitions for each, on both sides of the limit:
    160 cd/m2 under ITU-R, Ofcom and ISO.
 4. Frame rates other than 30: 24, 24,000/1,001, 25, 30,000/1,001, 50, 60 and variable frame
    times for every limit that counts or times, as the table in the
-   [reference set](../reference-set/README.md#synthetic-threshold-tests) shows. The one-second
-   window and the 66 ms lookback also need 120 frames per second and one Matroska file with a
-   1 ms time base.
+   [reference set](../reference-set/README.md#synthetic-threshold-tests) shows. At 120 frames per
+   second only the 66 ms lookback has a test on each side of its limit; the counting window has
+   a failing test there and no passing one. 59.94 frames per second has no test. The Matroska
+   fixture with a 1 ms time base, `h264-ntsc-1ms.mkv`, has its frame times checked and no test
+   takes a verdict from it.
 5. Fast flashes at 144 and 240 frames per second for ISO and the Trace proposal, and a fast burst
    between slow flashes.
 6. SDR video in BT.709 with narrow range at 8 and 10 bit, for BT.1886 under ITU-R and the table
