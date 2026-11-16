@@ -72,6 +72,11 @@ stay pinned. Run it before a release, and when a change could move a failure int
 file that no range covers. When a whole-file run shows a new failing span, give it a range.
 [ADR 0155](../adr/0155-the-real-footage-check-reads-time-ranges-side-by-side.md) records why.
 
+A file with time ranges is checked whole only by a run with `--whole-file`, so its whole-file
+result is recorded on demand and can lag behind its ranges. A change that raises an analysis
+version and records the ranges leaves that result at the older version, and a run without
+`--whole-file` does not report it.
+
 ### When the results change
 
 A change to the analysis can move a verdict on real footage. The task then fails and prints each
