@@ -7,8 +7,9 @@ use psecheck_core::analysis::{RuleSetResult, Verdict};
 use psecheck_core::pattern::PatternKind;
 use psecheck_core::rule_set::{ISO_9241_391, ITU_R_BT1702_3, NHK_JBA_2020, OFCOM_ANNEX_1, RuleSet};
 use psecheck_testgen::pattern::{Motion, Pattern, Shape};
+use psecheck_testgen::{PAL, THIRTY};
 
-use crate::support::{Layered, layer, upright_stripes};
+use crate::support::{Layered, layer, rect, upright_stripes};
 
 /// What the lenient readings do to one pattern failure: its kind, the ids of the
 /// interpretations it rests on, and whether all evaluated readings together remove it.
@@ -120,6 +121,62 @@ fn a_pattern_over_less_than_half_of_the_frame_rests_on_nhk_jbas_numbers_too() {
             Verdict::Pass
         )]
     );
+}
+
+/// Upright stripes with a period of 20 pixels over `shape`, on a grey of 128, 43 cd/m2 at the
+/// sRGB peak of 200 cd/m2, which differs critically from both stripes, so that the pattern's
+/// pixels are exactly the rectangle, as in `tile_edges.rs`. Still for 16 frames at `fps`.
+fn stripes_on_grey(shape: Shape, fps: [u32; 2]) -> Layered {
+    let grey = Pattern::Flat {
+        grey: 128,
+        light: 0,
+        dark: 0,
+    };
+    Layered {
+        fps,
+        ..Layered::half_hd(
+            16,
+            vec![
+                layer(grey, Shape::Full, None),
+                layer(upright_stripes(20, 255, 0), shape, None),
+            ],
+        )
+    }
+}
+
+#[test]
+fn a_pattern_over_exactly_half_of_the_frame_rests_on_nhk_jbas_numbers_and_one_over_half_not() {
+    // The frame has 518,400 pixels. 720 x 360 from column 120 and row 90 are 259,200 pixels,
+    // exactly half, which is not most of the screen. 747 x 347 from column 107 and row 97 are
+    // 259,209, the fewest pixels over half of any rectangle that keeps 90 pixels or more from
+    // each edge of the frame, so that grey surrounds the pattern on every side, as in
+    // `tile_edges.rs`. Each stripe the rectangles cut keeps 3 pixels or more. The area is one
+    // frame's pixels, so the frame rate cannot move the limit, and 25 frames per second gives
+    // what 30 gives.
+    for fps in [THIRTY.array(), PAL.array()] {
+        let rests_on =
+            |x, y, w, h| under(|| stripes_on_grey(rect(x, y, w, h), fps), &[NHK_JBA_2020]);
+        assert_eq!(
+            rests_on(120, 90, 720, 360),
+            [(
+                vec![(
+                    PatternKind::Stationary,
+                    vec![FOUR_RULE_SETS, NHK_JBA_NUMBERS],
+                    true
+                )],
+                Verdict::Pass
+            )],
+            "{fps:?}"
+        );
+        assert_eq!(
+            rests_on(107, 97, 747, 347),
+            [(
+                vec![(PatternKind::Stationary, vec![FOUR_RULE_SETS], true)],
+                Verdict::Pass
+            )],
+            "{fps:?}"
+        );
+    }
 }
 
 #[test]
