@@ -216,6 +216,13 @@ one frame after the frame before instead, by the decoding times the file gives. 
 the placed frames as an interpretation.
 _Avoid_: Repaired frame, fixed timestamp
 
+**Cut recording**:
+An MPEG-1 or MPEG-2 video that was cut out of a longer stream, as a capture of a broadcast is:
+it starts inside a sequence, before its first sequence header, or stops inside its last
+picture. Where psecheck can tell the cut from damage, it analyses the whole pictures between
+the cuts, and a verdict lists what was left out at each end as an interpretation.
+_Avoid_: Damaged file, truncated file, partial file
+
 **Evidence note**:
 A statement that a limit's number has little published evidence behind it, kept with the limit so
 that a report prints it wherever a verdict rests on that limit. It is not an interpretation: the

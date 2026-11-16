@@ -635,6 +635,59 @@ fn every_verdict_lists_b_pictures_decoded_on_the_word_of_a_closed_group() {
 }
 
 #[test]
+fn what_was_left_out_of_a_cut_mpeg_recording_is_an_interpretation_of_every_verdict() {
+    let output = psecheck([
+        "--json".as_ref(),
+        "-".as_ref(),
+        fixture("cut-at-both-ends.ts").as_os_str(),
+    ]);
+
+    assert!(
+        matches!(output.status.code(), Some(0 | 1)),
+        "{}",
+        stderr(&output)
+    );
+    let titles = [
+        (
+            "start-of-a-cut-recording-left-out",
+            "The MPEG video starts inside a sequence, as a recording cut out of a longer stream \
+             does. psecheck left out the first packet of the video, up to its first sequence \
+             header, and did not analyse it: the file does not hold what decoding it takes. A \
+             player may show pictures from it. The times of this report count from the first \
+             frame analysed.",
+        ),
+        (
+            "b-pictures-before-the-first-i-picture-left-out",
+            "1 B picture of the MPEG video is shown before the first I picture that was decoded \
+             and predicts from a picture before it, which the file does not hold or psecheck \
+             left out. FFmpeg does not decode it, so psecheck did not analyse it. A player may \
+             show it.",
+        ),
+        (
+            "cut-last-picture-left-out",
+            "The last picture the MPEG video stores stops before its last row, as in a \
+             recording that stops inside a picture. psecheck left it out and did not analyse \
+             it. A player may show the part of it the file holds. If it is a B picture, a \
+             player shows it before the last frame analysed.",
+        ),
+    ];
+    for entry in json(&output)["rule_sets"].as_array().expect("a list") {
+        let interpretations = entry["interpretations"]
+            .as_array()
+            .expect("a list of interpretations");
+        for (id, title) in titles {
+            let found = interpretations
+                .iter()
+                .find(|interpretation| interpretation["id"] == id)
+                .unwrap_or_else(|| panic!("{} lacks {id}", entry["id"]));
+            // The other reading analyses what was left out, which psecheck does not decode.
+            assert_eq!(found["lenient_reading"], "not_evaluated");
+            assert_eq!(found["title"], title);
+        }
+    }
+}
+
+#[test]
 fn a_second_video_stream_has_no_lenient_reading() {
     // Another stream is another video, not another reading of this one.
     let output = psecheck([

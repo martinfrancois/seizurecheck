@@ -185,16 +185,6 @@ fn zeros_from_the_middle_of_a_picture_to_the_middle_of_the_next_are_refused() {
 }
 
 #[test]
-fn a_stream_cut_short_after_zero_stuffing_is_refused_for_the_cut() {
-    // The zero bytes after the picture before the last wait for the last picture, which stops
-    // in its first slice. The file is refused for the cut, not for the zero bytes.
-    assert_eq!(
-        damage("damaged-constant-bit-rate-cut-in-the-last-picture.m2v"),
-        "the last macroblock row of a picture has no slice: the picture is cut short"
-    );
-}
-
-#[test]
 fn a_picture_overwritten_with_zeros_is_refused() {
     // The zeros follow the last slice of the picture before. Neither the numbers of the pictures
     // shown after them nor the next group's time code count on.
@@ -205,7 +195,6 @@ fn a_picture_overwritten_with_zeros_is_refused() {
         "damaged-zeros-for-the-last-picture-of-a-group.m1v",
         "damaged-zeros-for-a-whole-group.m1v",
         "damaged-zeros-for-two-pictures.m1v",
-        "damaged-zeros-for-the-last-picture.m1v",
         // The time code counts what is left, but the B picture after the zeros would be shown
         // before the I picture that its temporal reference puts first.
         "damaged-zeros-and-a-matching-time-code-before-a-b-picture.m1v",

@@ -46,6 +46,9 @@ pub fn interpretations(
     }
     found.extend(zero_stuffing(notes));
     found.extend(decoded_on_the_word_of_a_closed_group(notes));
+    found.extend(left_out_at_the_start(notes));
+    found.extend(b_pictures_left_out(notes));
+    found.extend(last_picture_left_out(notes));
     if notes.transparent_frames > 0 {
         found.push(interpretation(
             "transparent-pixels-on-a-white-backdrop",
@@ -250,6 +253,75 @@ fn decoded_on_the_word_of_a_closed_group(notes: &Notes) -> Option<Interpretation
     })
 }
 
+/// The record that decides what psecheck leaves out of an MPEG recording cut out of a longer
+/// stream, which each interpretation of what was left out points to.
+const CUT_RECORDINGS_RECORD: &str =
+    "docs/adr/0198-an-mpeg-recording-cut-out-of-a-longer-stream-is-analysed-between-its-cuts.md";
+
+/// The packets left out at the start of an MPEG video that starts inside a sequence.
+fn left_out_at_the_start(notes: &Notes) -> Option<Interpretation> {
+    let packets = notes.packets_before_the_first_sequence_header;
+    let (the_first, them) = if packets == 1 {
+        ("the first packet".to_owned(), "it")
+    } else {
+        (format!("the first {packets} packets"), "them")
+    };
+    (packets > 0).then(|| {
+        interpretation(
+            "start-of-a-cut-recording-left-out",
+            "the start of the MPEG video left out up to its first sequence header",
+            format!(
+                "The MPEG video starts inside a sequence, as a recording cut out of a longer \
+                 stream does. psecheck left out {the_first} of the video, up to its first \
+                 sequence header, and did not analyse {them}: the file does not hold what \
+                 decoding {them} takes. A player may show pictures from {them}. The times of \
+                 this report count from the first frame analysed."
+            ),
+            CUT_RECORDINGS_RECORD,
+        )
+    })
+}
+
+/// The B pictures at the start of an MPEG video that FFmpeg left out.
+fn b_pictures_left_out(notes: &Notes) -> Option<Interpretation> {
+    let pictures = notes.b_pictures_without_a_forward_reference;
+    let (are, predict, them) = if pictures == 1 {
+        ("is", "predicts", "it")
+    } else {
+        ("are", "predict", "them")
+    };
+    (pictures > 0).then(|| {
+        interpretation(
+            "b-pictures-before-the-first-i-picture-left-out",
+            "the B pictures shown before the first I picture of the MPEG video left out",
+            format!(
+                "{} of the MPEG video {are} shown before the first I picture that was decoded \
+                 and {predict} from a picture before it, which the file does not hold or \
+                 psecheck left out. FFmpeg does not decode {them}, so psecheck did not analyse \
+                 {them}. A player may show {them}.",
+                count(pictures, "B picture", "B pictures"),
+            ),
+            CUT_RECORDINGS_RECORD,
+        )
+    })
+}
+
+/// The last picture of an MPEG video that was left out because it is cut short.
+fn last_picture_left_out(notes: &Notes) -> Option<Interpretation> {
+    notes.last_picture_cut_short.then(|| {
+        interpretation(
+            "cut-last-picture-left-out",
+            "the last picture of the MPEG video left out because it is cut short",
+            "The last picture the MPEG video stores stops before its last row, as in a \
+             recording that stops inside a picture. psecheck left it out and did not analyse \
+             it. A player may show the part of it the file holds. If it is a B picture, a \
+             player shows it before the last frame analysed."
+                .to_owned(),
+            CUT_RECORDINGS_RECORD,
+        )
+    })
+}
+
 /// What the report says of B pictures decoded on the word of `closed_gop`.
 fn closed_gop_title(pictures: u64) -> String {
     let (them, their, they_are) = if pictures == 1 {
@@ -375,6 +447,9 @@ mod tests {
                 first_byte: Some(8),
             }),
             closed_gop_pictures: 9,
+            packets_before_the_first_sequence_header: 10,
+            b_pictures_without_a_forward_reference: 11,
+            last_picture_cut_short: true,
         }
     }
 
@@ -391,6 +466,9 @@ mod tests {
                 "frame-delays-rounded",
                 "zero-bytes-read-as-stuffing",
                 "closed-gop-flag-taken-at-its-word",
+                "start-of-a-cut-recording-left-out",
+                "b-pictures-before-the-first-i-picture-left-out",
+                "cut-last-picture-left-out",
                 "transparent-pixels-on-a-white-backdrop",
                 "animated-image-repeated-as-a-loop",
                 "frames-in-another-field-order",
@@ -511,6 +589,72 @@ mod tests {
             "2 B pictures at the start of the MPEG video were decoded without the picture \
              before them, because their group of pictures is marked closed. psecheck does not \
              read how the pictures are coded, so it did not check that mark."
+        );
+    }
+
+    #[test]
+    fn what_was_left_out_at_the_ends_of_a_cut_recording_is_said() {
+        let title = |notes: Notes, id: &str| {
+            found(&notes, &Options::default())
+                .into_iter()
+                .find(|interpretation| interpretation.id == id)
+                .expect("what was left out is an interpretation")
+                .title
+        };
+        let start = |packets| Notes {
+            packets_before_the_first_sequence_header: packets,
+            ..Notes::default()
+        };
+        assert_eq!(
+            title(start(1), "start-of-a-cut-recording-left-out"),
+            "The MPEG video starts inside a sequence, as a recording cut out of a longer stream \
+             does. psecheck left out the first packet of the video, up to its first sequence \
+             header, and did not analyse it: the file does not hold what decoding it takes. A \
+             player may show pictures from it. The times of this report count from the first \
+             frame analysed."
+        );
+        assert_eq!(
+            title(start(12), "start-of-a-cut-recording-left-out"),
+            "The MPEG video starts inside a sequence, as a recording cut out of a longer stream \
+             does. psecheck left out the first 12 packets of the video, up to its first \
+             sequence header, and did not analyse them: the file does not hold what decoding \
+             them takes. A player may show pictures from them. The times of this report count \
+             from the first frame analysed."
+        );
+        let b_pictures = |pictures| Notes {
+            b_pictures_without_a_forward_reference: pictures,
+            ..Notes::default()
+        };
+        assert_eq!(
+            title(
+                b_pictures(1),
+                "b-pictures-before-the-first-i-picture-left-out"
+            ),
+            "1 B picture of the MPEG video is shown before the first I picture that was decoded \
+             and predicts from a picture before it, which the file does not hold or psecheck \
+             left out. FFmpeg does not decode it, so psecheck did not analyse it. A player may \
+             show it."
+        );
+        assert_eq!(
+            title(
+                b_pictures(2),
+                "b-pictures-before-the-first-i-picture-left-out"
+            ),
+            "2 B pictures of the MPEG video are shown before the first I picture that was \
+             decoded and predict from a picture before it, which the file does not hold or \
+             psecheck left out. FFmpeg does not decode them, so psecheck did not analyse them. \
+             A player may show them."
+        );
+        let end = Notes {
+            last_picture_cut_short: true,
+            ..Notes::default()
+        };
+        assert_eq!(
+            title(end, "cut-last-picture-left-out"),
+            "The last picture the MPEG video stores stops before its last row, as in a \
+             recording that stops inside a picture. psecheck left it out and did not analyse \
+             it. A player may show the part of it the file holds. If it is a B picture, a \
+             player shows it before the last frame analysed."
         );
     }
 

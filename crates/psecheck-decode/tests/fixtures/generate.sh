@@ -698,7 +698,9 @@ packets() {
   zeroed "$mpeg1" damaged-zeros-for-the-last-picture-of-a-group.m1v $(packets "$mpeg1" 6)
   zeroed "$mpeg1" damaged-zeros-for-a-whole-group.m1v $(packets "$mpeg1" 3 4 5 6)
   zeroed "$mpeg1" damaged-zeros-for-two-pictures.m1v $(packets "$mpeg1" 5 6)
-  zeroed "$mpeg1" damaged-zeros-for-the-last-picture.m1v $(packets "$mpeg1" 8)
+  # Zeros in place of the last picture of the stream leave a stream that stops one picture
+  # earlier, which gets a verdict without the zeros too.
+  zeroed "$mpeg1" accepted-zeros-for-the-last-picture.m1v $(packets "$mpeg1" 8)
 }
 # Where a start code first begins in a packet of an MPEG video file, counted in bytes from the
 # start of the packet. Arguments: the file, the packet, then the start code as hex digits, prefix
@@ -811,14 +813,13 @@ inserted_at "$mpeg2" "$((offset + second_slice))" "$(run_of 16 000)" \
 encode mpeg2-constant-bit-rate.m2v yuv420p 64x32 9 -c:v mpeg2video -b:v 200k -minrate 200k \
   -maxrate 200k -bufsize 40k -g 4 -bf 1 -sc_threshold 1000000000 -f mpeg2video
 # That file cut in the first slice of its last picture, as a recording that stops in the middle
-# of a picture is. The zero bytes after the picture before then wait for a picture that never
-# comes whole.
+# of a picture is. The zero bytes after the picture before then end the stream that is left.
 constant_rate="$media/mpeg2-constant-bit-rate.m2v"
 first_slice=$(bytes_before "$constant_rate" 8 00000101)
 last_slice=$(bytes_before "$constant_rate" 8 00000102)
 packet "$constant_rate" 8
 truncated "$constant_rate" "$((offset + (first_slice + last_slice) / 2))" \
-  damaged-constant-bit-rate-cut-in-the-last-picture.m2v
+  cut-in-the-last-picture-at-a-constant-bit-rate.m2v
 
 # --- A sequence end code after the last slice of a picture -------------------------------------
 # MPEG-1 and MPEG-2 video end a sequence with the code 00 00 01 B7, which FFmpeg's encoder does
@@ -1092,8 +1093,7 @@ first_group=$(bytes_before "$mpeg1" 0 000001b8)
 
 # --- MPEG-1 and MPEG-2 video outside the set psecheck reads -----------------------------------
 # docs/adr/0186-mpeg-video-gets-a-verdict-only-inside-a-set-psecheck-reads-itself.md has the set.
-# FFmpeg decodes each of the unproven- files here without an error, but for the field picture
-# and the stream that starts inside a sequence.
+# FFmpeg decodes each of the unproven- files here without an error, but for the field picture.
 three_rows_stream="$scratch/three-rows.m2v"
 # Copies a file without some of its bytes. Arguments: the source, the offset and the size of the
 # bytes to leave out, and the name of the copy.
@@ -1137,14 +1137,16 @@ ending_with() {
     head -c 2 /dev/zero
   } >"$media/$6"
 }
-# The last picture of a stream of three macroblock rows without the slice of its last row.
-# FFmpeg's error concealment lets the last row of an MPEG-2 picture with an odd number of rows
-# go missing without an error.
+# The last picture of a stream of three macroblock rows without the slice of its last row, as
+# a recording that stops between two slices is. FFmpeg's error concealment lets the last row of
+# an MPEG-2 picture with an odd number of rows go missing without an error, so psecheck leaves
+# the picture out itself. damaged-last-row-missing-before-a-sequence-end-code.m2v has the same
+# picture where the stream goes on.
 last_row=$(bytes_before "$three_rows_stream" 5 00000103)
 second_row=$(bytes_before "$three_rows_stream" 5 00000102)
 packet "$three_rows_stream" 5
 ending_with "$three_rows_stream" "$((offset + last_row))" /dev/null 0 0 \
-  damaged-last-row-missing.m2v
+  cut-before-the-last-row.m2v
 # The same picture with the slice of its second row written twice in place of the third: FFmpeg
 # counts the macroblocks its slices decode, and the second copy makes up for the missing row.
 ending_with "$three_rows_stream" "$((offset + last_row))" "$three_rows_stream" \
@@ -1155,16 +1157,16 @@ ending_with "$three_rows_stream" "$((offset + last_row))" "$three_rows_stream" \
 first_slice=$(bytes_before "$mpeg2" 8 00000101)
 last_slice=$(bytes_before "$mpeg2" 8 00000102)
 packet "$mpeg2" 8
-truncated "$mpeg2" "$((offset + (first_slice + last_slice) / 2))" \
-  damaged-cut-in-the-last-picture.m2v
+cut_in_the_last_picture=$((offset + (first_slice + last_slice) / 2))
+truncated "$mpeg2" "$cut_in_the_last_picture" cut-in-the-last-picture.m2v
 last_slice=$(bytes_before "$mpeg1" 8 00000102)
 packet "$mpeg1" 8
 ending_with "$mpeg1" "$((offset + last_slice))" /dev/null 0 0 damaged-last-slice-missing.m1v
 # mpeg2.m2v from its second picture on, a P picture, as a recording that starts in the middle
-# of a sequence is: its first sequence header comes three pictures later. FFmpeg's demuxer hands
-# that header on as the decoder configuration, so the decoder refuses the P picture.
+# of a sequence is: its first sequence header comes two pictures later. The B picture after the
+# I picture there predicts from the P picture, which the decoder has left out by then.
 packet "$mpeg2" 1
-without "$mpeg2" 0 "$offset" unproven-stream-starting-inside-a-sequence.m2v
+without "$mpeg2" 0 "$offset" cut-at-the-start.m2v
 # The second group of mpeg2-joined.m2v without its I picture: the group header is followed by a
 # P picture, which FFmpeg predicts from the last picture of the group before.
 joined_stream="$media/mpeg2-joined.m2v"
@@ -1251,6 +1253,125 @@ packet "$scratch/two-macroblocks.m2v" 1
   printf '\000\000\001\001\023\321\201\000\000\001\001\021\251\112\104\134\245\051\021\000'
   tail -c "+$((offset + 1))" "$scratch/two-macroblocks.m2v"
 } >"$media/unproven-start-code-in-the-data-of-a-slice.m2v"
+
+# --- MPEG recordings cut out of a longer stream ------------------------------------------------
+# docs/adr/0198-an-mpeg-recording-cut-out-of-a-longer-stream-is-analysed-between-its-cuts.md has
+# the rule. A capture of a broadcast starts and stops where the recorder did, not where a
+# sequence or a picture does. cut-at-the-start.m2v, cut-in-the-last-picture.m2v,
+# cut-before-the-last-row.m2v and cut-in-the-last-picture-at-a-constant-bit-rate.m2v are made
+# above, next to the files they are cut from.
+# mpeg2.m2v from the middle of its second picture to the first slice of its last, where
+# cut-in-the-last-picture.m2v stops.
+log cut-at-both-ends.m2v
+packet "$mpeg2" 1
+cut_in_the_second_picture=$((offset + size / 2))
+bytes_of "$mpeg2" "$cut_in_the_second_picture" \
+  "$((cut_in_the_last_picture - cut_in_the_second_picture))" >"$media/cut-at-both-ends.m2v"
+# A transport stream without transport packets at its two ends. Its pictures have 36 macroblock
+# rows, so each takes more than one transport packet. The copy starts with the transport packet
+# after the one that starts the second picture, and lacks the last two transport packets, which
+# hold the last two rows of the last picture.
+encode "$scratch/recording.ts" yuv420p 16x576 9 -c:v mpeg2video -q:v 2 -g 4 -bf 1 \
+  -sc_threshold 1000000000 -f mpegts
+log cut-at-both-ends.ts
+recording_hex=$(od -An -v -tx1 "$scratch/recording.ts" | tr -d ' \n')
+# The second packet of the video's elementary stream starts with the second 00 00 01 E0.
+after_first=${recording_hex#*000001e0}
+before_second=${after_first%%000001e0*}
+second_picture=$(((${#recording_hex} - ${#after_first} + ${#before_second}) / 2))
+# A transport packet has 188 bytes, ISO/IEC 13818-1 2.4.3.2.
+transport_packet=188
+recording_start=$(((second_picture / transport_packet + 1) * transport_packet))
+recording_size=$((${#recording_hex} / 2))
+recording_end=$((recording_size - 2 * transport_packet))
+# Both transport packets left out must be of the video and start no picture: each starts with
+# the sync byte 0x47 and the stream's number 0x100, with no start of a packet of the elementary
+# stream. The slice of the last row, 00 00 01 24, must start in them: a cut inside that slice is
+# one that psecheck cannot see.
+continues_the_video=470100
+left_out=${recording_hex:$((recording_end * 2))}
+if [ "${left_out:0:6}" != "$continues_the_video" ] ||
+  [ "${left_out:$((transport_packet * 2)):6}" != "$continues_the_video" ] ||
+  [ "${left_out#*00000124}" = "$left_out" ]; then
+  log "the last two transport packets of recording.ts are not the ones expected"
+  exit 1
+fi
+bytes_of "$scratch/recording.ts" "$recording_start" "$((recording_end - recording_start))" \
+  >"$media/cut-at-both-ends.ts"
+# A recording that never has an I picture after a sequence header: the second picture of
+# mpeg2.m2v, a P picture, then the sequence header and the sequence extension of its first
+# packet, and the P picture again.
+log unproven-cut-recording-without-an-i-picture.m2v
+packet "$mpeg2" 1
+{
+  bytes_of "$mpeg2" "$offset" "$size"
+  head -c "$(bytes_before "$mpeg2" 0 000001b8)" "$mpeg2"
+  bytes_of "$mpeg2" "$offset" "$size"
+} >"$media/unproven-cut-recording-without-an-i-picture.m2v"
+# The same two packets before the whole of mpeg2.m2v: the first sequence header comes before a
+# P picture, and the second before an I picture. FFmpeg takes the decoder configuration, the
+# frame rate and the colours from the first sequence header it finds while it opens the file,
+# so the stream is read from that header or not at all.
+log unproven-cut-recording-with-a-sequence-header-before-a-p-picture.m2v
+cat "$media/unproven-cut-recording-without-an-i-picture.m2v" "$mpeg2" \
+  >"$media/unproven-cut-recording-with-a-sequence-header-before-a-p-picture.m2v"
+# A sequence display extension and the same P picture before the whole of mpeg2.m2v, which
+# states no colours. FFmpeg takes the colours of the stream from that extension while it opens
+# the file, with no sequence header before it, and its decoder keeps them for a sequence that
+# states none. The bytes are the extension start code, the identifier 2 with video_format 5 and
+# colour_description set, the BT.2020 primaries, the PQ transfer function and the BT.2020
+# matrix, and a display size of 64 by 32, M2 6.2.2.4.
+log unproven-cut-recording-with-a-display-extension-before-the-first-sequence-header.m2v
+packet "$mpeg2" 1
+{
+  printf '\000\000\001\265\053\011\020\011\001\002\001\000'
+  bytes_of "$mpeg2" "$offset" "$size"
+  cat "$mpeg2"
+} >"$media/unproven-cut-recording-with-a-display-extension-before-the-first-sequence-header.m2v"
+# mpeg2-constant-bit-rate.m2v with zeros in place of its seventh picture, a B picture, and cut
+# in the first slice of the picture after it, the I picture of the next group. The P picture
+# stored before the zeros is shown after that B picture, so the picture that is missing is one
+# among the pictures that are left, not one at the end.
+log unproven-zeros-for-a-b-picture-before-a-cut-last-picture.m2v
+first_slice=$(bytes_before "$constant_rate" 7 00000101)
+last_slice=$(bytes_before "$constant_rate" 7 00000102)
+packet "$constant_rate" 7
+cut_in_the_i_picture=$((offset + (first_slice + last_slice) / 2))
+packet "$constant_rate" 6
+{
+  head -c "$offset" "$constant_rate"
+  head -c "$size" /dev/zero
+  bytes_of "$constant_rate" "$((offset + size))" "$((cut_in_the_i_picture - offset - size))"
+} >"$media/unproven-zeros-for-a-b-picture-before-a-cut-last-picture.m2v"
+# A recording that starts at a group header. The sequence header before it, which loads a flat
+# intra matrix, is gone, and the next sequence header has the default matrices. FFmpeg takes
+# the decoder configuration of a stream whose container stores none from that next header, and
+# would decode the first group with the wrong matrices. As an elementary stream and in a
+# Matroska track without a configuration.
+cat "$scratch/flat-matrix.m2v" "$scratch/joined-last.m2v" >"$scratch/matrices.m2v"
+split_packets "$scratch/matrices.m2v" "$scratch/matrices-packets"
+matrices_headers=$(bytes_before "$scratch/matrices.m2v" 0 000001b8)
+head -c "$matrices_headers" "$scratch/matrices-packets/000" >"$scratch/matrices-headers"
+tail -c "+$((matrices_headers + 1))" "$scratch/matrices-packets/000" \
+  >"$scratch/from-the-group-header"
+log cut-before-a-group-header.m2v
+cat "$scratch/from-the-group-header" "$scratch"/matrices-packets/00[1-5] \
+  >"$media/cut-before-a-group-header.m2v"
+matroska cut-before-a-group-header.mkv V_MPEG2 64 32 "" \
+  "$scratch/from-the-group-header" "$scratch"/matrices-packets/00[1-5]
+# The same packets in a track that stores the sequence header: the file holds every table.
+matroska mpeg2-first-sequence-header-only-in-the-container.mkv V_MPEG2 64 32 \
+  "$scratch/matrices-headers" "$scratch/from-the-group-header" \
+  "$scratch"/matrices-packets/00[1-5]
+# The first group of that track, whose stored sequence header states no colours, before a
+# sequence that states BT.709 in a sequence display extension. FFmpeg tags the first two frames
+# as untagged and the others as BT.709, the last frame of the first group among them.
+encode "$scratch/bt709.m2v" yuv420p 64x32 3 -vf "$bt709" "${joined_mpeg2[@]}" \
+  -timecode 00:00:00:06
+split_packets "$scratch/bt709.m2v" "$scratch/bt709-packets"
+matroska unproven-colours-only-in-a-later-sequence-header.mkv V_MPEG2 64 32 \
+  "$scratch/matrices-headers" "$scratch/from-the-group-header" \
+  "$scratch"/matrices-packets/00[1-2] "$scratch"/bt709-packets/00[0-2]
 
 # --- Damage that leaves no sign ---------------------------------------------------------------
 # A bare stream has no index and states no length. Cut right before its last packet, it is a

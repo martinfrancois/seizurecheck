@@ -192,6 +192,11 @@ pub(crate) enum Outside {
     /// The stream's first packet has no sequence header, and neither has the decoder
     /// configuration: the stream starts inside a sequence.
     NoSequenceHeaderFirst,
+    /// A packet before the stream's first sequence header holds a sequence extension or a
+    /// sequence display extension. FFmpeg's read-ahead takes the order of the frames, the frame
+    /// rate or the colours of the stream from it, so the packet cannot be left out as the start
+    /// of a cut recording.
+    ExtensionBeforeTheFirstSequenceHeader,
     /// An element where the syntax of the standards has none: `found` follows `after`.
     Order {
         /// The element that is out of order.
@@ -350,6 +355,22 @@ pub(crate) enum Outside {
 }
 
 impl Outside {
+    /// Whether a stream's first packet is refused for this because the stream starts inside a
+    /// sequence, as a recording cut out of a longer stream does: before its first sequence
+    /// header, inside a picture, or with a picture that needs one from before it.
+    pub(crate) fn starts_inside_a_sequence(self) -> bool {
+        matches!(
+            self,
+            Self::StartsInsideAPicture
+                | Self::NoSequenceHeaderFirst
+                | Self::NoIPictureFirst
+                | Self::Order {
+                    after: Element::PacketStart,
+                    ..
+                }
+        )
+    }
+
     /// Whether the stream is damaged or cut short, rather than written in a layout psecheck does
     /// not read. A part of a picture that no slice codes counts as damage: the profiles of
     /// MPEG-2 have a slice for every macroblock (the restricted slice structure, M2 6.1.2.2),
@@ -402,6 +423,12 @@ impl fmt::Display for Outside {
             Self::NoSequenceHeaderFirst => formatter.write_str(
                 "the video stream starts before its first sequence header, as a recording cut \
                  out of a longer stream does. psecheck reads a stream from a sequence header on",
+            ),
+            Self::ExtensionBeforeTheFirstSequenceHeader => formatter.write_str(
+                "a sequence extension or a sequence display extension stands before the first \
+                 sequence header of the video stream. FFmpeg takes the order of the frames, \
+                 the frame rate or the colours of the whole stream from it, so psecheck cannot \
+                 leave out what stands before that sequence header",
             ),
             Self::Order { found, after } => write!(
                 formatter,
@@ -588,9 +615,10 @@ impl fmt::Display for Outside {
                  workaround for that encoder, which another decoder does not apply",
             ),
             Self::Configuration => formatter.write_str(
-                "the decoder configuration the container stores holds more than a sequence \
-                 header, its extensions and a group of pictures header. FFmpeg decodes it \
-                 before the first packet",
+                "the decoder configuration holds more than a sequence header, its extensions \
+                 and a group of pictures header. The container stores it, or FFmpeg takes it \
+                 from the start of the first packet with a sequence header, and FFmpeg decodes \
+                 it before the first packet",
             ),
             Self::ConfigurationGroupNotRepeated => formatter.write_str(
                 "the decoder configuration the container stores ends in a group of pictures \
@@ -648,10 +676,6 @@ pub(crate) struct GroupHeader {
 
 /// What psecheck read in one packet of a stream inside the set.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-#[expect(
-    clippy::struct_excessive_bools,
-    reason = "each flag is one thing the packet has or lacks, and no two exclude each other"
-)]
 pub(crate) struct PacketFacts {
     /// `frame_rate_code` of the sequence header the packet starts with, when it has one.
     pub(crate) rate: Option<u8>,
@@ -670,10 +694,23 @@ pub(crate) struct PacketFacts {
     pub(crate) repeats: bool,
     /// Whether the packet ends in a sequence end code.
     pub(crate) end_code: bool,
-    /// Whether the picture is a B picture between the first two reference pictures of the
-    /// stream in a group marked `closed_gop`. FFmpeg decodes it with a grey frame in place of
-    /// the missing forward reference, which shows the right picture only if the flag is true.
-    pub(crate) rests_on_closed_gop: bool,
+    /// Where the picture's forward reference comes from.
+    pub(crate) forward_reference: ForwardReference,
+}
+
+/// Where the forward reference of a picture comes from. The stream does not hold it for a B
+/// picture between the first two reference pictures of the stream.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum ForwardReference {
+    /// The stream holds it, or the picture has none.
+    InTheStream,
+    /// The stream does not hold it, and the group is marked `closed_gop`. FFmpeg decodes the
+    /// picture with a grey frame in its place, which shows the right picture only if the flag
+    /// is true.
+    GreyOnTheWordOfClosedGop,
+    /// The stream does not hold it, and the group is not marked `closed_gop`. FFmpeg leaves
+    /// the picture out.
+    Missing,
 }
 
 /// A reader of the bits of one element, most significant bit first.
@@ -875,6 +912,42 @@ impl<'a> Units<'a> {
     }
 }
 
+/// What follows each start code prefix of a packet: the code, and the bytes after it up to the
+/// end of the packet.
+fn after_each_start_code_prefix(data: &[u8]) -> impl Iterator<Item = &[u8]> {
+    let prefix = START_CODE_PREFIX.len();
+    data.windows(prefix)
+        .enumerate()
+        .filter(|(_, window)| *window == START_CODE_PREFIX)
+        .map(move |(at, _)| &data[at + prefix..])
+}
+
+/// Whether a packet holds the start code of a sequence header, M1 2.4.2.3 and M2 6.2.2.1, at
+/// any place.
+pub(crate) fn holds_a_sequence_header(data: &[u8]) -> bool {
+    after_each_start_code_prefix(data).any(|rest| rest.first() == Some(&code::SEQUENCE_HEADER))
+}
+
+/// Whether a packet holds a sequence end code at any place.
+pub(crate) fn holds_a_sequence_end_code(data: &[u8]) -> bool {
+    after_each_start_code_prefix(data).any(|rest| rest.first() == Some(&code::SEQUENCE_END))
+}
+
+/// Whether a packet holds a sequence extension or a sequence display extension, M2 6.2.2.3 and
+/// 6.2.2.4, at any place. FFmpeg reads both in a packet without a sequence header too, and
+/// takes the frame delay, the frame rate and the colours of the stream from them
+/// (`mpegvideo_extract_headers` in `libavcodec/mpegvideo_parser.c`, `decode_chunks` in
+/// `libavcodec/mpeg12dec.c`).
+pub(crate) fn holds_an_extension_of_a_sequence_header(data: &[u8]) -> bool {
+    after_each_start_code_prefix(data).any(|rest| {
+        matches!(
+            rest,
+            [code::EXTENSION, first, ..]
+                if matches!(first >> 4, extension::SEQUENCE | extension::SEQUENCE_DISPLAY)
+        )
+    })
+}
+
 /// Where the first start code prefix in `data` begins.
 pub(crate) fn find_start_code(data: &[u8]) -> Option<usize> {
     let mut from = 2;
@@ -988,7 +1061,7 @@ struct Coding {
 }
 
 /// The MPEG-1 or MPEG-2 video stream of a file, packet after packet.
-#[derive(Debug, Default)]
+#[derive(Clone, Debug, Default)]
 #[expect(
     clippy::struct_excessive_bools,
     reason = "each flag is one fact about the stream so far, and no two exclude each other"
@@ -1019,6 +1092,9 @@ pub(crate) struct Syntax {
     /// How many I and P pictures the sequence has had, since the stream started or since the
     /// last sequence end code.
     references: u64,
+    /// What the packet read last holds before its slices, when it is outside the set because
+    /// its picture has no slice on its last macroblock row.
+    without_its_last_row: Option<PacketFacts>,
 }
 
 impl Syntax {
@@ -1085,6 +1161,7 @@ impl Syntax {
     /// (`decode_chunks` in `libavcodec/mpeg12dec.c`), so a picture in two packets or two pictures
     /// in one decode differently than the stream read whole.
     pub(crate) fn packet(&mut self, data: &[u8]) -> Result<PacketFacts, Outside> {
+        self.without_its_last_row = None;
         if let Some(outside) = self.configuration {
             return Err(outside);
         }
@@ -1130,7 +1207,7 @@ impl Syntax {
         }
         let (reference, coding_type) = picture_header(unit.body, shape.mpeg2)?;
         after = Element::PictureHeader;
-        let rests_on_closed_gop =
+        let forward_reference =
             self.take_picture(coding_type, group.is_some(), starts_a_sequence, shape)?;
         let mut repeats = false;
         if shape.mpeg2 {
@@ -1146,7 +1223,22 @@ impl Syntax {
             skip_user_data(&mut units, &mut after)?;
         }
 
-        slices(&mut units, after, shape)?;
+        let headers = PacketFacts {
+            rate,
+            group,
+            reference,
+            coding_type,
+            zeros_to_prove: false,
+            repeats,
+            end_code: false,
+            forward_reference,
+        };
+        if let Err(outside) = slices(&mut units, after, shape) {
+            if outside == Outside::LastRowWithoutASlice {
+                self.without_its_last_row = Some(headers);
+            }
+            return Err(outside);
+        }
         let end_code = match units.take()? {
             None => false,
             Some(unit) if unit.code == code::SEQUENCE_END && unit.rest.is_empty() => true,
@@ -1159,15 +1251,17 @@ impl Syntax {
         }
         let picture_end = data.len() - if end_code { SEQUENCE_END_CODE.len() } else { 0 };
         Ok(PacketFacts {
-            rate,
-            group,
-            reference,
-            coding_type,
             zeros_to_prove: ends_in_zeros(&data[..picture_end], SHORTEST_ELEMENT),
-            repeats,
             end_code,
-            rests_on_closed_gop,
+            ..headers
         })
+    }
+
+    /// What the packet read last holds before its slices, when it was refused because its
+    /// picture has no slice on its last macroblock row: a recording that stops inside its last
+    /// picture ends in such a packet.
+    pub(crate) fn without_its_last_row(&self) -> Option<PacketFacts> {
+        self.without_its_last_row
     }
 
     /// Where the first start code of a packet begins. Zero bytes may stand before it in the
@@ -1224,15 +1318,15 @@ impl Syntax {
     }
 
     /// Takes in a picture header: where the picture stands in its sequence and its group
-    /// decides whether every decoder shows the same picture. Gives whether the picture rests on
-    /// `closed_gop`.
+    /// decides whether every decoder shows the same picture. Gives where its forward reference
+    /// comes from.
     fn take_picture(
         &mut self,
         coding_type: CodingType,
         after_a_group_header: bool,
         after_a_sequence_header: bool,
         shape: Shape,
-    ) -> Result<bool, Outside> {
+    ) -> Result<ForwardReference, Outside> {
         let bidirectional = coding_type == CodingType::Bidirectional;
         if self.references == 0 && coding_type != CodingType::Intra {
             return Err(Outside::NoIPictureFirst);
@@ -1251,7 +1345,7 @@ impl Syntax {
             if let Some(group) = &mut self.group {
                 group.references += 1;
             }
-            return Ok(false);
+            return Ok(ForwardReference::InTheStream);
         }
         // FFmpeg holds one reference picture until it has decoded the second of the stream. A B
         // picture before that is left out when the last group header did not set `closed_gop`,
@@ -1268,7 +1362,11 @@ impl Syntax {
         {
             return Err(Outside::BrokenLink);
         }
-        Ok(before_the_second_reference && self.closed)
+        Ok(match (before_the_second_reference, self.closed) {
+            (false, _) => ForwardReference::InTheStream,
+            (true, true) => ForwardReference::GreyOnTheWordOfClosedGop,
+            (true, false) => ForwardReference::Missing,
+        })
     }
 }
 
@@ -2486,7 +2584,7 @@ mod tests {
                 zeros_to_prove: false,
                 repeats: false,
                 end_code: false,
-                rests_on_closed_gop: false,
+                forward_reference: ForwardReference::InTheStream,
             };
             assert_eq!(
                 inside(&packets),
@@ -3286,10 +3384,10 @@ mod tests {
             closed: true,
             ..Group::default()
         };
-        let rests = |packets: &[Vec<u8>]| -> Vec<bool> {
+        let references = |packets: &[Vec<u8>]| -> Vec<ForwardReference> {
             inside(packets)
                 .iter()
-                .map(|facts| facts.rests_on_closed_gop)
+                .map(|facts| facts.forward_reference)
                 .collect()
         };
         // FFmpeg decodes the two B pictures after the first I picture of a closed group, and
@@ -3301,23 +3399,28 @@ mod tests {
             mpeg2_picture(5, P),
             mpeg2_picture(3, B),
         ];
-        assert_eq!(
-            rests(&[&[first_in(closed)][..], &pictures].concat()),
-            [false, true, true, false, false]
+        let (held, grey, missing) = (
+            ForwardReference::InTheStream,
+            ForwardReference::GreyOnTheWordOfClosedGop,
+            ForwardReference::Missing,
         );
         assert_eq!(
-            rests(&[&[first_in(Group::default())][..], &pictures].concat()),
-            [false; 5]
+            references(&[&[first_in(closed)][..], &pictures].concat()),
+            [held, grey, grey, held, held]
+        );
+        assert_eq!(
+            references(&[&[first_in(Group::default())][..], &pictures].concat()),
+            [held, missing, missing, held, held]
         );
         // A later closed group: FFmpeg holds two reference pictures.
         assert_eq!(
-            rests(&[
+            references(&[
                 first(),
                 mpeg2_picture(1, P),
                 [closed.bytes(), mpeg2_picture(0, I)].concat(),
                 mpeg2_picture(1, B),
             ]),
-            [false; 4]
+            [held; 4]
         );
     }
 
@@ -4437,14 +4540,14 @@ mod tests {
         // The first packet has no headers of its own: the configuration's group is its group.
         assert_eq!(
             configured(&configuration, &[mpeg2_picture(0, I), mpeg2_picture(1, B)])
-                .map(|facts| facts.rests_on_closed_gop),
-            Ok(true)
+                .map(|facts| facts.forward_reference),
+            Ok(ForwardReference::GreyOnTheWordOfClosedGop)
         );
         // The stream's own group header replaces it.
         assert_eq!(
             configured(&configuration, &[first(), mpeg2_picture(1, B)])
-                .map(|facts| facts.rests_on_closed_gop),
-            Ok(false)
+                .map(|facts| facts.forward_reference),
+            Ok(ForwardReference::Missing)
         );
     }
 

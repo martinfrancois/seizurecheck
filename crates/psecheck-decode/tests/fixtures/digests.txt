@@ -1,6 +1,7 @@
 bc28032a9cd6f8a7290ca2e5cd398fda93a4480fad83a70ca668e9f9fd8fa860  accepted-zeros-and-a-matching-time-code-for-the-last-picture.m1v
 88012cfec184251928ad01b3b3a11745d638128c8ddf577602958b16199e1b61  accepted-zeros-for-a-joined-clip.m1v
 88012cfec184251928ad01b3b3a11745d638128c8ddf577602958b16199e1b61  accepted-zeros-for-a-sequence-end-code.m1v
+c686983ad0ff777333ba8599e8ae1880c981631f8f6cccb69613b512eb13acf3  accepted-zeros-for-the-last-picture.m1v
 f55719365336e0b1dedb83b6425a3bb1af1fb8fabad3111e5a8c2bab637f3ceb  apng-delays-of-a-thirtieth.apng
 22db87d966605c175bb6b500619bb7b044f6c2c64108c14b9742219ee89fc110  apng-gray-8.apng
 2d89cfee95cc4c21d7cef7a77147d559379861a29066292afbbcda7742906b96  apng-graya-16.apng
@@ -23,6 +24,14 @@ e8bf66887843d86cf17e935013f27a43ed71cbb801ed3d90f9cad188df25afa7  colour-descrip
 ad13759c73d29618d945b83d98b8224d039887d38a10bf3318f3482415346b04  colour-description-twice.h264
 2e0f782703a3903a8f90b8cb491e3b45543ee6f90aa5ca526fa47090500d9d3e  colour-description-twice.hevc
 2e0f782703a3903a8f90b8cb491e3b45543ee6f90aa5ca526fa47090500d9d3e  colour-description-twice.obu
+8047db6dcbe0d854a7d8d983c7a872c859644ba103e4d26635131af680f867db  cut-at-both-ends.m2v
+f949e1f04e0c6c570d21edf58529259d81d8b28b4406c67c9d2984c0170194d0  cut-at-both-ends.ts
+ef275821ed3597fa375d910e23f6b096cb96008a3fb94cecda886e263e8ce42b  cut-at-the-start.m2v
+aae23a1eb84908577ee83515e9b46e8d934307ad078febbf3d8897b3bfe5c61d  cut-before-a-group-header.m2v
+0171c917cad0e8189d58b697e853a48977ef4622badfb0f08cc322a71766d2ac  cut-before-a-group-header.mkv
+8a0df2eb91d733417b908f8d0cfb80a476d3dc8790d72b8e95fa8a07f43750e8  cut-before-the-last-row.m2v
+919b8f729bdaf2d4e0741dba3ec923b9e61697e04f39ca2b14f59b20174f7595  cut-in-the-last-picture-at-a-constant-bit-rate.m2v
+b1b8e0b4cad79dd1a81d104ddd8066e76fd82ae1f1a992a5c788fb659db5f4ed  cut-in-the-last-picture.m2v
 refused  damaged-audio-and-video.ts
 refused  damaged-bit-before-a-sequence-end-code.m1v
 refused  damaged-bit-before-a-sequence-end-code.m2v
@@ -30,8 +39,6 @@ refused  damaged-bit-in-the-stuffing-after-the-last-slice.m1v
 refused  damaged-bit-late-in-the-stuffing-after-the-last-slice.m1v
 refused  damaged-bits-after-the-last-slice.m1v
 refused  damaged-block-header.mkv
-refused  damaged-constant-bit-rate-cut-in-the-last-picture.m2v
-refused  damaged-cut-in-the-last-picture.m2v
 refused  damaged-cut-in-the-last-slice-before-a-sequence-end-code.m1v
 refused  damaged-cut-in-the-last-slice-before-a-sequence-end-code.m2v
 refused  damaged-data-apng.apng
@@ -43,7 +50,6 @@ refused  damaged-empty-packet.nut
 refused  damaged-empty.mp4
 refused  damaged-frame-length.mp4
 refused  damaged-last-row-missing-before-a-sequence-end-code.m2v
-refused  damaged-last-row-missing.m2v
 refused  damaged-last-slice-missing.m1v
 refused  damaged-lost-packet.ts
 refused  damaged-missing-frame-after-b-frames.h264
@@ -66,7 +72,6 @@ refused  damaged-zeros-for-a-whole-group.m1v
 refused  damaged-zeros-for-the-first-picture-of-a-group.m1v
 refused  damaged-zeros-for-the-first-slice-of-a-picture.m1v
 refused  damaged-zeros-for-the-last-picture-of-a-group.m1v
-refused  damaged-zeros-for-the-last-picture.m1v
 refused  damaged-zeros-for-the-last-slice-of-a-picture.m1v
 refused  damaged-zeros-for-two-pictures.m1v
 refused  damaged-zeros-from-the-middle-of-a-picture-to-the-middle-of-the-next.m2v
@@ -114,6 +119,7 @@ d0d95c9971afd3353c5f5b48fc356eb69aaa6920453d3628d032d2dc32c35824  h264.flv
 b24adfd13548e8bbf8d8fee18e84ebd286f6636eadc2f5a311d50b0e23eef418  mpeg2-b-picture-first-in-a-group-marked-closed.m2v
 d469717d9689858cbf75fa1c5ead4f8c5425347b236b6dda1ecfb40f5a39e988  mpeg2-constant-bit-rate.m2v
 5ce3f09f92242af36ed87e675bdbc67dca233fcd0f4738f548cc51ac0d2a9da7  mpeg2-ending-with-a-sequence-end-code.m2v
+516db551c6e149db38b577b8dbab6346bca95c688297d156072de82d9e41c0bb  mpeg2-first-sequence-header-only-in-the-container.mkv
 edf170a54ac55ee16920bdf1016b817b0d4ef58ec7fd6de53665ceb0e301ce88  mpeg2-interlaced-bff.ts
 96aabf9941dadea72124c65549eb90726bcf8ea01fbd32e24b93570af545c018  mpeg2-interlaced-tff.ts
 387cebf48bc5e32c95a57007d53c6a86497efb59f4a34028baa0ce4dfefeb101  mpeg2-joined-with-a-sequence-end-code.m2v
@@ -216,6 +222,10 @@ refused  unproven-colour-description-after-none.avi
 refused  unproven-colour-description-after-none.h264
 refused  unproven-colour-description-after-none.hevc
 refused  unproven-colour-description-after-none.obu
+refused  unproven-colours-only-in-a-later-sequence-header.mkv
+refused  unproven-cut-recording-with-a-display-extension-before-the-first-sequence-header.m2v
+refused  unproven-cut-recording-with-a-sequence-header-before-a-p-picture.m2v
+refused  unproven-cut-recording-without-an-i-picture.m2v
 refused  unproven-encoder-mark-in-user-data.m1v
 refused  unproven-extension-start-code-in-mpeg-1.m1v
 refused  unproven-field-picture.m2v
@@ -250,11 +260,11 @@ refused  unproven-sequence-extension-after-a-group-header.m2v
 refused  unproven-slice-written-twice.m2v
 refused  unproven-start-code-cut-between-two-packets.mkv
 refused  unproven-start-code-in-the-data-of-a-slice.m2v
-refused  unproven-stream-starting-inside-a-sequence.m2v
 refused  unproven-theora-header-in-the-packets.ogv
 refused  unproven-transfer-message-after-none.hevc
 refused  unproven-two-frames-in-one-packet.mkv
 refused  unproven-user-data-and-a-sequence-end-code-at-the-end.m2v
+refused  unproven-zeros-for-a-b-picture-before-a-cut-last-picture.m2v
 refused  unsupported-gbrpf32le.nut
 refused  unsupported-monob.nut
 refused  unsupported-rgb565le.nut

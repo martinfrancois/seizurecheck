@@ -242,7 +242,7 @@ Platform, language and decoding:
 - [ADR 0079](adr/0079-only-listed-containers-are-opened.md): only containers that hold their own
   video are opened
 - [ADR 0080](adr/0080-an-error-in-ffmpegs-log-ends-the-decoding.md): what counts as damage in a
-  file; narrowed by ADR 0191
+  file; narrowed by ADR 0191 and ADR 0198
 - [ADR 0081](adr/0081-rotation-and-pixel-shape-are-reported-not-applied.md): rotation,
   pixel shape and container cropping are not applied
 - [ADR 0082](adr/0082-the-video-stream-is-the-one-ffmpeg-picks.md): which video stream is decoded
@@ -278,11 +278,11 @@ Platform, language and decoding:
 - [ADR 0186](adr/0186-mpeg-video-gets-a-verdict-only-inside-a-set-psecheck-reads-itself.md):
   MPEG-1 and MPEG-2 video gets a verdict only when psecheck has read every start code, header and
   slice start of the stream itself and found each inside a stated set; a refusal says whether the
-  file is damaged or psecheck does not read its layout; narrowed by ADR 0183
+  file is damaged or psecheck does not read its layout; narrowed by ADR 0183 and ADR 0198
 - [ADR 0183](adr/0183-zero-stuffing-is-judged-by-the-order-the-pictures-are-shown-in.md):
   zero bytes after the last slice of an MPEG-1 or MPEG-2 picture stay in the packet and count as
   stuffing where the pictures shown around them are numbered without a gap, so video at a
-  constant bit rate gets a verdict
+  constant bit rate gets a verdict; narrowed by ADR 0198
 - [ADR 0184](adr/0184-the-decode-crate-is-built-as-one-codegen-unit-in-release-builds.md):
   release builds compile `psecheck-decode` as one codegen unit, so that a change to one part of
   the decoder does not move the time of another
@@ -301,6 +301,9 @@ Platform, language and decoding:
   an H.264 or HEVC stream with an alternative transfer characteristics message is read with its
   transfer function only where every packet (H.264) or coded video sequence (HEVC) carries the
   same message
+- [ADR 0198](adr/0198-an-mpeg-recording-cut-out-of-a-longer-stream-is-analysed-between-its-cuts.md):
+  an MPEG-1 or MPEG-2 recording cut out of a longer stream is analysed from its first sequence
+  header to its last whole picture, and the report names the packets and pictures left out
 - [ADR 0200](adr/0200-the-decoder-runs-on-one-thread.md): the decoder runs on one thread, so a
   file gets the same outcome in every run and on any number of processors
 

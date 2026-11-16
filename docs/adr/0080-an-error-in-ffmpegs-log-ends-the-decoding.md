@@ -10,7 +10,10 @@ informed: [martinfrancois, Future maintainers and coding agents working on this 
 
 Narrowed by [ADR 0191](0191-an-error-about-a-stream-psecheck-does-not-analyse-does-not-end-the-decoding.md):
 a message of one of FFmpeg's own decoders for an audio, a subtitle or an attached stream no
-longer ends the decoding.
+longer ends the decoding, and by
+[ADR 0198](0198-an-mpeg-recording-cut-out-of-a-longer-stream-is-analysed-between-its-cuts.md):
+neither do the messages of FFmpeg's own video decoders while a file opens, when its MPEG video
+starts inside a sequence and psecheck leaves out the packets they are about.
 
 ## Context and Problem Statement
 

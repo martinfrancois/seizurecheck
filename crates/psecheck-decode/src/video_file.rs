@@ -468,6 +468,14 @@ impl VideoFile {
             self.notes.closed_gop_pictures = source
                 .closed_gop_pictures()
                 .max(self.notes.closed_gop_pictures);
+            let left_out = source.left_out();
+            self.notes.packets_before_the_first_sequence_header = left_out
+                .packets_before_the_first_sequence_header
+                .max(self.notes.packets_before_the_first_sequence_header);
+            self.notes.b_pictures_without_a_forward_reference = left_out
+                .b_pictures_without_a_forward_reference
+                .max(self.notes.b_pictures_without_a_forward_reference);
+            self.notes.last_picture_cut_short |= left_out.last_picture_cut_short;
             match picture.map_err(|fault| stopped(frames, fault))? {
                 Some(picture) => return self.frame(&picture),
                 None if self.repeat()? => {}

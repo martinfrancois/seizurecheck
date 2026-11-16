@@ -14,7 +14,11 @@ which changes what may follow the last slice of a picture (4 or more zero bytes 
 the pictures are shown in proves to be stuffing, in MPEG-2 too), puts 4 or more zero bytes after
 a header, an extension or user data, as many between two slices as the headers of a picture
 take, and a set bit after 23 zero bits in a slice or in user data outside the set, and runs
-FFmpeg's decoder without the error detection `bitstream`.
+FFmpeg's decoder without the error detection `bitstream`, and by
+[ADR 0198](0198-an-mpeg-recording-cut-out-of-a-longer-stream-is-analysed-between-its-cuts.md),
+which reads a stream that starts inside a sequence from its first sequence header on, reads a
+first packet without a sequence header with the decoder configuration only when the container
+stores it, and leaves out a last picture that stops before its last macroblock row.
 
 ## Context and Problem Statement
 

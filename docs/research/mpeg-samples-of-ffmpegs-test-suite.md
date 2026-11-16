@@ -41,7 +41,7 @@ stream too, 21 in all, to see the stream apart from its container.
 
 4 of the 23 files get a verdict, one more than before. Of the 19 others, 3 wait for issue 98, 2
 for issue 104 and 4 for issue 133, 1 has a header value outside the set, 1 is not MPEG-2 video, 2
-are cut or partial samples that FFmpeg's demuxers report, 3 have no pictures to compare, and 3
+are cut samples that FFmpeg's demuxers report, 3 have no pictures to compare, and 3
 are in containers psecheck does not read.
 
 ## The elementary streams
@@ -98,8 +98,8 @@ The elementary streams:
 | Stream of | With ADR 0186 | With ADR 0183 | Why |
 | --- | --- | --- | --- |
 | `probe-format/roundup997` | not read: zero bytes not shown to be stuffing | not read: 4 or more zero bytes follow a picture coding extension | 6 zero bytes follow each of its 5 picture coding extensions. [Issue 151](https://github.com/martinfrancois/psecheck/issues/151) |
-| `pva/PVA_test-partial.pva` | not read: zero bytes not shown to be stuffing | damaged at frame 36: the picture is cut short | A partial sample |
-| `pcm-dvd/coolitnow-partial.vob`, `wtv/law-and-order-partial.wtv` | damaged: end mismatch | damaged at frames 16 and 39: the picture is cut short | Partial samples. Their 1 or 2 zero bytes of stuffing are read now |
+| `pva/PVA_test-partial.pva` | not read: zero bytes not shown to be stuffing | damaged at frame 36: the picture is cut short | A cut sample |
+| `pcm-dvd/coolitnow-partial.vob`, `wtv/law-and-order-partial.wtv` | damaged: end mismatch | damaged at frames 16 and 39: the picture is cut short | Cut samples. Their 1 or 2 zero bytes of stuffing are read now |
 | `ea-mpc/THX_logo.mpc` | damaged: end mismatch | no verdict: unsupported matrix fcc | Its stuffing is read now. The stream names the FCC colour matrix, which psecheck does not convert |
 
 psecheck decodes 202 frames of `sub/scte20.ts`. Against libmpeg2 0.5.1, 200 frame pairs differ
@@ -121,5 +121,54 @@ sample has 4 or more zero bytes after user data.
 
 Of the 18 files without a verdict, 5 wait for issue 133 (4 start inside a sequence and 1 stops
 between two pictures), 2 for issue 104, 1 has a header value outside the set, 1 is not MPEG-2
-video, 3 are cut or partial samples, 3 have no pictures to compare, and 3 are in containers
+video, 3 are cut samples, 3 have no pictures to compare, and 3 are in containers
 psecheck does not read.
+
+## With the cut recordings of ADR 0198
+
+[ADR 0198](../adr/0198-an-mpeg-recording-cut-out-of-a-longer-stream-is-analysed-between-its-cuts.md)
+reads a stream that starts inside a sequence from its first sequence header on, leaves out a
+last picture that stops before its last macroblock row, and takes the zero bytes of a stream's
+last packet for its end. Measured on 2026-11-16 against `main` at 85cde20, the build of
+ADR 0183. 8 of the 23 files get a verdict now. These rows changed:
+
+| Sample | With ADR 0183 | With ADR 0198 | Why |
+| --- | --- | --- | --- |
+| `pcm-dvd/coolitnow-partial.vob` | not read: the stream starts in the middle of a picture | pass | The 10 packets before its first sequence header and its last picture are left out |
+| `ac3/mp3ac325-4864-small.ts` | damaged at frame 11: the picture is cut short | pass | Its last picture is left out. FFmpeg leaves out the 2 B pictures before its first I picture, which the report now counts |
+| `sub/Closedcaption_rollup.m2v` | not read: zero bytes not shown to be stuffing, at frame 134 | pass | The recording stops between two pictures of its last group, after zero bytes. The report counts 2 B pictures left out at the start |
+| `sub/scte20.ts` | pass | pass, with 2 B pictures counted as left out | It starts with an open group |
+| `mpeg2/mpeg2_field_encoding.ts` | not read: the stream starts in the middle of a picture | not read: field picture, at byte 184804 | The start is read now. Field pictures, [issue 104](https://github.com/martinfrancois/psecheck/issues/104) |
+| `probe-format/roundup997` | not read: the stream starts in the middle of a picture | not read: 4 or more zero bytes follow a picture coding extension, at byte 1206 | The start is read now. [Issue 151](https://github.com/martinfrancois/psecheck/issues/151) |
+
+Two samples that are cut keep their message. The video of `mpegts/pmtchange.ts` has 3 packets
+and no sequence header at all, so nothing in it can be decoded. `probe-format/roundup1414` stops
+inside a packet of its elementary stream that states its length. FFmpeg's reader marks the
+picture before the cut one as corrupt, and psecheck refuses the file for the mark.
+[Issue 175](https://github.com/martinfrancois/psecheck/issues/175) has the case.
+
+And of the elementary streams:
+
+| Stream of | With ADR 0183 | With ADR 0198 | Why |
+| --- | --- | --- | --- |
+| `probe-format/roundup1414` | damaged at frame 78: the picture is cut short | pass | Its last picture is left out. The stream has no corrupt mark outside its container |
+| `pva/PVA_test-partial.pva`, `pcm-dvd/coolitnow-partial.vob`, `wtv/law-and-order-partial.wtv` | damaged at frames 36, 16 and 39: the picture is cut short | pass | The last picture of each is left out |
+| `ac3/mp3ac325-4864-small.ts`, `sub/Closedcaption_rollup.m2v` | as their files | pass | As their files |
+
+The frames psecheck analyses of each stream that gained a verdict, against libmpeg2 0.5.1 as in
+"The pictures against a second decoder". libmpeg2 starts at the first sequence header too. It
+writes the B pictures before the first I picture, which FFmpeg leaves out, so psecheck's first
+frame is compared with libmpeg2's third where the report counts 2 such pictures.
+
+| Stream | Frames of psecheck | Pairs compared | Mean difference | Largest of any pair |
+| --- | --- | --- | --- | --- |
+| `pcm-dvd/coolitnow-partial.vob` | 16 | 15 | 0.039 | 0.061 |
+| `ac3/mp3ac325-4864-small.ts` | 12 | 11 | 0.022 | 0.028 |
+| `sub/Closedcaption_rollup.m2v` | 135 | 133 | 0.030 | 0.065 |
+| `probe-format/roundup1414`, elementary stream | 78 | 77 | 0.011 | 0.042 |
+| `pva/PVA_test-partial.pva`, elementary stream | 36 | 35 | 0.047 | 0.075 |
+| `wtv/law-and-order-partial.wtv`, elementary stream | 40 | 39 | 0.033 | 0.054 |
+
+Of the 15 files without a verdict, 3 wait for issue 104 and 1 for issue 151, 1 has a header
+value outside the set, 1 is not MPEG-2 video, 3 are cut samples (issue 175 has one of
+them), 3 have no pictures to compare, and 3 are in containers psecheck does not read.

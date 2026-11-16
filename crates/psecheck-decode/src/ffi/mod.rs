@@ -16,10 +16,10 @@
 mod log;
 
 use std::cell::{Cell, RefCell};
-use std::ffi::{CStr, c_int};
+use std::ffi::{CStr, CString, c_int};
 use std::path::Path;
-use std::slice;
 use std::sync::{Arc, Once};
+use std::{ptr, slice};
 
 use ffmpeg_next as ffmpeg;
 use ffmpeg_sys_next as sys;
@@ -36,7 +36,7 @@ use crate::mjpeg::RangeComments;
 use crate::mpeg_start_codes::{self, NotFound, Sent};
 use crate::mpeg_video::{Outside, tag_decoded_another_way};
 use crate::png::ColourChunks;
-use crate::stuffing::HeldPackets;
+use crate::stuffing::{HeldPackets, LeftOut};
 use crate::{av1, hevc, mpeg4};
 use log::Sink;
 
@@ -442,9 +442,9 @@ impl Source {
             .len();
         let sink = Box::new(Sink::default());
         let strays = log::strays();
-        let (mut input, decoder, facts) = {
+        let (mut input, decoder, facts, configured_by_the_container) = {
             let _entered = sink.enter();
-            let input = open_input(path, &sink)?;
+            let (input, configured) = open_input(path, &sink)?;
             let stream = pick_stream(&input, wanted)?;
             let facts = stream_facts(&input, &stream);
             if let Some((start, size)) = packet_beyond(&stream, length) {
@@ -460,7 +460,8 @@ impl Source {
             // SAFETY: the sink is in a box that `Source` keeps, and `Source` drops the decoder
             // before the sink, so the sink outlives the decoder and never moves.
             let decoder = unsafe { open_decoder(&stream, &sink) }?;
-            (input, decoder, facts)
+            let configured = configured.contains(&stream.index());
+            (input, decoder, facts, configured)
         };
         // Why: `docs/adr/0191-an-error-about-a-stream-psecheck-does-not-analyse-does-not-end-the-decoding.md`.
         discard_all_but(&mut input, facts.stream);
@@ -498,8 +499,14 @@ impl Source {
             packet_rule,
             zero_stuffing: None,
             closed_gop_pictures: 0,
-            held: if mpeg_video {
+            held: if mpeg_video && configured_by_the_container {
                 HeldPackets::mpeg(&configuration)
+            } else if mpeg_video {
+                // FFmpeg took the configuration from the first packet with a sequence header,
+                // which need not be the stream's first. A packet before it starts inside a
+                // sequence and is left out. Why:
+                // `docs/adr/0198-an-mpeg-recording-cut-out-of-a-longer-stream-is-analysed-between-its-cuts.md`.
+                HeldPackets::mpeg_configured_by_a_packet(&configuration)
             } else {
                 HeldPackets::passing()
             },
@@ -511,17 +518,26 @@ impl Source {
         Ok(source)
     }
 
-    /// Fails when FFmpeg logged an error while it opened the file. FFmpeg decodes the first
-    /// pictures of a stream to learn its size, and logs errors where an MPEG-1 or MPEG-2 stream
-    /// starts inside a sequence, as a recording cut out of a longer stream does. psecheck then
-    /// reads the first packet itself and gives its own reason when it has one, which says what
-    /// it does not read and does not call the file damaged.
+    /// Fails when FFmpeg logged an error while it opened the file. psecheck then reads the first
+    /// packet itself and gives its own reason when it has one, which says what it does not read
+    /// and does not call the file damaged.
+    ///
+    /// FFmpeg decodes the first pictures of a stream to learn its size, and logs errors where
+    /// an MPEG-1 or MPEG-2 stream starts inside a sequence, as a recording cut out of a longer
+    /// stream does. Those errors do not fail: psecheck leaves out the packets before the first
+    /// sequence header, and its own decoder reads every packet after them again, with every
+    /// error FFmpeg has for it. Why:
+    /// `docs/adr/0198-an-mpeg-recording-cut-out-of-a-longer-stream-is-analysed-between-its-cuts.md`.
     fn check_the_opening(&mut self) -> Result<(), Fault> {
+        let from_reading_ahead = self.sink.holds_only_reading_ahead();
         let Err(logged) = self.check() else {
             return Ok(());
         };
+        let read = self.hold_next();
+        if from_reading_ahead && self.held.waits_for_a_sequence_header() {
+            return read.map(drop);
+        }
         // The file is refused either way, so an error of this read changes nothing.
-        let _read = self.hold_next();
         self.sink.take();
         let outside = self.held.first_outside();
         Err(outside.map_or(logged, |outside| self.outside(outside)))
@@ -550,6 +566,11 @@ impl Source {
     /// The B pictures read so far that rest on the `closed_gop` flag of their group.
     pub(crate) fn closed_gop_pictures(&self) -> u64 {
         self.closed_gop_pictures
+    }
+
+    /// What was left out so far at the two ends of an MPEG recording cut out of a longer stream.
+    pub(crate) fn left_out(&self) -> LeftOut {
+        self.held.left_out()
     }
 
     fn fault(&self, message: String) -> Fault {
@@ -891,25 +912,54 @@ fn theora_frame_packet(data: &[u8]) -> Result<(), String> {
     }
 }
 
-/// Opens the container at `path` and reads what it says about its streams.
-fn open_input(path: &Path, sink: &Sink) -> Result<format::context::Input, OpenFault> {
+/// Opens the container at `path` and reads what it says about its streams. Gives, too, the
+/// streams whose decoder configuration the container stores: the ones that have one before
+/// FFmpeg reads ahead into the packets. For every other stream FFmpeg takes the configuration
+/// from the first packet that holds one.
+fn open_input(path: &Path, sink: &Sink) -> Result<(format::context::Input, Vec<usize>), OpenFault> {
     let Some(path) = path.to_str() else {
         return Err(OpenFault::Unreadable(
             "the path is not valid UTF-8, which FFmpeg needs".to_owned(),
         ));
     };
-    if path.contains('\0') {
-        return Err(OpenFault::Unreadable(
-            "the path holds a zero byte".to_owned(),
-        ));
-    }
     let mut options = Dictionary::new();
     options.set("format_whitelist", &CONTAINERS.join(","));
     options.set("protocol_whitelist", "file");
     // The `file:` prefix makes FFmpeg take the rest as a file name, whatever it looks like.
     // Without it, a name such as `concat:a|b` selects another input protocol.
-    format::input_with_dictionary(&format!("file:{path}"), options)
-        .map_err(|error| OpenFault::Unreadable(what_failed(sink, error)))
+    let url = CString::new(format!("file:{path}"))
+        .map_err(|_| OpenFault::Unreadable("the path holds a zero byte".to_owned()))?;
+    let unreadable =
+        |code: c_int| OpenFault::Unreadable(what_failed(sink, ffmpeg::Error::from(code)));
+    // SAFETY: `url` is a C string that outlives the call. FFmpeg takes the options, frees the
+    // ones it uses and hands back the rest, which `Dictionary::own` frees. On success the
+    // context is valid, and `Input` owns it from `wrap` on and closes it when dropped, also
+    // when reading the stream information fails.
+    unsafe {
+        let mut context = ptr::null_mut();
+        let mut left = options.disown();
+        let opened = sys::avformat_open_input(
+            &raw mut context,
+            url.as_ptr(),
+            ptr::null_mut(),
+            &raw mut left,
+        );
+        drop(Dictionary::own(left));
+        if opened < 0 {
+            return Err(unreadable(opened));
+        }
+        let mut input = format::context::Input::wrap(context);
+        let configured = input
+            .streams()
+            .filter(|stream| !extradata(&stream.parameters()).is_empty())
+            .map(|stream| stream.index())
+            .collect();
+        let found = sys::avformat_find_stream_info(input.as_mut_ptr(), ptr::null_mut());
+        if found < 0 {
+            return Err(unreadable(found));
+        }
+        Ok((input, configured))
+    }
 }
 
 /// Tells the demuxer to leave out the packets of these streams. Most of FFmpeg's demuxers then

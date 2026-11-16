@@ -51,11 +51,13 @@ names the image by its digest and the version of the FFmpeg package. It works in
    digest. The two `mpeg2-zero-stuffing-` files are the first two of them made of `mpeg2.m2v`,
    and pin its digest. `mpeg2-constant-bit-rate.m2v` is what FFmpeg's encoder writes at a
    constant bit rate: 8 of its 9 pictures end in some hundred zero bytes.
-   `damaged-constant-bit-rate-cut-in-the-last-picture.m2v` is that file cut in the first slice
+   `cut-in-the-last-picture-at-a-constant-bit-rate.m2v` is that file cut in the first slice
    of its last picture. The three `damaged-` files with `after-the-last-slice` in their names
    hold 324 other bytes there. FFmpeg decodes the one with `bit-late` without an error: its one
    set bit comes after 100 zero bytes. The `damaged-zeros-for-` files have zeros in place of
-   pictures, a group, a sequence header or a slice.
+   pictures, a group, a sequence header or a slice. `accepted-zeros-for-the-last-picture.m1v`
+   has them in place of the last picture of the stream, which leaves a stream that stops one
+   picture earlier.
    `damaged-zeros-and-a-matching-time-code-before-a-b-picture.m1v` also has the next group's
    time code set to count without the picture, which the order of the pictures left still shows.
    `mpeg1-joined.m1v` joins two encodings whose time codes count on. The two `accepted-zeros-for-`
@@ -126,20 +128,42 @@ names the image by its digest and the version of the FFmpeg package. It works in
    psecheck reads" each have one thing the decoder refuses: by its own reading of the stream,
    but for the two at the end, which it refuses for the container's code and for what FFmpeg
    logs.
-   FFmpeg decodes each of the `unproven-` ones without an error, but for the field picture and
-   the stream that starts inside a sequence. `generate.sh` makes most of them from `mpeg2.m2v`,
-   `mpeg1.m1v`, `mpeg2-joined.m2v` and a stream of three macroblock rows by moving bytes.
-   `damaged-last-row-missing.m2v` lacks the slice of the last row of its last picture, and
-   `unproven-slice-written-twice.m2v` has the slice of the second row in its place.
-   `damaged-cut-in-the-last-picture.m2v` stops inside a slice, and
-   `damaged-last-slice-missing.m1v` lacks the last slice of an MPEG-1 picture, which FFmpeg
-   finds. `unproven-stream-starting-inside-a-sequence.m2v` starts at the second picture of
-   `mpeg2.m2v`, a P picture, three pictures before the next sequence header. FFmpeg's demuxer
-   hands that header on as the decoder configuration, so the decoder refuses the P picture.
-   `unproven-group-that-starts-with-a-p-picture.m2v` is a
-   group without its I picture. `unproven-sequence-extension-after-a-group-header.m2v`,
-   `unproven-extension-start-code-in-mpeg-1.m1v` and `unproven-reserved-start-code.m2v` put a
-   start code where the syntax has none, and `unproven-field-picture.m2v` marks a picture as a
+   FFmpeg decodes each of the `unproven-` ones without an error, but for the field picture.
+   `generate.sh` makes most of them from `mpeg2.m2v`, `mpeg1.m1v`, `mpeg2-joined.m2v` and a stream
+   of three macroblock rows by moving bytes. `unproven-slice-written-twice.m2v` has the slice of the
+   second row of its last picture in place of the slice of the last row, and
+   `damaged-last-slice-missing.m1v` lacks the last slice of an MPEG-1 picture, which FFmpeg finds.
+   `unproven-group-that-starts-with-a-p-picture.m2v` is a group without its I picture. The `cut-`
+   files are recordings cut out of a longer stream, which the decoder reads between the cuts.
+   `cut-at-the-start.m2v` starts at the second picture of `mpeg2.m2v`, a P picture, two pictures
+   before the next sequence header. `cut-in-the-last-picture.m2v` stops inside the first slice of
+   the last picture of `mpeg2.m2v`, and `cut-before-the-last-row.m2v` lacks the slice of the last
+   row of its last picture. `cut-at-both-ends.m2v` is `mpeg2.m2v` from the middle of its second
+   picture to the first slice of its last, and `cut-at-both-ends.ts` is a transport stream of
+   pictures with 36 macroblock rows without the transport packets up to the start of its second
+   picture and without its last two. `cut-before-a-group-header.m2v` starts with a group whose
+   sequence header, which loads a flat intra matrix, is gone, and `cut-before-a-group-header.mkv`
+   has its packets in a Matroska track without a decoder configuration: FFmpeg takes the next
+   sequence header, with the default matrices, for the configuration.
+   `mpeg2-first-sequence-header-only-in-the-container.mkv` has the same packets in a track that
+   stores the lost header, and decodes whole.
+   `unproven-colours-only-in-a-later-sequence-header.mkv` has the first group of that track
+   before a sequence that states BT.709, where the stored header states no colours: decoding
+   ends where FFmpeg's tags change. `unproven-cut-recording-without-an-i-picture.m2v` has
+   a P picture after its only sequence header, so the decoder finds no place to start and refuses
+   it. `unproven-cut-recording-with-a-sequence-header-before-a-p-picture.m2v` goes on with the
+   whole of `mpeg2.m2v` and is refused all the same: FFmpeg takes the decoder configuration and
+   the frame rate from the first sequence header of a file.
+   `unproven-cut-recording-with-a-display-extension-before-the-first-sequence-header.m2v` has a
+   sequence display extension that states BT.2020 and PQ and a P picture before the whole of
+   `mpeg2.m2v`: FFmpeg takes the colours of the stream from that extension, so the packet is
+   not left out.
+   `unproven-zeros-for-a-b-picture-before-a-cut-last-picture.m2v` is
+   `mpeg2-constant-bit-rate.m2v` with zeros in place of its seventh picture and cut inside the
+   picture after it: the picture missing there is shown before one that is left.
+   `unproven-sequence-extension-after-a-group-header.m2v`,
+   `unproven-extension-start-code-in-mpeg-1.m1v` and `unproven-reserved-start-code.m2v` put a start
+   code where the syntax has none, and `unproven-field-picture.m2v` marks a picture as a
    top field. `unproven-codec-tag-vcr2.avi` is `mpeg2.m2v` in an AVI file under the code `VCR2`,
    for which FFmpeg swaps the chroma planes. `unproven-start-code-in-the-data-of-a-slice.m2v`
    is two pictures, and the slice of the first is written by hand: a coefficient escape with

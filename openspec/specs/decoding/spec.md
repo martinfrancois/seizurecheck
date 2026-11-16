@@ -789,9 +789,10 @@ any other stream it SHALL end with an error that names what it found.
 
 #### Scenario: A recording that starts inside a sequence
 
-- **WHEN** a stream starts with a P picture, before its first sequence header
-- **THEN** opening ends with an error that says the stream starts with a picture that is not an
-  I picture, as a recording cut out of a longer stream does
+- **WHEN** a stream starts with a P picture, and a P picture follows its only sequence header,
+  which starts the packet at byte 209
+- **THEN** opening ends with an error at the packet at byte 209 that says the stream starts with
+  a picture that is not an I picture, as a recording cut out of a longer stream does
 
 #### Scenario: A slice written twice
 
@@ -946,8 +947,8 @@ with a part that no slice codes, and what FFmpeg reports. Why:
 
 #### Scenario: A picture cut short
 
-- **WHEN** an MPEG-2 stream stops inside its last picture, or its last picture lacks the slice of
-  its last macroblock row
+- **WHEN** a picture of an MPEG-2 stream lacks the slice of its last macroblock row, and
+  another picture or a sequence end code follows it
 - **THEN** the error says the file is damaged and that the last macroblock row of a picture has
   no slice
 
@@ -970,24 +971,28 @@ with a part that no slice codes, and what FFmpeg reports. Why:
 ### Requirement: B pictures before the second reference picture of a stream
 
 The decoder SHALL yield B pictures that stand before the second I or P picture of an MPEG-1 or
-MPEG-2 stream, and count them in its notes, when the last group of pictures header marks its
-group closed, and SHALL leave them out when the group is open. This is an interpretation, settled
-in `docs/adr/0186-mpeg-video-gets-a-verdict-only-inside-a-set-psecheck-reads-itself.md`.
+MPEG-2 stream when the last group of pictures header marks its group closed, and SHALL leave
+them out when the group is open. Its notes SHALL count each kind. Both are interpretations,
+settled in
+`docs/adr/0186-mpeg-video-gets-a-verdict-only-inside-a-set-psecheck-reads-itself.md` and
+`docs/adr/0198-an-mpeg-recording-cut-out-of-a-longer-stream-is-analysed-between-its-cuts.md`.
 
 #### Scenario: An open group at the start
 
 - **WHEN** a stream starts with an open group that stores the pictures I1 B0 P3 B2
-- **THEN** 5 frames of its 6 pictures are yielded and no B picture is counted
+- **THEN** 5 frames of its 6 pictures are yielded, no B picture is counted as decoded on the
+  word of the mark, and 1 is counted as left out
 
 #### Scenario: A group marked closed at the start
 
 - **WHEN** the same stream has `closed_gop` set in its first group of pictures header
-- **THEN** 6 frames are yielded and 1 B picture is counted
+- **THEN** 6 frames are yielded, 1 B picture is counted as decoded on the word of the mark, and
+  none as left out
 
 #### Scenario: B pictures later in the stream
 
 - **WHEN** B pictures follow the second I or P picture of a stream
-- **THEN** no B picture is counted
+- **THEN** no B picture is counted either way
 
 ### Requirement: An error about a stream that is never the video
 
@@ -1057,8 +1062,8 @@ the packet. Why:
 #### Scenario: A picture overwritten with zeros
 
 - **WHEN** a picture in the middle of a group of an MPEG-1 or an MPEG-2 stream, the first or
-  last picture of a group, the last picture of the stream, a whole group or two pictures are
-  overwritten with zeros
+  last picture of a group, a whole group or two pictures are overwritten with zeros, and a
+  picture follows them
 - **THEN** decoding ends with an error that says psecheck does not read the layout and that the
   stream does not show the zero bytes to be stuffing
 
@@ -1080,13 +1085,14 @@ the packet. Why:
 
 - **WHEN** the stream ends, or a sequence end code comes, while zero bytes wait
 - **THEN** the pictures that wait are shown, and the zero bytes are stuffing when each
-  reference follows
+  reference follows. Before a sequence end code the file is refused when one does not
 
 #### Scenario: A stream cut short after zero stuffing
 
-- **WHEN** an MPEG-2 stream at a constant bit rate stops inside its last picture
-- **THEN** the error says the file is damaged and that the picture is cut short, not that zero
-  bytes are not shown to be stuffing
+- **WHEN** an MPEG-2 stream at a constant bit rate stops inside the first slice of its last
+  picture
+- **THEN** that picture is left out, 8 frames are yielded with the pixels of the whole stream,
+  and the notes count the zero bytes of 7 pictures as stuffing
 
 ### Requirement: Zero stuffing at the end of a group of pictures
 
@@ -1354,3 +1360,161 @@ header among the packets of its frames. Why: `docs/adr/0200-the-decoder-runs-on-
 - **WHEN** an Ogg file holds two Theora streams one after the other
 - **THEN** decoding ends with an error that it does not read the video, at the first header of
   the second stream
+
+### Requirement: An MPEG recording that starts inside a sequence
+
+When the first packet of an MPEG-1 or MPEG-2 video stream holds no sequence header and starts
+inside a picture, with a start code that cannot come first, without a header the container
+stores, or with a picture that is not an I picture, the decoder SHALL leave out and count every
+packet before the first that holds a sequence header, and read that one as the stream's first.
+Why:
+`docs/adr/0198-an-mpeg-recording-cut-out-of-a-longer-stream-is-analysed-between-its-cuts.md`.
+
+#### Scenario: A stream that starts with a P picture
+
+- **WHEN** an MPEG-2 stream of 9 pictures starts at its second picture, a P picture, 2 packets
+  before the next sequence header
+- **THEN** the frames 4 to 8 of the whole stream are yielded, and the notes count 2 packets and
+  1 B picture left out
+
+#### Scenario: A stream that starts inside a slice
+
+- **WHEN** the same stream starts inside the last slice of its second picture
+- **THEN** the rest of the slice and the picture after it are left out as 1 packet
+
+#### Scenario: A sequence header before a P picture
+
+- **WHEN** the first packet that holds a sequence header holds a P picture, and a later one
+  holds an I picture
+- **THEN** opening ends with an error at the first of the two that says the stream starts with
+  a picture that is not an I picture: FFmpeg took the decoder configuration and the frame rate
+  from that header
+
+#### Scenario: A sequence header inside a packet
+
+- **WHEN** the first packet that holds a sequence header does not start with it
+- **THEN** that packet is not left out, and the file is refused for it
+
+#### Scenario: A stream that starts at a group header
+
+- **WHEN** an MPEG-2 stream starts with a group header and an I picture, as an elementary stream
+  or in a Matroska track without a decoder configuration, and its first sequence header comes
+  3 packets later with other quantiser matrices
+- **THEN** the 3 packets are left out, and the 3 frames of the pictures after that header are
+  yielded
+
+#### Scenario: A sequence header that only the container stores
+
+- **WHEN** the same packets are in a Matroska track whose decoder configuration is the sequence
+  header of the first group
+- **THEN** all 6 frames are yielded and no packet is left out
+
+#### Scenario: A sequence after a sequence end code
+
+- **WHEN** a sequence that follows a sequence end code starts with a P picture
+- **THEN** decoding ends with an error that says the sequence starts with a picture that is not
+  an I picture
+
+#### Scenario: What FFmpeg logs while it opens a transport stream cut at the start
+
+- **WHEN** a transport stream starts inside a picture, and FFmpeg's own video decoder logs
+  "Invalid frame dimensions 0x0" for the pictures before the first sequence header while the
+  file opens
+- **THEN** the messages do not end the decoding, and 4 frames are yielded
+
+### Requirement: An extension of a sequence header before the first sequence header of an MPEG recording
+
+The decoder SHALL NOT leave out a packet before the first sequence header of an MPEG-1 or MPEG-2
+video stream that holds a sequence extension or a sequence display extension. It SHALL end with
+an error that it does not read the video because one of the two stands before that header: FFmpeg
+takes the order of the frames, the frame rate and the colours of the stream from such an
+extension. Why:
+`docs/adr/0198-an-mpeg-recording-cut-out-of-a-longer-stream-is-analysed-between-its-cuts.md`.
+
+#### Scenario: A sequence display extension before the first sequence header
+
+- **WHEN** a packet with a sequence display extension that states BT.2020 and PQ and a P picture
+  comes before a whole MPEG-2 stream that states no colours
+- **THEN** the file is refused with an error that says a sequence extension or a sequence
+  display extension stands before the first sequence header, and no frame is yielded
+
+#### Scenario: A sequence extension in a track that stores its sequence header
+
+- **WHEN** the first packet of a Matroska track that stores a sequence header holds a sequence
+  extension with `low_delay` and a P picture
+- **THEN** the packet is not left out, and the file is refused for it
+
+### Requirement: The last picture of an MPEG-2 recording that stops inside it
+
+The decoder SHALL leave out the last packet of an MPEG-2 video stream and say so in its notes
+when its picture has no slice for its last macroblock row and the packet holds no sequence end
+code. It SHALL NOT send the packet to FFmpeg's decoder. When another packet follows such a
+packet, the decoder SHALL end with an error that says the file is damaged. Why:
+`docs/adr/0198-an-mpeg-recording-cut-out-of-a-longer-stream-is-analysed-between-its-cuts.md`.
+
+#### Scenario: A stream that stops inside the first slice of its last picture
+
+- **WHEN** an MPEG-2 stream of 9 pictures with 2 macroblock rows stops inside the first slice of
+  its last picture
+- **THEN** 8 frames are yielded with the pixels of the whole stream, and the notes say that the
+  last picture was left out
+
+#### Scenario: A last picture that lacks only its last row
+
+- **WHEN** the last picture of a stream of 6 pictures with 3 macroblock rows has the slices of
+  its first 2 rows
+- **THEN** 5 frames are yielded, and the notes say that the last picture was left out
+
+#### Scenario: A sequence end code after the cut picture
+
+- **WHEN** a sequence end code follows a last picture without the slice of its last row, at
+  once or after zero bytes
+- **THEN** the error says the file is damaged and that the last macroblock row of a picture has
+  no slice
+
+#### Scenario: An MPEG-1 stream that stops inside a slice
+
+- **WHEN** an MPEG-1 stream stops inside a slice of its last picture
+- **THEN** the error says the file is damaged and quotes what FFmpeg reports
+
+### Requirement: Zero bytes in the last packet of an MPEG stream
+
+When an MPEG-1 or MPEG-2 video stream ends without a sequence end code, the decoder SHALL yield
+the frame of a last packet with 4 or more zero bytes after its last slice whatever the temporal
+references of the pictures left show, and count them as stuffing only when each reference
+follows. Before a last picture that is left out, it SHALL first decide them with the headers of
+that picture. Why:
+`docs/adr/0198-an-mpeg-recording-cut-out-of-a-longer-stream-is-analysed-between-its-cuts.md`.
+
+#### Scenario: Zeros in place of the last picture
+
+- **WHEN** the last picture of an MPEG-1 stream of 9 pictures, a B picture shown before the
+  last I picture, is overwritten with zeros
+- **THEN** 8 frames are yielded with the pixels of the stream without them, and the notes count
+  no zero stuffing
+
+#### Scenario: Zero bytes that the references show to be stuffing
+
+- **WHEN** the stream ends while zero bytes wait, and each reference of the pictures left
+  follows
+- **THEN** the zero bytes are counted as stuffing
+
+#### Scenario: Zero bytes before a B picture that is cut short
+
+- **WHEN** zero bytes follow a P picture, and the stream stops inside the B picture after it
+- **THEN** the zero bytes are stuffing when the temporal reference of the B picture follows the
+  picture shown before it, and the file is refused when it does not
+
+#### Scenario: Zero bytes before an I or P picture that is cut short
+
+- **WHEN** zero bytes follow a picture, and the stream stops inside the I or P picture after it
+- **THEN** the file is refused when the I or P picture before does not follow the pictures
+  shown before it. Otherwise the zero bytes that the headers of the cut picture do not show to
+  be stuffing are sent and not counted as stuffing
+
+#### Scenario: Zeros for a picture before a last picture that is cut short
+
+- **WHEN** an MPEG-2 stream at a constant bit rate has zeros in place of a B picture that is
+  shown before a P picture, and stops inside the picture after the zeros
+- **THEN** decoding ends after 3 frames with an error that says the stream does not show the
+  zero bytes to be stuffing

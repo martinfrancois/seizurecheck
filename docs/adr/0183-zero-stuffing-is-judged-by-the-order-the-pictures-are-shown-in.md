@@ -8,6 +8,12 @@ informed: [martinfrancois, Future maintainers and coding agents working on this 
 
 # Zero stuffing is judged by the order the pictures are shown in
 
+Narrowed by
+[ADR 0198](0198-an-mpeg-recording-cut-out-of-a-longer-stream-is-analysed-between-its-cuts.md),
+which takes the zero bytes of the last packet of a stream for its end whatever the pictures left
+show, and leaves out a last picture that stops before its last macroblock row where this record
+refuses the file as cut short.
+
 ## Context and Problem Statement
 
 ISO/IEC 11172-2 (MPEG-1 video, "M1" below) and ISO/IEC 13818-2 (MPEG-2 video, "M2") let an

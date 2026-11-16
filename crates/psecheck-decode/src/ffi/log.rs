@@ -37,8 +37,17 @@ use crate::mpeg_start_codes::{LOG_FORMAT, Logged, StartCode};
 /// The error messages of one file, and the start codes its MPEG video decoder logged.
 #[derive(Debug, Default)]
 pub(crate) struct Sink {
-    messages: Mutex<Vec<String>>,
+    messages: Mutex<Vec<Message>>,
     start_codes: Mutex<Logged>,
+}
+
+/// An error message of one file.
+#[derive(Debug)]
+struct Message {
+    text: String,
+    /// Whether one of FFmpeg's own decoders for a video stream logged it. They decode the first
+    /// pictures while a file opens, to learn the size of the video.
+    read_ahead: bool,
 }
 
 thread_local! {
@@ -83,14 +92,21 @@ impl Sink {
         if messages.is_empty() {
             return None;
         }
-        Some(mem::take(&mut *messages).join("; "))
+        let texts: Vec<String> = messages.drain(..).map(|message| message.text).collect();
+        Some(texts.join("; "))
     }
 
-    fn push(&self, message: String) {
+    /// Whether messages wait and FFmpeg's own video decoders logged every one of them.
+    pub(crate) fn holds_only_reading_ahead(&self) -> bool {
+        let messages = self.messages.lock().unwrap_or_else(PoisonError::into_inner);
+        !messages.is_empty() && messages.iter().all(|message| message.read_ahead)
+    }
+
+    fn push(&self, text: String, read_ahead: bool) {
         self.messages
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
-            .push(message);
+            .push(Message { text, read_ahead });
     }
 
     /// Removes and returns the start codes the decoder logged, packet by packet.
@@ -110,9 +126,10 @@ impl Sink {
                 .lock()
                 .unwrap_or_else(PoisonError::into_inner)
                 .log(start_code),
-            None => self.push(format!(
-                "FFmpeg logged a start code in words psecheck does not read: {line}"
-            )),
+            None => self.push(
+                format!("FFmpeg logged a start code in words psecheck does not read: {line}"),
+                false,
+            ),
         }
     }
 }
@@ -209,8 +226,9 @@ unsafe extern "C" fn callback<V>(
         return;
     }
     // SAFETY: `context` is what FFmpeg passed, see the function's contract.
-    let sink = match unsafe { destination_of(context) } {
-        Destination::Sink(sink) => sink,
+    let (sink, read_ahead) = match unsafe { destination_of(context) } {
+        Destination::Sink(sink) => (sink, false),
+        Destination::ReadAhead(sink) => (sink, true),
         Destination::Dropped => return,
     };
     if is_start_code {
@@ -232,7 +250,7 @@ unsafe extern "C" fn callback<V>(
     // both drops the decoder first. A pointer from the thread-local is valid while the guard
     // that set it lives, and the guard borrows the sink.
     if let Some(sink) = unsafe { sink.as_ref() } {
-        sink.push(message);
+        sink.push(message, read_ahead);
     } else {
         *LAST_STRAY.lock().unwrap_or_else(PoisonError::into_inner) = message;
         STRAYS.fetch_add(1, Ordering::SeqCst);
@@ -275,6 +293,8 @@ unsafe fn name_of(context: *mut c_void) -> Option<String> {
 enum Destination {
     /// The sink of a file, or null for a stray.
     Sink(*const Sink),
+    /// The same, for a message of one of FFmpeg's own decoders for a video stream.
+    ReadAhead(*const Sink),
     /// Nowhere: the message is about a stream psecheck never analyses.
     Dropped,
 }
@@ -329,6 +349,9 @@ unsafe fn destination_of(context: *mut c_void) -> Destination {
             if is_never_video(kind) {
                 return Destination::Dropped;
             }
+            if kind == sys::AVMediaType::AVMEDIA_TYPE_VIDEO as c_int {
+                return Destination::ReadAhead(ENTERED.get());
+            }
             break;
         }
         // SAFETY: a class lives as long as the process.
@@ -380,5 +403,20 @@ mod tests {
         }
         // A number the bindings have no kind for.
         assert!(!is_never_video(99));
+    }
+
+    #[test]
+    fn a_sink_says_when_only_ffmpegs_own_video_decoders_logged() {
+        let sink = Sink::default();
+        assert!(!sink.holds_only_reading_ahead());
+        sink.push("mpeg2video: Invalid frame dimensions 0x0.".to_owned(), true);
+        assert!(sink.holds_only_reading_ahead());
+        sink.push("mpegts: Packet corrupt".to_owned(), false);
+        assert!(!sink.holds_only_reading_ahead());
+        assert_eq!(
+            sink.take().as_deref(),
+            Some("mpeg2video: Invalid frame dimensions 0x0.; mpegts: Packet corrupt")
+        );
+        assert!(!sink.holds_only_reading_ahead());
     }
 }

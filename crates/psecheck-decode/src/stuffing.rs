@@ -22,13 +22,20 @@
 //! shows the same way. Why:
 //! `docs/adr/0174-a-sequence-end-code-after-the-last-slice-of-a-picture-is-left-out.md`.
 //!
+//! A recording cut out of a longer stream starts inside a sequence and stops inside a picture.
+//! [`HeldPackets`] leaves out the packets before the first sequence header and a last picture
+//! that stops before its last macroblock row, and counts them in [`LeftOut`]. Why:
+//! `docs/adr/0198-an-mpeg-recording-cut-out-of-a-longer-stream-is-analysed-between-its-cuts.md`.
+//!
 //! "M1" is ISO/IEC 11172-2, whose clause numbers follow its Draft International Standard, and
 //! "M2" is ISO/IEC 13818-2.
 
 use std::collections::{BTreeMap, VecDeque};
 
 use crate::mpeg_video::{
-    CodingType, FRAME_RATE_CODES, GroupHeader, Outside, PacketFacts, SEQUENCE_END_CODE, Syntax,
+    CodingType, FRAME_RATE_CODES, ForwardReference, GroupHeader, Outside, PacketFacts,
+    SEQUENCE_END_CODE, Syntax, holds_a_sequence_end_code, holds_a_sequence_header,
+    holds_an_extension_of_a_sequence_header,
 };
 
 /// How many values `temporal_reference` has: it is a field of 10 bits and counts modulo 1,024,
@@ -214,6 +221,9 @@ struct Shown {
     undecided: VecDeque<u64>,
     /// What was decided for the zero bytes of each packet that has not been sent.
     decided: BTreeMap<u64, Result<(), Unproven>>,
+    /// The number of the last packet that is analysed, when its zero bytes end the stream with
+    /// nothing to show that they are stuffing. They are sent all the same.
+    end_without_proof: Option<u64>,
 }
 
 impl Shown {
@@ -286,10 +296,48 @@ impl Shown {
         self.anchored = true;
     }
 
-    /// Ends the stream: it has no more packets. The pictures left are shown, and nothing after
-    /// them counts them.
+    /// Ends the sequence: a sequence end code came, or the stream has no more packets. The
+    /// pictures left are shown, and nothing after them counts them.
     fn end(&mut self) {
         self.show_waiting();
+        self.decide_all(Ok(()));
+    }
+
+    /// Ends the stream: it has no more packets, and its last sequence has no end code.
+    ///
+    /// The zero bytes of the last packet end the stream whatever the pictures left show. The
+    /// stream holds no picture after them, and without them it is a stream that stops one
+    /// picture earlier, as a recording that stops inside a group of pictures does.
+    fn end_stream(&mut self) {
+        let last = self
+            .undecided
+            .back()
+            .copied()
+            .filter(|number| number + 1 == self.packets);
+        self.end();
+        if let Some(last) = last
+            && let Some(decision) = self.decided.get_mut(&last)
+            && decision.is_err()
+        {
+            *decision = Ok(());
+            self.end_without_proof = Some(last);
+        }
+    }
+
+    /// Ends the stream inside a picture that is left out: `cut_short` is what its packet holds
+    /// before its slices, and the file has no more packets.
+    ///
+    /// The picture comes after the zero bytes that wait, so what it holds decides them as it
+    /// does for any picture: a B picture that does not count on, or an I or P picture after
+    /// which the one before does not, shows that a picture is missing among the pictures that
+    /// are analysed. The picture itself is not shown. Zero bytes that still wait then stand
+    /// right before it, and a picture missing in them would be shown after every picture that
+    /// is analysed. They end the stream as the zero bytes of a last packet do.
+    fn end_inside_a_picture(&mut self, cut_short: &PacketFacts) {
+        let number = self.packets;
+        self.read(cut_short);
+        self.waiting.take_if(|waiting| waiting.coded_in == number);
+        self.end_without_proof = self.undecided.front().copied();
         self.decide_all(Ok(()));
     }
 
@@ -352,6 +400,12 @@ impl Shown {
         self.decided.get(&number).copied()
     }
 
+    /// Whether the zero bytes of packet `number` end the stream with nothing to show that they
+    /// are stuffing.
+    fn ends_without_proof(&self, number: u64) -> bool {
+        self.end_without_proof.is_some_and(|first| first <= number)
+    }
+
     /// Forgets the decision for packet `number`, which has been sent.
     fn forget(&mut self, number: u64) {
         self.decided.remove(&number);
@@ -384,6 +438,24 @@ pub(crate) struct Sending {
     pub(crate) rests_on_closed_gop: bool,
 }
 
+/// What is left out at the two ends of an MPEG-1 or MPEG-2 recording that was cut out of a
+/// longer stream. psecheck's decoder never gets the packets before the first sequence header
+/// and the last picture. It gets the B pictures, and FFmpeg leaves them out. Why:
+/// `docs/adr/0198-an-mpeg-recording-cut-out-of-a-longer-stream-is-analysed-between-its-cuts.md`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct LeftOut {
+    /// The packets before the first one that holds a sequence header, when the stream starts
+    /// inside a sequence.
+    pub(crate) packets_before_the_first_sequence_header: u64,
+    /// The B pictures before the second I or P picture of the stream whose group is not marked
+    /// `closed_gop`: they predict from a picture before the stream's first, and FFmpeg leaves
+    /// them out.
+    pub(crate) b_pictures_without_a_forward_reference: u64,
+    /// Whether the stream's last picture stops before its last macroblock row and was left
+    /// out.
+    pub(crate) last_picture_cut_short: bool,
+}
+
 /// Packets read and not yet sent. In an MPEG-1 or MPEG-2 video stream a packet with zero bytes
 /// to decide after its last slice waits until they are decided, and the packets after it wait
 /// behind it. Packets of other codecs pass straight through.
@@ -393,6 +465,21 @@ pub(crate) struct HeldPackets<P> {
     /// and `None` for any other codec.
     stream: Option<(Syntax, Shown)>,
     queue: VecDeque<(P, Result<Ending, Outside>)>,
+    /// Whether a packet has been held as the stream's first: one inside the set, or one
+    /// outside it that could not be left out as the start of a cut recording.
+    started: bool,
+    /// The stream's first packet and why it starts inside a sequence, until a packet holds a
+    /// sequence header. A stream that never has one is refused for this.
+    cut_start: Option<(P, Outside)>,
+    /// Whether the decoder configuration is the container's. If not, FFmpeg took it from the
+    /// first packet with a sequence header, and a packet before that one has no sequence
+    /// header to be read with.
+    stored_configuration: bool,
+    /// What the packet held last holds before its slices, when its picture stops before its
+    /// last macroblock row. If the stream ends there, it is a last picture cut short. If a
+    /// packet follows, it is damage.
+    may_be_cut_last: Option<PacketFacts>,
+    left_out: LeftOut,
 }
 
 impl<P: AsRef<[u8]>> HeldPackets<P> {
@@ -401,7 +488,17 @@ impl<P: AsRef<[u8]>> HeldPackets<P> {
     pub(crate) fn mpeg(configuration: &[u8]) -> Self {
         Self {
             stream: Some((Syntax::opened_with(configuration), Shown::default())),
-            queue: VecDeque::new(),
+            ..Self::passing()
+        }
+    }
+
+    /// Packets of an MPEG-1 or MPEG-2 video stream whose container stores no decoder
+    /// configuration. Its decoder is opened with `configuration`, which FFmpeg took from the
+    /// first packet with a sequence header while it opened the file.
+    pub(crate) fn mpeg_configured_by_a_packet(configuration: &[u8]) -> Self {
+        Self {
+            stored_configuration: false,
+            ..Self::mpeg(configuration)
         }
     }
 
@@ -410,32 +507,119 @@ impl<P: AsRef<[u8]>> HeldPackets<P> {
         Self {
             stream: None,
             queue: VecDeque::new(),
+            started: false,
+            cut_start: None,
+            stored_configuration: true,
+            may_be_cut_last: None,
+            left_out: LeftOut::default(),
         }
     }
 
     /// Holds the next packet of the stream.
+    ///
+    /// A stream that starts inside a sequence is read from its first packet that holds a
+    /// sequence header: the header sets the size and the quantiser matrices anew, and the
+    /// pictures before it need pictures the file does not hold. Those packets are left out.
+    /// Why: `docs/adr/0198-an-mpeg-recording-cut-out-of-a-longer-stream-is-analysed-between-its-cuts.md`.
     pub(crate) fn hold(&mut self, packet: P) {
-        let data = packet.as_ref();
-        let ending = match &mut self.stream {
-            None => Ok(Ending {
+        let Some((syntax, shown)) = &mut self.stream else {
+            let passing = Ending {
                 without_end_code: None,
                 zeros: None,
                 rests_on_closed_gop: false,
-            }),
-            Some((syntax, shown)) => syntax.packet(data).map(|facts| Ending {
-                without_end_code: facts.end_code.then(|| data.len() - SEQUENCE_END_CODE.len()),
-                zeros: shown.read(&facts),
-                rests_on_closed_gop: facts.rests_on_closed_gop,
-            }),
+            };
+            self.queue.push_back((packet, Ok(passing)));
+            return;
         };
+        if self.may_be_cut_last.take().is_some() {
+            // The stream goes on after a picture that stops early, so that picture is damage.
+            // Decoding ends there, and this packet is never sent.
+            return;
+        }
+        let data = packet.as_ref();
+        // Only a packet without a sequence header is left out. FFmpeg reads every packet while
+        // it opens the file, and takes the decoder configuration, the frame rate and the
+        // colours from the first sequence header it finds. That header has to be the one the
+        // stream is read from, so a packet that holds it and cannot start the stream is
+        // refused.
+        let may_be_left_out = !self.started && !holds_a_sequence_header(data);
+        if may_be_left_out && holds_an_extension_of_a_sequence_header(data) {
+            // FFmpeg takes the order of the frames, the frame rate and the colours from these
+            // extensions too, with or without a sequence header before them.
+            let outside = Outside::ExtensionBeforeTheFirstSequenceHeader;
+            self.started = true;
+            self.cut_start = None;
+            self.queue.push_back((packet, Err(outside)));
+            return;
+        }
+        if may_be_left_out && self.cut_start.is_some() {
+            self.left_out.packets_before_the_first_sequence_header += 1;
+            return;
+        }
+        let before = may_be_left_out.then(|| syntax.clone());
+        let read = syntax.packet(data);
+        if let Some(before) = before {
+            let comes_before_the_start = match read {
+                Err(outside) if outside.starts_inside_a_sequence() => Some(outside),
+                // The packet was read with a sequence header that comes after it, so whatever
+                // it reads as, it comes before the stream's first.
+                _ if !self.stored_configuration => Some(Outside::NoSequenceHeaderFirst),
+                _ => None,
+            };
+            if let Some(outside) = comes_before_the_start {
+                *syntax = before;
+                self.left_out.packets_before_the_first_sequence_header += 1;
+                self.cut_start = Some((packet, outside));
+                return;
+            }
+        }
+        self.started = true;
+        self.cut_start = None;
+        // A sequence end code after the rows that are left says that the stream did not stop
+        // inside the picture.
+        self.may_be_cut_last = syntax
+            .without_its_last_row()
+            .filter(|_| !holds_a_sequence_end_code(data));
+        if let Ok(facts) = &read {
+            self.left_out.b_pictures_without_a_forward_reference +=
+                u64::from(facts.forward_reference == ForwardReference::Missing);
+        }
+        let ending = read.map(|facts| Ending {
+            without_end_code: facts.end_code.then(|| data.len() - SEQUENCE_END_CODE.len()),
+            zeros: shown.read(&facts),
+            rests_on_closed_gop: facts.forward_reference
+                == ForwardReference::GreyOnTheWordOfClosedGop,
+        });
         self.queue.push_back((packet, ending));
     }
 
-    /// Ends the stream: it has no more packets.
+    /// Ends the stream: it has no more packets. A last picture that stops before its last
+    /// macroblock row is left out: the recording stops inside it.
     pub(crate) fn end(&mut self) {
-        if let Some((_, shown)) = &mut self.stream {
-            shown.end();
+        let cut_short = self.may_be_cut_last.take();
+        if cut_short.is_some() {
+            self.queue.pop_back();
+            self.left_out.last_picture_cut_short = true;
         }
+        if let Some((packet, outside)) = self.cut_start.take() {
+            self.queue.push_back((packet, Err(outside)));
+        }
+        match (&mut self.stream, cut_short) {
+            (Some((_, shown)), Some(cut_short)) => shown.end_inside_a_picture(&cut_short),
+            (Some((_, shown)), None) => shown.end_stream(),
+            (None, _) => {}
+        }
+    }
+
+    /// What was left out at the two ends of the stream so far.
+    pub(crate) fn left_out(&self) -> LeftOut {
+        self.left_out
+    }
+
+    /// Whether packets were left out as the start of a cut recording and no packet that holds
+    /// a sequence header has come yet.
+    pub(crate) fn waits_for_a_sequence_header(&self) -> bool {
+        self.cut_start.is_some()
     }
 
     /// Why the first packet that waits puts the stream outside the set, when it does.
@@ -445,7 +629,7 @@ impl<P: AsRef<[u8]>> HeldPackets<P> {
 
     /// Whether no packet waits.
     pub(crate) fn is_empty(&self) -> bool {
-        self.queue.is_empty()
+        self.queue.is_empty() && self.cut_start.is_none()
     }
 
     /// The first packet, when it may be sent, with how to send it, or with why the stream is
@@ -457,9 +641,14 @@ impl<P: AsRef<[u8]>> HeldPackets<P> {
     /// reason, and the packets that waited in front of it are dropped.
     pub(crate) fn release(&mut self) -> Option<(P, Result<Sending, Outside>)> {
         let ending = self.queue.front()?.1;
-        if let Some(sending) = self.sending(ending) {
+        let waits_for_the_end = self.may_be_cut_last.is_some() && self.queue.len() == 1;
+        if !waits_for_the_end && let Some(sending) = self.sending(ending) {
             let (packet, _) = self.queue.pop_front().expect("the front packet is there");
             return Some((packet, sending));
+        }
+        if self.may_be_cut_last.is_some() {
+            // The next packet or the end of the stream says whether the picture is the last.
+            return None;
         }
         let outside = self.queue.back()?.1.err()?;
         let (packet, _) = self.queue.drain(..).next_back()?;
@@ -472,6 +661,7 @@ impl<P: AsRef<[u8]>> HeldPackets<P> {
             Ok(ending) => ending,
             Err(outside) => return Some(Err(outside)),
         };
+        let mut read_as_stuffing = false;
         if let Some(number) = ending.zeros {
             let (_, shown) = self
                 .stream
@@ -482,10 +672,11 @@ impl<P: AsRef<[u8]>> HeldPackets<P> {
             if decision.is_err() {
                 return Some(Err(Outside::UnprovenStuffing));
             }
+            read_as_stuffing = !shown.ends_without_proof(number);
         }
         Some(Ok(Sending {
             length: ending.without_end_code,
-            read_as_stuffing: ending.zeros.is_some(),
+            read_as_stuffing,
             rests_on_closed_gop: ending.rests_on_closed_gop,
         }))
     }
@@ -527,7 +718,7 @@ mod tests {
             zeros_to_prove,
             repeats: false,
             end_code: false,
-            rests_on_closed_gop: false,
+            forward_reference: ForwardReference::InTheStream,
         }
     }
 
@@ -567,7 +758,7 @@ mod tests {
             .iter()
             .filter_map(|packet| shown.read(packet))
             .collect();
-        shown.end();
+        shown.end_stream();
         shown
             .decision(stuffed[0])
             .expect("a decision at the end of the stream")
@@ -961,8 +1152,12 @@ mod tests {
         assert_eq!(last(&[0, 2, 1], 1), Ok(()));
         assert_eq!(last(&[0, 2, 1], 2), Ok(()));
         assert_eq!(last(&[0], 0), Ok(()));
-        // I0 P3 B1: the picture B2 is missing after the zero bytes.
-        assert_eq!(last(&[0, 3, 1], 1), Err(Unproven::References));
+        // I0 P3 B1, and the stream stops where the picture B2 would be: its last zero bytes end
+        // it as the last slice of B1 would.
+        assert_eq!(last(&[0, 3, 1], 1), Ok(()));
+        // I0 P2: the picture with the reference 1 is missing after zero bytes that are not the
+        // stream's last.
+        assert_eq!(last(&[0, 2], 0), Err(Unproven::References));
     }
 
     #[test]
@@ -1083,7 +1278,7 @@ mod tests {
         }
         assert_eq!(shown.read(&second[0]), Some(3));
         shown.read(&second[1]);
-        shown.end();
+        shown.end_stream();
         assert_eq!(shown.decision(3), Some(Ok(())));
     }
 
@@ -1098,7 +1293,7 @@ mod tests {
         {
             assert_eq!(shown.read(&packet), None);
         }
-        shown.end();
+        shown.end_stream();
         assert!(shown.decided.is_empty());
     }
 
@@ -1234,11 +1429,381 @@ mod tests {
     #[test]
     fn a_packet_outside_the_set_is_released_with_the_reason() {
         let mut held = HeldPackets::mpeg(&[]);
-        let packet = mpeg1_picture(0, I);
-        held.hold(packet.clone());
+        let first = [mpeg2_headers(), mpeg2_picture(0, I)].concat();
+        let two_pictures = [mpeg2_picture(1, P), mpeg2_picture(2, P)].concat();
+        held.hold(first.clone());
+        held.hold(two_pictures.clone());
+        assert_eq!(held.release(), Some((first, Ok(WHOLE))));
         assert_eq!(
             held.release(),
-            Some((packet, Err(Outside::NoSequenceHeaderFirst)))
+            Some((two_pictures, Err(Outside::MoreThanOnePicture)))
+        );
+    }
+
+    #[test]
+    fn the_packets_of_a_cut_recording_before_its_first_sequence_header_are_left_out() {
+        let kept = [
+            [mpeg2_headers(), mpeg2_picture(0, I)].concat(),
+            mpeg2_picture(1, P),
+        ];
+        // What a recording cut out of a longer stream starts with: the end of a picture, a P
+        // and a B picture of a group whose start is gone, and an I picture without the
+        // sequence header that sets its quantiser matrices.
+        let lost = [
+            vec![0xA5; 8],
+            testing::slice(2, 0),
+            mpeg2_picture(4, P),
+            mpeg2_picture(3, B),
+            mpeg2_picture(0, I),
+        ];
+        for (first, left_out) in [(0, 5), (1, 4), (2, 3), (3, 2), (4, 1)] {
+            let mut held = HeldPackets::mpeg(&[]);
+            for packet in &lost[first..] {
+                held.hold(packet.clone());
+                assert_eq!(held.release(), None);
+                assert!(!held.is_empty());
+            }
+            held.hold(kept[0].clone());
+            held.hold(kept[1].clone());
+            assert_eq!(held.release(), Some((kept[0].clone(), Ok(WHOLE))));
+            assert_eq!(held.release(), Some((kept[1].clone(), Ok(WHOLE))));
+            assert_eq!(
+                held.left_out(),
+                LeftOut {
+                    packets_before_the_first_sequence_header: left_out,
+                    ..LeftOut::default()
+                }
+            );
+        }
+    }
+
+    #[test]
+    fn the_first_sequence_header_of_a_cut_recording_has_to_start_it() {
+        // A sequence header may be repeated before a P picture, M2 6.1.1.6. Decoding cannot
+        // start there, and FFmpeg has taken the decoder configuration and the frame rate from
+        // that header while it opened the file. A later header may state other values, so the
+        // stream is refused at the first.
+        let mut held = HeldPackets::mpeg(&[]);
+        let with_a_header = [mpeg2_headers(), mpeg2_picture(2, P)].concat();
+        held.hold(mpeg2_picture(1, P));
+        held.hold(with_a_header.clone());
+        held.hold([mpeg2_headers(), mpeg2_picture(0, I)].concat());
+        assert_eq!(
+            held.release(),
+            Some((with_a_header, Err(Outside::NoIPictureFirst)))
+        );
+    }
+
+    #[test]
+    fn a_packet_before_the_first_sequence_header_is_read_only_with_a_stored_configuration() {
+        // The packet holds a whole I picture and no sequence header.
+        let without_a_header = mpeg2_picture(0, I);
+        let with_a_header = [mpeg2_headers(), mpeg2_picture(0, I)].concat();
+        // FFmpeg took the configuration from the second packet: the first is left out.
+        let mut held = HeldPackets::mpeg_configured_by_a_packet(&mpeg2_headers());
+        held.hold(without_a_header.clone());
+        held.hold(with_a_header.clone());
+        assert_eq!(held.release(), Some((with_a_header, Ok(WHOLE))));
+        assert_eq!(held.left_out().packets_before_the_first_sequence_header, 1);
+        // So is a packet that the later header puts outside the set: an MPEG-1 picture
+        // outside a group of pictures.
+        let mpeg1_sequence_header = testing::Sequence::default().bytes();
+        let mut held = HeldPackets::mpeg_configured_by_a_packet(&mpeg1_sequence_header);
+        held.hold(mpeg1_picture(1, P));
+        assert_eq!(held.release(), None);
+        assert_eq!(held.left_out().packets_before_the_first_sequence_header, 1);
+        // The container stores the configuration: the first packet is read with it.
+        let mut held = HeldPackets::mpeg(&mpeg2_headers());
+        held.hold(without_a_header.clone());
+        assert_eq!(held.release(), Some((without_a_header, Ok(WHOLE))));
+        assert_eq!(held.left_out().packets_before_the_first_sequence_header, 0);
+    }
+
+    #[test]
+    fn a_sequence_header_inside_a_packet_of_a_cut_recording_is_not_left_out() {
+        // A container may store a packet that starts with the end of a picture and goes on
+        // with a sequence header. FFmpeg finds that header too.
+        let mut held = HeldPackets::mpeg(&[]);
+        let with_a_header = [vec![0xA5; 8], mpeg2_headers(), mpeg2_picture(0, I)].concat();
+        held.hold(mpeg2_picture(1, P));
+        held.hold(with_a_header.clone());
+        assert_eq!(
+            held.release(),
+            Some((with_a_header, Err(Outside::StartsInsideAPicture)))
+        );
+    }
+
+    #[test]
+    fn a_packet_with_an_extension_of_a_sequence_header_is_not_left_out() {
+        // FFmpeg's read-ahead takes the colours of the stream from a sequence display
+        // extension and its frame delay from a sequence extension, in a packet without a
+        // sequence header too.
+        let low_delay = testing::SequenceExtension {
+            low_delay: true,
+            ..testing::SequenceExtension::default()
+        };
+        let bt2020 = 9;
+        let whole = [mpeg2_headers(), mpeg2_picture(0, I)].concat();
+        for extension in [
+            testing::sequence_display_extension(Some(bt2020)),
+            low_delay.bytes(),
+        ] {
+            let first = [extension.clone(), mpeg2_picture(1, P)].concat();
+            let last = [mpeg2_picture(1, P), extension].concat();
+            // As the stream's first packet, after a packet that is left out, and in a track
+            // whose container stores the decoder configuration.
+            for (mut held, with_the_extension, left_out_before) in [
+                (HeldPackets::mpeg(&[]), &first, 0),
+                (HeldPackets::mpeg(&[]), &last, 0),
+                (HeldPackets::mpeg(&[]), &first, 1),
+                (
+                    HeldPackets::mpeg_configured_by_a_packet(&mpeg2_headers()),
+                    &first,
+                    1,
+                ),
+                (HeldPackets::mpeg(&mpeg2_headers()), &first, 0),
+                (HeldPackets::mpeg(&mpeg2_headers()), &first, 1),
+            ] {
+                for _ in 0..left_out_before {
+                    held.hold(mpeg2_picture(1, P));
+                }
+                held.hold(with_the_extension.clone());
+                held.hold(whole.clone());
+                assert_eq!(
+                    held.release(),
+                    Some((
+                        with_the_extension.clone(),
+                        Err(Outside::ExtensionBeforeTheFirstSequenceHeader)
+                    ))
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn a_recording_without_a_sequence_header_is_refused_for_the_way_it_starts() {
+        let mut held = HeldPackets::mpeg(&[]);
+        let first = mpeg2_picture(1, P);
+        held.hold(first.clone());
+        held.hold(mpeg2_picture(0, B));
+        assert_eq!(held.release(), None);
+        held.end();
+        assert_eq!(
+            held.release(),
+            Some((first, Err(Outside::NoSequenceHeaderFirst)))
+        );
+        assert!(held.is_empty());
+    }
+
+    #[test]
+    fn a_stream_that_starts_whole_and_is_outside_the_set_later_is_not_a_cut_recording() {
+        // A P picture where a sequence starts anew after a sequence end code is refused: only
+        // the stream's first packets are left out.
+        let mut held = HeldPackets::mpeg(&[]);
+        let first = [
+            mpeg2_headers(),
+            mpeg2_picture(0, I),
+            SEQUENCE_END_CODE.to_vec(),
+        ]
+        .concat();
+        let second = [mpeg2_headers(), mpeg2_picture(1, P)].concat();
+        held.hold(first);
+        held.hold(second.clone());
+        assert!(held.release().is_some_and(|(_, sending)| sending.is_ok()));
+        assert_eq!(
+            held.release(),
+            Some((second, Err(Outside::NoIPictureFirst)))
+        );
+        assert_eq!(held.left_out(), LeftOut::default());
+    }
+
+    #[test]
+    fn the_b_pictures_ffmpeg_leaves_out_at_the_start_of_an_open_group_are_counted() {
+        // Coded I2 B0 B1 P5 B3 B4: the first two B pictures predict from a picture before the
+        // stream's first.
+        let count = |group: testing::Group| {
+            let mut held = HeldPackets::mpeg(&[]);
+            held.hold([mpeg2_headers(), group.bytes(), mpeg2_picture(2, I)].concat());
+            for (reference, coding_type) in [(0, B), (1, B), (5, P), (3, B), (4, B)] {
+                held.hold(mpeg2_picture(reference, coding_type));
+            }
+            held.left_out()
+        };
+        assert_eq!(
+            count(testing::Group::default()),
+            LeftOut {
+                b_pictures_without_a_forward_reference: 2,
+                ..LeftOut::default()
+            }
+        );
+        let closed = testing::Group {
+            closed: true,
+            ..testing::Group::default()
+        };
+        assert_eq!(count(closed), LeftOut::default());
+    }
+
+    /// A picture of `mpeg2_picture` without the slice of its second and last macroblock row.
+    fn without_its_last_row(picture: &[u8]) -> &[u8] {
+        &picture[..picture.len() - testing::slice(2, 0).len()]
+    }
+
+    #[test]
+    fn a_last_picture_that_stops_before_its_last_row_is_left_out() {
+        let first = [mpeg2_headers(), mpeg2_picture(0, I)].concat();
+        let whole = mpeg2_picture(1, P);
+        let cut = without_its_last_row(&whole).to_vec();
+        let mut held = HeldPackets::mpeg(&[]);
+        held.hold(first.clone());
+        held.hold(cut);
+        assert_eq!(held.release(), Some((first, Ok(WHOLE))));
+        // Whether the picture is the last shows when the next packet comes or the stream ends.
+        assert_eq!(held.release(), None);
+        assert!(!held.is_empty());
+        held.end();
+        assert_eq!(held.release(), None);
+        assert!(held.is_empty());
+        assert_eq!(
+            held.left_out(),
+            LeftOut {
+                last_picture_cut_short: true,
+                ..LeftOut::default()
+            }
+        );
+    }
+
+    #[test]
+    fn a_last_picture_without_its_last_row_before_an_end_code_is_damage() {
+        let first = [mpeg2_headers(), mpeg2_picture(0, I)].concat();
+        let whole = mpeg2_picture(1, P);
+        // The code ends the packet, or zero bytes follow it.
+        for after_the_code in [&[][..], &[0; 8][..]] {
+            let cut = [
+                without_its_last_row(&whole),
+                &SEQUENCE_END_CODE[..],
+                after_the_code,
+            ]
+            .concat();
+            let mut held = HeldPackets::mpeg(&[]);
+            held.hold(first.clone());
+            held.hold(cut.clone());
+            assert_eq!(held.release(), Some((first.clone(), Ok(WHOLE))));
+            assert_eq!(
+                held.release(),
+                Some((cut, Err(Outside::LastRowWithoutASlice)))
+            );
+            held.end();
+            assert_eq!(held.left_out(), LeftOut::default());
+        }
+    }
+
+    #[test]
+    fn a_picture_that_stops_before_its_last_row_inside_the_stream_is_damage() {
+        let first = [mpeg2_headers(), mpeg2_picture(0, I)].concat();
+        let whole = mpeg2_picture(1, P);
+        let cut = without_its_last_row(&whole).to_vec();
+        let mut held = HeldPackets::mpeg(&[]);
+        held.hold(first.clone());
+        held.hold(cut.clone());
+        held.hold(mpeg2_picture(2, P));
+        assert_eq!(held.release(), Some((first, Ok(WHOLE))));
+        assert_eq!(
+            held.release(),
+            Some((cut, Err(Outside::LastRowWithoutASlice)))
+        );
+        assert_eq!(held.release(), None);
+        assert_eq!(held.left_out(), LeftOut::default());
+    }
+
+    #[test]
+    fn zero_bytes_at_the_end_of_a_stream_that_stops_inside_a_group_are_its_end() {
+        // Coded I2 B0, and the stream stops: the picture with the reference 1 never comes.
+        let all = [
+            [mpeg2_headers(), mpeg2_picture(2, I)].concat(),
+            [mpeg2_picture(0, B), STUFFING.to_vec()].concat(),
+        ];
+        let mut held = HeldPackets::mpeg(&[]);
+        held.hold(all[0].clone());
+        held.hold(all[1].clone());
+        assert_eq!(held.release(), Some((all[0].clone(), Ok(WHOLE))));
+        assert_eq!(held.release(), None);
+        held.end();
+        // Sent with its zero bytes, which nothing shows to be stuffing.
+        assert_eq!(held.release(), Some((all[1].clone(), Ok(WHOLE))));
+        // Zero bytes before the last packet still need the pictures left to count on.
+        let all = [
+            [mpeg2_headers(), mpeg2_picture(0, I), STUFFING.to_vec()].concat(),
+            [mpeg2_picture(3, P), STUFFING.to_vec()].concat(),
+        ];
+        let mut held = HeldPackets::mpeg(&[]);
+        held.hold(all[0].clone());
+        held.hold(all[1].clone());
+        held.end();
+        assert_eq!(
+            held.release(),
+            Some((all[0].clone(), Err(Outside::UnprovenStuffing)))
+        );
+    }
+
+    /// What is sent of a stream of an I picture with the reference 0, the packets `after_it`
+    /// with zero bytes after the last of them, and `cut_short` without its last macroblock row.
+    fn sent_before_a_cut_picture(
+        after_it: &[Vec<u8>],
+        cut_short: &[u8],
+    ) -> Vec<Result<Sending, Outside>> {
+        let mut held = HeldPackets::mpeg(&[]);
+        held.hold([mpeg2_headers(), mpeg2_picture(0, I)].concat());
+        let (last, others) = after_it.split_last().expect("a packet");
+        for packet in others {
+            held.hold(packet.clone());
+        }
+        held.hold([last.clone(), STUFFING.to_vec()].concat());
+        held.hold(without_its_last_row(cut_short).to_vec());
+        held.end();
+        std::iter::from_fn(|| held.release())
+            .map(|(_, sending)| sending)
+            .collect()
+    }
+
+    #[test]
+    fn zero_bytes_before_a_cut_b_picture_are_decided_by_its_temporal_reference() {
+        // The B picture counts on from the I picture, so no picture is missing where the zero
+        // bytes are.
+        assert_eq!(
+            sent_before_a_cut_picture(&[mpeg2_picture(3, P)], &mpeg2_picture(1, B)),
+            [Ok(WHOLE), Ok(STUFFED)]
+        );
+        // The picture with the reference 1 is missing. It would be shown before the P picture,
+        // which is analysed.
+        assert_eq!(
+            sent_before_a_cut_picture(&[mpeg2_picture(3, P)], &mpeg2_picture(2, B)),
+            [Ok(WHOLE), Err(Outside::UnprovenStuffing)]
+        );
+    }
+
+    #[test]
+    fn zero_bytes_before_a_cut_reference_picture_end_the_stream_without_proof() {
+        // A picture missing in the zero bytes would be shown after every picture analysed, as
+        // one after the zero bytes of a last packet would. The zeros are not counted as
+        // stuffing.
+        assert_eq!(
+            sent_before_a_cut_picture(&[mpeg2_picture(1, P)], &mpeg2_picture(2, P)),
+            [Ok(WHOLE), Ok(WHOLE)]
+        );
+        let whole_pair = [
+            mpeg2_picture(3, P),
+            mpeg2_picture(1, B),
+            mpeg2_picture(2, B),
+        ];
+        assert_eq!(
+            sent_before_a_cut_picture(&whole_pair, &mpeg2_picture(6, P)),
+            [Ok(WHOLE); 4]
+        );
+        // The picture with the reference 2 is missing. It would be shown before the P picture
+        // with the reference 3, which is analysed.
+        assert_eq!(
+            sent_before_a_cut_picture(&whole_pair[..2], &mpeg2_picture(6, P)),
+            [Ok(WHOLE), Ok(WHOLE), Err(Outside::UnprovenStuffing)]
         );
     }
 
@@ -1249,11 +1814,12 @@ mod tests {
         // is never read, and the file is refused for the cut, at the packet that has it.
         let first = [mpeg2_headers(), mpeg2_picture(0, I), STUFFING.to_vec()].concat();
         let whole = mpeg2_picture(1, P);
-        let cut = whole[..whole.len() - 6].to_vec();
+        let cut = without_its_last_row(&whole).to_vec();
         let mut held = HeldPackets::mpeg(&[]);
         held.hold(first);
         assert_eq!(held.release(), None);
         held.hold(cut.clone());
+        held.hold(mpeg2_picture(2, P));
         assert_eq!(
             held.release(),
             Some((cut, Err(Outside::LastRowWithoutASlice)))

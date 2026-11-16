@@ -11,6 +11,7 @@ mod support;
 
 mod alternative_transfer;
 mod colour_descriptions;
+mod cut_recordings;
 mod digests;
 mod end_codes;
 mod every_run;

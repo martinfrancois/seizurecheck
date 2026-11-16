@@ -131,4 +131,16 @@ pub struct Notes {
     /// true, and psecheck does not read the macroblocks that would show whether it is. Why:
     /// `docs/adr/0186-mpeg-video-gets-a-verdict-only-inside-a-set-psecheck-reads-itself.md`.
     pub closed_gop_pictures: u64,
+    /// Packets at the start of an MPEG-1 or MPEG-2 video that were left out because the stream
+    /// starts inside a sequence, as a recording cut out of a longer stream does: every packet
+    /// before the first that holds a sequence header. Why:
+    /// `docs/adr/0198-an-mpeg-recording-cut-out-of-a-longer-stream-is-analysed-between-its-cuts.md`.
+    pub packets_before_the_first_sequence_header: u64,
+    /// B pictures at the start of an MPEG-1 or MPEG-2 video that FFmpeg left out: they come
+    /// before the second I or P picture of the stream in a group not marked `closed_gop`, so
+    /// they predict from a picture before the first that was decoded.
+    pub b_pictures_without_a_forward_reference: u64,
+    /// Whether the last picture of an MPEG-2 video stops before its last macroblock row, as in
+    /// a recording that stops inside a picture, and was left out.
+    pub last_picture_cut_short: bool,
 }
