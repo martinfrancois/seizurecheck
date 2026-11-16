@@ -1,13 +1,16 @@
 //! Each warning of the pattern check, and its counterpart that raises none. A warning never
-//! changes a verdict, so every video here passes. The table "Failures and warnings" of
-//! `docs/architecture/pattern-model.md` says when each is raised.
+//! changes a verdict, so every video here passes but the lines at 45 degrees, which show that
+//! the checkerboard test drops checkerboards and not stripes. The table "Failures and warnings"
+//! of `docs/architecture/pattern-model.md` says when each is raised.
 
 use psecheck_core::pattern::PatternWarningKind::{
     self, FlowingPattern, PatternsAddUp, ShortPattern, UncountedPattern,
 };
 use psecheck_testgen::pattern::{Motion, Pattern, Shape};
 
-use crate::support::{ALL_PASS, Found, Layered, Warnings, layer, rect, upright_stripes};
+use crate::support::{
+    ALL_FAIL, ALL_PASS, Found, Layered, Warnings, drawn, layer, rect, upright_stripes,
+};
 
 /// A pass of every rule set with `warnings`, in the order ITU-R, Ofcom, ISO, NHK/JBA.
 fn passes_with(warnings: Warnings) -> Found {
@@ -74,6 +77,52 @@ fn a_checkerboard_over_25_percent_is_an_uncounted_pattern() {
 fn a_checkerboard_shown_for_less_than_half_a_second_is_no_uncounted_pattern() {
     // 14 frames at 30 frames per second last 0.467 s.
     assert_eq!(checkerboard(14), passes_with(none()));
+}
+
+/// The frames on which a checkerboard of squares of 2 pixels has its period along a diagonal,
+/// 2.83 pixels, in the band under the default viewing condition. At 1920 x 1080 the band ends at
+/// about 3.26 pixels.
+const FRAMES_WITH_A_DIAGONAL_IN_THE_BAND: [(u32, u32); 6] = [
+    (64, 36),
+    (128, 72),
+    (256, 144),
+    (640, 360),
+    (1_280, 720),
+    (1_600, 900),
+];
+
+#[test]
+fn a_checkerboard_of_squares_of_2_pixels_is_an_uncounted_pattern_on_any_frame() {
+    // Issue 129. Along each diagonal through a pixel the squares are one colour or change at
+    // every pixel, so no pixel has a chain along both diagonals. Half of the pixels have one
+    // along each, which is what the checkerboard test counts.
+    for (width, height) in FRAMES_WITH_A_DIAGONAL_IN_THE_BAND {
+        let found = drawn(width, height, 16, |_, x, y| {
+            if (x / 2 + y / 2).is_multiple_of(2) {
+                255
+            } else {
+                0
+            }
+        });
+        assert_eq!(
+            found,
+            passes_with(everywhere(UncountedPattern)),
+            "{width} x {height}"
+        );
+    }
+}
+
+#[test]
+fn lines_one_pixel_wide_at_45_degrees_count_on_the_same_frames() {
+    // Every fourth diagonal down and to the left is light. Along the other diagonal half of the
+    // lines change at every pixel and half hold no edge, and the diagonals the lines lie on hold
+    // none either, so the tile has chains along one diagonal only: stripes, not a checkerboard.
+    for (width, height) in FRAMES_WITH_A_DIAGONAL_IN_THE_BAND {
+        let found = drawn(width, height, 16, |_, x, y| {
+            if (x + y).is_multiple_of(4) { 255 } else { 0 }
+        });
+        assert_eq!(found.verdicts, ALL_FAIL, "{width} x {height}");
+    }
 }
 
 #[test]

@@ -348,7 +348,9 @@ coherence
 checkerboard
     close(a, b) = |a - b| <= 16 or 4 * |a - b| <= max(a, b)                    # per16 values
     hv = any pixels that are weak in H and in V with close(per16[H], per16[V])
-    dd = any pixels that are weak in D1 and in D2 with close(per16[D1], per16[D2])
+    weak'(d, p) = weak in d at p, or else at the pixel left of p, or else at the pixel right
+                  of p; per16' is the period there                              # d = D1 or D2
+    dd = any pixels that are weak' in D1 and in D2 with close(per16'[D1], per16'[D2])
     two-directional tile:  2 * hv >= c and 2 * dd >= c
 
 edge
@@ -387,7 +389,12 @@ those with 9 or more.
   ([ADR 0097](../adr/0097-checkerboards-are-not-counted.md)). A checkerboard has chains of
   similar period along rows and columns and along both diagonals. Stripes agree in one of the
   two pairs at most. Rows of dots have no chains on the lines between the dots, so `hv` stays
-  below half of `c` until the dots fill about two thirds of their spacing.
+  below half of `c` until the dots fill about two thirds of their spacing. Along a diagonal a
+  pixel takes the chain of the pixel to its left or right when its own line has none
+  ([ADR 0209](../adr/0209-a-pixel-takes-the-diagonal-chain-of-the-pixel-beside-it-in-the-checkerboard-test.md)):
+  the lines lie 0.71 pixels apart and the samples on them 1.41, so that chain passes the pixel
+  closer than the scan's next sample. In a checkerboard of squares of 2 pixels each pixel has a
+  chain along one diagonal only, and the other one passes through the pixel beside it.
 
 ## Text, fences, foliage, water and grain
 

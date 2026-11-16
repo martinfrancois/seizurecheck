@@ -29,6 +29,14 @@ Checkerboards SHALL NOT count; the motion requirement below says which patterns 
   1080 frame, exactly 40% of it, or 769 by 810
 - **THEN** the first passes and the second fails
 
+#### Scenario: A checkerboard of the smallest squares
+
+- **WHEN** a still checkerboard of squares of 2 pixels fills a frame of 64 by 36, 128 by 72, 256
+  by 144, 640 by 360, 1280 by 720 or 1600 by 900 pixels for 16 frames at 30 frames per second,
+  so that its period along the diagonals lies in the band
+- **THEN** each rule set passes with the warning for an uncounted pattern, and still lines one
+  pixel wide at 45 degrees, light on every fourth diagonal, fail on the same frames
+
 ### Requirement: The synthetic set gives its expected verdicts
 
 Every test of `docs/research/data/pattern-synthetic-set.json` SHALL give its expected verdict

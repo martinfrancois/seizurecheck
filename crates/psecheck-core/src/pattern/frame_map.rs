@@ -8,7 +8,7 @@ use core::cmp::{Ordering, Reverse};
 use core::ops::Range;
 
 use super::band::{CHAIN_PERIOD_UNITS, PERIOD_UNITS};
-use super::scan::{Chains, DIRECTIONS, Direction, LEAST_PAIRS};
+use super::scan::{ChainSample, Chains, DIRECTIONS, Direction, LEAST_PAIRS};
 use crate::bands::Bands;
 
 /// Stripes continue on the neighbouring parallel line and noise does not: a tile is coherent
@@ -493,23 +493,57 @@ fn map_pixel(
     {
         tile.continued_from[entry] += 1;
     }
-    let weak = samples.map(|sample| usize::from(sample.pairs) >= LEAST_PAIRS);
-    let crossing = |one: Direction, other: Direction| {
-        weak[one.index()]
-            && weak[other.index()]
-            && close(samples[one.index()].period, samples[other.index()].period)
+    let crossing = |one: Option<u16>, other: Option<u16>| {
+        one.zip(other).is_some_and(|(one, other)| close(one, other))
     };
-    tile.rows_and_columns += u64::from(crossing(Direction::Rows, Direction::Columns));
-    tile.diagonals += u64::from(crossing(Direction::DownRight, Direction::DownLeft));
+    let own = |direction: Direction| weak_period(samples[direction.index()]);
+    tile.rows_and_columns += u64::from(crossing(own(Direction::Rows), own(Direction::Columns)));
+    let diagonal = |direction| diagonal_period(chains, width, (column, row), direction);
+    tile.diagonals += u64::from(crossing(
+        diagonal(Direction::DownRight),
+        diagonal(Direction::DownLeft),
+    ));
     map
+}
+
+/// The period of `sample`'s chain when it has [`LEAST_PAIRS`] or more.
+fn weak_period(sample: ChainSample) -> Option<u16> {
+    (usize::from(sample.pairs) >= LEAST_PAIRS).then_some(sample.period)
+}
+
+/// The period of a chain along the diagonal `direction` through the pixel at `(column, row)`,
+/// or else through the pixel to its left, or else to its right, for the checkerboard test.
+///
+/// Along a diagonal the samples lie 1.41 pixels apart and the lines 0.71 pixels apart, so the
+/// lines through the pixels beside it pass nearer than a step along the line. A checkerboard of
+/// squares of 2 pixels is one colour along one diagonal through each pixel and changes at every
+/// pixel along the other, so each pixel has a chain along one diagonal of its own and along the
+/// other through the pixel beside it, see
+/// `docs/adr/0209-a-pixel-takes-the-diagonal-chain-of-the-pixel-beside-it-in-the-checkerboard-test.md`.
+fn diagonal_period(
+    chains: &Chains,
+    width: usize,
+    (column, row): (usize, usize),
+    direction: Direction,
+) -> Option<u16> {
+    [
+        Some(column),
+        column.checked_sub(1),
+        Some(column + 1).filter(|&next| next < width),
+    ]
+    .into_iter()
+    .flatten()
+    .find_map(|column| weak_period(chains.at(direction, column, row)))
 }
 
 #[cfg(test)]
 mod tests {
     use super::{
         Dropped, MapPixel, MapRule, NEIGHBOURS, OPPOSITE, SIDES, TileRole, Tiles, build, close,
+        diagonal_period,
     };
     use crate::bands::Bands;
+    use crate::pattern::scan::Direction;
     use crate::pattern::scan::{ChainSample, Chains};
 
     #[test]
@@ -570,6 +604,90 @@ mod tests {
         let (out, dropped) = rows_map(6, 4, true);
         assert_eq!(out[0].pairs, 0);
         assert_eq!(dropped.two_directional, 256);
+    }
+
+    /// What one tile of 16 x 16 pixels drops when every pixel has chains of 6 pairs and a period
+    /// of 20 pixels along the rows and the columns, in stripes 4 rows wide, and along the
+    /// diagonal down and to the right where `down_right` holds for its column, and down and to
+    /// the left elsewhere.
+    fn one_diagonal_per_pixel(down_right: impl Fn(usize) -> bool) -> Dropped {
+        let chain = |pixel: usize| ChainSample::striped(6, 320, (pixel / 16 / 4).is_multiple_of(2));
+        let rows: Vec<ChainSample> = (0..256).map(chain).collect();
+        let diagonal = |wanted: bool| -> Vec<ChainSample> {
+            (0..256)
+                .map(|pixel| {
+                    if down_right(pixel % 16) == wanted {
+                        chain(pixel)
+                    } else {
+                        ChainSample::default()
+                    }
+                })
+                .collect()
+        };
+        let chains = Chains::of(16, [rows.clone(), rows, diagonal(true), diagonal(false)]);
+        let rule = MapRule {
+            strong_pairs: 6,
+            finest: 835,
+            checkerboards_exempt: true,
+        };
+        build(
+            &chains,
+            Tiles::new(16, 16, 16),
+            rule,
+            &Bands::new(16),
+            &mut vec![MapPixel::default(); 256],
+            &mut Vec::new(),
+        )
+    }
+
+    #[test]
+    fn a_pixel_takes_the_diagonal_chain_of_the_pixel_to_its_left_or_right() {
+        // The diagonals alternate from column to column, as in a checkerboard of squares of 2
+        // pixels: every pixel finds the other diagonal's chain beside it.
+        assert_eq!(
+            one_diagonal_per_pixel(|column| column.is_multiple_of(2)).two_directional,
+            256
+        );
+        // In blocks of 4 columns only the pixels at the 3 borders between blocks find it, 6 of
+        // 16 columns, under half of the tile.
+        assert_eq!(
+            one_diagonal_per_pixel(|column| (column / 4).is_multiple_of(2)).two_directional,
+            0
+        );
+    }
+
+    #[test]
+    fn a_pixel_keeps_its_own_diagonal_chain_or_takes_the_left_one_before_the_right_one() {
+        // One row of 4 pixels. Down and to the right, chains of 2 pairs with periods of 20, 30
+        // and 40 pixels at columns 0, 2 and 3. Down and to the left, a chain of 2 pairs with a
+        // period of 25 pixels at column 1, and one of a single pair, too few, at column 3.
+        let chain = |pairs: u8, period: u16| ChainSample::striped(pairs, period, true);
+        let none = ChainSample::default();
+        let down_right = vec![chain(2, 320), none, chain(2, 480), chain(2, 640)];
+        let down_left = vec![none, chain(2, 400), none, chain(1, 320)];
+        let chains = Chains::of(4, [vec![none; 4], vec![none; 4], down_right, down_left]);
+        let period = |column, direction| diagonal_period(&chains, 4, (column, 0), direction);
+        assert_eq!(period(0, Direction::DownRight), Some(320), "its own");
+        assert_eq!(
+            period(2, Direction::DownRight),
+            Some(480),
+            "its own before a neighbour's"
+        );
+        assert_eq!(
+            period(1, Direction::DownRight),
+            Some(320),
+            "the left one before the right"
+        );
+        assert_eq!(
+            period(0, Direction::DownLeft),
+            Some(400),
+            "the right one without a left"
+        );
+        assert_eq!(
+            period(3, Direction::DownLeft),
+            None,
+            "a single pair, and no pixel beyond"
+        );
     }
 
     #[test]

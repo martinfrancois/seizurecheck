@@ -8,6 +8,11 @@ informed: [martinfrancois, Future maintainers and coding agents working on this 
 
 # Checkerboards are not counted as regular patterns
 
+Narrowed by
+[ADR 0209](0209-a-pixel-takes-the-diagonal-chain-of-the-pixel-beside-it-in-the-checkerboard-test.md):
+along a diagonal a pixel takes the chain of the pixel to its left or right when its own line has
+none, so a checkerboard of squares of 2 pixels is not counted where its period lies in the band.
+
 ## Context and Problem Statement
 
 Along any row or column a checkerboard is a perfect run of light and dark stripes, so a detector
