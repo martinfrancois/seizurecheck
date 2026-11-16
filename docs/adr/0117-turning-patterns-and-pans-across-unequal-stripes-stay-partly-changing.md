@@ -34,13 +34,13 @@ rule does not give them the class the record expects:
   and go as the boards pass, so the failure breaks into several spans. With boards and gaps of 18
   pixels each the same pan flows, as ADR 0100 expects.
 
-The throwaway prototype of the pattern model, run on the same two videos with its own code, gives
-the same shares: 57.78% stationary and changing with 37.28% changing for the spokes, and 34.17%
-changing for the fence. So the code applies the rule of ADR 0100 as written, and the rule itself
-decides these cases. In the fence, a flip has a side only when the pixel leaves the wider stripe,
-so the edges where the boards advance into the narrow gaps give flips without a side. In the turn,
-a tile flows only where the flips of its pixels have a side in one direction, which the spokes give
-in part of the frame only.
+The throwaway prototype of the pattern model, which is not in the repository, run on the same two
+videos with its own code, gives the same shares: 57.78% stationary and changing with 37.28% changing
+for the spokes, and 34.17% changing for the fence. So the code applies the rule of ADR 0100 as
+written, and the rule itself decides these cases. In the fence, a flip has a side only when the
+pixel leaves the wider stripe, so the edges where the boards advance into the narrow gaps give flips
+without a side. In the turn, a tile flows only where the flips of its pixels have a side in one
+direction, which the spokes give in part of the frame only.
 
 Should psecheck change the motion rule so that these cases flow, or keep the rule and record the
 two cases as known limits?

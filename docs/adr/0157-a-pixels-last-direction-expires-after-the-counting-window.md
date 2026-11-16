@@ -264,8 +264,8 @@ ADR 0044, since a run then counts while any member is inside the window.
 
 Measured on 15 November 2026 in the project's container on an x86-64 Linux machine with 24 cores
 that ran other work at the time, on `main` at 8980434 and on the branch of this change on top of
-it. The first measurement, which led to the decision, used a switch in a throwaway build of
-`main` at e7929cb and gave the same results.
+it. The first measurement, which led to the decision, used a switch in a throwaway build, which no
+longer exists, on top of `main` at e7929cb and gave the same results.
 
 Tests. With the limit, the flash test binary passes all 387 tests, among them the agreement with
 Trace's lists, which names every expectation the analysis misses, so 137 of 138 broadcast, 48 of 52

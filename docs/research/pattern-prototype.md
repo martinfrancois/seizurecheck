@@ -14,6 +14,13 @@ sources, both with white at 200 cd/m2, with the luminance weights of the analysi
 table model for SDR video was not run. Every number on this page is for the default viewing
 condition unless a test states one.
 
+Every figure on this page was measured on that prototype, which no longer exists, so none of them
+can be run again. What holds today: `every_test_of_the_set_gives_its_expected_verdicts_and_warnings`
+in `crates/psecheck-core/tests/pattern/synthetic.rs` runs every test of the synthetic set through
+`psecheck-core` and checks its expected verdicts,
+[real-footage-results.toml](../reference-set/real-footage-results.toml) pins the verdicts of the
+reference clips, and [Performance](../performance.md) has the cost of the pattern check in Rust.
+
 ## Results in short
 
 - 118 generated tests, each with an expected verdict per rule set: 118 right.

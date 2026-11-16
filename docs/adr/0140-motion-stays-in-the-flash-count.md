@@ -227,7 +227,9 @@ A box keeps both directions as soon as half of its pixels change.
   neighbours of every number, the footage span by span and the generated scenes.
 - The numbers above come from a throwaway build with the candidate behind switches (branch
   `scratch/motion-proto`, commit `9c18ec9`). The candidate is also implemented in
-  `psecheck-core` on the branch `feat/motion` (commit `39f8152`). Neither is merged.
+  `psecheck-core` on the branch `feat/motion` (commit `39f8152`). Neither is merged, and once a
+  branch is deleted its figures can't be measured again. The two tests under "Confirmation" hold
+  what the decision rests on today.
 - One direction that was not tried: inside a box that is balanced, test whether a shift of
   bounded size explains the change. A pan does, and lights lit in turn and new noise do not.
   ADR 0156 tried it later, and ADR 0178 one shift for the whole picture; neither was adopted.

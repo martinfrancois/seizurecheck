@@ -272,8 +272,9 @@ where the shift took it, and a repeat counts only across a change of the picture
 - [Motion, third attempt](../research/motion-third-attempt.md): the diagnosis, the exact
   definition, each test with what it answers and what it cost, the generated scenes, the footage,
   the 14 pinned tests and the cost.
-- The numbers come from a throwaway build that is not in the repository: the reading behind a
-  switch on top of `71964b2`.
+- The numbers come from a throwaway build that no longer exists, so none of them can be measured
+  again: the reading behind a switch on top of `71964b2`. The tests under "Confirmation" hold the
+  verdicts of their scenes today.
 - ADR 0140 and ADR 0156 stay in force. This record adds a third reading to them and replaces
   neither.
 - [Issue 37](https://github.com/martinfrancois/psecheck/issues/37),

@@ -8,7 +8,7 @@ the candidate that went furthest passes two kinds of generated content that flas
 "before" on this page are psecheck as it is, and "candidate" is that reading with the values it
 ended on.
 
-How it was run. Two tools did the measuring, and neither is in the repository.
+How it was run. Two tools did the measuring, and neither is on `main`.
 
 - A Python prototype (Python 3.13.16, NumPy 2.5.4) that extends the earlier prototype of the
   analysis model. It decodes with FFmpeg, applies the photometric models of the analysis model,
@@ -20,6 +20,15 @@ How it was run. Two tools did the measuring, and neither is in the repository.
   not merged) with the motion test and the join added behind environment
   variables, used for every number that decides a value. Its results are what the engine gives.
   Where the two tools ran the same whole clip with the same candidate they agree to the pixel.
+
+Neither tool is on `main`, so no figure on this page can be measured again from it. The Python
+prototype was never committed. The build is commit `9c18ec9` on the branch `scratch/motion-proto`,
+and the candidate as `psecheck-core` code is commit `39f8152` on the branch `feat/motion`; neither
+branch is merged, and once one is deleted its figures can't be measured again. The two acceptance
+cases of ADR 0140 are tests in `crates/psecheck-core/tests/flash/motion_acceptance.rs`, which hold
+that they fail today. The verdicts psecheck gives the same footage today are pinned in
+[real-footage-results.toml](../reference-set/real-footage-results.toml), and
+`cargo xtask real-footage` checks them.
 
 Candidates were compared on excerpts of the long files, cut with a lead-in of several seconds,
 and on the small clips whole. The values the candidate ended on then ran once over every whole file. An

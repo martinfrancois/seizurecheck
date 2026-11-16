@@ -15,10 +15,11 @@ of 16 rows and left the steps that need sums over the whole frame on one thread:
 images of the WCAG fine pattern test, of the Trace synchrony gate and of the windows of the area
 limit, and the tests per pixel that read them. On 24 threads those steps held a large share of the
 analysis thread's time: on the fast cuts clip of Big Buck Bunny (242 frames of 1920 by 1080, all
-six rule sets, `main` at 16f6257, timers patched into a scratch build, load 5.6) the WCAG fine
-pattern test took 3.7 s and the synchrony gate 2.1 s of a 21.4 s analysis, with the threads idle.
-An integral image sums every row with every row above, so a band can't finish its sums alone. How
-do these sums move onto the bands without making a result depend on the number of threads?
+six rule sets, `main` at 16f6257, timers patched into a scratch build that no longer exists, load
+5.6) the WCAG fine pattern test took 3.7 s and the synchrony gate 2.1 s of a 21.4 s analysis, with
+the threads idle. An integral image sums every row with every row above, so a band can't finish
+its sums alone. How do these sums move onto the bands without making a result depend on the
+number of threads?
 
 ## Decision Drivers
 

@@ -215,6 +215,7 @@ A history of 1/3 s in place of one second, or a hold that does not reach the nei
 
 - [Motion, second attempt](../research/motion-second-attempt.md): the exact definition, every
   variant, the generated scenes, the footage and the cost.
-- The numbers come from two throwaway builds that are not in the repository: the reading behind
-  a switch on top of `56331e0` and on top of `e7929cb`.
+- The numbers come from two throwaway builds that no longer exist, so none of them can be
+  measured again: the reading behind a switch on top of `56331e0` and on top of `e7929cb`. The
+  tests under "Confirmation" hold the verdicts of their scenes today.
 - [Issue 37](https://github.com/martinfrancois/psecheck/issues/37) stays open.

@@ -24,6 +24,13 @@ How it was run. The reading lived in two throwaway builds, and neither is in the
 - The same change on top of `e7929cb`, to run the test suites of `main` with the reading
   switched on.
 
+So every figure on this page was measured on a build that no longer exists, and none of them can
+be run again. The first five scenes under
+[the scenes a later reading has to keep failing](#the-scenes-a-later-reading-has-to-keep-failing)
+are tests, which hold their verdicts today. The verdicts psecheck gives the same footage
+today are pinned in [real-footage-results.toml](../reference-set/real-footage-results.toml), and
+`cargo xtask real-footage` checks them.
+
 ## Results in short
 
 - The reading keeps what flashes failing. Every generated scene of lights, noise, reversals,

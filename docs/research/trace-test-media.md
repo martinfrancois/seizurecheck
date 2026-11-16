@@ -172,7 +172,11 @@ Other defects in the objects: the key `itu_r1702_4` matches no published edition
   21,402. A quarter of a 341 x 256 window is 21,824. Both masks fit in a box of 338 x 252 pixels, of
   which they fill 24.99% and 25.13%. The four videos built on them, `wcagc_30fps_area01/f011f014`,
   `area02/f012fr014`, `area03/f011f005` and `area03/f012fr013`, are listed as failing and stay below
-  the limit at 24.38% and 24.52%.
+  the limit at 24.38% and 24.52%. The counts are the pixels whose alpha is not 0 in
+  `f011_on_341x256_fhd.png` and `f012_on_341x256_fhd.png` under
+  `crates/psecheck-testgen/vendor/pse-test-media/area_patterns/25pct_341x256/`, at the vendored
+  commit; `a011_on_341x256_fhd.png` there, which the lists mark as passing, has the same 21,282
+  pixels as `f011`, spread over a box of 383 x 257.
 
 ### Names that don't match their content
 
@@ -212,8 +216,14 @@ The listed results of these five agree with what the definitions contain.
 
 The prototype was a Python script with numpy and Pillow. It read the definitions, built each
 video's frames in memory at 1920 x 1080 as regions of constant colour with exact pixel counts,
-and evaluated candidate measurement rules on them. It is not part of the repository. Its findings
-are the tables below.
+and evaluated candidate measurement rules on them. It is not part of the repository and no longer
+exists, so the tables below can't be run again. psecheck itself holds the first table today:
+`agreement_per_set` in `crates/psecheck-core/tests/flash/trace.rs` asserts the same agreement
+per set, apart from the scene set, on every listed video run through `psecheck-core`, and
+`every_trace_expectation_is_met_or_listed_as_not_met` there fails when a video disagrees with its
+list other than the 11 expectations of nine videos in `NOT_MET`, or when one of those starts to
+agree. The candidate rules were measured on the prototype alone. The nearest values to each limit
+come from Trace's definitions, which are in the repository.
 
 ### Agreement of the chosen model
 

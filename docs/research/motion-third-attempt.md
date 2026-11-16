@@ -23,6 +23,12 @@ on top of `71964b2` with the reading behind an environment variable that carries
 and one bit per test. The flash check of `71964b2` is the flash check of today. The same build ran
 the test suites with the switch on.
 
+So every figure on this page was measured on a build that no longer exists, and none of them can be
+run again. The five scenes under [the scenes that became tests](#the-scenes-that-became-tests) are
+tests, which hold their verdicts today. The verdicts psecheck gives the same footage today are
+pinned in [real-footage-results.toml](../reference-set/real-footage-results.toml), and
+`cargo xtask real-footage` checks them.
+
 ## Results in short
 
 - The false alarms that the second reading left are fast motion of the whole picture. One shift
