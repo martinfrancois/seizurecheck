@@ -88,10 +88,16 @@ names the image by its digest and the version of the FFmpeg package. It works in
    `mpeg2-joined-with-other-quantiser-matrices` joins two sequences whose second header loads a
    flat intra matrix, as a repeated header may.
    `size-changes`, `pixel-format-changes` and `colour-changes` exist as MPEG-2 joins, which the
-   decoder refuses at the second sequence header, and as H.264 joins, whose frames show the
-   change. Four more Matroska files come from `generate.sh`. Two cut what FFmpeg reads one
-   packet at a time: `unproven-start-code-cut-between-two-packets` cuts the last sequence header
-   of `mpeg1-joined.m1v` after its prefix, and `unproven-picture-cut-before-its-first-slice`
+   decoder refuses at the second sequence header, and as H.264 joins. The frames of the first two
+   show the change. The decoder refuses `colour-changes.h264` at its second sequence parameter
+   set, which describes the colours in another way, and `colour-changes.obu`, an AV1 join, keeps
+   the check of each frame's colour tags against the first. The `unproven-` files that name a
+   colour description join two H.264 or HEVC streams whose sets describe the colours in
+   different ways: none and BT.709 in both orders, and none and a full range alone. The two
+   `colour-description-twice` files join two streams whose sets describe them alike. Four more
+   Matroska files come from `generate.sh`. Two cut what FFmpeg reads one packet at a time:
+   `unproven-start-code-cut-between-two-packets` cuts the last sequence header of
+   `mpeg1-joined.m1v` after its prefix, and `unproven-picture-cut-before-its-first-slice`
    cuts the second picture of `mpeg2-joined.m2v` before its first slice. The third,
    `unproven-mpeg-2-configuration-for-an-mpeg-1-stream`, keeps the packets of the last part of
    `mpeg1-joined.m1v` as they are and stores the sequence header and sequence extension of

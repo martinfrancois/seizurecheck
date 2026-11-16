@@ -227,7 +227,7 @@ Platform, language and decoding:
 - [ADR 0074](adr/0074-pixel-formats-are-read-through-ffmpegs-own-description.md): one reader for
   every pixel format a frame can hold
 - [ADR 0075](adr/0075-colour-tags-are-taken-as-stated-or-refused-by-name.md): colour tags as
-  stated, unknown ones refused, missing ones filled in by a fixed rule
+  stated, unknown ones refused, missing ones filled in by a fixed rule; narrowed by ADR 0192
 - [ADR 0076](adr/0076-transparent-pictures-are-put-on-a-white-backdrop.md): transparent pixels on
   a white or black backdrop
 - [ADR 0077](adr/0077-frame-times-are-exact-also-when-the-container-rounds-them.md): exact frame
@@ -285,6 +285,9 @@ Platform, language and decoding:
   an error FFmpeg's own decoder reports about an audio, a subtitle or an attached stream does not
   end the decoding, and once the video is picked the decoder leaves out the packets of every
   other stream
+- [ADR 0192](adr/0192-a-stream-whose-parameter-sets-describe-the-colours-differently-is-not-read.md):
+  an H.264 or HEVC stream whose sequence parameter sets describe the colours in more than one way
+  is not read
 
 Evidence and publication:
 

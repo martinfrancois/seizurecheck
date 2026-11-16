@@ -9,6 +9,7 @@
 )]
 mod support;
 
+mod colour_descriptions;
 mod digests;
 mod end_codes;
 mod facts;

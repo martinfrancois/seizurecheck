@@ -200,7 +200,7 @@ fn a_pixel_format_that_changes_ends_the_decoding() {
 
 #[test]
 fn colour_tags_that_change_end_the_decoding() {
-    let (decoded, error) = error_of("colour-changes.h264");
+    let (decoded, error) = error_of("colour-changes.obu");
     assert_eq!(decoded, 3);
     let DecodeError::Changed {
         property, from, to, ..

@@ -8,6 +8,11 @@ informed: [martinfrancois, Future maintainers and coding agents working on this 
 
 # Colour tags are taken as stated or refused by name
 
+Narrowed by
+[ADR 0192](0192-a-stream-whose-parameter-sets-describe-the-colours-differently-is-not-read.md):
+an H.264 or HEVC stream whose sequence parameter sets describe the colours in more than one way
+is not read, because FFmpeg can give its frames the tags of another set than their own.
+
 ## Context and Problem Statement
 
 A frame of the analysis core carries a colour description: primaries, transfer function, matrix

@@ -73,8 +73,9 @@ change of bit depth.
 
 #### Scenario: The colour tags change inside a stream
 
-- **WHEN** a stream without colour tags goes on with pictures tagged BT.709
-- **THEN** decoding ends with an error that says the colour description changes
+- **WHEN** an AV1 stream tagged BT.709 goes on with pictures tagged BT.601
+- **THEN** three frames are yielded and then an error that says the colour tags change from
+  BT.709 to BT.601
 
 ### Requirement: Pixel formats a frame can hold
 
@@ -1213,3 +1214,46 @@ psecheck does not read the layout and names the element they follow. Why:
   around them are numbered without a gap
 - **THEN** the error says the file is damaged and quotes what FFmpeg reports for the
   macroblocks no slice decoded
+
+### Requirement: Sequence parameter sets that describe the colours differently
+
+The decoder SHALL end with an error that it does not read an H.264 or an HEVC video when one of
+its sequence parameter sets states another colour description than the first, or cannot be
+read as far as the colours, and SHALL name the two descriptions. Why:
+`docs/adr/0192-a-stream-whose-parameter-sets-describe-the-colours-differently-is-not-read.md`.
+
+#### Scenario: Colours stated after a set that states none
+
+- **WHEN** an H.264 or an HEVC stream of three frames whose sets describe no colours goes on with
+  three frames whose sets describe BT.709, or the other way round
+- **THEN** decoding ends with an error that it does not read the video, which names both
+  descriptions
+
+#### Scenario: A full range alone after a set that states no colours
+
+- **WHEN** an H.264 stream whose sets describe no colours goes on with sets that state the full
+  range and no colours
+- **THEN** decoding ends with an error that it does not read the video
+
+#### Scenario: Sets that describe the colours alike
+
+- **WHEN** two H.264 or two HEVC streams whose sets describe BT.709 are joined
+- **THEN** the six frames are yielded
+
+### Requirement: In HEVC the sets the base layer uses count
+
+In an HEVC stream the decoder SHALL compare the sequence parameter sets that slices of the base
+layer reach through their picture parameter sets, of whichever layer those sets are, as FFmpeg
+keeps the sets of all layers in one list by their number.
+
+#### Scenario: A set of another layer that replaces one the base layer uses
+
+- **WHEN** a sequence parameter set of a higher layer that describes other colours takes the
+  number of the set the base layer uses, and a slice of the base layer follows
+- **THEN** decoding ends with an error that it does not read the video
+
+#### Scenario: Sets a higher layer uses alone
+
+- **WHEN** a higher layer, such as the alpha layer of an HEVC file with transparency, has sets
+  of its own that describe other colours
+- **THEN** the sets are passed over

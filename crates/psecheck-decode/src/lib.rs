@@ -22,9 +22,11 @@
 
 mod apng;
 mod colour;
+mod colour_descriptions;
 mod error;
 mod ffi;
 mod h264;
+mod hevc;
 mod info;
 mod mpeg_start_codes;
 mod mpeg_video;

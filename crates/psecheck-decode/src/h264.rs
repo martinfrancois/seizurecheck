@@ -11,10 +11,15 @@
 //! wrong width. So it takes them where FFmpeg takes them, and it forgets a set it cannot read
 //! as FFmpeg reads it. A slice without its sets is passed over: no gap is reported for it, and
 //! FFmpeg reports what is wrong with the stream, if anything is.
+//!
+//! The same reader follows how the sequence parameter sets describe the colours, see
+//! [`crate::colour_descriptions`].
 
 use std::collections::BTreeMap;
 use std::fmt;
 use std::iter;
+
+use crate::colour_descriptions::{self, Description, Descriptions, Mixed};
 
 /// A frame number that does not follow the one before.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -67,7 +72,7 @@ const COUNTED_SETS: [(u8, u8); 2] = [
 const MAX_PICTURE_SET_NUMBER: u32 = 255;
 
 /// The frame numbers of one H.264 stream, packet after packet.
-#[derive(Debug, Default)]
+#[derive(Debug)]
 pub(crate) struct FrameNumbers {
     /// Whether a length stands before each unit of a packet. Otherwise the units follow start
     /// codes. FFmpeg decides this again for every packet, see [`Self::follow_framing`].
@@ -80,6 +85,21 @@ pub(crate) struct FrameNumbers {
     pictures: BTreeMap<u32, u32>,
     /// The number of the last frame that others depend on.
     previous: Option<u32>,
+    /// How the sequence parameter sets describe the colours.
+    colours: Descriptions,
+}
+
+impl Default for FrameNumbers {
+    fn default() -> Self {
+        Self {
+            lengths: false,
+            length_size: 0,
+            sequences: BTreeMap::new(),
+            pictures: BTreeMap::new(),
+            previous: None,
+            colours: Descriptions::new("H.264"),
+        }
+    }
 }
 
 impl FrameNumbers {
@@ -135,6 +155,11 @@ impl FrameNumbers {
             }
         }
         Some(())
+    }
+
+    /// An error once two sequence parameter sets read so far describe the colours in two ways.
+    pub(crate) fn colours(&self) -> Result<(), Mixed> {
+        self.colours.check()
     }
 
     /// Reads a packet of the stream. An error is a frame number that skips at least one frame.
@@ -198,9 +223,11 @@ impl FrameNumbers {
         let changed = match header & TYPE_BITS {
             unit_type::SEQUENCE_PARAMETER_SET => {
                 let payload = without_emulation_prevention(payload);
-                let Some((id, sequence)) = sequence(&payload) else {
+                let Some((id, sequence, colours)) = sequence(&payload) else {
+                    self.colours.take(Description::Unread);
                     return;
                 };
+                self.colours.take(colours);
                 replace(&mut self.sequences, id, sequence)
             }
             unit_type::PICTURE_PARAMETER_SET => {
@@ -293,7 +320,7 @@ fn replace<Set: PartialEq>(sets: &mut BTreeMap<u32, Set>, id: u32, set: Option<S
 }
 
 /// The units of a packet, which `split` finds one after the other.
-fn units<'data>(
+pub(crate) fn units<'data>(
     data: &'data [u8],
     split: impl Fn(&'data [u8]) -> Option<(&'data [u8], &'data [u8])>,
 ) -> impl Iterator<Item = &'data [u8]> {
@@ -306,7 +333,7 @@ fn units<'data>(
 }
 
 /// Splits the first unit off a packet whose units each follow a length of `size` bytes.
-fn split_length(data: &[u8], size: usize) -> Option<(&[u8], &[u8])> {
+pub(crate) fn split_length(data: &[u8], size: usize) -> Option<(&[u8], &[u8])> {
     let (length, rest) = data.split_at_checked(size)?;
     let length = length
         .iter()
@@ -316,7 +343,7 @@ fn split_length(data: &[u8], size: usize) -> Option<(&[u8], &[u8])> {
 
 /// Splits the first unit off a packet whose units each follow the bytes 0, 0, 1. The unit ends
 /// before the next such bytes or at the end of the packet.
-fn split_at_start_codes(data: &[u8]) -> Option<(&[u8], &[u8])> {
+pub(crate) fn split_at_start_codes(data: &[u8]) -> Option<(&[u8], &[u8])> {
     const START_CODE: [u8; 3] = [0, 0, 1];
     let start = |data: &[u8]| {
         data.windows(START_CODE.len())
@@ -372,7 +399,7 @@ fn is_configuration_record(data: &[u8]) -> bool {
 
 /// A unit's payload without the bytes that keep it from containing a start code: a 3 after
 /// two zeros is such a byte.
-fn without_emulation_prevention(payload: &[u8]) -> Vec<u8> {
+pub(crate) fn without_emulation_prevention(payload: &[u8]) -> Vec<u8> {
     let mut zeros = 0;
     let mut plain = Vec::with_capacity(payload.len());
     for &byte in payload {
@@ -390,14 +417,41 @@ fn without_emulation_prevention(payload: &[u8]) -> Vec<u8> {
 /// lists of a sequence parameter set. The list is FFmpeg's, because FFmpeg decodes the stream.
 const PROFILES_WITH_CHROMA_FORMAT: [u32; 11] = [100, 110, 122, 244, 44, 83, 86, 118, 128, 138, 144];
 
-/// Reads a sequence parameter set: its number, and what a slice header needs from it when
-/// the rest of the set can be read. `None` when not even the number can.
-fn sequence(payload: &[u8]) -> Option<(u32, Option<Sequence>)> {
+/// Reads a sequence parameter set: its number, what a slice header needs from it when the rest
+/// of the set can be read, and how it describes the colours. `None` when not even the number
+/// can be read.
+fn sequence(payload: &[u8]) -> Option<(u32, Option<Sequence>, Description)> {
     let mut bits = Bits::new(payload);
     let profile = bits.take(8)?;
     let _constraints_and_level = bits.take(16)?;
     let id = bits.small()?;
-    Some((id, sequence_fields(profile, &mut bits)))
+    let sequence = sequence_fields(profile, &mut bits);
+    let colours = sequence
+        .and_then(|_| colours(&mut bits))
+        .unwrap_or(Description::Unread);
+    Some((id, sequence, colours))
+}
+
+/// How a sequence parameter set describes the colours, from the fields after
+/// `gaps_in_frame_num_value_allowed_flag`, as `ff_h264_decode_seq_parameter_set` in FFmpeg's
+/// `libavcodec/h264_ps.c` reads them. `None` when the set is cut short.
+fn colours(bits: &mut Bits) -> Option<Description> {
+    let _width = bits.unsigned()?;
+    let _height = bits.unsigned()?;
+    let frames_only = bits.take(1)? == 1;
+    if !frames_only {
+        let _adaptive_frame_field = bits.take(1)?;
+    }
+    let _direct_8x8_inference = bits.take(1)?;
+    if bits.take(1)? == 1 {
+        for _cropping in 0..4 {
+            bits.unsigned()?;
+        }
+    }
+    if bits.take(1)? == 0 {
+        return Some(Description::None);
+    }
+    colour_descriptions::signal_type(bits)
 }
 
 /// What a slice header needs from a sequence parameter set, from the fields after the set's
@@ -488,19 +542,25 @@ fn skip_scaling_list(bits: &mut Bits, size: u32) -> Option<()> {
 }
 
 /// Reads bits from the front of some bytes, the highest bit of each byte first.
-struct Bits<'data> {
+pub(crate) struct Bits<'data> {
     data: &'data [u8],
     /// How many bits were read.
     position: usize,
 }
 
 impl<'data> Bits<'data> {
-    fn new(data: &'data [u8]) -> Self {
+    pub(crate) fn new(data: &'data [u8]) -> Self {
         Self { data, position: 0 }
     }
 
+    /// Passes over the next `count` bits.
+    pub(crate) fn skip(&mut self, count: u32) -> Option<()> {
+        let end = self.position.checked_add(usize::try_from(count).ok()?)?;
+        (end <= self.data.len() * 8).then(|| self.position = end)
+    }
+
     /// The next `count` bits as a number, at most 32 of them.
-    fn take(&mut self, count: u32) -> Option<u32> {
+    pub(crate) fn take(&mut self, count: u32) -> Option<u32> {
         let mut value = 0_u32;
         for _ in 0..count {
             let byte = *self.data.get(self.position / 8)?;
@@ -513,7 +573,7 @@ impl<'data> Bits<'data> {
 
     /// The next number in the Exp-Golomb code H.264 writes most header fields in, `ue(v)` in
     /// its words: some zero bits, a one, and as many more bits as there were zeros.
-    fn unsigned(&mut self) -> Option<u32> {
+    pub(crate) fn unsigned(&mut self) -> Option<u32> {
         let mut zeros = 0;
         while self.take(1)? == 0 {
             zeros += 1;
@@ -534,7 +594,7 @@ impl<'data> Bits<'data> {
 
     /// The next signed number in that code, `se(v)`: the unsigned numbers 1, 2, 3, 4 stand
     /// for 1, -1, 2, -2.
-    fn signed(&mut self) -> Option<i32> {
+    pub(crate) fn signed(&mut self) -> Option<i32> {
         let code = i32::try_from(self.unsigned()?).ok()?;
         Some(if code % 2 == 0 {
             -(code / 2)
@@ -580,6 +640,19 @@ mod tests {
                 })
                 .collect()
         }
+    }
+
+    /// The message of the error a check gives, or an empty text when it gives none.
+    fn message(check: Result<(), Mixed>) -> String {
+        check
+            .err()
+            .map(|mixed| mixed.to_string())
+            .unwrap_or_default()
+    }
+
+    /// What a slice header needs from a sequence parameter set, without the colours.
+    fn frame_fields(payload: &[u8]) -> Option<(u32, Option<Sequence>)> {
+        sequence(payload).map(|(id, sequence, _)| (id, sequence))
     }
 
     const BASELINE: u32 = 66;
@@ -906,7 +979,7 @@ mod tests {
             frame_number_bits: 9,
             gaps_allowed: true,
         };
-        assert_eq!(sequence(&set.bytes()), Some((0, Some(expected))));
+        assert_eq!(frame_fields(&set.bytes()), Some((0, Some(expected))));
     }
 
     /// The start of a set of the High 4:4:4 Predictive profile, up to the chroma format.
@@ -939,29 +1012,29 @@ mod tests {
             gaps_allowed: false,
         };
         let taken = rest_of_set(set_444().put(0, 1), 2);
-        assert_eq!(sequence(&taken), Some((0, Some(expected))));
+        assert_eq!(frame_fields(&taken), Some((0, Some(expected))));
         // Colour planes stored apart.
         let planes_apart = rest_of_set(set_444().put(1, 1), 2);
-        assert_eq!(sequence(&planes_apart), Some((0, None)));
+        assert_eq!(frame_fields(&planes_apart), Some((0, None)));
         // A picture order count type that does not exist.
         let no_such_type = rest_of_set(set_444().put(0, 1), 3);
-        assert_eq!(sequence(&no_such_type), Some((0, None)));
+        assert_eq!(frame_fields(&no_such_type), Some((0, None)));
         // Frame numbers of more than 16 bits.
         let start = || Writer::default().put(BASELINE, 8).put(0, 16).unsigned(0);
         let too_wide = start().unsigned(13).unsigned(2).unsigned(1).put(0, 1);
-        assert_eq!(sequence(&too_wide.bytes()), Some((0, None)));
+        assert_eq!(frame_fields(&too_wide.bytes()), Some((0, None)));
         // A chroma format beyond 4:4:4.
         let high = || Writer::default().put(HIGH, 8).put(0, 16).unsigned(0);
         let no_such_format = rest_of_set(high().unsigned(4), 2);
-        assert_eq!(sequence(&no_such_format), Some((0, None)));
+        assert_eq!(frame_fields(&no_such_format), Some((0, None)));
         // Luma of 8 bits and chroma of 10.
         let depths_differ = high().unsigned(1).unsigned(0).unsigned(2).put(0, 2);
         let depths_differ = depths_differ.unsigned(0).unsigned(2).unsigned(1).put(0, 1);
-        assert_eq!(sequence(&depths_differ.bytes()), Some((0, None)));
+        assert_eq!(frame_fields(&depths_differ.bytes()), Some((0, None)));
         // A set whose number is beyond the 32 sets a stream can have. FFmpeg reads the numbers
         // 32 to 34 as 31, so 35 is the lowest one it refuses.
         let no_such_number = Writer::default().put(BASELINE, 8).put(0, 16).unsigned(35);
-        assert_eq!(sequence(&no_such_number.bytes()), None);
+        assert_eq!(frame_fields(&no_such_number.bytes()), None);
     }
 
     #[test]
@@ -985,7 +1058,7 @@ mod tests {
             frame_number_bits: 5,
             gaps_allowed: true,
         };
-        assert_eq!(sequence(&set.bytes()), Some((0, Some(expected))));
+        assert_eq!(frame_fields(&set.bytes()), Some((0, Some(expected))));
     }
 
     #[test]
@@ -1152,6 +1225,163 @@ mod tests {
         assert_eq!(
             gap.to_string(),
             "the H.264 stream goes from frame number 3 to 5, so at least one frame is missing"
+        );
+    }
+
+    /// A sequence parameter set of the baseline profile with the number `id`, 4-bit frame
+    /// numbers, and the fields after them up to the video usability information that `vui`
+    /// writes, or none.
+    fn described_set(id: u32, vui: Option<fn(Writer) -> Writer>) -> Vec<u8> {
+        let set = Writer::default()
+            .put(BASELINE, 8)
+            .put(0, 16)
+            .unsigned(id)
+            .unsigned(0)
+            .unsigned(2)
+            .unsigned(1)
+            .put(0, 1)
+            // 1 by 1 macroblocks, frames only, direct 8x8 inference, cropping of 0, 1, 2, 3.
+            .unsigned(0)
+            .unsigned(0)
+            .put(1, 1)
+            .put(1, 1)
+            .put(1, 1)
+            .unsigned(0)
+            .unsigned(1)
+            .unsigned(2)
+            .unsigned(3);
+        let set = match vui {
+            None => set.put(0, 1),
+            Some(write) => write(set.put(1, 1)),
+        };
+        [vec![0x67], set.bytes()].concat()
+    }
+
+    /// The fields of the video usability information before the colours: an extended aspect
+    /// ratio of 16 by 11, and overscan.
+    fn before_colours(vui: Writer) -> Writer {
+        vui.put(1, 1)
+            .put(255, 8)
+            .put(16, 16)
+            .put(11, 16)
+            .put(1, 1)
+            .put(1, 1)
+    }
+
+    fn without_signal_type(vui: Writer) -> Writer {
+        before_colours(vui).put(0, 1)
+    }
+
+    fn full_range_only(vui: Writer) -> Writer {
+        before_colours(vui).put(1, 1).put(5, 3).put(1, 1).put(0, 1)
+    }
+
+    fn bt709(vui: Writer) -> Writer {
+        before_colours(vui)
+            .put(1, 1)
+            .put(5, 3)
+            .put(0, 1)
+            .put(1, 1)
+            .put(1, 8)
+            .put(1, 8)
+            .put(1, 8)
+    }
+
+    fn colours_of(set: &[u8]) -> Description {
+        let payload = without_emulation_prevention(&set[1..]);
+        sequence(&payload).expect("the number can be read").2
+    }
+
+    #[test]
+    fn the_colour_description_of_a_set_is_read() {
+        assert_eq!(colours_of(&described_set(0, None)), Description::None);
+        assert_eq!(
+            colours_of(&described_set(0, Some(without_signal_type))),
+            Description::None
+        );
+        assert_eq!(
+            colours_of(&described_set(0, Some(full_range_only))),
+            Description::SignalType {
+                full_range: true,
+                colours: None
+            }
+        );
+        assert_eq!(
+            colours_of(&described_set(0, Some(bt709))),
+            Description::SignalType {
+                full_range: false,
+                colours: Some([1, 1, 1])
+            }
+        );
+        // Cut inside the colours.
+        let set = described_set(0, Some(bt709));
+        assert_eq!(colours_of(&set[..set.len() - 2]), Description::Unread);
+    }
+
+    #[test]
+    fn sets_that_describe_the_colours_differently_are_found_wherever_they_stand() {
+        let mut numbers = FrameNumbers::new(&with_start_codes(&[described_set(0, None)]));
+        assert_eq!(numbers.colours(), Ok(()));
+        // The same set again, and a set with another number that describes the colours alike.
+        let alike = with_start_codes(&[described_set(0, None), described_set(1, None)]);
+        assert_eq!(numbers.packet(&alike), Ok(()));
+        assert_eq!(numbers.colours(), Ok(()));
+        let other = with_start_codes(&[described_set(1, Some(bt709))]);
+        assert_eq!(numbers.packet(&other), Ok(()));
+        let mixed = "the sequence parameter sets of the H.264 stream describe the colours in two ways (none, then narrow range, primaries 1, transfer function 1, matrix 1), and FFmpeg can give a frame the colour tags of another set than its own";
+        assert_eq!(message(numbers.colours()), mixed);
+        // It stays an error, also when the next set describes the colours as the first did.
+        assert_eq!(numbers.packet(&alike), Ok(()));
+        assert_eq!(message(numbers.colours()), mixed);
+    }
+
+    #[test]
+    fn a_configuration_record_with_sets_that_differ_is_found() {
+        let record = [
+            vec![1, 66, 0, 30, 0xff, 0xe2],
+            with_lengths(&[described_set(0, None), described_set(1, Some(bt709))], 2),
+            vec![0],
+        ]
+        .concat();
+        assert_eq!(
+            message(FrameNumbers::new(&record).colours()),
+            "the sequence parameter sets of the H.264 stream describe the colours in two ways (none, then narrow range, primaries 1, transfer function 1, matrix 1), and FFmpeg can give a frame the colour tags of another set than its own"
+        );
+    }
+
+    #[test]
+    fn a_set_that_cannot_be_read_differs_from_one_that_can() {
+        let mut numbers = FrameNumbers::new(&with_start_codes(&[described_set(0, None)]));
+        let cut = described_set(0, Some(bt709));
+        let cut = with_start_codes(&[cut[..cut.len() - 2].to_vec()]);
+        assert_eq!(numbers.packet(&cut), Ok(()));
+        assert_eq!(
+            message(numbers.colours()),
+            "the sequence parameter sets of the H.264 stream describe the colours in two ways (none, then a set psecheck cannot read), and FFmpeg can give a frame the colour tags of another set than its own"
+        );
+    }
+
+    #[test]
+    fn a_first_set_that_cannot_be_read_refuses_the_stream() {
+        let cut = described_set(0, Some(bt709));
+        let cut = with_start_codes(&[cut[..cut.len() - 2].to_vec()]);
+        let numbers = FrameNumbers::new(&cut);
+        assert_eq!(
+            message(numbers.colours()),
+            "psecheck cannot read the colour description of a sequence parameter set of the H.264 stream, and FFmpeg can give a frame the colour tags of another set than its own"
+        );
+    }
+
+    #[test]
+    fn two_sets_that_cannot_be_read_differ() {
+        let cut = described_set(0, Some(bt709));
+        let cut = with_start_codes(&[cut[..cut.len() - 2].to_vec()]);
+        let mut numbers = FrameNumbers::default();
+        assert_eq!(numbers.packet(&cut), Ok(()));
+        assert_eq!(numbers.packet(&cut), Ok(()));
+        assert_eq!(
+            message(numbers.colours()),
+            "psecheck cannot read the colour description of a sequence parameter set of the H.264 stream, and FFmpeg can give a frame the colour tags of another set than its own"
         );
     }
 }

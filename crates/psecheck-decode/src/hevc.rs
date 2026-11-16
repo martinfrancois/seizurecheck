@@ -1,0 +1,746 @@
+//! Reads how the sequence parameter sets of an HEVC stream describe the colours, to refuse a
+//! stream whose sets describe them in more than one way. Why:
+//! `docs/adr/0192-a-stream-whose-parameter-sets-describe-the-colours-differently-is-not-read.md`.
+//!
+//! The sets are found where FFmpeg's HEVC decoder finds them: in the decoder configuration, a
+//! configuration record of MP4 (`hvcC`) or a piece of a stream with start codes, in a new
+//! configuration a packet brings along, and in the packets, whose units follow lengths when the
+//! configuration is a record and start codes otherwise (`ff_hevc_decode_extradata` in
+//! `libavcodec/hevc/parse.c`, `decode_nal_units` in `libavcodec/hevc/hevcdec.c`).
+//!
+//! FFmpeg keeps the sets of all layers in one list by their number, and the picture parameter
+//! sets too (`decode_nal_unit`), so a set of another layer can replace one the base layer uses.
+//! The description that counts is the one of the set a slice of the base layer reaches through
+//! its picture parameter set, when the slice comes. FFmpeg outputs the base layer alone by
+//! default, and exports the tags of its sets alone (`hevc_frame_start`).
+
+use std::collections::HashMap;
+
+use crate::colour_descriptions::{self, Description, Descriptions, Mixed};
+use crate::h264::{Bits, split_at_start_codes, split_length, units, without_emulation_prevention};
+
+/// The type of a unit that is a sequence parameter set, `SPS_NUT` in the words of HEVC.
+const SEQUENCE_PARAMETER_SET: u8 = 33;
+/// The type of a unit that is a picture parameter set, `PPS_NUT`.
+const PICTURE_PARAMETER_SET: u8 = 34;
+/// The last type of a slice of a picture that does not start a stream anew, `RASL_R`.
+const RASL_R: u8 = 9;
+/// The first type of a slice of a picture that starts a stream anew, `BLA_W_LP`.
+const BLA_W_LP: u8 = 16;
+/// The last type of such a slice that FFmpeg decodes, `CRA_NUT`.
+const CRA_NUT: u8 = 21;
+/// The last type reserved for such slices, `RSV_IRAP_23`.
+const RSV_IRAP_23: u8 = 23;
+/// The types of the units that are slices FFmpeg decodes.
+const SLICES: [std::ops::RangeInclusive<u8>; 2] = [0..=RASL_R, BLA_W_LP..=CRA_NUT];
+/// The types of slices of a picture that starts a stream anew, whose header has one more flag
+/// before the number of its picture parameter set.
+const RANDOM_ACCESS_SLICES: std::ops::RangeInclusive<u8> = BLA_W_LP..=RSV_IRAP_23;
+/// The layer whose units FFmpeg passes over.
+const PASSED_OVER_LAYER: u8 = 63;
+
+/// The colour descriptions of the sequence parameter sets of one HEVC stream.
+#[derive(Debug)]
+pub(crate) struct ColourDescriptions {
+    /// The size of the length before each unit of a packet, or 0 when the units follow start
+    /// codes.
+    length_size: usize,
+    /// The description of the last sequence parameter set of each number, of any layer.
+    sequence_sets: HashMap<u32, Description>,
+    /// The number of the sequence parameter set the last picture parameter set of each number
+    /// names, of any layer.
+    picture_sets: HashMap<u32, u32>,
+    descriptions: Descriptions,
+}
+
+impl ColourDescriptions {
+    /// Starts with the decoder configuration the stream carries.
+    pub(crate) fn new(configuration: &[u8]) -> Self {
+        let mut descriptions = Self {
+            length_size: 0,
+            sequence_sets: HashMap::new(),
+            picture_sets: HashMap::new(),
+            descriptions: Descriptions::new("HEVC"),
+        };
+        descriptions.configure(configuration);
+        descriptions
+    }
+
+    /// Takes a decoder configuration: a configuration record of MP4 by FFmpeg's test, a piece
+    /// of a stream with start codes otherwise.
+    pub(crate) fn configure(&mut self, configuration: &[u8]) {
+        /// The bytes of a record before its arrays of units.
+        const RECORD_HEAD: usize = 23;
+        let is_record = configuration.len() >= RECORD_HEAD
+            && match configuration {
+                [1, ..] => true,
+                [0, second, third, ..] => *second != 0 || *third > 1,
+                _ => false,
+            };
+        if !is_record {
+            self.length_size = 0;
+            units(configuration, split_at_start_codes).for_each(|unit| self.unit(unit));
+            return;
+        }
+        let mut rest = &configuration[RECORD_HEAD..];
+        for _ in 0..configuration[RECORD_HEAD - 1] {
+            let Some(([_type, high, low], after)) = rest.split_first_chunk::<3>() else {
+                break;
+            };
+            rest = after;
+            for _ in 0..u16::from_be_bytes([*high, *low]) {
+                let Some((unit, after)) = split_length(rest, 2) else {
+                    // FFmpeg refuses the record and reports it.
+                    return;
+                };
+                self.unit(unit);
+                rest = after;
+            }
+        }
+        self.length_size = usize::from(configuration[RECORD_HEAD - 2] & 0b11) + 1;
+    }
+
+    /// Reads a packet of the stream. An error once a slice of the base layer, in this packet or
+    /// one before, reaches a set that describes the colours in another way than the first.
+    pub(crate) fn packet(&mut self, data: &[u8]) -> Result<(), Mixed> {
+        let size = self.length_size;
+        if size == 0 {
+            units(data, split_at_start_codes).for_each(|unit| self.unit(unit));
+        } else {
+            units(data, |rest| split_length(rest, size)).for_each(|unit| self.unit(unit));
+        }
+        self.descriptions.check()
+    }
+
+    /// Takes a unit: a parameter set of any layer, or a slice of the base layer, whose sets
+    /// give the description that counts. Any other unit changes nothing, and so does a unit
+    /// FFmpeg passes over.
+    fn unit(&mut self, unit: &[u8]) {
+        let [first, second, payload @ ..] = unit else {
+            return;
+        };
+        let kind = (first >> 1) & 0b11_1111;
+        let layer = ((first & 1) << 5) | (second >> 3);
+        // FFmpeg passes over a unit whose header it refuses or whose layer is 63
+        // (`ff_h2645_packet_split` in `libavcodec/h2645_parse.c`).
+        let forbidden = first >> 7 == 1;
+        // The low three bits hold the temporal layer plus one.
+        let no_temporal_id = second.trailing_zeros() >= 3;
+        if forbidden || no_temporal_id || layer == PASSED_OVER_LAYER {
+            return;
+        }
+        let base_layer = layer == 0;
+        let payload = without_emulation_prevention(payload);
+        let mut bits = Bits::new(&payload);
+        if kind == SEQUENCE_PARAMETER_SET {
+            if let Some((id, description)) = sequence_set(&mut bits, base_layer) {
+                self.sequence_sets.insert(id, description);
+            }
+        } else if kind == PICTURE_PARAMETER_SET {
+            if let (Some(id), Some(sequence_set)) = (bits.unsigned(), bits.unsigned()) {
+                self.picture_sets.insert(id, sequence_set);
+            }
+        } else if base_layer && SLICES.iter().any(|slices| slices.contains(&kind)) {
+            let _first_slice_of_the_picture = bits.take(1);
+            if RANDOM_ACCESS_SLICES.contains(&kind) {
+                let _no_output_of_prior_pictures = bits.take(1);
+            }
+            // A slice whose sets are missing is one FFmpeg refuses and reports.
+            let description = bits
+                .unsigned()
+                .and_then(|id| self.picture_sets.get(&id))
+                .and_then(|id| self.sequence_sets.get(id));
+            if let Some(&description) = description {
+                self.descriptions.take(description);
+            }
+        }
+    }
+}
+
+/// Reads the number of a sequence parameter set and its description: `Description::Unread`
+/// when the set is cut short after its number or FFmpeg refuses it at a field before the
+/// colours. `None` when the set is cut short before its number.
+fn sequence_set(bits: &mut Bits, base_layer: bool) -> Option<(u32, Description)> {
+    /// The count of sub-layers by which a set of a higher layer says that it takes its format
+    /// from the video parameter set, `sps_ext_or_max_sub_layers_minus1` of 7.
+    const FORMAT_FROM_THE_VIDEO_PARAMETER_SET: u32 = 8;
+    let _video_parameter_set = bits.take(4)?;
+    let sub_layers = bits.take(3)? + 1;
+    let format_from_video_set = !base_layer && sub_layers == FORMAT_FROM_THE_VIDEO_PARAMETER_SET;
+    let id = if format_from_video_set {
+        bits.unsigned()?
+    } else {
+        let _temporal_id_nesting = bits.take(1)?;
+        profile_tier_level(bits, sub_layers).and_then(|()| bits.unsigned())?
+    };
+    let description =
+        description(bits, sub_layers, format_from_video_set).unwrap_or(Description::Unread);
+    Some((id, description))
+}
+
+/// Reads a sequence parameter set after its number as far as its colour description,
+/// `seq_parameter_set_rbsp` in HEVC, as `ff_hevc_parse_sps` in FFmpeg's `libavcodec/hevc/ps.c`
+/// reads it. A set of a layer above the base layer may take its picture format from the video
+/// parameter set, and then leaves out the fields of it. `None` when the set is cut short or
+/// FFmpeg refuses it at one of these fields.
+fn description(
+    bits: &mut Bits,
+    sub_layers: u32,
+    format_from_video_set: bool,
+) -> Option<Description> {
+    /// The chroma format without subsampling, 4:4:4, which is the highest there is.
+    const CHROMA_444: u32 = 3;
+    /// The widest picture order count FFmpeg reads.
+    const MAX_ORDER_COUNT_BITS: u32 = 16;
+    /// The most pictures FFmpeg buffers: `HEVC_MAX_DPB_SIZE`.
+    const MAX_PICTURES_BUFFERED: u32 = 16;
+    /// The most long-term reference pictures FFmpeg reads: `HEVC_MAX_LONG_TERM_REF_PICS`.
+    const MAX_LONG_TERM_PICTURES: u32 = 32;
+    if format_from_video_set {
+        // FFmpeg refuses a set that names another format than the first.
+        if bits.take(1)? == 1 && bits.take(8)? != 0 {
+            return None;
+        }
+    } else {
+        let chroma_format = bits.unsigned().filter(|&format| format <= CHROMA_444)?;
+        let separate_colour_planes = chroma_format == CHROMA_444 && bits.take(1)? == 1;
+        let width = u64::from(bits.unsigned()?);
+        let height = u64::from(bits.unsigned()?);
+        if bits.take(1)? == 1 {
+            // FFmpeg drops a set whose conformance window leaves no picture, without an error
+            // line (`read_window` in `libavcodec/hevc/ps.c`). Its offsets count in chroma
+            // samples: two luma samples across in 4:2:0 and 4:2:2, two down in 4:2:0.
+            let (across, down) = match chroma_format {
+                1 if !separate_colour_planes => (2, 2),
+                2 if !separate_colour_planes => (2, 1),
+                _ => (1, 1),
+            };
+            let mut offset =
+                |samples: u64| bits.unsigned().map(|offset| u64::from(offset) * samples);
+            let (left, right, top, bottom) = (
+                offset(across)?,
+                offset(across)?,
+                offset(down)?,
+                offset(down)?,
+            );
+            if width <= left + right || height <= top + bottom {
+                return None;
+            }
+        }
+        let _luma_depth = bits.unsigned()?;
+        let _chroma_depth = bits.unsigned()?;
+    }
+    let order_count_bits = bits
+        .unsigned()
+        .map(|bits| bits.saturating_add(4))
+        .filter(|&bits| bits <= MAX_ORDER_COUNT_BITS)?;
+    if !format_from_video_set {
+        let ordering_for_each_sub_layer = bits.take(1)? == 1;
+        let ordered = if ordering_for_each_sub_layer {
+            sub_layers
+        } else {
+            1
+        };
+        for _ in 0..ordered {
+            // FFmpeg refuses a set that buffers more pictures than `HEVC_MAX_DPB_SIZE`, or that
+            // reorders 16 pictures or more.
+            let _buffering_minus_one = bits
+                .unsigned()
+                .filter(|&buffering_minus_one| buffering_minus_one < MAX_PICTURES_BUFFERED)?;
+            let _reordering = bits
+                .unsigned()
+                .filter(|&reordering| reordering < MAX_PICTURES_BUFFERED)?;
+            let _latency = bits.unsigned()?;
+        }
+    }
+    for _block_sizes_and_depths in 0..6 {
+        bits.unsigned()?;
+    }
+    if bits.take(1)? == 1 {
+        // FFmpeg refuses a set that takes its scaling lists from another layer.
+        if format_from_video_set && bits.take(1)? == 1 {
+            return None;
+        }
+        if bits.take(1)? == 1 {
+            skip_scaling_lists(bits)?;
+        }
+    }
+    let _asymmetric_motion_partitions = bits.take(1)?;
+    let _sample_adaptive_offset = bits.take(1)?;
+    if bits.take(1)? == 1 {
+        let _pcm_depths = bits.take(8)?;
+        let _pcm_sizes = (bits.unsigned()?, bits.unsigned()?);
+        let _pcm_loop_filter_disabled = bits.take(1)?;
+    }
+    skip_short_term_reference_sets(bits)?;
+    if bits.take(1)? == 1 {
+        let pictures = bits
+            .unsigned()
+            .filter(|&pictures| pictures <= MAX_LONG_TERM_PICTURES)?;
+        for _ in 0..pictures {
+            let _order_count = bits.take(order_count_bits)?;
+            let _used = bits.take(1)?;
+        }
+    }
+    let _temporal_motion_vectors = bits.take(1)?;
+    let _strong_intra_smoothing = bits.take(1)?;
+    if bits.take(1)? == 0 {
+        return Some(Description::None);
+    }
+    colour_descriptions::signal_type(bits)
+}
+
+/// Passes over `profile_tier_level` of a sequence parameter set: the profile and level of the
+/// stream, and of each sub-layer that states them.
+fn profile_tier_level(bits: &mut Bits, sub_layers: u32) -> Option<()> {
+    /// The bits of a profile: its space, tier, number, 32 compatibility flags, 4 flags of the
+    /// source, 43 bits of constraints and one more.
+    const PROFILE_BITS: u32 = 2 + 1 + 5 + 32 + 4 + 43 + 1;
+    const LEVEL_BITS: u32 = 8;
+    /// HEVC writes the two flags of each sub-layer for 8 places, the unused ones as zeros.
+    const SUB_LAYER_PLACES: u32 = 8;
+    bits.skip(PROFILE_BITS + LEVEL_BITS)?;
+    let mut present = Vec::new();
+    for _ in 1..sub_layers {
+        present.push((bits.take(1)? == 1, bits.take(1)? == 1));
+    }
+    if sub_layers > 1 {
+        bits.skip(2 * (SUB_LAYER_PLACES - (sub_layers - 1)))?;
+    }
+    for (profile, level) in present {
+        if profile {
+            bits.skip(PROFILE_BITS)?;
+        }
+        if level {
+            bits.skip(LEVEL_BITS)?;
+        }
+    }
+    Some(())
+}
+
+/// Passes over `scaling_list_data`, as `scaling_list_data` in FFmpeg's `libavcodec/hevc/ps.c`
+/// reads it.
+fn skip_scaling_lists(bits: &mut Bits) -> Option<()> {
+    /// The values of `scaling_list_dc_coef_minus8` FFmpeg takes; it drops a set with another.
+    const DC: std::ops::RangeInclusive<i32> = -7..=247;
+    for size in 0..4_u32 {
+        let step = if size == 3 { 3 } else { 1 };
+        for _matrix in (0..6).step_by(step) {
+            if bits.take(1)? == 0 {
+                let _copied_from = bits.unsigned()?;
+                continue;
+            }
+            if size > 1 {
+                bits.signed().filter(|dc| DC.contains(dc))?;
+            }
+            for _coefficient in 0..(1_u32 << (4 + 2 * size)).min(64) {
+                let _step = bits.signed()?;
+            }
+        }
+    }
+    Some(())
+}
+
+/// Passes over the short-term reference picture sets of a sequence parameter set,
+/// `st_ref_pic_set` in HEVC. A set may be written as a change of the one before, and then it
+/// has a flag or two for each picture of that set and one more.
+fn skip_short_term_reference_sets(bits: &mut Bits) -> Option<()> {
+    /// FFmpeg refuses a set with more pictures before or after the current one:
+    /// `HEVC_MAX_REFS` in `libavcodec/hevc/hevc.h`.
+    const MOST_PICTURES: u32 = 16;
+    /// FFmpeg refuses a set written as a change with more pictures: the size of `used` in
+    /// `ff_hevc_decode_short_term_rps`.
+    const MOST_CHANGED_PICTURES: u32 = 32;
+    /// FFmpeg refuses more sets: `HEVC_MAX_SHORT_TERM_REF_PIC_SETS`.
+    const MOST_SETS: u32 = 64;
+    let count = bits.unsigned().filter(|&count| count <= MOST_SETS)?;
+    let mut pictures_before = 0;
+    for index in 0..count {
+        let predicted = index > 0 && bits.take(1)? == 1;
+        pictures_before = if predicted {
+            let _sign = bits.take(1)?;
+            let _distance = bits.unsigned()?;
+            let mut pictures = 0;
+            for _ in 0..=pictures_before {
+                let used = bits.take(1)? == 1;
+                if used || bits.take(1)? == 1 {
+                    pictures += 1;
+                }
+            }
+            if pictures >= MOST_CHANGED_PICTURES {
+                return None;
+            }
+            pictures
+        } else {
+            let before = bits.unsigned().filter(|&count| count < MOST_PICTURES)?;
+            let after = bits.unsigned().filter(|&count| count < MOST_PICTURES)?;
+            for _ in 0..before + after {
+                let _distance = bits.unsigned()?;
+                let _used = bits.take(1)?;
+            }
+            before + after
+        };
+    }
+    Some(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The error of a set without colours and a set with BT.709 below.
+    const MIXED: &str = "the sequence parameter sets of the HEVC stream describe the colours in two \
+                         ways (narrow range and no colours, then narrow range, primaries 1, \
+                         transfer function 1, matrix 1), and FFmpeg can give a frame the colour \
+                         tags of another set than its own";
+
+    /// Packs bits written as ones and zeros, spaces left out, with the stop bit after them.
+    fn from_bits(bits: &str) -> Vec<u8> {
+        let mut bits: Vec<u8> = bits
+            .bytes()
+            .filter(|&bit| bit != b' ')
+            .map(|bit| bit - b'0')
+            .collect();
+        bits.push(1);
+        bits.chunks(8)
+            .map(|chunk| {
+                chunk
+                    .iter()
+                    .enumerate()
+                    .fold(0, |byte, (index, &bit)| byte | (bit << (7 - index)))
+            })
+            .collect()
+    }
+
+    /// Decodes hex digits into bytes.
+    fn bytes(hex: &str) -> Vec<u8> {
+        (0..hex.len())
+            .step_by(2)
+            .map(|at| u8::from_str_radix(&hex[at..at + 2], 16).unwrap())
+            .collect()
+    }
+
+    /// Sequence parameter sets number 0 as x265 writes them for 64 by 32 pixels: without
+    /// colours, and with BT.709. Both have a video signal type of the narrow range.
+    fn set_without_colours() -> Vec<u8> {
+        bytes("4201010160000003009000000300000300ffa02082165959ae4cae6808000003000800000300c840")
+    }
+
+    fn set_with_bt709() -> Vec<u8> {
+        bytes(
+            "4201010160000003009000000300000300ffa02082165959ae4cae6a020202080000030008000003\
+             00c840",
+        )
+    }
+
+    /// A unit as a layer above the base layer writes it: `nuh_layer_id` 1, whose high bit is
+    /// the low bit of the first byte and whose other five bits start the second.
+    fn of_layer_one(mut unit: Vec<u8>) -> Vec<u8> {
+        unit[1] |= 0b1000;
+        unit
+    }
+
+    /// A picture parameter set number 0 that names sequence parameter set number 0, cut after
+    /// the two numbers.
+    fn picture_set() -> Vec<u8> {
+        vec![PICTURE_PARAMETER_SET << 1, 1, 0b1100_0000]
+    }
+
+    /// The first slice of a picture of type `IDR_W_RADL` that names picture parameter set
+    /// number 0, cut after that number.
+    fn slice() -> Vec<u8> {
+        vec![19 << 1, 1, 0b1010_0000]
+    }
+
+    /// The same for a picture of type `TRAIL_R`, whose header has no flag before the number.
+    fn trailing_slice() -> Vec<u8> {
+        vec![1 << 1, 1, 0b1100_0000]
+    }
+
+    fn with_start_codes(units: &[Vec<u8>]) -> Vec<u8> {
+        units
+            .iter()
+            .flat_map(|unit| [&[0, 0, 0, 1][..], unit.as_slice()].concat())
+            .collect()
+    }
+
+    /// The message of the error a check gives, or an empty text when it gives none.
+    fn message(check: Result<(), Mixed>) -> String {
+        check
+            .err()
+            .map(|mixed| mixed.to_string())
+            .unwrap_or_default()
+    }
+
+    fn sequence_set_of(unit: &[u8]) -> Option<(u32, Description)> {
+        sequence_set(
+            &mut Bits::new(&without_emulation_prevention(&unit[2..])),
+            true,
+        )
+    }
+
+    #[test]
+    fn the_colour_description_of_a_set_is_read() {
+        assert_eq!(
+            sequence_set_of(&set_without_colours()),
+            Some((
+                0,
+                Description::SignalType {
+                    full_range: false,
+                    colours: None
+                }
+            ))
+        );
+        assert_eq!(
+            sequence_set_of(&set_with_bt709()),
+            Some((
+                0,
+                Description::SignalType {
+                    full_range: false,
+                    colours: Some([1, 1, 1])
+                }
+            ))
+        );
+        // Cut short after its number, and before it.
+        assert_eq!(
+            sequence_set_of(&set_with_bt709()[..20]),
+            Some((0, Description::Unread))
+        );
+        assert_eq!(sequence_set_of(&set_with_bt709()[..10]), None);
+    }
+
+    #[test]
+    fn a_set_of_a_higher_layer_that_takes_its_format_from_the_video_parameter_set_is_read() {
+        // Video parameter set 0, sub-layers 8, set number 0, no new format, 8 bits of picture
+        // order count, six sizes and depths of 0, no scaling lists, motion partitions, offsets
+        // or PCM, no short-term or long-term sets, no motion vectors from before or smoothing,
+        // and the start of the usability information: no aspect ratio or overscan, a video
+        // signal type of the narrow range with BT.709.
+        let start = "0000 111 1 0 00101 111111 0 0 0 0 1 0 0 0 1 0 0 1 101 0 1";
+        let bt709 = "00000001 00000001 00000001";
+        let with_bt709 = Description::SignalType {
+            full_range: false,
+            colours: Some([1, 1, 1]),
+        };
+        let set = from_bits(&format!("{start} {bt709}"));
+        assert_eq!(
+            sequence_set(&mut Bits::new(&set), false),
+            Some((0, with_bt709))
+        );
+        // A set that names another format of the video parameter set than the first, which
+        // FFmpeg refuses.
+        let other_format = "0000 111 1 1 00000001 00101 111111 0 0 0 0 1 0 0 0 1 0 0 1 101 0 1";
+        let set = from_bits(&format!("{other_format} {bt709}"));
+        assert_eq!(
+            sequence_set(&mut Bits::new(&set), false),
+            Some((0, Description::Unread))
+        );
+    }
+
+    #[test]
+    fn units_ffmpeg_passes_over_change_nothing() {
+        let configuration = with_start_codes(&[set_without_colours(), picture_set()]);
+        let mut descriptions = ColourDescriptions::new(&configuration);
+        assert_eq!(
+            message(descriptions.packet(&with_start_codes(&[slice()]))),
+            ""
+        );
+        let mut forbidden = set_with_bt709();
+        forbidden[0] |= 0x80;
+        let mut no_temporal_id = set_with_bt709();
+        no_temporal_id[1] &= !0b111;
+        let mut layer_63 = set_with_bt709();
+        layer_63[0] |= 1;
+        layer_63[1] |= 0b1111_1000;
+        let packet = with_start_codes(&[forbidden, no_temporal_id, layer_63, slice()]);
+        assert_eq!(message(descriptions.packet(&packet)), "");
+    }
+
+    #[test]
+    fn sets_that_describe_the_colours_differently_are_found_when_a_slice_uses_them() {
+        let configuration = with_start_codes(&[set_without_colours(), picture_set()]);
+        let mut descriptions = ColourDescriptions::new(&configuration);
+        assert_eq!(
+            message(descriptions.packet(&with_start_codes(&[slice()]))),
+            ""
+        );
+        // A new set alone changes nothing until a slice uses it.
+        assert_eq!(
+            message(descriptions.packet(&with_start_codes(&[set_with_bt709()]))),
+            ""
+        );
+        assert_eq!(
+            message(descriptions.packet(&with_start_codes(&[trailing_slice()]))),
+            MIXED
+        );
+    }
+
+    #[test]
+    fn the_sets_of_a_configuration_record_and_of_packets_with_lengths_are_read() {
+        let set = set_without_colours();
+        let picture_set = picture_set();
+        // 21 bytes of the record's head, lengths of four bytes, two arrays of one unit each.
+        let record = [
+            vec![1],
+            vec![0; 20],
+            vec![
+                0b11,
+                2,
+                SEQUENCE_PARAMETER_SET,
+                0,
+                1,
+                0,
+                u8::try_from(set.len()).unwrap(),
+            ],
+            set,
+            vec![
+                PICTURE_PARAMETER_SET,
+                0,
+                1,
+                0,
+                u8::try_from(picture_set.len()).unwrap(),
+            ],
+            picture_set,
+        ]
+        .concat();
+        let mut descriptions = ColourDescriptions::new(&record);
+        let with_length = |unit: Vec<u8>| {
+            let length = u32::try_from(unit.len()).unwrap().to_be_bytes();
+            [&length[..], &unit].concat()
+        };
+        assert_eq!(message(descriptions.packet(&with_length(slice()))), "");
+        let packet = [with_length(set_with_bt709()), with_length(slice())].concat();
+        assert_eq!(message(descriptions.packet(&packet)), MIXED);
+    }
+
+    #[test]
+    fn a_set_of_another_layer_counts_where_it_replaces_one_the_base_layer_uses() {
+        let configuration = with_start_codes(&[set_without_colours(), picture_set()]);
+        let mut descriptions = ColourDescriptions::new(&configuration);
+        assert_eq!(
+            message(descriptions.packet(&with_start_codes(&[slice()]))),
+            ""
+        );
+        let packet = with_start_codes(&[of_layer_one(set_with_bt709()), slice()]);
+        assert_eq!(message(descriptions.packet(&packet)), MIXED);
+    }
+
+    #[test]
+    fn the_slices_of_other_layers_are_passed_over() {
+        let configuration = with_start_codes(&[set_without_colours(), picture_set()]);
+        let mut descriptions = ColourDescriptions::new(&configuration);
+        // The layer above has its own sets under the same numbers, and FFmpeg keeps them in
+        // one list, so they come after the slice of the base layer.
+        let packet = with_start_codes(&[
+            slice(),
+            of_layer_one(set_with_bt709()),
+            of_layer_one(picture_set()),
+            of_layer_one(slice()),
+        ]);
+        assert_eq!(message(descriptions.packet(&packet)), "");
+    }
+
+    /// A sequence parameter set of the base layer, number 0, written bit by bit: one sub-layer,
+    /// zeros for its profile and level, 4:2:0 of 8 by 8 pixels with the conformance window
+    /// given, 8 bits, 8 bits of picture order count, the buffering, reordering and latency
+    /// given, six sizes and depths of 0, the scaling lists given, nothing else up to a video
+    /// signal type of the narrow range with BT.709.
+    fn base_set(window: &str, ordering: &str, scaling_lists: &str) -> Vec<u8> {
+        let profile_and_level = "0".repeat(96);
+        let bits = format!(
+            "0000 000 1 {profile_and_level} 1 010 0001001 0001001 {window} 1 1 00101 0 \
+             {ordering} 111111 {scaling_lists} 0 0 0 1 0 0 0 1 0 0 1 101 0 1 00000001 00000001 \
+             00000001"
+        );
+        from_bits(&bits)
+    }
+
+    const WITH_BT709: Description = Description::SignalType {
+        full_range: false,
+        colours: Some([1, 1, 1]),
+    };
+
+    #[test]
+    fn a_set_ffmpeg_refuses_for_its_buffer_counts_is_one_psecheck_cannot_read() {
+        let description = |ordering: &str| {
+            sequence_set(&mut Bits::new(&base_set("0", ordering, "0")), true).map(|(_, read)| read)
+        };
+        // 16 pictures buffered and 15 reordered: ue(15) and ue(15), then a latency of ue(0).
+        assert_eq!(description("000010000 000010000 1"), Some(WITH_BT709));
+        // 17 pictures buffered: ue(16).
+        assert_eq!(
+            description("000010001 000010000 1"),
+            Some(Description::Unread)
+        );
+        // 16 pictures reordered: ue(16).
+        assert_eq!(
+            description("000010000 000010001 1"),
+            Some(Description::Unread)
+        );
+    }
+
+    #[test]
+    fn a_set_ffmpeg_refuses_for_a_scaling_list_value_is_one_psecheck_cannot_read() {
+        // Scaling lists on and written out: the twelve lists of the two smaller sizes copied
+        // from their defaults, the first list of the third size written with its DC value and
+        // 64 steps of 0, and the five others and the two of the largest size copied.
+        let copied = "01 ".repeat(12);
+        let rest = "01 ".repeat(7);
+        let steps = "1".repeat(64);
+        let description = |dc: &str| {
+            let lists = format!("1 1 {copied} 1 {dc} {steps} {rest}");
+            sequence_set(&mut Bits::new(&base_set("0", "1 1 1", &lists)), true)
+                .map(|(_, read)| read)
+        };
+        // `scaling_list_dc_coef_minus8` of 247, which is se(247) = ue(493), and of 248,
+        // se(248) = ue(495).
+        assert_eq!(description("00000000111101110"), Some(WITH_BT709));
+        assert_eq!(description("00000000111110000"), Some(Description::Unread));
+        // And of -7, se(-7) = ue(14), and of -8, se(-8) = ue(16).
+        assert_eq!(description("0001111"), Some(WITH_BT709));
+        assert_eq!(description("000010001"), Some(Description::Unread));
+    }
+
+    #[test]
+    fn a_set_ffmpeg_drops_for_its_conformance_window_is_one_psecheck_cannot_read() {
+        let description = |window: &str| {
+            sequence_set(&mut Bits::new(&base_set(window, "1 1 1", "0")), true)
+                .map(|(_, read)| read)
+        };
+        // Offsets of 1 and 2 chroma samples across leave 2 of the 8 luma columns, and 1 and 2
+        // down leave 2 of the 8 rows.
+        assert_eq!(description("1 010 011 010 011"), Some(WITH_BT709));
+        // Offsets of 2 and 2 across leave none.
+        assert_eq!(description("1 011 011 1 1"), Some(Description::Unread));
+        // Offsets of 2 and 2 down leave none.
+        assert_eq!(description("1 1 1 011 011"), Some(Description::Unread));
+    }
+
+    #[test]
+    fn a_configuration_with_start_codes_after_a_record_brings_back_start_codes() {
+        let set = set_without_colours();
+        let record = [
+            vec![1],
+            vec![0; 20],
+            vec![
+                0b11,
+                1,
+                SEQUENCE_PARAMETER_SET,
+                0,
+                1,
+                0,
+                u8::try_from(set.len()).unwrap(),
+            ],
+            set,
+        ]
+        .concat();
+        let mut descriptions = ColourDescriptions::new(&record);
+        descriptions.configure(&with_start_codes(&[set_without_colours(), picture_set()]));
+        assert_eq!(
+            message(descriptions.packet(&with_start_codes(&[slice()]))),
+            ""
+        );
+        let packet = with_start_codes(&[set_with_bt709(), slice()]);
+        assert_eq!(message(descriptions.packet(&packet)), MIXED);
+    }
+}

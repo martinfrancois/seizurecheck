@@ -273,10 +273,10 @@ encode "$scratch/bff.m2v" yuv420p 64x32 3 -vf setfield=bff \
   -c:v mpeg2video -flags:v +ilme+ildct+bitexact -q:v 2 -f mpeg2video
 log field-order-changes.m2v
 cat "$scratch/tff.m2v" "$scratch/bff.m2v" >"$media/field-order-changes.m2v"
-# The size, the pixel format and the colour tags change the same way in H.264, which FFmpeg
-# decodes to frames that show the change, for the check of each frame against the first. The
-# colour tags go from one stated set to another: FFmpeg keeps the tags of a later sequence
-# parameter set for frames whose own set states none.
+# The size and the pixel format change the same way in H.264, which FFmpeg decodes to frames
+# that show the change, for the check of each frame against the first. The colour tags go from
+# one stated set to another, and the decoder refuses the second sequence parameter set, see the
+# section on sets that describe the colours in different ways.
 encode "$scratch/large.h264" yuv420p 64x32 3 "${x264[@]}" -f h264
 encode "$scratch/small.h264" yuv420p 16x8 3 "${x264[@]}" -f h264
 encode "$scratch/422.h264" yuv422p 16x8 3 "${x264[@]}" -f h264
@@ -1289,6 +1289,37 @@ if [ "${video_hex:$((next_packet * 2)):7}" != 4701003 ]; then
 fi
 data=$((next_packet + 5 + 16#${video_hex:$(((next_packet + 4) * 2)):2}))
 fill "$media/damaged-audio-and-video.ts" "$data" "$((next_packet + 188))"
+
+# --- Sequence parameter sets that describe the colours in different ways ----------------------
+# docs/adr/0192-a-stream-whose-parameter-sets-describe-the-colours-differently-is-not-read.md
+# has the rule these files test. Each joins two streams of three frames byte for byte. FFmpeg
+# keeps the colour tags of a set that describes the colours for frames whose own set describes
+# none, also for frames before it.
+encode "$scratch/no-description.h264" yuv420p 16x8 3 "${x264[@]}" -f h264
+encode "$scratch/description.h264" yuv420p 16x8 3 -vf "$bt709" "${x264[@]}" -f h264
+encode "$scratch/full-range.h264" yuv420p 16x8 3 -vf setparams=range=pc "${x264[@]}" -f h264
+x265=(-c:v libx265 -preset medium -x265-params lossless=1:log-level=error:info=0 -f hevc)
+encode "$scratch/no-description.hevc" yuv420p 64x32 3 "${x265[@]}"
+encode "$scratch/description.hevc" yuv420p 64x32 3 -vf "$bt709" "${x265[@]}"
+for parts in \
+  "no-description description h264 unproven-colour-description-after-none" \
+  "description no-description h264 unproven-no-colour-description-after-one" \
+  "no-description full-range h264 unproven-full-range-after-no-colour-description" \
+  "description description h264 colour-description-twice" \
+  "no-description description hevc unproven-colour-description-after-none" \
+  "description no-description hevc unproven-no-colour-description-after-one" \
+  "description description hevc colour-description-twice"; do
+  read -r first_part last_part codec name <<<"$parts"
+  log "$name.$codec"
+  cat "$scratch/$first_part.$codec" "$scratch/$last_part.$codec" >"$media/$name.$codec"
+done
+# AV1 states the colours in each sequence header, and FFmpeg's frames show a change of them,
+# for the check of each frame's tags against the first.
+encode "$scratch/bt709.obu" yuv420p 64x32 3 -vf "$bt709" "${av1[@]}" -f obu
+encode "$scratch/bt601.obu" yuv420p 64x32 3 -vf "$(tags tv smpte170m smpte170m smpte170m)" \
+  "${av1[@]}" -f obu
+log colour-changes.obu
+cat "$scratch/bt709.obu" "$scratch/bt601.obu" >"$media/colour-changes.obu"
 
 rm -r "$scratch"
 ls -l "$media" >&2

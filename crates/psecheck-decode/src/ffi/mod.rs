@@ -31,6 +31,7 @@ use psecheck_core::frame::FieldOrder;
 
 use crate::colour::{Tag, Tags};
 use crate::h264::FrameNumbers;
+use crate::hevc::ColourDescriptions;
 use crate::info::{Rational, ZeroStuffing};
 use crate::mpeg_start_codes::{self, NotFound, Sent};
 use crate::mpeg_video::{Outside, tag_decoded_another_way};
@@ -407,8 +408,11 @@ pub(crate) struct Source {
 enum PacketRule {
     /// A Theora packet without data repeats the frame before.
     Theora,
-    /// The frame numbers of an H.264 stream show a frame that is missing.
+    /// The frame numbers of an H.264 stream show a frame that is missing, and its sequence
+    /// parameter sets must describe the colours alike.
     H264(FrameNumbers),
+    /// The sequence parameter sets of an HEVC stream must describe the colours alike.
+    Hevc(ColourDescriptions),
     /// No rule of its own.
     Plain,
 }
@@ -456,6 +460,7 @@ impl Source {
         let packet_rule = match codec {
             codec::Id::THEORA => PacketRule::Theora,
             codec::Id::H264 => PacketRule::H264(FrameNumbers::new(&configuration)),
+            codec::Id::HEVC => PacketRule::Hevc(ColourDescriptions::new(&configuration)),
             _ => PacketRule::Plain,
         };
         let mut source = Self {
@@ -532,6 +537,15 @@ impl Source {
             message,
             byte: self.byte,
             not_read: false,
+        }
+    }
+
+    /// Something the video has that psecheck does not read.
+    fn not_read(&self, message: String) -> Fault {
+        Fault {
+            message,
+            byte: self.byte,
+            not_read: true,
         }
     }
 
@@ -695,14 +709,27 @@ impl Source {
                             self.fault("the container gives a packet without data".to_owned())
                         );
                     }
-                    if let PacketRule::H264(numbers) = &mut self.packet_rule {
-                        if let Some(configuration) = new_extradata(&packet) {
-                            numbers.configure(configuration);
+                    let colours = match &mut self.packet_rule {
+                        PacketRule::H264(numbers) => {
+                            if let Some(configuration) = new_extradata(&packet) {
+                                numbers.configure(configuration);
+                            }
+                            if let Err(gap) = numbers.packet(packet.data().unwrap_or_default()) {
+                                // FFmpeg would decode on with a copy of an earlier frame.
+                                return Err(self.fault(gap.to_string()));
+                            }
+                            numbers.colours()
                         }
-                        if let Err(gap) = numbers.packet(packet.data().unwrap_or_default()) {
-                            // FFmpeg would decode on with a copy of an earlier frame.
-                            return Err(self.fault(gap.to_string()));
+                        PacketRule::Hevc(descriptions) => {
+                            if let Some(configuration) = new_extradata(&packet) {
+                                descriptions.configure(configuration);
+                            }
+                            descriptions.packet(packet.data().unwrap_or_default())
                         }
+                        PacketRule::Theora | PacketRule::Plain => Ok(()),
+                    };
+                    if let Err(mixed) = colours {
+                        return Err(self.not_read(mixed.to_string()));
                     }
                     self.held.hold(Held {
                         packet,
