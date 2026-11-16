@@ -57,7 +57,7 @@ so a new rate or kind of content is added in one place.
 | Pattern time on screen of 0.5 s | every rate | yes | sRGB: a time |
 | Changing pattern: a quarter of the frame, more than 5 pairs | every rate | yes | sRGB |
 | NHK/JBA rule 3 read leniently as more than half of the frame: exactly half and 9 pixels more | 30 and 25: one frame's pixels | not timed | sRGB |
-| Stationary pattern: pairs, 40% of the frame, band of periods, contrast, the darker stripe's 160 cd/m2 | 30 and 25: one frame; at 25 the band's fine end only | not timed | sRGB at both; BT.709 at 30 for the 20 cd/m2 and the darker stripe's 160 cd/m2; PQ and HLG at 30 for the 20 cd/m2, the darker stripe's 160 cd/m2 and the Michelson contrast of 1/17 |
+| Stationary pattern: pairs, 40% of the frame, band of periods, contrast, the darker stripe's 160 cd/m2 | 30 and 25: one frame | not timed | sRGB at both; BT.709, PQ and HLG at 25 for the pairs, the area and both ends of the band; BT.709 at 30 for the 20 cd/m2 and the darker stripe's 160 cd/m2; PQ and HLG at 30 for the 20 cd/m2, the darker stripe's 160 cd/m2 and the Michelson contrast of 1/17 |
 
 ## Real broadcasts with a documented outcome
 

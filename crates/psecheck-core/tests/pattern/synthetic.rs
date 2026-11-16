@@ -7,6 +7,7 @@ use psecheck_core::analysis::{Analysis, RuleSetResult};
 use psecheck_core::frame::Frame;
 use psecheck_core::pattern::PatternWarningKind;
 use psecheck_core::viewing_condition::ViewingCondition;
+use psecheck_testgen::ColourEncoding;
 use psecheck_testgen::pattern::{ExpectedWarning, PatternSet, PatternTest};
 use psecheck_testgen::trace::Verdict;
 
@@ -14,10 +15,6 @@ use crate::support::{
     WITH_A_PATTERN_RULE, analyse_frames, analyse_frames_on_threads, core_frame, on_four_threads,
     pattern_failed, warning_kinds,
 };
-
-fn analyse(test: &PatternTest) -> Analysis {
-    analyse_frames(viewing_condition(test), frames(test), &WITH_A_PATTERN_RULE)
-}
 
 fn analyse_on_threads(test: &PatternTest, threads: NonZeroUsize) -> Analysis {
     analyse_frames_on_threads(
@@ -40,9 +37,26 @@ fn viewing_condition(test: &PatternTest) -> ViewingCondition {
 }
 
 fn frames(test: &PatternTest) -> impl Iterator<Item = Frame> + '_ {
-    test.frames()
+    frames_in(test, ColourEncoding::Srgb, 8)
+}
+
+/// The frames of `test` with its code values read in `encoding` at `bit_depth`.
+fn frames_in(
+    test: &PatternTest,
+    encoding: ColourEncoding,
+    bit_depth: u8,
+) -> impl Iterator<Item = Frame> + '_ {
+    test.frames_as(encoding, bit_depth)
         .unwrap_or_else(|error| panic!("{}: {error}", test.id))
         .map(core_frame)
+}
+
+/// The test of the set with the id `id`.
+pub fn test_of<'a>(set: &'a PatternSet, id: &str) -> &'a PatternTest {
+    set.tests()
+        .iter()
+        .find(|test| test.id == id)
+        .unwrap_or_else(|| panic!("{id} is in the set"))
 }
 
 fn expected_kind(warning: ExpectedWarning) -> PatternWarningKind {
@@ -74,7 +88,17 @@ fn missing_warnings<'a>(
 
 /// What one test gave, in words, when it differs from what it should give.
 fn mismatch(test: &PatternTest) -> Option<String> {
-    let analysis = analyse(test);
+    mismatch_in(test, ColourEncoding::Srgb, 8)
+}
+
+/// What one test gave with its code values read in `encoding` at `bit_depth`, in words, when it
+/// differs from what the set says it should give.
+pub fn mismatch_in(test: &PatternTest, encoding: ColourEncoding, bit_depth: u8) -> Option<String> {
+    let analysis = analyse_frames(
+        viewing_condition(test),
+        frames_in(test, encoding, bit_depth),
+        &WITH_A_PATTERN_RULE,
+    );
     let expected = [
         test.expect.itu,
         test.expect.ofcom,
@@ -99,7 +123,7 @@ fn mismatch(test: &PatternTest) -> Option<String> {
         .collect();
     (found != expected || !missing.is_empty()).then(|| {
         format!(
-            "{}: verdicts ITU-R, Ofcom, ISO, NHK/JBA {found:?}, expected {expected:?}; missing warnings {missing:?}",
+            "{} in {encoding:?}: verdicts ITU-R, Ofcom, ISO, NHK/JBA {found:?}, expected {expected:?}; missing warnings {missing:?}",
             test.id
         )
     })
@@ -122,9 +146,9 @@ fn every_test_of_the_set_gives_its_expected_verdicts_and_warnings() {
 }
 
 /// The tests of the set on both sides of the limits of a stationary pattern: the pairs of
-/// stripes, the area, the band of periods, the contrast between the stripes and the darker
-/// stripe's 160 cd/m2 of NHK/JBA.
-const STATIONARY_LIMITS: [&str; 12] = [
+/// stripes, the area, both ends of the band of periods, the contrast between the stripes and the
+/// darker stripe's 160 cd/m2 of NHK/JBA.
+pub const STATIONARY_LIMITS: [&str; 14] = [
     "pairs-5",
     "pairs-6",
     "pairs-8",
@@ -133,6 +157,8 @@ const STATIONARY_LIMITS: [&str; 12] = [
     "area-stationary-40.04",
     "band-period-3",
     "band-period-4",
+    "band-period-159",
+    "band-period-160",
     "contrast-19.998",
     "contrast-20.002",
     "dark-159.82",
@@ -150,12 +176,7 @@ fn the_limits_of_a_stationary_pattern_hold_at_25_frames_per_second() {
         .iter()
         .map(|id| PatternTest {
             fps: [25, 1],
-            ..set
-                .tests()
-                .iter()
-                .find(|test| test.id == *id)
-                .unwrap_or_else(|| panic!("{id} is in the set"))
-                .clone()
+            ..test_of(&set, id).clone()
         })
         .collect();
     let mismatches: Vec<String> = on_four_threads(&tests, mismatch)
@@ -185,12 +206,7 @@ fn every_number_of_threads_gives_the_same_analysis_of_patterns() {
     let set = PatternSet::synthetic().expect("the set reads");
     let tests: Vec<&PatternTest> = ON_SEVERAL_THREADS
         .iter()
-        .map(|id| {
-            set.tests()
-                .iter()
-                .find(|test| test.id == *id)
-                .unwrap_or_else(|| panic!("{id} is in the set"))
-        })
+        .map(|id| test_of(&set, id))
         .collect();
     let differ: Vec<String> = on_four_threads(&tests, |test| {
         let on_one_thread = analyse_on_threads(test, NonZeroUsize::MIN);
