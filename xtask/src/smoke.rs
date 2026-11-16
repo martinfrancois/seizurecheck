@@ -23,10 +23,10 @@ use crate::ffmpeg::{self, cannot, hex};
 /// The SHA3-256 digest of the JSON report on the generated video, without `tool_version`.
 ///
 /// It changes when a result changes, which also raises an analysis version, or when the report
-/// gains a field. When `cargo xtask smoke-test` reports another digest, find out which of the
-/// two happened and why (the run prints the report), then put the new digest here in the same
-/// change.
-const REPORT_DIGEST: &str = "51fd5bf7964057c9ed9f6a0444846b07f1adfa032b90e70519cd92fd1753bf0c";
+/// gains a field or changes its words. When `cargo xtask smoke-test` reports another digest, find
+/// out which of these happened and why (the run prints the report), then put the new digest here
+/// in the same change.
+const REPORT_DIGEST: &str = "93b7942d3ada881e833f4f05d5b32262daf3d42ea1fcbbff3eb4e45e3f9784bb";
 
 /// The exit code `psecheck` gives when a rule set fails, which the video makes every rule set
 /// do.

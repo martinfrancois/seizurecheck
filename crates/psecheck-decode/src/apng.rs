@@ -5,13 +5,16 @@
 //! module reads the delays from the file itself and gives the frames their exact times in a time
 //! base that holds every delay. Why:
 //! `docs/adr/0170-animated-png-delays-reach-the-analysis-at-their-stored-fraction.md`.
+//!
+//! The same pass reads how often the file states that it plays, from its `acTL` chunk.
 
 use std::fs::File;
 use std::io::{self, BufReader, Read};
 use std::path::Path;
 
 use crate::error::TimestampProblem;
-use crate::info::Rational;
+use crate::info::{PlayCount, Rational};
+use crate::plays;
 
 /// The ticks per second FFmpeg reads an animated PNG in.
 const FFMPEG_TICKS_PER_SECOND: i64 = 100_000;
@@ -23,6 +26,12 @@ const FRAMES_PER_SECOND_OF_A_ZERO_DELAY: u16 = 15;
 const DENOMINATOR_OF_A_ZERO_DENOMINATOR: u16 = 100;
 
 const SIGNATURE: [u8; 8] = [0x89, b'P', b'N', b'G', b'\r', b'\n', 0x1a, b'\n'];
+
+/// The length of the data of an `acTL` chunk.
+const ANIMATION_CONTROL_LENGTH: u32 = 8;
+
+/// Where the number of plays starts in the data of an `acTL` chunk, after the number of frames.
+const PLAYS_OFFSET: usize = 4;
 
 /// The length of the data of an `fcTL` chunk.
 const FRAME_CONTROL_LENGTH: u32 = 26;
@@ -208,36 +217,77 @@ fn timing_of(delays: &[(u16, u16)]) -> Timing {
     })
 }
 
-/// How the frames of the APNG file at `path` get their times.
-pub(crate) fn timing(path: &Path) -> io::Result<Timing> {
-    Ok(delays(path)?.map_or(Timing::AsRead, |delays| timing_of(&delays)))
+/// What an APNG file states that FFmpeg does not hand on.
+pub(crate) struct Apng {
+    /// How the frames get their times.
+    pub(crate) timing: Timing,
+    /// How often the file states that it plays, when it has an `acTL` chunk.
+    pub(crate) plays: Option<PlayCount>,
 }
 
-/// The delays of the `fcTL` chunks of the file at `path`, as numerator and denominator in file
-/// order. The file's other chunks are skipped unread. `None` for a file that is no PNG. A file
-/// whose chunks end early gives the delays up to there, as FFmpeg reads the frames up to there.
-fn delays(path: &Path) -> io::Result<Option<Vec<(u16, u16)>>> {
+/// How the frames of the APNG file at `path` get their times, and how often it plays.
+pub(crate) fn read(path: &Path) -> io::Result<Apng> {
+    Ok(chunks(path)?.map_or(
+        Apng {
+            timing: Timing::AsRead,
+            plays: None,
+        },
+        |chunks| Apng {
+            timing: timing_of(&chunks.delays),
+            plays: chunks.plays.map(plays::counting_every_play),
+        },
+    ))
+}
+
+/// What the animation chunks of an APNG file hold.
+struct Chunks {
+    /// The delays of the `fcTL` chunks, as numerator and denominator in file order.
+    delays: Vec<(u16, u16)>,
+    /// The number of plays of the first `acTL` chunk, when there is one.
+    plays: Option<u32>,
+}
+
+/// The animation chunks of the file at `path`. The file's other chunks are skipped unread.
+/// `None` for a file that is no PNG. A file whose chunks end early gives the chunks up to there,
+/// as FFmpeg reads the frames up to there.
+fn chunks(path: &Path) -> io::Result<Option<Chunks>> {
     let mut file = BufReader::new(File::open(path)?);
     let mut signature = [0; SIGNATURE.len()];
     if file.read_exact(&mut signature).is_err() || signature != SIGNATURE {
         return Ok(None);
     }
-    let mut delays = Vec::new();
+    let mut chunks = Chunks {
+        delays: Vec::new(),
+        plays: None,
+    };
     loop {
         let mut header = [0; CHUNK_HEADER_LENGTH];
         if file.read_exact(&mut header).is_err() {
-            return Ok(Some(delays));
+            return Ok(Some(chunks));
         }
         let length = u32::from_be_bytes([header[0], header[1], header[2], header[3]]);
         match &header[4..] {
-            b"IEND" => return Ok(Some(delays)),
+            b"IEND" => return Ok(Some(chunks)),
+            b"acTL" if length == ANIMATION_CONTROL_LENGTH && chunks.plays.is_none() => {
+                let mut data = [0; ANIMATION_CONTROL_LENGTH as usize];
+                if file.read_exact(&mut data).is_err() {
+                    return Ok(Some(chunks));
+                }
+                chunks.plays = Some(u32::from_be_bytes([
+                    data[PLAYS_OFFSET],
+                    data[PLAYS_OFFSET + 1],
+                    data[PLAYS_OFFSET + 2],
+                    data[PLAYS_OFFSET + 3],
+                ]));
+                file.seek_relative(CRC_LENGTH)?;
+            }
             b"fcTL" if length == FRAME_CONTROL_LENGTH => {
                 let mut data = [0; FRAME_CONTROL_LENGTH as usize];
                 if file.read_exact(&mut data).is_err() {
-                    return Ok(Some(delays));
+                    return Ok(Some(chunks));
                 }
                 let at = |offset: usize| u16::from_be_bytes([data[offset], data[offset + 1]]);
-                delays.push((at(DELAY_OFFSET), at(DELAY_OFFSET + 2)));
+                chunks.delays.push((at(DELAY_OFFSET), at(DELAY_OFFSET + 2)));
                 file.seek_relative(CRC_LENGTH)?;
             }
             _ => file.seek_relative(i64::from(length) + CRC_LENGTH)?,

@@ -3,7 +3,7 @@
 //! interpretations: `docs/adr/0111-what-the-decoder-decided-is-an-interpretation-of-every-verdict.md`.
 
 use psecheck_core::frame::FieldOrder;
-use psecheck_decode::{Notes, Options, VideoInfo};
+use psecheck_decode::{Notes, Options, PlayCount, VideoInfo};
 use psecheck_report::{Interpretation, LenientReading, Time};
 
 use crate::mapping::Clock;
@@ -60,18 +60,7 @@ pub fn interpretations(
             "docs/adr/0076-transparent-pictures-are-put-on-a-white-backdrop.md",
         ));
     }
-    if info.animated_image {
-        found.push(interpretation(
-            "animated-image-repeated-as-a-loop",
-            "the animated image analysed as a loop",
-            format!(
-                "The file is an animated image, which a viewer sees as a loop, so its frames were \
-                 analysed as a loop that runs {} s past the end of the first pass.",
-                options.loop_tail.as_secs()
-            ),
-            "docs/adr/0078-animated-images-are-analysed-as-loops.md",
-        ));
-    }
+    found.extend(analysed_as_a_loop(info, options));
     if notes.frames_with_other_field_order > 0 {
         found.push(interpretation(
             "frames-in-another-field-order",
@@ -100,6 +89,45 @@ pub fn interpretations(
     found.extend(one_of_several_streams(info));
     found.extend(picture_as_stored(info));
     found
+}
+
+/// The record of the loop interpretation when it names a play count. It links ADR 0078.
+const PLAY_COUNT_RECORD: &str = "docs/adr/0205-the-play-count-an-animated-image-states-is-reported-and-the-analysis-still-loops.md";
+
+/// The loop an animated image was analysed as, with how often the file states that it plays.
+fn analysed_as_a_loop(info: &VideoInfo, options: &Options) -> Option<Interpretation> {
+    info.animated_image.then(|| {
+        let (image, record) = match info.play_count {
+            None => (
+                "an animated image, which a viewer sees as a loop".to_owned(),
+                "docs/adr/0078-animated-images-are-analysed-as-loops.md",
+            ),
+            Some(PlayCount::Forever) => (
+                "an animated image that states it plays for ever".to_owned(),
+                PLAY_COUNT_RECORD,
+            ),
+            Some(PlayCount::Times(plays)) => (
+                format!(
+                    "an animated image that states it plays {}, and a reload plays it again",
+                    match plays.get() {
+                        1 => "once".to_owned(),
+                        plays => format!("{plays} times"),
+                    }
+                ),
+                PLAY_COUNT_RECORD,
+            ),
+        };
+        interpretation(
+            "animated-image-repeated-as-a-loop",
+            "the animated image analysed as a loop",
+            format!(
+                "The file is {image}, so its frames were analysed as a loop that runs {} s past \
+                 the end of the first pass.",
+                options.loop_tail.as_secs()
+            ),
+            record,
+        )
+    })
 }
 
 /// The stream analysed, when the file has more than one video stream.
@@ -386,11 +414,14 @@ fn were(number: u64) -> &'static str {
 
 #[cfg(test)]
 mod tests {
+    use std::num::NonZeroU32;
     use std::path::Path;
     use std::time::Duration;
 
     use psecheck_core::frame::{FieldOrder, TimeBase, Timestamp};
-    use psecheck_decode::{Notes, Options, PlacedFrames, VideoFile, VideoInfo, ZeroStuffing};
+    use psecheck_decode::{
+        Notes, Options, PlacedFrames, PlayCount, VideoFile, VideoInfo, ZeroStuffing,
+    };
     use psecheck_report::Interpretation;
 
     use super::{closed_gop_title, has_interlaced_frames, interpretations};
@@ -541,6 +572,51 @@ mod tests {
             .find(|interpretation| interpretation.id == "animated-image-repeated-as-a-loop")
             .expect("the loop is an interpretation");
         assert!(looped.title.contains("runs 3 s past"), "{}", looped.title);
+    }
+
+    #[test]
+    fn the_loop_names_how_often_the_file_states_that_it_plays() {
+        let looped = |play_count| {
+            let info = VideoInfo {
+                play_count,
+                ..info_of("apng-rgb-8.apng")
+            };
+            interpretations(
+                &info,
+                &Notes::default(),
+                &Options::default(),
+                Clock { first: at(0) },
+            )
+            .into_iter()
+            .find(|interpretation| interpretation.id == "animated-image-repeated-as-a-loop")
+            .expect("the loop is an interpretation")
+            .title
+        };
+        let times = |plays| Some(PlayCount::Times(NonZeroU32::new(plays).expect("plays")));
+        let tail = "so its frames were analysed as a loop that runs 5 s past the end of the first \
+                    pass.";
+        for (stated, start) in [
+            (
+                None,
+                "The file is an animated image, which a viewer sees as a loop, ",
+            ),
+            (
+                Some(PlayCount::Forever),
+                "The file is an animated image that states it plays for ever, ",
+            ),
+            (
+                times(1),
+                "The file is an animated image that states it plays once, and a reload plays it \
+                 again, ",
+            ),
+            (
+                times(3),
+                "The file is an animated image that states it plays 3 times, and a reload plays \
+                 it again, ",
+            ),
+        ] {
+            assert_eq!(looped(stated), format!("{start}{tail}"), "{stated:?}");
+        }
     }
 
     #[test]

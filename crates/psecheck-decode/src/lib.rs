@@ -35,6 +35,7 @@ mod mpeg4;
 mod mpeg_start_codes;
 mod mpeg_video;
 mod picture;
+mod plays;
 mod png;
 mod stuffing;
 mod timing;
@@ -42,7 +43,7 @@ mod video_file;
 
 pub use colour::ColourTags;
 pub use error::{ColourProperty, DecodeError, Position, TimestampProblem};
-pub use info::{Notes, PlacedFrames, Rational, VideoInfo, ZeroStuffing};
+pub use info::{Notes, PlacedFrames, PlayCount, Rational, VideoInfo, ZeroStuffing};
 pub use picture::Backdrop;
 pub use video_file::{DEFAULT_LOOP_TAIL, Options, VideoFile};
 

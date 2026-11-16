@@ -284,6 +284,12 @@ How long an animated image is repeated after the end of its first pass, 5 second
 caller sets it.
 _Avoid_: Loop count, replay time
 
+**Play count**:
+How often an animated image states that it plays on one page load, the first play included: a
+number, or for ever. A GIF stores the number of plays after the first, so a stored 2 is 3 plays.
+The report names it, and the image is analysed as a loop all the same.
+_Avoid_: Loop count, repetition count
+
 **Backdrop**:
 The white or black that is put behind the transparent pixels of a picture before it is analysed.
 A report names the backdrop when a frame had transparent pixels.

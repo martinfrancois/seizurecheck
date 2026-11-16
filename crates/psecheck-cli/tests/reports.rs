@@ -11,7 +11,7 @@ use base64::Engine as _;
 use serde_json::Value;
 
 use support::{
-    BLACK, GREY, Picture, WHITE, alternating, fixture, interpretation_ids, json, json_file,
+    Apng, BLACK, GREY, Picture, WHITE, alternating, fixture, interpretation_ids, json, json_file,
     psecheck, rule_set, rule_set_ids, scratch, stderr, stdout, write_apng,
 };
 
@@ -519,6 +519,38 @@ fn what_the_decoder_decided_is_listed_as_an_interpretation() {
         assert!(
             !ids.contains(&"animated-image-repeated-as-a-loop".to_owned()),
             "{ids:?}"
+        );
+    }
+}
+
+#[test]
+fn an_animated_image_that_states_it_plays_once_is_still_analysed_as_a_loop() {
+    let path = scratch("an_animated_image_that_states_it_plays_once").join("once.apng");
+    let mut apng = Apng::create_playing(&path, 16, 8, 2, 10, 1);
+    apng.push(&Picture::filled(16, 8, BLACK));
+    apng.push(&Picture::filled(16, 8, WHITE));
+    apng.finish();
+
+    let output = psecheck(["--json".as_ref(), "-".as_ref(), path.as_os_str()]);
+
+    assert!(
+        matches!(output.status.code(), Some(0 | 1)),
+        "{}",
+        stderr(&output)
+    );
+    for entry in json(&output)["rule_sets"].as_array().expect("a list") {
+        let looped = entry["interpretations"]
+            .as_array()
+            .expect("a list of interpretations")
+            .iter()
+            .find(|interpretation| interpretation["id"] == "animated-image-repeated-as-a-loop")
+            .unwrap_or_else(|| panic!("{} lacks animated-image-repeated-as-a-loop", entry["id"]));
+        assert!(
+            looped["title"].as_str().expect("a title").starts_with(
+                "The file is an animated image that states it plays once, and a reload plays it \
+                 again, so its frames were analysed as a loop"
+            ),
+            "{looped}"
         );
     }
 }

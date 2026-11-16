@@ -231,6 +231,9 @@ encode h264-no-timestamps.h264 yuv420p 16x8 9 -vf "$bt709" "${x264[@]}" -bf 2 -f
 RATE=10 encode gif-transparent.gif pal8 16x8 3 -c:v gif -loop 0
 # One picture: nothing changes when it loops.
 RATE=10 encode gif-one-frame.gif pal8 16x8 1 -c:v gif -loop 0
+# Without a NETSCAPE2.0 extension a GIF plays once; one that stores 2 plays three times.
+RATE=10 encode gif-plays-once.gif pal8 16x8 3 -c:v gif -loop -1
+RATE=10 encode gif-plays-three-times.gif pal8 16x8 3 -c:v gif -loop 2
 RATE=10 encode apng-rgb-8.apng rgb24 16x8 3 -f apng -plays 0
 RATE=10 encode apng-rgb-16.apng rgb48be 16x8 3 -f apng -plays 0
 RATE=10 encode apng-rgba-8.apng rgba 16x8 3 -f apng -plays 0

@@ -10,8 +10,9 @@ use crate::apng::{self, Delays, Timing};
 use crate::colour::{self, Tags};
 use crate::error::{DecodeError, Position, TimestampProblem};
 use crate::ffi::{Fault, FrameFacts, Layout, OpenFault, Picture, Source, StreamFacts};
-use crate::info::{Notes, PlacedFrames, VideoInfo};
+use crate::info::{Notes, PlacedFrames, PlayCount, VideoInfo};
 use crate::picture::{Backdrop, BackdropLevels, Plan, Reading};
+use crate::plays;
 use crate::timing::{Clock, StoredTime};
 
 /// How long the frames of a looping animated image are repeated after its first pass, unless
@@ -24,7 +25,10 @@ use crate::timing::{Clock, StoredTime};
 pub const DEFAULT_LOOP_TAIL: Duration = Duration::from_secs(5);
 
 /// The containers FFmpeg reads animated images from, by its names for them.
-const ANIMATED_IMAGE_CONTAINERS: [&str; 3] = ["gif", "apng", "webp_anim"];
+const GIF: &str = "gif";
+const APNG: &str = "apng";
+const ANIMATED_WEBP: &str = "webp_anim";
+const ANIMATED_IMAGE_CONTAINERS: [&str; 3] = [GIF, APNG, ANIMATED_WEBP];
 
 /// The brand of an AVIF image sequence, which is stored like an MP4 file.
 const AVIF_SEQUENCE_BRAND: &str = "avis";
@@ -141,26 +145,31 @@ fn open_source(path: &Path, stream: Option<usize>) -> Result<Source, DecodeError
     })
 }
 
-/// The clock of the file's frames, and how an animated PNG gets its frame times.
-fn clock_of(
+/// What an animated image states that FFmpeg does not hand on: the exact delays of an animated
+/// PNG and how often the image plays.
+fn stated_by_the_image(
     path: &Path,
-    facts: &StreamFacts,
-    start: Position,
-) -> Result<(Clock, Timing), DecodeError> {
-    let timing = if facts.container == "apng" {
-        apng::timing(path).map_err(|error| DecodeError::Open {
-            path: path.to_path_buf(),
-            message: error.to_string(),
-        })?
-    } else {
-        Timing::AsRead
+    container: &str,
+) -> Result<(Timing, Option<PlayCount>), DecodeError> {
+    let read = match container {
+        APNG => apng::read(path).map(|apng| (apng.timing, apng.plays)),
+        GIF => plays::of_gif(path).map(|plays| (Timing::AsRead, plays)),
+        ANIMATED_WEBP => plays::of_webp(path).map(|plays| (Timing::AsRead, plays)),
+        _ => Ok((Timing::AsRead, None)),
     };
+    read.map_err(|error| DecodeError::Open {
+        path: path.to_path_buf(),
+        message: error.to_string(),
+    })
+}
+
+/// The clock of the file's frames, given how they get their times.
+fn clock_of(timing: &Timing, facts: &StreamFacts, start: Position) -> Result<Clock, DecodeError> {
     let (time_base, frame_rate) = timing.clock_base(facts.time_base, facts.frame_rate);
-    let clock = Clock::new(time_base, frame_rate).map_err(|problem| DecodeError::Timestamp {
+    Clock::new(time_base, frame_rate).map_err(|problem| DecodeError::Timestamp {
         position: start,
         problem,
-    })?;
-    Ok((clock, timing))
+    })
 }
 
 impl VideoFile {
@@ -188,7 +197,8 @@ impl VideoFile {
             frame: 0,
             byte: None,
         };
-        let (clock, timing) = clock_of(&path, &facts, start)?;
+        let (timing, plays) = stated_by_the_image(&path, &facts.container)?;
+        let clock = clock_of(&timing, &facts, start)?;
         let picture = source
             .next_picture()
             .map_err(|fault| stopped(0, fault))?
@@ -243,6 +253,7 @@ impl VideoFile {
             stated_field_order: facts.field_order,
             sample_aspect_ratio: first.sample_aspect_ratio,
             rotation: facts.rotation,
+            play_count: plays,
         };
         let packets_without_data = source.packets_without_data();
         let mut file = Self {

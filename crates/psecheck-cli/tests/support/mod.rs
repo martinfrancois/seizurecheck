@@ -181,12 +181,25 @@ pub struct Apng {
 }
 
 impl Apng {
+    /// An animated PNG that states it plays for ever.
     pub fn create(
         path: &Path,
         width: u32,
         height: u32,
         frames: u32,
         frames_per_second: u16,
+    ) -> Self {
+        Self::create_playing(path, width, height, frames, frames_per_second, 0)
+    }
+
+    /// An animated PNG that states it plays `plays` times, 0 for ever.
+    pub fn create_playing(
+        path: &Path,
+        width: u32,
+        height: u32,
+        frames: u32,
+        frames_per_second: u16,
+        plays: u32,
     ) -> Self {
         let file = BufWriter::new(File::create(path).expect("the test input is created"));
         let mut encoder = png::Encoder::new(file, width, height);
@@ -195,7 +208,7 @@ impl Apng {
         encoder.set_compression(png::Compression::Fast);
         if frames > 1 {
             encoder
-                .set_animated(frames, 0)
+                .set_animated(frames, plays)
                 .expect("an animation of at least one frame");
         }
         Self {

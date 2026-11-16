@@ -1,10 +1,13 @@
 //! What a file says about itself, and how its colour tags are read.
 
+use std::num::NonZeroU32;
 use std::time::Duration;
 
 use psecheck_core::colour::{ColourDescription, Matrix, Primaries, Range, Transfer};
 use psecheck_core::frame::{BitDepth, FieldOrder, FrameFormat, TimeBase};
-use psecheck_decode::{ColourTags, DecodeError, Options, Rational, VideoFile, VideoInfo};
+use psecheck_decode::{
+    ColourTags, DecodeError, Options, PlayCount, Rational, VideoFile, VideoInfo,
+};
 
 use crate::{fixture, frames, once, open};
 
@@ -73,6 +76,7 @@ fn an_mp4_file_reports_its_container_stream_and_frame_format() {
             sample_aspect_ratio: None,
             rotation: None,
             animated_image: false,
+            play_count: None,
         }
     );
 }
@@ -364,6 +368,28 @@ fn animated_images_are_told_from_video() {
     }
     for name in ["h264-420-8-bt709.mp4", "av1-420-8.mp4", "raw-rgb24.nut"] {
         assert!(!info(name).animated_image, "{name}");
+    }
+}
+
+#[test]
+fn an_animated_gif_apng_or_webp_reports_how_often_it_states_that_it_plays() {
+    // The fixtures were written with FFmpeg's `-loop 0` and `-plays 0`: play for ever.
+    for name in [
+        "gif-transparent.gif",
+        "gif-one-frame.gif",
+        "apng-rgb-8.apng",
+        "webp-rgba.webp",
+    ] {
+        assert_eq!(info(name).play_count, Some(PlayCount::Forever), "{name}");
+    }
+    // FFmpeg's `-loop -1` writes no NETSCAPE2.0 extension, and `-loop 2` stores 2: the plays
+    // after the first.
+    let times = |plays| Some(PlayCount::Times(NonZeroU32::new(plays).expect("plays")));
+    assert_eq!(info("gif-plays-once.gif").play_count, times(1));
+    assert_eq!(info("gif-plays-three-times.gif").play_count, times(3));
+    // The decoder reads no count from an AVIF sequence, a video file or a WebP picture.
+    for name in ["avif-444-8.avif", "h264-420-8-bt709.mp4", "still.webp"] {
+        assert_eq!(info(name).play_count, None, "{name}");
     }
 }
 

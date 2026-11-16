@@ -238,7 +238,7 @@ Platform, language and decoding:
 - [ADR 0077](adr/0077-frame-times-are-exact-also-when-the-container-rounds-them.md): exact frame
   times from containers with a coarse time base, narrowed by ADR 0169 and ADR 0170
 - [ADR 0078](adr/0078-animated-images-are-analysed-as-loops.md): animated images repeat for a
-  loop tail of 5 seconds
+  loop tail of 5 seconds; narrowed by ADR 0205
 - [ADR 0079](adr/0079-only-listed-containers-are-opened.md): only containers that hold their own
   video are opened
 - [ADR 0080](adr/0080-an-error-in-ffmpegs-log-ends-the-decoding.md): what counts as damage in a
@@ -314,6 +314,9 @@ Platform, language and decoding:
   decoded in strict mode, so dav1d finds damage in a tile by the bits after its last symbol, and
   for the other codecs it tried the record says what finds damage in their coded data and how
   often
+- [ADR 0205](adr/0205-the-play-count-an-animated-image-states-is-reported-and-the-analysis-still-loops.md):
+  the play count a GIF, an APNG or an animated WebP states is read the way browsers read it and
+  named in the report, and the image is still analysed as a loop
 
 Evidence and publication:
 

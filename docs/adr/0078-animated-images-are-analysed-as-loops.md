@@ -8,6 +8,10 @@ informed: [martinfrancois, Future maintainers and coding agents working on this 
 
 # Animated images are analysed as loops
 
+Narrowed by [ADR 0205](0205-the-play-count-an-animated-image-states-is-reported-and-the-analysis-still-loops.md):
+the play count a GIF, an APNG or an animated WebP states is read and named in the report, and the
+image is still analysed as a loop.
+
 ## Context and Problem Statement
 
 A GIF, an APNG, an animated WebP or an AVIF sequence is shown in a loop. The viewer sees the last

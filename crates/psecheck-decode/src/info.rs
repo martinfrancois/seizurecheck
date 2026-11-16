@@ -1,5 +1,6 @@
 //! What a file says about itself, for the report.
 
+use std::num::NonZeroU32;
 use std::time::Duration;
 
 use psecheck_core::frame::{FieldOrder, FrameFormat, TimeBase, Timestamp};
@@ -71,6 +72,21 @@ pub struct VideoInfo {
     pub rotation: Option<i32>,
     /// Whether the file is an animated image, which a viewer sees in a loop.
     pub animated_image: bool,
+    /// How often a file that FFmpeg opens as a GIF, an APNG or an animated WebP states that it
+    /// plays, also when it holds a single frame. `None` for any other file, and for an APNG or
+    /// WebP whose chunks state no count. The decoder loops every animated image all the same.
+    pub play_count: Option<PlayCount>,
+}
+
+/// How often an animated image states that it plays, counted as a browser counts the plays of
+/// one page load. Why the count does not shorten the loop:
+/// `docs/adr/0205-the-play-count-an-animated-image-states-is-reported-and-the-analysis-still-loops.md`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PlayCount {
+    /// The file states that it plays for ever.
+    Forever,
+    /// The file states that it plays this many times, the first one included.
+    Times(NonZeroU32),
 }
 
 /// The frames whose stored time was not after the time of the frame before and that the decoding
