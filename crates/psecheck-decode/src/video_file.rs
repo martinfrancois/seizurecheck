@@ -10,6 +10,7 @@ use crate::apng::{self, Delays, Timing};
 use crate::colour::{self, Tags};
 use crate::error::{DecodeError, Position, TimestampProblem};
 use crate::ffi::{Fault, FrameFacts, Layout, OpenFault, Picture, Source, StreamFacts};
+use crate::frame_slots::FrameSlots;
 use crate::info::{Notes, PlacedFrames, PlayCount, VideoInfo};
 use crate::picture::{Backdrop, BackdropLevels, Plan, Reading};
 use crate::plays;
@@ -105,6 +106,9 @@ pub struct VideoFile {
     notes: Notes,
     /// The exact times of an animated PNG whose delays FFmpeg rounds.
     delays: Option<Delays>,
+    /// The grid of the stream's frame rate and the slots left empty on it, for a video file
+    /// with such a rate.
+    slots: Option<FrameSlots>,
 }
 
 fn field_order(facts: &FrameFacts) -> FieldOrder {
@@ -282,7 +286,14 @@ impl VideoFile {
                 ..Notes::default()
             },
             delays: timing.exact(),
+            slots: None,
         };
+        // An animated image states how long each frame lasts, so it has no grid of slots.
+        if !file.info.animated_image {
+            file.slots = facts.base_frame_rate.map(|rate| {
+                FrameSlots::new(rate, file.clock.time_base(), file.clock.stored_tick())
+            });
+        }
         file.first = file.frame(&picture)?;
         Ok(file)
     }
@@ -307,6 +318,7 @@ impl VideoFile {
                 first: timestamp(placed.first),
                 last: timestamp(placed.last),
             }),
+            empty_frame_slots: self.slots.as_ref().and_then(FrameSlots::empty),
             ..self.notes
         }
     }
@@ -411,6 +423,9 @@ impl VideoFile {
             return Ok(None);
         }
         self.clock = clock;
+        if let Some(slots) = self.slots.as_mut() {
+            slots.frame(pts);
+        }
         let read = self.fixed.plan.read(picture, self.fixed.reading)?;
         let timestamp = Timestamp {
             pts,

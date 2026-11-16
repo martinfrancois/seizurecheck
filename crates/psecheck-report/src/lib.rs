@@ -24,11 +24,11 @@ pub use error::ReportError;
 pub use html::{Still, StillImage};
 pub use model::{
     Area, BalancedTransitions, ColourDescription, Comparison, CountEffect, CountLimit, CountScope,
-    CountStretch, Curve, DarkerStateShare, EvidenceNote, Failure, FailureKind, InputFile,
-    Interpretation, LenientReading, Limit, Measurement, Number, PatternFound, PhotometricModel,
-    Quantity, Region, Report, RuleSetKind, RuleSetResult, SCHEMA_VERSION, Sha3Digest, StripePeriod,
-    Time, TimeRange, UncountedPixels, Verdict, Video, ViewingCondition, WHAT_A_PASS_DOES_NOT_COVER,
-    Warning, WarningKind, Window, WindowSize,
+    CountStretch, Curve, DarkerStateShare, EmptyFrameSlots, EvidenceNote, Failure, FailureKind,
+    FrameRate, InputFile, Interpretation, LenientReading, Limit, Measurement, Number, PatternFound,
+    PhotometricModel, Quantity, Region, Report, RuleSetKind, RuleSetResult, SCHEMA_VERSION,
+    Sha3Digest, StripePeriod, Time, TimeRange, UncountedPixels, Verdict, Video, ViewingCondition,
+    WHAT_A_PASS_DOES_NOT_COVER, Warning, WarningKind, Window, WindowSize,
 };
 
 /// The address of the page that lists every known case a pass does not cover, at the release

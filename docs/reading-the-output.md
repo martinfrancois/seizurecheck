@@ -255,6 +255,18 @@ well formed, for example a stream that was cut at a frame boundary or lost a fra
 frame depends on. Such a file decodes without an error, and psecheck analyses the frames it has.
 Check the duration and frame count in the report against what you expect.
 
+Where the frames sit on the grid of the frame rate FFmpeg gives the stream and leave a slot of
+that grid empty, the summary and the HTML report say how many slots hold no frame and where the
+first and the last are, and the JSON report gives them in `video.empty_frame_slots`. The verdicts
+stay as they are. A lost frame can be one that flashes, so a pass says nothing about these slots.
+Each such slot either lost its frame or shows the frame before it for longer, as in a screen
+recording whose encoder leaves out a frame that repeats the one before: the times alone do not
+tell the two apart. With `--from` or `--to`, the note covers the frames psecheck read around the
+range too, and its times say where each slot is. Frames that step by other lengths than whole
+frames of the rate, or as often by two frames or more as by one, get no note, and neither does an
+animated image. Why:
+[ADR 0206](adr/0206-frame-slots-that-hold-no-frame-are-named-in-the-report.md).
+
 ## Frame times that repeat or step back
 
 The analysis needs to know when each frame is shown. In some files a frame carries a time that is

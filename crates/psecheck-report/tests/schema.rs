@@ -55,7 +55,7 @@ fn schema_version_in_the_schema_is_the_one_reports_carry() {
         schema["properties"]["schema_version"]["const"],
         psecheck_report::SCHEMA_VERSION
     );
-    assert_eq!(psecheck_report::SCHEMA_VERSION, "2.5");
+    assert_eq!(psecheck_report::SCHEMA_VERSION, "2.6");
 }
 
 #[test]

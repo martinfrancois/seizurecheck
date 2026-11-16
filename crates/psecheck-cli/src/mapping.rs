@@ -33,6 +33,7 @@ use psecheck_core::viewing_condition::{
     DEFAULT_DISPLAY_HEIGHT, DEFAULT_DISPLAY_WIDTH,
     DEFAULT_PATTERN_VIEWING_DISTANCE_TENTHS_OF_PICTURE_HEIGHTS, ViewingCondition,
 };
+use psecheck_decode::{EmptyFrameSlots, Notes};
 use psecheck_report as report;
 
 /// The analysis gave something the report has no place for.
@@ -1066,13 +1067,46 @@ fn placed_window(bounds: Bounds) -> Result<report::Window, MappingError> {
 }
 
 /// What the report says about the decoded video.
-pub fn video(format: &FrameFormat, duration: Option<report::Time>) -> report::Video {
-    report::Video {
+///
+/// # Errors
+///
+/// [`MappingError`] when a slot of the frame rate that holds no frame starts before the first
+/// frame, or the rate has a denominator of 0, which the decoder never gives.
+pub fn video(
+    format: &FrameFormat,
+    duration: Option<report::Time>,
+    notes: &Notes,
+    clock: Clock,
+) -> Result<report::Video, MappingError> {
+    Ok(report::Video {
         width: format.width,
         height: format.height,
         duration,
         colour: colour(format.colour),
-    }
+        empty_frame_slots: notes
+            .empty_frame_slots
+            .as_ref()
+            .map(|slots| empty_frame_slots(slots, clock))
+            .transpose()?,
+    })
+}
+
+/// The slots of the frame rate that hold no frame, at times from the first frame.
+fn empty_frame_slots(
+    slots: &EmptyFrameSlots,
+    clock: Clock,
+) -> Result<report::EmptyFrameSlots, MappingError> {
+    let rate = slots.frame_rate;
+    Ok(report::EmptyFrameSlots {
+        count: slots.count,
+        frame_rate: report::FrameRate::new(
+            u64::from(rate.numerator),
+            NonZeroU64::new(u64::from(rate.denominator))
+                .ok_or_else(|| error("a frame rate of 0 frames per second"))?,
+        ),
+        first: clock.time(slots.first)?,
+        last: clock.time(slots.last)?,
+    })
 }
 
 /// The colour description by the names FFmpeg gives the tags.

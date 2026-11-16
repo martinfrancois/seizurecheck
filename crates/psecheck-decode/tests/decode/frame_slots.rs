@@ -1,0 +1,74 @@
+//! The slots of the frame rate that hold no frame.
+
+use psecheck_decode::{EmptyFrameSlots, Notes, Rational, VideoFile};
+
+use crate::{fixture, fixture_names, once};
+
+/// The notes of a fixture read to its end, or `None` when it does not open or does not decode
+/// to its end.
+fn notes(name: &str) -> Option<Notes> {
+    let mut video = VideoFile::open_with(fixture(name), &once()).ok()?;
+    video.by_ref().collect::<Result<Vec<_>, _>>().ok()?;
+    Some(video.notes())
+}
+
+/// The empty slots of a fixture that decodes to its end.
+fn empty_slots(name: &str) -> Option<EmptyFrameSlots> {
+    notes(name)
+        .unwrap_or_else(|| panic!("{name} decodes"))
+        .empty_frame_slots
+}
+
+#[test]
+fn a_frame_missing_from_a_constant_rate_leaves_its_slot_empty() {
+    // Frames 0 to 8 at 25 frames per second, without frame 5 at 200 ms.
+    let empty = empty_slots("h264-missing-frame.mkv").expect("an empty slot");
+    assert_eq!(empty.count, 1);
+    assert_eq!(
+        empty.frame_rate,
+        Rational {
+            numerator: 25,
+            denominator: 1
+        }
+    );
+    let seconds = |timestamp: psecheck_core::frame::Timestamp| {
+        (
+            timestamp.pts * i64::from(timestamp.time_base.numerator()),
+            i64::from(timestamp.time_base.denominator()),
+        )
+    };
+    assert_eq!(seconds(empty.first), (200, 1000));
+    assert_eq!(empty.first, empty.last);
+}
+
+#[test]
+fn frames_that_step_by_other_lengths_name_no_empty_slot() {
+    // 0, 40, 120, 160 and 400 ms: as many steps of two frame durations or more as of one.
+    assert_eq!(empty_slots("h264-vfr.mkv"), None);
+    // Frames at 0, 67, 100, 133, 183 ms and on, off the grid of the stated 25 frames per second.
+    assert_eq!(
+        empty_slots("vfr-seventh-transition-1000-ms-after-the-first.mkv"),
+        None
+    );
+}
+
+#[test]
+fn only_the_fixtures_that_lack_frames_have_empty_slots() {
+    let found: Vec<(String, u64)> = fixture_names()
+        .into_iter()
+        .filter_map(|name| {
+            let count = notes(&name)?.empty_frame_slots?.count;
+            Some((name, count))
+        })
+        .collect();
+    assert_eq!(
+        found,
+        [
+            // Cut at both ends, and no packet holds the frame at 136,800 ticks.
+            ("cut-at-both-ends.ts".to_owned(), 1),
+            ("h264-missing-frame.mkv".to_owned(), 1),
+            // Two HLS segments of 9 frames joined without the one between them.
+            ("times-gap-at-a-join.mp4".to_owned(), 9),
+        ]
+    );
+}

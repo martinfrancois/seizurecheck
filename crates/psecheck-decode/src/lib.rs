@@ -27,6 +27,7 @@ mod colour;
 mod colour_descriptions;
 mod error;
 mod ffi;
+mod frame_slots;
 mod h264;
 mod hevc;
 mod info;
@@ -43,7 +44,9 @@ mod video_file;
 
 pub use colour::ColourTags;
 pub use error::{ColourProperty, DecodeError, Position, TimestampProblem};
-pub use info::{Crop, Notes, PlacedFrames, PlayCount, Rational, VideoInfo, ZeroStuffing};
+pub use info::{
+    Crop, EmptyFrameSlots, Notes, PlacedFrames, PlayCount, Rational, VideoInfo, ZeroStuffing,
+};
 pub use picture::Backdrop;
 pub use video_file::{DEFAULT_LOOP_TAIL, Options, VideoFile};
 

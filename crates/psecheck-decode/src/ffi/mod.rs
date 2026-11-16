@@ -192,6 +192,9 @@ pub(crate) struct StreamFacts {
     pub(crate) time_base: Option<Rational>,
     /// The stated frames per second, when the file states them.
     pub(crate) frame_rate: Option<Rational>,
+    /// FFmpeg's `r_frame_rate`: the rate the container or the codec states for the stream, or
+    /// one FFmpeg guesses from the first timestamps, on whose grid every frame time lies.
+    pub(crate) base_frame_rate: Option<Rational>,
     /// The stated number of frames, 0 when the file states none.
     pub(crate) frames: i64,
     /// The stated duration of the file in microseconds.
@@ -1056,6 +1059,7 @@ fn stream_facts(input: &format::context::Input, stream: &format::stream::Stream)
             stream.avg_frame_rate().numerator(),
             stream.avg_frame_rate().denominator(),
         )),
+        base_frame_rate: Rational::new((stream.rate().numerator(), stream.rate().denominator())),
         frames: stream.frames(),
         duration: Some(input.duration()).filter(|&duration| duration != sys::AV_NOPTS_VALUE),
         field_order: stated_field_order(&parameters),

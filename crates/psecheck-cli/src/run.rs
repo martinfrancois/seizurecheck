@@ -15,7 +15,7 @@ use std::thread;
 use psecheck_core::analysis::{Analyzer, Offered, not_checked};
 use psecheck_core::frame::{Frame, Timestamp};
 use psecheck_core::time_range::{Margins, Seconds, TimeRange};
-use psecheck_decode::{DecodeError, Notes, Options, VideoFile};
+use psecheck_decode::{DecodeError, Notes, Options, VideoFile, VideoInfo};
 use psecheck_report::{self as report, InputFile, Report, Sha3Digest, Verdict};
 use sha3::{Digest as _, Sha3_256};
 
@@ -122,15 +122,15 @@ fn check(check: &Check) -> Result<u8, NoVerdict> {
     let viewing_condition =
         mapping::viewing_condition(analysis.viewing_condition).map_err(NoVerdict::run)?;
     let duration = end.map(|end| report::Time::new(end.numerator(), end.denominator()));
-    let unchecked: Vec<String> = not_checked(decoder::has_interlaced_frames(&info, &notes))
-        .into_iter()
-        .map(str::to_owned)
-        .collect();
+    let video = mapping::video(&analysis.format, duration, &notes, file_read.clock)
+        .map_err(NoVerdict::run)?;
+    let empty_frame_slots = video.empty_frame_slots;
+    let unchecked = unchecked(&info, &notes);
     let inconsistent = |error| NoVerdict::run(format!("the report is inconsistent: {error}"));
     let mut report = Report::new(
         env!("CARGO_PKG_VERSION"),
         input.clone(),
-        mapping::video(&analysis.format, duration),
+        video,
         viewing_condition.clone(),
         unchecked.clone(),
         entries.iter().map(|entry| entry.result.clone()).collect(),
@@ -164,7 +164,7 @@ fn check(check: &Check) -> Result<u8, NoVerdict> {
             &entries,
             &summary::Context {
                 viewing_condition: &viewing_condition,
-                notices: decoder::several_streams_notice(&info).into_iter().collect(),
+                notices: notices(&info, empty_frame_slots),
                 not_checked: &unchecked,
                 time_range: stated,
             },
@@ -182,6 +182,23 @@ fn check(check: &Check) -> Result<u8, NoVerdict> {
             EXIT_PASS
         },
     )
+}
+
+/// What psecheck does not check yet in this file.
+fn unchecked(info: &VideoInfo, notes: &Notes) -> Vec<String> {
+    not_checked(decoder::has_interlaced_frames(info, notes))
+        .into_iter()
+        .map(str::to_owned)
+        .collect()
+}
+
+/// What the summary says of the file besides the verdicts: other video streams, and slots of
+/// the frame rate that hold no frame.
+fn notices(info: &VideoInfo, empty_frame_slots: Option<report::EmptyFrameSlots>) -> Vec<String> {
+    decoder::several_streams_notice(info)
+        .into_iter()
+        .chain(empty_frame_slots.map(|slots| slots.in_words()))
+        .collect()
 }
 
 /// What decoding the file gave besides the frames.

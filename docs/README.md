@@ -325,6 +325,9 @@ Platform, language and decoding:
 - [ADR 0205](adr/0205-the-play-count-an-animated-image-states-is-reported-and-the-analysis-still-loops.md):
   the play count a GIF, an APNG or an animated WebP states is read the way browsers read it and
   named in the report, and the image is still analysed as a loop
+- [ADR 0206](adr/0206-frame-slots-that-hold-no-frame-are-named-in-the-report.md): where the frames
+  sit on the grid of the frame rate FFmpeg gives the stream, the report names the slots of that
+  grid that hold no frame, and the verdicts stay as they are
 
 Evidence and publication:
 

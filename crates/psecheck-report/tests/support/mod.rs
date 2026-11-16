@@ -6,11 +6,11 @@ use std::num::{NonZeroU32, NonZeroU64};
 
 use psecheck_report::{
     Area, BalancedTransitions, ColourDescription, Comparison, CountEffect, CountLimit, CountScope,
-    CountStretch, Curve, DarkerStateShare, EvidenceNote, Failure, FailureKind, InputFile,
-    Interpretation, LenientReading, Limit, Measurement, Number, PatternFound, PhotometricModel,
-    Quantity, RuleSetKind, RuleSetResult, Sha3Digest, Still, StillImage, StripePeriod, Time,
-    TimeRange, UncountedPixels, Verdict, Video, ViewingCondition, Warning, WarningKind, Window,
-    WindowSize,
+    CountStretch, Curve, DarkerStateShare, EmptyFrameSlots, EvidenceNote, Failure, FailureKind,
+    FrameRate, InputFile, Interpretation, LenientReading, Limit, Measurement, Number, PatternFound,
+    PhotometricModel, Quantity, RuleSetKind, RuleSetResult, Sha3Digest, Still, StillImage,
+    StripePeriod, Time, TimeRange, UncountedPixels, Verdict, Video, ViewingCondition, Warning,
+    WarningKind, Window, WindowSize,
 };
 
 pub fn time(numerator: u64, denominator: u64) -> Time {
@@ -47,6 +47,17 @@ pub fn video() -> Video {
             matrix: "bt709".to_owned(),
             range: "limited".to_owned(),
         },
+        empty_frame_slots: None,
+    }
+}
+
+/// Nine slots of 25 frames per second without a frame, from 0.36 s to 0.68 s.
+pub fn nine_empty_slots() -> EmptyFrameSlots {
+    EmptyFrameSlots {
+        count: 9,
+        frame_rate: FrameRate::new(25, NonZeroU64::MIN),
+        first: time(36, 100),
+        last: time(68, 100),
     }
 }
 

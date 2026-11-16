@@ -9,7 +9,7 @@ use psecheck_report::{
 };
 use support::{
     MOTION_COUNTS_AS_FLASHING, default_viewing_condition, input, iso, itu, itu_pattern, nhk,
-    nhk_failing, one_to_seven_seconds, still, time, video, wcag,
+    nhk_failing, nine_empty_slots, one_to_seven_seconds, still, time, video, wcag,
 };
 
 fn example() -> Report {
@@ -564,7 +564,7 @@ fn shows_the_versions_and_the_fingerprint() {
     let html = html();
 
     assert!(html.contains("psecheck 0.1.0"));
-    assert!(html.contains("JSON schema version 2.5"));
+    assert!(html.contains("JSON schema version 2.6"));
     assert!(html.contains("analysis version 3"));
     assert!(html.contains("000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f"));
     assert!(html.contains("1,048,576 bytes"));
@@ -807,6 +807,32 @@ fn says_first_that_only_a_time_range_was_checked() {
         html.contains("x=\"205.6\""),
         "the failure bar starts at 205.6"
     );
+}
+
+#[test]
+fn says_under_the_heading_which_slots_of_the_frame_rate_hold_no_frame() {
+    let mut video = video();
+    video.empty_frame_slots = Some(nine_empty_slots());
+    let html = Report::new(
+        "0.1.0",
+        input(),
+        video,
+        default_viewing_condition(),
+        vec![],
+        vec![itu(), wcag(), nhk()],
+    )
+    .expect("the example report is consistent")
+    .to_html(&stills())
+    .expect("the stills match failures");
+
+    let note = "The frames sit on the grid of 25 frames per second, and 9 slots of that grid \
+                hold no frame, the first at 0:00.36 and the last at 0:00.68. Each such slot lost \
+                its frame, or shows the frame before it for longer. A file can lose a frame and \
+                still decode without an error, and a lost frame can be one that flashes, so a \
+                pass says nothing about these slots.";
+    let header = &html[..html.find("</header>").expect("a header")];
+    assert!(header.contains(note), "{header}");
+    assert!(!self::html().contains("slots of that grid"));
 }
 
 #[test]

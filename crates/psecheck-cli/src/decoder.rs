@@ -488,6 +488,7 @@ mod tests {
                 last: at(2_304_000),
             }),
             rounded_frame_delays: 6,
+            empty_frame_slots: None,
             zero_stuffing: Some(ZeroStuffing {
                 pictures: 7,
                 first_byte: Some(8),

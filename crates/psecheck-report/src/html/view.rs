@@ -12,10 +12,11 @@ use super::Still;
 use super::format;
 use super::palette::{DARK, LIGHT, OUTLINE_INNER, OUTLINE_OUTER, Theme};
 use crate::model::{
-    Area, Comparison, CountEffect, CountLimit, CountScope, CountStretch, Curve, Failure,
-    FailureKind, Interpretation, Limit, Measurement, Number, PatternFound, PhotometricModel,
-    Quantity, Region, Report, RuleSetKind, RuleSetResult, SCHEMA_VERSION, StripePeriod, Time,
-    TimeRange, UncountedPixels, Verdict, ViewingCondition, Warning, WarningKind,
+    Area, Comparison, CountEffect, CountLimit, CountScope, CountStretch, Curve, EmptyFrameSlots,
+    Failure, FailureKind, Interpretation, Limit, Measurement, Number, PatternFound,
+    PhotometricModel, Quantity, Region, Report, RuleSetKind, RuleSetResult, SCHEMA_VERSION,
+    StripePeriod, Time, TimeRange, UncountedPixels, Verdict, ViewingCondition, Warning,
+    WarningKind,
 };
 
 /// The Git reference the links into the repository point at, so the report can link each
@@ -55,6 +56,7 @@ pub(crate) struct Page {
     title: String,
     counts: String,
     time_range: Option<String>,
+    empty_frame_slots: Option<String>,
     not_covered: NotCovered,
     summary: Vec<SummaryRow>,
     viewing: Viewing,
@@ -201,6 +203,11 @@ impl Page {
             title: format!("psecheck report: {}", report.input.name),
             counts: counts(&report.rule_sets),
             time_range: report.time_range.map(time_range_note),
+            empty_frame_slots: report
+                .video
+                .empty_frame_slots
+                .as_ref()
+                .map(empty_frame_slots_note),
             not_covered: NotCovered {
                 not_checked: not_checked(&report.not_checked),
                 url: repository_url(&report.what_a_pass_does_not_cover),
@@ -264,6 +271,30 @@ fn counts(rule_sets: &[RuleSetResult]) -> String {
     format!(
         "{} {checked}: {fails} {fail_word}, {passes} {pass_word}.",
         rule_sets.len()
+    )
+}
+
+/// The note on the slots of the frame rate's grid that hold no frame.
+pub(crate) fn empty_frame_slots_note(slots: &EmptyFrameSlots) -> String {
+    let rate = format::decimal(slots.frame_rate.frames_per_second(), format::NUMBER_PLACES);
+    let slots_in_words = if slots.count == 1 {
+        format!(
+            "one slot of that grid holds no frame, at {}",
+            format::time(slots.first)
+        )
+    } else {
+        format!(
+            "{} slots of that grid hold no frame, the first at {} and the last at {}",
+            format::grouped(slots.count),
+            format::time(slots.first),
+            format::time(slots.last)
+        )
+    };
+    format!(
+        "The frames sit on the grid of {rate} frames per second, and {slots_in_words}. Each such \
+         slot lost its frame, or shows the frame before it for longer. A file can lose a frame \
+         and still decode without an error, and a lost frame can be one that flashes, so a pass \
+         says nothing about these slots."
     )
 }
 

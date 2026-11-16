@@ -587,6 +587,45 @@ fn a_frame_time_that_steps_back_with_no_other_time_gets_no_verdict() {
 }
 
 #[test]
+fn a_frame_missing_from_a_constant_rate_is_named_and_the_verdict_stands() {
+    let file = fixture("h264-missing-frame.mkv");
+    let output = psecheck([file.as_os_str()]);
+
+    assert_eq!(
+        output.status.code(),
+        Some(0),
+        "stderr was: {}",
+        stderr(&output)
+    );
+    assert!(
+        stdout(&output).contains(
+            "\nThe frames sit on the grid of 25 frames per second, and one slot of that grid \
+             holds no frame, at 0:00.20. Each such slot lost its frame, or shows the frame \
+             before it for longer. A file can lose a frame and still decode without an error, \
+             and a lost frame can be one that flashes, so a pass says nothing about these \
+             slots.\n"
+        ),
+        "stdout was: {}",
+        stdout(&output)
+    );
+    let output = psecheck(["--json".as_ref(), "-".as_ref(), file.as_os_str()]);
+    let report: serde_json::Value = serde_json::from_slice(&output.stdout).expect("JSON");
+    let slots = &report["video"]["empty_frame_slots"];
+    assert_eq!(slots["count"], 1);
+    assert_eq!(slots["first"]["seconds"], 0.2);
+    assert_eq!(slots["frame_rate"]["frames_per_second"], 25);
+}
+
+#[test]
+fn frames_on_the_grid_of_their_rate_get_no_note() {
+    let file = fixture("h264-420-8-bt709.mp4");
+    let output = psecheck(["--json".as_ref(), "-".as_ref(), file.as_os_str()]);
+    let report: serde_json::Value = serde_json::from_slice(&output.stdout).expect("JSON");
+    assert!(report["video"]["empty_frame_slots"].is_null());
+    assert!(!stdout(&psecheck([file.as_os_str()])).contains("slot of that grid"));
+}
+
+#[test]
 fn a_damaged_first_frame_is_frame_1() {
     let output = psecheck([fixture("damaged-truncated-in-first-frame.mp4").as_os_str()]);
 

@@ -24,7 +24,7 @@
     "schema_version": {
       "description": "The version of this schema, MAJOR.MINOR. The major number goes up with a breaking change, the minor number with an addition.",
       "type": "string",
-      "const": "2.5"
+      "const": "2.6"
     },
     "time_range": {
       "description": "The part of the file the verdicts cover, or null when they cover the whole file. Added in\nschema version 2.0.",
@@ -319,6 +319,36 @@
         "denominator"
       ]
     },
+    "EmptyFrameSlots": {
+      "description": "The slots of the grid of a video's frame rate that hold no frame, while the frames around\nthem sit on that grid. Each such slot lost its frame, or shows the frame before it for\nlonger. A file can lose a frame and still decode without an error, and a lost frame can be\none that flashes, so a pass says nothing about these slots. Why:\n`docs/adr/0206-frame-slots-that-hold-no-frame-are-named-in-the-report.md`.",
+      "type": "object",
+      "properties": {
+        "count": {
+          "description": "How many slots hold no frame.",
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "first": {
+          "description": "Where the first slot that holds no frame starts.",
+          "$ref": "#/$defs/Time"
+        },
+        "frame_rate": {
+          "description": "The frame rate whose grid the frames sit on, as FFmpeg gives it for the stream.",
+          "$ref": "#/$defs/FrameRate"
+        },
+        "last": {
+          "description": "Where the last slot that holds no frame starts, the same as `first` for one slot.",
+          "$ref": "#/$defs/Time"
+        }
+      },
+      "required": [
+        "count",
+        "frame_rate",
+        "first",
+        "last"
+      ]
+    },
     "EvidenceNote": {
       "description": "A statement that a limit's number has little published evidence behind it. It is not an\ninterpretation: the number can be a standard's own.",
       "type": "object",
@@ -485,6 +515,33 @@
           "type": "string",
           "const": "changing_pattern"
         }
+      ]
+    },
+    "FrameRate": {
+      "description": "Frames per second, exact as a fraction and also as a number.",
+      "type": "object",
+      "properties": {
+        "denominator": {
+          "description": "Denominator of the exact frames per second.",
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 1
+        },
+        "frames_per_second": {
+          "description": "The frames per second, `numerator / denominator`, for reading.",
+          "type": "number"
+        },
+        "numerator": {
+          "description": "Numerator of the exact frames per second.",
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "frames_per_second",
+        "numerator",
+        "denominator"
       ]
     },
     "InputFile": {
@@ -1088,6 +1145,17 @@
           "anyOf": [
             {
               "$ref": "#/$defs/Time"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "empty_frame_slots": {
+          "description": "The slots of the grid of the video's frame rate that hold no frame, or null when the\nframes leave none empty or do not sit on such a grid. Added in schema version 2.6.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/EmptyFrameSlots"
             },
             {
               "type": "null"

@@ -216,6 +216,13 @@ one frame after the frame before instead, by the decoding times the file gives. 
 the placed frames as an interpretation.
 _Avoid_: Repaired frame, fixed timestamp
 
+**Empty frame slot**:
+A slot of the grid of a video's frame rate that holds no frame, while the frames around it sit
+on that grid. A frame lost from a file that decodes without an error leaves one, and so does an
+encoder that leaves out a frame repeating the one before. The report names the empty frame slots
+and the verdicts stay as they are.
+_Avoid_: Dropped frame, frame gap
+
 **Cut recording**:
 An MPEG-1 or MPEG-2 video that was cut out of a longer stream, as a capture of a broadcast is:
 it starts inside a sequence, before its first sequence header, or stops inside its last

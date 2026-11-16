@@ -200,6 +200,11 @@ RATE=30000/1001 encode h264-ntsc.mp4 yuv420p 16x8 9 -vf "$bt709" "${x264[@]}" -b
 encode h264-vfr.mkv yuv420p 16x8 5 \
   -vf "settb=1/1000,setpts='if(eq(N,0),0,if(eq(N,1),40,if(eq(N,2),120,if(eq(N,3),160,400))))',$bt709" \
   -fps_mode vfr "${x264[@]}" -bf 0
+# A constant 25 frames per second with frame 5 missing: frames 0 to 8 of the source at 0, 40 ...
+# 320 ms, and no frame at 200 ms. The stream states 25 frames per second, and the decoder reports
+# nothing.
+encode h264-missing-frame.mkv yuv420p 16x8 9 -vf "select='not(eq(n\,5))',$bt709" \
+  -fps_mode passthrough "${x264[@]}" -bf 0
 # Variable frame rate at the flash count: the whole picture turns black or white by frame
 # number. Frames 2 to 7 at 100, 133, 183, 200, 250 and 300 ms, and frame 9 as many ms after
 # frame 2 as the file name says, are seven transitions, each a change from the frame before at

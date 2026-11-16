@@ -13,7 +13,7 @@ use crate::ReportError;
 /// The version of the JSON report's schema, `MAJOR.MINOR`. A breaking change raises the major
 /// number and an addition the minor number; the rule is in
 /// `docs/adr/0060-json-report-is-a-versioned-contract-with-a-generated-schema.md`.
-pub const SCHEMA_VERSION: &str = "2.5";
+pub const SCHEMA_VERSION: &str = "2.6";
 
 /// The page that lists every known case a pass does not cover, as a path from the repository
 /// root. Every report points to it next to what psecheck does not check. Why:
@@ -233,6 +233,54 @@ pub struct Video {
     pub duration: Option<Time>,
     /// The colour description the analysis used.
     pub colour: ColourDescription,
+    /// The slots of the grid of the video's frame rate that hold no frame, or null when the
+    /// frames leave none empty or do not sit on such a grid. Added in schema version 2.6.
+    pub empty_frame_slots: Option<EmptyFrameSlots>,
+}
+
+/// The slots of the grid of a video's frame rate that hold no frame, while the frames around
+/// them sit on that grid. Each such slot lost its frame, or shows the frame before it for
+/// longer. A file can lose a frame and still decode without an error, and a lost frame can be
+/// one that flashes, so a pass says nothing about these slots. Why:
+/// `docs/adr/0206-frame-slots-that-hold-no-frame-are-named-in-the-report.md`.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, JsonSchema)]
+pub struct EmptyFrameSlots {
+    /// How many slots hold no frame.
+    pub count: u64,
+    /// The frame rate whose grid the frames sit on, as FFmpeg gives it for the stream.
+    pub frame_rate: FrameRate,
+    /// Where the first slot that holds no frame starts.
+    pub first: Time,
+    /// Where the last slot that holds no frame starts, the same as `first` for one slot.
+    pub last: Time,
+}
+
+/// Frames per second, exact as a fraction and also as a number.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, JsonSchema)]
+pub struct FrameRate {
+    /// The frames per second, `numerator / denominator`, for reading.
+    frames_per_second: Number,
+    /// Numerator of the exact frames per second.
+    numerator: u64,
+    /// Denominator of the exact frames per second.
+    denominator: NonZeroU64,
+}
+
+impl FrameRate {
+    /// `numerator / denominator` frames per second.
+    #[must_use]
+    pub fn new(numerator: u64, denominator: NonZeroU64) -> Self {
+        Self {
+            frames_per_second: Number::ratio(numerator, denominator.get()),
+            numerator,
+            denominator,
+        }
+    }
+
+    /// The frames per second, for reading.
+    pub(crate) fn frames_per_second(self) -> f64 {
+        self.frames_per_second.0
+    }
 }
 
 /// The colour description the analysis used, by the names the decoder gives.

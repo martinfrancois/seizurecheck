@@ -13,8 +13,8 @@ use psecheck_report::{
     ReportError, RuleSetKind, Verdict, ViewingCondition, Warning, WarningKind,
 };
 use support::{
-    default_viewing_condition, input, iso, itu, itu_pattern, nhk, nhk_failing, number,
-    one_to_seven_seconds, time, video, wcag, whole_frame_over_a_quarter,
+    default_viewing_condition, input, iso, itu, itu_pattern, nhk, nhk_failing, nine_empty_slots,
+    number, one_to_seven_seconds, time, video, wcag, whole_frame_over_a_quarter,
 };
 
 fn example() -> Report {
@@ -777,6 +777,31 @@ fn names_the_page_of_what_a_pass_does_not_cover() {
 }
 
 #[test]
+fn states_the_slots_of_the_frame_rate_that_hold_no_frame() {
+    assert!(json_value(&example())["video"]["empty_frame_slots"].is_null());
+    let mut video = video();
+    video.empty_frame_slots = Some(nine_empty_slots());
+    let report = Report::new(
+        "0.1.0",
+        input(),
+        video,
+        default_viewing_condition(),
+        Vec::new(),
+        vec![itu()],
+    )
+    .expect("consistent");
+    assert_eq!(
+        json_value(&report)["video"]["empty_frame_slots"],
+        serde_json::json!({
+            "count": 9,
+            "frame_rate": {"frames_per_second": 25, "numerator": 25, "denominator": 1},
+            "first": {"seconds": 0.36, "numerator": 36, "denominator": 100},
+            "last": {"seconds": 0.68, "numerator": 68, "denominator": 100},
+        })
+    );
+}
+
+#[test]
 fn lists_the_evidence_notes_of_each_rule_set() {
     assert_eq!(
         json_value(&example())["rule_sets"][0]["evidence_notes"],
@@ -877,7 +902,7 @@ fn a_window_past_the_edge_of_the_frame_keeps_the_whole_window_as_its_region() {
 fn a_report_of_the_whole_file_has_no_time_range() {
     let value = json_value(&example());
 
-    assert_eq!(value["schema_version"], "2.5");
+    assert_eq!(value["schema_version"], "2.6");
     assert!(value["time_range"].is_null());
     assert_eq!(value["video"]["duration"]["seconds"], 10);
 }

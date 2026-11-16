@@ -18,8 +18,8 @@ use base64::Engine as _;
 
 use crate::ReportError;
 use crate::model::{
-    Area, Failure, FailureKind, Interpretation, Measurement, PhotometricModel, Report,
-    RuleSetResult, Time, TimeRange, ViewingCondition, Warning, Window,
+    Area, EmptyFrameSlots, Failure, FailureKind, Interpretation, Measurement, PhotometricModel,
+    Report, RuleSetResult, Time, TimeRange, ViewingCondition, Warning, Window,
 };
 
 /// A still frame from a failure, decoded by the caller. The report never decodes video.
@@ -121,6 +121,16 @@ impl TimeRange {
     #[must_use]
     pub fn in_words(self) -> String {
         view::time_range_note(self)
+    }
+}
+
+impl EmptyFrameSlots {
+    /// The note the HTML report gives under its heading, for example "The frames sit on the
+    /// grid of 25 frames per second, and one slot of that grid holds no frame, at 0:00.20. Each
+    /// such slot lost its frame, ..."
+    #[must_use]
+    pub fn in_words(&self) -> String {
+        view::empty_frame_slots_note(self)
     }
 }
 

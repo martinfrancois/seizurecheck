@@ -130,6 +130,22 @@ pub struct ZeroStuffing {
     pub first_byte: Option<u64>,
 }
 
+/// The slots of the stream's frame rate that hold no frame, although the frames before and
+/// after sit on its grid. A frame that no other frame depends on can be missing there without an
+/// error, or the frame before can be shown for longer. Why:
+/// `docs/adr/0206-frame-slots-that-hold-no-frame-are-named-in-the-report.md`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct EmptyFrameSlots {
+    /// How many slots hold no frame.
+    pub count: u64,
+    /// The frame rate whose grid the frames sit on: FFmpeg's `r_frame_rate` of the stream.
+    pub frame_rate: Rational,
+    /// Where the first empty slot starts.
+    pub first: Timestamp,
+    /// Where the last empty slot starts.
+    pub last: Timestamp,
+}
+
 /// What the decoder had to decide while it read the frames. A report lists each count above
 /// zero, because each stands for a reading the file did not spell out.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -175,4 +191,8 @@ pub struct Notes {
     /// Whether the last picture of an MPEG-2 video stops before its last macroblock row, as in
     /// a recording that stops inside a picture, and was left out.
     pub last_picture_cut_short: bool,
+    /// The slots of the frame rate that hold no frame, when the frames of a video file sit on
+    /// the grid of its rate and leave some empty. Animated images are not looked at: their
+    /// frames last as long as each states.
+    pub empty_frame_slots: Option<EmptyFrameSlots>,
 }

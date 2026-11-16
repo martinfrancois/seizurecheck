@@ -157,6 +157,11 @@ impl Clock {
         self.time_base
     }
 
+    /// How many ticks of [`Self::time_base`] one tick of the stream lasts.
+    pub(crate) fn stored_tick(&self) -> i64 {
+        self.ticks_per_stored_tick
+    }
+
     /// A duration in ticks of [`Self::time_base`], rounded up.
     pub(crate) fn ticks(&self, duration: Duration) -> Option<i64> {
         const NANOSECONDS_PER_SECOND: u128 = 1_000_000_000;
