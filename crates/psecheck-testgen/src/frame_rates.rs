@@ -128,6 +128,21 @@ pub const FIFTY: FrameRate = FrameRate {
     within_20_ms: 1,
 };
 
+/// 60,000/1,001 frames per second, about 59.94. A frame is 16.68 ms. 60 frames are 1.001 s and
+/// 59 are 0.984 s; 30 are 0.5005 s and 29 are 0.484 s; 119 are 1.985 s and 120 are 2.002 s; 240
+/// are 4.004 s and 239 are 3.987 s; 300 are 5.005 s and 299 are 4.988 s. Three frames are
+/// 50.05 ms and four 66.73 ms; two are 33.37 ms.
+pub const NTSC_SIXTY: FrameRate = FrameRate {
+    rate: per_second(60_000, 1_001),
+    one_second: 60,
+    half_second: 30,
+    two_seconds: 119,
+    four_seconds: 240,
+    five_seconds: 300,
+    within_66_ms: 3,
+    within_20_ms: 1,
+};
+
 /// 60 frames per second. A frame is 16.67 ms; two frames are 33.33 ms, three 50 ms and four
 /// 66.67 ms.
 pub const SIXTY: FrameRate = FrameRate {
@@ -141,8 +156,31 @@ pub const SIXTY: FrameRate = FrameRate {
     within_20_ms: 1,
 };
 
+/// 120 frames per second. A frame is 8.33 ms; two frames are 16.67 ms and three 25 ms, seven
+/// 58.33 ms and eight 66.67 ms.
+pub const HUNDRED_TWENTY: FrameRate = FrameRate {
+    rate: per_second(120, 1),
+    one_second: 120,
+    half_second: 60,
+    two_seconds: 240,
+    four_seconds: 480,
+    five_seconds: 600,
+    within_66_ms: 7,
+    within_20_ms: 2,
+};
+
 /// Every rate above, in the order of their frames per second.
-pub const FRAME_RATES: [FrameRate; 7] = [FILM, NTSC_FILM, PAL, NTSC, THIRTY, FIFTY, SIXTY];
+pub const FRAME_RATES: [FrameRate; 9] = [
+    FILM,
+    NTSC_FILM,
+    PAL,
+    NTSC,
+    THIRTY,
+    FIFTY,
+    NTSC_SIXTY,
+    SIXTY,
+    HUNDRED_TWENTY,
+];
 
 impl FrameRate {
     /// The rate as the pair of numerator and denominator that the tests' video definitions take.

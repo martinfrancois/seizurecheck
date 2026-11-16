@@ -112,7 +112,7 @@ fn changing_at(
 /// `frames` frames.
 ///
 /// The pixels change every `(one_second - 1) / 4` frames: 5 at 24, 6 at 25,
-/// 7 at 30, 12 at 50 and 14 at 60 frames per second. So every second holds
+/// 7 at 30, 12 at 50, 14 at 60 and 29 at 120 frames per second. So every second holds
 /// four to six runs once the fourth has come, and the fourth comes at frame
 /// `4 * every`, inside the first second. The frames are near the limit from
 /// there until the fourth change from the end, at frame `x`, has been a

@@ -118,8 +118,9 @@ fn two_small_halves(frame_rate: (u32, u32), late: usize) -> WindowedVerdicts {
 fn up_to_20_ms_late_is_in_step_and_one_frame_more_is_not_at_every_frame_rate() {
     // A frame is 41.7 ms at 24 and at 24,000/1,001, 40 ms at 25 and
     // 33.4 ms at 30,000/1,001 frames per second: one frame late is out of
-    // step. At 50 a frame is exactly 20 ms and at 60 16.7 ms, and two frames
-    // are 40 and 33.3 ms. The gate compares the times of two areas'
+    // step. At 50 a frame is exactly 20 ms and at 60,000/1,001 and 60
+    // 16.7 ms, and two frames are 40 and 33.4 or 33.3 ms. At 120 two frames
+    // are 16.7 ms and three 25 ms. The gate compares the times of two areas'
     // transitions, not their light, so the content stays 8-bit sRGB.
     for frame_rate in FRAME_RATES {
         let late = frame_rate.within_20_ms;

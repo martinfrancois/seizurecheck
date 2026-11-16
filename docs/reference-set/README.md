@@ -24,8 +24,9 @@ Every limit has a test just inside it and one just outside it
 runs over the shared tables in `psecheck_testgen::frame_rates` and the flash tests' `CONTENTS`,
 so a new rate or kind of content is added in one place.
 
-- Every rate means 24, 24,000/1,001, 25, 30,000/1,001, 30, 50 and 60 frames per second. The
-  table of rates gives each one the frames that each time of the rule sets takes.
+- Every rate means 24, 24,000/1,001, 25, 30,000/1,001, 30, 50, 60,000/1,001, 60 and 120 frames
+  per second. The table of rates gives each one the frames that each time of the rule sets
+  takes.
 - Variable frame times put frames 17, 33 and 50 ms apart in turn, and a frame exactly where the
   limit lies.
 - Every kind of content means 8-bit sRGB, 8-bit BT.709 video in narrow range, 10-bit PQ and
@@ -36,7 +37,7 @@ so a new rate or kind of content is added in one place.
 | Limit | Frame rates | Variable frame times | Content |
 | --- | --- | --- | --- |
 | Flash count: six transitions in a row and seven; seven that span one second and one frame less | every rate | yes | every kind |
-| The 66 ms lookback: a rise in steps within it and over one more frame | every rate, 120 and 10 | yes | sRGB: a time, and the content changes only how bright each step is |
+| The 66 ms lookback: a rise in steps within it and over one more frame | every rate and 10 | yes | sRGB: a time, and the content changes only how bright each step is |
 | Critical difference: 20 cd/m2, the darker state at 160 cd/m2, Michelson contrast 1/17 | 30 and 25: two frames' light | not timed | sRGB at both; BT.709, PQ and HLG at 25 |
 | Flash area: a quarter of the frame and one pixel more | 30 and 25: one frame's pixels | not timed | every kind at 25 |
 | WCAG and Trace windows | 30 and 25: one frame's pixels | not timed | every kind at 25 |

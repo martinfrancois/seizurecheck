@@ -1079,11 +1079,9 @@ The test generator needs definitions for each, on both sides of the limit:
 3. Darker state on both sides of 160 cd/m2, and Michelson contrast on both sides of 1/17, under
    ITU-R for HDR content, WCAG and the Trace proposal. SDR content with both states above
    160 cd/m2 under ITU-R, Ofcom and ISO.
-4. Frame rates other than 30: 24, 24,000/1,001, 25, 30,000/1,001, 50, 60 and variable frame
-   times for every limit that counts or times, as the table in the
-   [reference set](../reference-set/README.md#synthetic-threshold-tests) shows. At 120 frames per
-   second only the 66 ms lookback has a test on each side of its limit; the counting window has
-   a failing test there and no passing one. 59.94 frames per second has no test. The Matroska
+4. Frame rates other than 30: 24, 24,000/1,001, 25, 30,000/1,001, 50, 60,000/1,001, 60, 120 and
+   variable frame times for every limit that counts or times, as the table in the
+   [reference set](../reference-set/README.md#synthetic-threshold-tests) shows. The Matroska
    fixture with a 1 ms time base, `h264-ntsc-1ms.mkv`, has its frame times checked and no test
    takes a verdict from it.
 5. Fast flashes at 144 and 240 frames per second for ISO and the Trace proposal, and a fast burst

@@ -258,13 +258,15 @@ fn at_variable_frame_times_flashing_for_two_seconds_stays_within_the_relaxed_tie
 // over grey 100 to grey 127 is 42.45 cd/m2 strong when grey 127 comes within
 // the 66 ms of the black, and 25.49 when it comes later. At 24 to 30 frames
 // per second only the next frame is within 66 ms, so there the rise within
-// the lookback is a single step.
+// the lookback is a single step. At 30,000/1,001, 30, 60,000/1,001, 60 and
+// 120 frames per second the rise one frame longer than the lookback takes
+// 66.67 or 66.73 ms, less than a millisecond over the 66 ms of ADR 0043.
 
 /// Up from black to grey 127 in `rise` frames, over grey 100 when `rise` is
 /// 2 or more, and down over grey 60 to black in one frame more than the
 /// lookback holds, so the fall is 33.41 cd/m2 strong. A run starts about ten
-/// times a second: every 3 frames at 24 to 30, 5 at 50 and 6 at 60 frames per
-/// second. Four times over.
+/// times a second: every 3 frames at 24 to 30, 5 at 50, 6 at 60 and 12 at 120
+/// frames per second. Four times over.
 fn two_step_cycles(frame_rate: FrameRate, rise: usize) -> Vec<[u16; 3]> {
     let run_every = frame_rate.one_second.div_ceil(10);
     let mut cycle = vec![grey(0)];
@@ -335,8 +337,8 @@ fn at_variable_frame_times_a_run_over_66_ms_is_measured_from_where_it_began() {
 /// A rise of the whole frame from black to grey 127 in `rise` frames, over
 /// grey 100 when `rise` is 2 or more, three frames of grey 127 and a fall
 /// back to black in one step, about three times a second: every 8 frames at
-/// 24, 9 at 25, 10 at 30, 17 at 50 and 20 at 60 frames per second. Six times
-/// over.
+/// 24, 9 at 25, 10 at 30, 17 at 50, 20 at 60 and 40 at 120 frames per second.
+/// Six times over.
 fn two_step_cuts(frame_rate: FrameRate, rise: usize) -> Vec<[u16; 3]> {
     let period = frame_rate.one_second.div_ceil(3);
     let mut cycle = vec![grey(0)];

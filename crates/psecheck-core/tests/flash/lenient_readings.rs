@@ -170,11 +170,14 @@ fn leading_edges_9_frames_apart_pass_the_lenient_reading_at_every_rate_and_8_do_
     let rests_on_nine = (Fail, vec![vec!["nine-frames-are-360-ms"]], Pass);
     let remains = (Fail, vec![vec![]], Fail);
     // 9 frames apart and 8 frames apart, in the order of `FRAME_RATES`: 24,
-    // 24,000/1,001, 25, 30,000/1,001, 30, 50 and 60 frames per second.
-    let expected = [
+    // 24,000/1,001, 25, 30,000/1,001, 30, 50, 60,000/1,001, 60 and 120
+    // frames per second.
+    let expected: [_; FRAME_RATES.len()] = [
         (passes.clone(), passes.clone()),
         (passes.clone(), passes.clone()),
         (passes.clone(), remains.clone()),
+        (rests_on_nine.clone(), remains.clone()),
+        (rests_on_nine.clone(), remains.clone()),
         (rests_on_nine.clone(), remains.clone()),
         (rests_on_nine.clone(), remains.clone()),
         (rests_on_nine.clone(), remains.clone()),

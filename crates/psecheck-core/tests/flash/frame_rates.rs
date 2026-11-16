@@ -107,13 +107,25 @@ const RISE_IN_THREE_STEPS: [u16; 4] = [108, 120, 130, 140];
 /// Four steps. No three add up to 20 cd/m2: 118 is 36.23 cd/m2 and 134 is
 /// 47.68.
 const RISE_IN_FOUR_STEPS: [u16; 5] = [108, 118, 126, 134, 142];
+/// Five, six and seven steps to grey 141, 53.27 cd/m2 and 23.28 above the
+/// first. Only 120 frames per second holds them within 66 ms.
+const RISE_IN_FIVE_STEPS: [u16; 6] = [108, 115, 122, 129, 135, 141];
+const RISE_IN_SIX_STEPS: [u16; 7] = [108, 114, 120, 125, 131, 136, 141];
+const RISE_IN_SEVEN_STEPS: [u16; 8] = [108, 113, 118, 123, 128, 133, 137, 141];
+/// Eight steps, 20.84 cd/m2 in all, and no seven of them add up to more than
+/// 18.46.
+const RISE_IN_EIGHT_STEPS: [u16; 9] = [108, 112, 117, 121, 124, 128, 132, 135, 138];
 
-/// The rises of one to four steps, in that order.
-const RISES: [&[u16]; 4] = [
+/// The rises of one to eight steps, in that order.
+const RISES: [&[u16]; 8] = [
     &RISE_IN_ONE_STEP,
     &RISE_IN_TWO_STEPS,
     &RISE_IN_THREE_STEPS,
     &RISE_IN_FOUR_STEPS,
+    &RISE_IN_FIVE_STEPS,
+    &RISE_IN_SIX_STEPS,
+    &RISE_IN_SEVEN_STEPS,
+    &RISE_IN_EIGHT_STEPS,
 ];
 
 // The lookback runs on 8-bit sRGB only. It is a time, and the content
@@ -125,8 +137,15 @@ const RISES: [&[u16]; 4] = [
 fn a_rise_within_66_ms_is_a_transition_and_one_over_more_frames_is_not() {
     // Two frames are 83.3 ms at 24, 83.4 ms at 24,000/1,001, 80 ms at 25,
     // 66.73 ms at 30,000/1,001 and 66.67 ms at 30 frames per second. Three
-    // frames are 60 ms at 50 and 50 ms at 60 frames per second, four are
-    // 80 and 66.67 ms.
+    // frames are 60 ms at 50, 50.05 ms at 60,000/1,001 and 50 ms at 60 frames
+    // per second, four are 80, 66.73 and 66.67 ms. At 120 frames per second
+    // seven frames are 58.33 ms and eight 66.67 ms.
+    //
+    // At 30,000/1,001, 30, 60,000/1,001, 60 and 120 frames per second the
+    // passing rise takes 66.67 or 66.73 ms, less than a millisecond over the
+    // 66 ms of ADR 0043. These pairs test where that limit falls on whole
+    // frames; the other limits are tested on changes between neighbouring
+    // frames, so they do not depend on it.
     for frame_rate in FRAME_RATES {
         for steps in 1..=frame_rate.within_66_ms {
             assert_eq!(
@@ -166,17 +185,6 @@ fn at_variable_frame_times_a_rise_over_66_ms_is_a_transition_and_over_67_ms_is_n
     };
     assert_eq!(rising_over(66), ALL_FAIL);
     assert_eq!(rising_over(67), ALL_PASS);
-}
-
-#[test]
-fn at_120_frames_per_second_seven_frames_are_within_66_ms_and_eight_are_not() {
-    // Seven frames are 58.3 ms, eight are 66.67 ms. The first rise is
-    // 23.28 cd/m2 over seven frames. The second is 20.84 cd/m2 over eight
-    // frames, and no seven of its steps add up to more than 18.46.
-    let seven_steps = [108, 113, 118, 123, 128, 133, 137, 141];
-    let eight_steps = [108, 112, 117, 121, 124, 128, 132, 135, 138];
-    assert_eq!(sawtooth((120, 1), &seven_steps), ALL_FAIL);
-    assert_eq!(sawtooth((120, 1), &eight_steps), ALL_PASS);
 }
 
 #[test]
