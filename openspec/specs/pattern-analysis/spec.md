@@ -257,9 +257,10 @@ the section "Motion" of the pattern model specifies. These are interpretations, 
 ### Requirement: A tile is changing when the edges of its neighbourhood turn
 
 A tile SHALL be changing when the edges of its neighbourhood moved one way and later the other,
-however long apart, or when its stripes have no end nearer than 255 samples. A tile SHALL NOT
-flow unless edges moved with its flips within 0.5 s. ADR 0167 records these interpretations,
-and the section "Motion" of the pattern model specifies them.
+however long apart, in one frame or over 0.5 s, or when its stripes have no end nearer than 255
+samples. A tile SHALL NOT flow unless edges moved with its flips within 0.5 s. ADR 0167
+records these interpretations, and ADR 0220 the turn over 0.5 s; the section "Motion" of the
+pattern model specifies them.
 
 #### Scenario: Stripes that oscillate once a second over a quarter of the frame
 
@@ -353,3 +354,10 @@ and the section "Motion" of the pattern model specifies them.
   and at their own stripe's value in the rest
 - **THEN** the video passes under the four rule sets, because the middle between the two stripes
   stays where it is, as ADR 0207 records
+
+#### Scenario: Slanted stripes that move too few edges in a frame
+
+- **WHEN** stripes at 30 degrees over 1,440 by 720 pixels of a 1920 by 1080 frame move to and
+  fro, with a period of 20 pixels by half a pixel each way once a second, or with a period of
+  120 pixels by a pixel each way once in 3 seconds
+- **THEN** all but a hundredth of the pattern is a changing pattern under ITU-R BT.1702-3

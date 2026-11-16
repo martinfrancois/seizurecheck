@@ -401,6 +401,39 @@ fn every_tile_of_a_pattern_that_oscillates_once_a_second_is_changing() {
     }
 }
 
+#[test]
+fn slanted_stripes_that_move_too_few_edges_in_a_frame_are_changing() {
+    // Issue 137: half a pixel across stripes at 30 degrees moves the edges on some lines only,
+    // and a move of a pixel each way every 3 seconds moves a few in a frame. No frame moves
+    // enough edges of a neighbourhood to agree on a way, and the window of 0.5 s does, one way
+    // and later the other. All of the pattern but a hundredth at its side is changing.
+    for (period, amp, every) in [(20, PIXEL / 2, 30), (COARSE, PIXEL, 90)] {
+        let analysis = Layered {
+            frames: u32::try_from(every).expect("a cycle of the tests") + 30,
+            ..oscillating(30, period, amp, every, rect(96, 96, 1_440, 720))
+        }
+        .analysis(&[ITU_R_BT1702_3]);
+        let stationary = largest(&analysis, PatternKind::Stationary);
+        assert!(stationary > 0, "period {period}");
+        assert!(
+            100 * largest(&analysis, PatternKind::Changing) >= 99 * stationary,
+            "period {period}"
+        );
+        // Each half of a cycle of 1 s is a turn, and each turn is read for 0.5 s: the pattern
+        // is changing from its first turn on, in one span.
+        if every == 30 {
+            let spans = analysis.results[0].pattern.as_ref().map_or(0, |pattern| {
+                pattern
+                    .failures
+                    .iter()
+                    .filter(|failure| failure.kind == PatternKind::Changing)
+                    .count()
+            });
+            assert_eq!(spans, 1);
+        }
+    }
+}
+
 /// How much of the span from `from` to `to` along a row lies on a light stripe, when a light
 /// stripe `light` long starts at every multiple of `period`. All in 1/1,024 pixel.
 fn lit(from: i64, to: i64, period: i64, light: i64) -> i64 {

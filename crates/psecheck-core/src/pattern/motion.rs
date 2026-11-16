@@ -164,14 +164,19 @@ const fn bit(kind: usize) -> u8 {
 /// already.
 fn readable(marked: [u32; MARKS], number: u32, from: u32) -> u8 {
     let recent = |kind: usize| {
-        let at = marked[kind];
         let from = if kind == AGREED { number } else { from };
-        at != 0 && at + 1 >= from
+        read_from(marked[kind], from)
     };
     [TURNED, AGREED]
         .into_iter()
         .filter(|&kind| recent(kind))
         .fold(0, |bits, kind| bits | bit(kind))
+}
+
+/// Whether a mark made at frame `at`, 0 for never, is read in a window that starts at frame
+/// `from`: the frame after it lies in the window.
+const fn read_from(at: u32, from: u32) -> bool {
+    at != 0 && at + 1 >= from
 }
 
 /// The tile of a pixel from two tables, so that the pixels of a frame look up tiles without a
@@ -469,12 +474,18 @@ fn went_one_way(flow: &Flow) -> bool {
     let direction = first_largest(|direction| {
         flow[flow_move(direction, false)] + flow[flow_move(direction, true)]
     });
+    flow_way(flow, direction).is_some()
+}
+
+/// The way the edges of `flow` went along `direction`, 1 forward and -1 back: they agree, and at
+/// most [`AGAINST_SHARE`] as many moved against the way as with it.
+fn flow_way(flow: &Flow, direction: usize) -> Option<i8> {
     let (back, forward) = (
         flow[flow_move(direction, false)],
         flow[flow_move(direction, true)],
     );
-    agreed_way(u64::from(back), u64::from(forward)).is_some()
-        && at_most(back.min(forward), AGAINST_SHARE, back.max(forward))
+    agreed_way(u64::from(back), u64::from(forward))
+        .filter(|_| at_most(back.min(forward), AGAINST_SHARE, back.max(forward)))
 }
 
 /// The way the edges of one sense agree on, 1 for forward and -1 for back, when `forward` of
@@ -514,6 +525,21 @@ type Flow = [u32; FLOW_MOVES];
 /// The way of the falling and of the rising edges, per direction.
 type Ways = [[i8; KINDS]; DIRECTIONS.len()];
 
+/// What a tile keeps of the way its edges went over the window, to read the turns that no single
+/// frame shows.
+#[derive(Clone, Copy, Debug, Default)]
+struct WindowWays {
+    /// Per direction, the way its edges last went over the window, as [`flow_way`] reads it: 1
+    /// forward, -1 back, 0 for none since the tile last held no pattern pixel.
+    way: [i8; DIRECTIONS.len()],
+    /// Per direction, the frame at which the edges of one frame last turned, 0 for never, and
+    /// the way they turned to.
+    frame_turn: [(u32, i8); DIRECTIONS.len()],
+    /// The frame at which the tile last held no pattern pixel, 0 for never. The window's ways
+    /// count once the window holds no frame from before it.
+    forgot: u32,
+}
+
 /// The counters of the frames of the last 0.5 s and their sums, per tile, and what the edges of
 /// each tile did so far.
 #[derive(Debug)]
@@ -539,6 +565,8 @@ pub(crate) struct MotionWindow {
     /// last agreed on along that direction: 1 forward, -1 back, 0 for none since the tile last
     /// held no pattern pixel.
     way: Vec<Ways>,
+    /// Per tile, the ways its edges went over the window.
+    window_ways: Vec<WindowWays>,
     /// Per tile, the frame at which its edges last turned and last agreed on a way over the
     /// window, by [`TURNED`] and [`AGREED`]; 0 for never.
     marked: Vec<[u32; MARKS]>,
@@ -562,6 +590,7 @@ impl MotionWindow {
             spare: Vec::new(),
             pending: vec![[0; 2]; pixels],
             way: vec![[[0; KINDS]; DIRECTIONS.len()]; tiles.count()],
+            window_ways: vec![WindowWays::default(); tiles.count()],
             marked: vec![[0; MARKS]; tiles.count()],
             readable: Vec::with_capacity(tiles.count()),
             tile_of: TileOf::new(tiles, width, pixels / width),
@@ -636,7 +665,7 @@ impl MotionWindow {
                 *sum += new;
             }
         }
-        self.mark_edges(number);
+        self.mark_edges(number, oldest);
         self.frames.push_back(frame);
     }
 
@@ -676,6 +705,13 @@ impl MotionWindow {
     /// direction. The edges that noise moves at still stripes agree over the many moves of a
     /// window by a small majority.
     ///
+    /// A tile turns, too, when its edges went over the window one way along a direction, by the
+    /// same test, against the way they last went over it: half a pixel across slanted stripes,
+    /// or a move of a few pixels every few seconds, moves too few edges in a frame to agree, and
+    /// enough in 0.5 s. When the edges of one frame turned to that way along that direction and
+    /// that turn is still read, the window's turn is that one again and is not marked. See
+    /// `docs/adr/0220-a-tile-turns-when-the-way-its-edges-went-over-the-window-turns.md`.
+    ///
     /// One edge that moves says little: noise and compression move the ends of still stripes
     /// by a sample here and there. The rising edges of a tile and its neighbours are counted
     /// together, and the falling ones, because a pattern that moves moves them the same way, and
@@ -686,10 +722,27 @@ impl MotionWindow {
     /// the two. A tile that holds no pattern pixel forgets its way, so that a pattern does not
     /// turn against the pattern of another scene. See
     /// `docs/adr/0167-a-tile-is-changing-when-the-edges-of-its-neighbourhood-turn.md`.
-    fn mark_edges(&mut self, number: u32) {
+    fn mark_edges(&mut self, number: u32, oldest: u32) {
         for tile in 0..self.tiles.count() {
             if self.moved[tile].iter().any(went_one_way) {
                 self.marked[tile][AGREED] = number;
+            }
+            let window = &mut self.window_ways[tile];
+            let [around, alone] = &self.moved[tile];
+            // Frames from before the tile held no pattern pixel would bring back the way it forgot.
+            if window.forgot < oldest {
+                for direction in 0..DIRECTIONS.len() {
+                    let Some(way) =
+                        flow_way(around, direction).or_else(|| flow_way(alone, direction))
+                    else {
+                        continue;
+                    };
+                    let (at, to) = window.frame_turn[direction];
+                    if window.way[direction] == -way && !(to == way && read_from(at, oldest)) {
+                        self.marked[tile][TURNED] = number;
+                    }
+                    window.way[direction] = way;
+                }
             }
             for direction in 0..DIRECTIONS.len() {
                 for (sense, rising) in [false, true].into_iter().enumerate() {
@@ -706,12 +759,16 @@ impl MotionWindow {
                     let last = &mut self.way[tile][direction][sense];
                     if *last == -way {
                         self.marked[tile][TURNED] = number;
+                        self.window_ways[tile].frame_turn[direction] = (number, way);
                     }
                     *last = way;
                 }
             }
             if self.present[tile] == 0 {
                 self.way[tile] = [[0; KINDS]; DIRECTIONS.len()];
+                let window = &mut self.window_ways[tile];
+                window.way = [0; DIRECTIONS.len()];
+                window.forgot = number;
             }
         }
     }
@@ -1180,7 +1237,8 @@ mod tests {
     }
 
     /// The window after `frames`, one tile of 16 pixels a side at a time, with every frame in
-    /// the window that started at most `reach` frames before the newest.
+    /// the window that started at most `reach` frames before the newest, and at frame 1 at the
+    /// earliest, as in a video.
     fn shown(frames: &[Stripes], reach: u32) -> MotionWindow {
         let maps: Vec<_> = frames.iter().map(|frame| frame.map()).collect();
         shown_maps(&maps, reach)
@@ -1199,7 +1257,7 @@ mod tests {
                 returned: &returned,
                 width: SIDE,
             };
-            window.push(number, planes, number.saturating_sub(reach), &bands);
+            window.push(number, planes, number.saturating_sub(reach).max(1), &bands);
             before = Some(now.as_slice());
         }
         window
@@ -1336,7 +1394,7 @@ mod tests {
                 along[edge_move(ROWS, rising, forward)] = count;
             }
             window.moved[4] = [flow_of(&along); 2];
-            window.mark_edges(2);
+            window.mark_edges(2, 1);
             window.marked[4][AGREED]
         };
         // 10 edges one way agree and 9 do not, whatever their kind.
@@ -1367,15 +1425,39 @@ mod tests {
         let mut window = shown(&[STILL], 14);
         window.moved[4] = [flow_of(&moves); 2];
         window.around[4].moves = moves;
-        window.mark_edges(2);
+        window.mark_edges(2, 1);
         // The edges went one way along the rows, which hold as many as the diagonal and come
         // first, and each direction keeps its own way, so nothing turned.
         assert_eq!(window.marked[4], [0, 2]);
         assert_eq!(window.way[4][ROWS], [1, 1]);
         assert_eq!(window.way[4][down_left], [-1, -1]);
         // The same moves the next frame are no turn either.
-        window.mark_edges(3);
+        window.mark_edges(3, 1);
         assert_eq!(window.marked[4], [0, 3]);
+    }
+
+    #[test]
+    fn edges_that_move_too_few_at_a_frame_turn_over_the_window() {
+        // In every frame one more row of the last row of tiles moves forward by a pixel, as in
+        // `edges_that_move_a_few_at_a_frame_agree_over_the_window`, and then row by row back:
+        // no frame agrees on its own, and the window does, one way and then the other.
+        let forward: Vec<_> = (0..=8)
+            .map(|rows| Stripes {
+                starts: [0, 1],
+                split: SIDE - rows,
+                shown: true,
+            })
+            .collect();
+        let mut frames = forward.clone();
+        frames.extend(forward.iter().rev().skip(1).copied());
+        let back = shown(&frames, 4);
+        assert_eq!(along_rows(&back), vec![[0, 0]; 9]);
+        // At frame 13 the window of 5 frames holds 4 rows that moved back and 1 forward.
+        assert_eq!(back.marked[7][TURNED], 13);
+        assert_eq!(classes(&back)[7], Class::Changing);
+        // Moving forward alone is no turn.
+        let one_way = shown(&forward, 4);
+        assert_eq!(one_way.marked[7][TURNED], 0);
     }
 
     #[test]
@@ -1389,6 +1471,27 @@ mod tests {
         let window = shown(&[STILL, moved(1), gone, moved(1), STILL, STILL], 14);
         assert_eq!(along_rows(&window), vec![[-1, -1]; 9]);
         assert!(window.marked.iter().all(|marked| marked[TURNED] == 0));
+        // The window forgets too: the move forward before the cut is still in it when the
+        // pattern moves back 5 pixels after it.
+        let mut frames = vec![STILL, moved(1), gone, moved(5)];
+        frames.extend((0..5).rev().map(moved));
+        let window = shown(&frames, 14);
+        assert!(window.marked.iter().all(|marked| marked[TURNED] == 0));
+    }
+
+    #[test]
+    fn the_window_takes_a_way_again_once_it_holds_no_frame_from_before_the_tile_forgot() {
+        let mut moves = [0; EDGE_MOVES];
+        for rising in [false, true] {
+            moves[edge_move(ROWS, rising, true)] = 10;
+        }
+        let mut window = shown(&[STILL], 14);
+        window.moved[4] = [flow_of(&moves); 2];
+        window.window_ways[4].forgot = 5;
+        window.mark_edges(19, 5);
+        assert_eq!(window.window_ways[4].way[ROWS], 0);
+        window.mark_edges(20, 6);
+        assert_eq!(window.window_ways[4].way[ROWS], 1);
     }
 
     #[test]

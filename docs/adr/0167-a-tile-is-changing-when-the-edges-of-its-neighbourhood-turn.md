@@ -16,6 +16,9 @@ Narrowed by [ADR 0218](0218-an-edge-counts-where-it-arrives-when-the-pixel-it-le
 an edge also counts where it arrives when the pixel it left turns across the line, so parts of
 a pattern that jump opposite ways in bands turn.
 
+Narrowed by [ADR 0220](0220-a-tile-turns-when-the-way-its-edges-went-over-the-window-turns.md): a
+tile also turns when the way its edges went over the window turns.
+
 ## Context and Problem Statement
 
 Six issues were open against the motion stage, all on the lenient side: a pattern that changes
