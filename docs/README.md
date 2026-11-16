@@ -273,6 +273,9 @@ Platform, language and decoding:
   MPEG-1 and MPEG-2 video gets a verdict only when psecheck has read every start code, header and
   slice start of the stream itself and found each inside a stated set; a refusal says whether the
   file is damaged or psecheck does not read its layout
+- [ADR 0184](adr/0184-the-decode-crate-is-built-as-one-codegen-unit-in-release-builds.md):
+  release builds compile `psecheck-decode` as one codegen unit, so that a change to one part of
+  the decoder does not move the time of another
 - [ADR 0191](adr/0191-an-error-about-a-stream-psecheck-does-not-analyse-does-not-end-the-decoding.md):
   an error FFmpeg's own decoder reports about an audio, a subtitle or an attached stream does not
   end the decoding, and once the video is picked the decoder leaves out the packets of every
