@@ -192,7 +192,7 @@ dl.about dd { margin: 0; }
 <li>Flash area: 50% of the frame (the limit is 25%; more than 25% fails)</li>
 
 </ul>
-<p class="rests-on">This failure rests on one interpretation alone, and under its lenient reading psecheck would not report it: a red share of at least 0.8 (saturated-red).</p>
+<p class="rests-on">This failure rests on one interpretation alone, and under its lenient reading psecheck would not report it: ISO&#39;s red flash definition, within the limits of luminance flashes (red-flash-by-the-iso-definition).</p>
 
 
 </article>
@@ -231,7 +231,7 @@ dl.about dd { margin: 0; }
 <h3>Interpretations this verdict relies on</h3>
 
 <ul class="entries">
-<li><a href="https://github.com/martinfrancois/psecheck/blob/main/docs/adr/0045-flash-area-is-the-pixels-that-each-exceed-the-limit.md">Flash area is the pixels that each exceed the limit</a> <span class="note">(flash-area-per-pixel)</span></li><li><a href="https://github.com/martinfrancois/psecheck/blob/main/docs/adr/0140-motion-stays-in-the-flash-count.md">Transitions are balanced where about as many pixels turned brighter as darker in the same frame. Motion makes such transitions. So do areas that flash in opposite directions, such as words that turn from black to white while their background turns from white to black, or lights that are lit in turn, and so does noise. psecheck counts all of them as flashing, and the verdict is a fail either way. The still frames of this report show which it is.</a> <span class="note">(motion-counts-as-flashing)</span></li><li><a href="https://github.com/martinfrancois/psecheck/blob/main/docs/adr/0016-iso-red-flash-definition-for-broadcast-standards.md">Saturated red has a red share of at least 0.8</a> <span class="note">(saturated-red)</span></li>
+<li><a href="https://github.com/martinfrancois/psecheck/blob/main/docs/adr/0045-flash-area-is-the-pixels-that-each-exceed-the-limit.md">Flash area is the pixels that each exceed the limit</a> <span class="note">(flash-area-per-pixel)</span></li><li><a href="https://github.com/martinfrancois/psecheck/blob/main/docs/adr/0140-motion-stays-in-the-flash-count.md">Transitions are balanced where about as many pixels turned brighter as darker in the same frame. Motion makes such transitions. So do areas that flash in opposite directions, such as words that turn from black to white while their background turns from white to black, or lights that are lit in turn, and so does noise. psecheck counts all of them as flashing, and the verdict is a fail either way. The still frames of this report show which it is.</a> <span class="note">(motion-counts-as-flashing)</span></li><li><a href="https://github.com/martinfrancois/psecheck/blob/main/docs/adr/0016-iso-red-flash-definition-for-broadcast-standards.md">A transition to or from a saturated red is measured as ISO 9241-391 defines it: a red share of at least 0.8 against a colour more than 0.2 away on the CIE 1976 u&#39;v&#39; diagram, within the count and area limits of luminance flashes.</a> <span class="note">(red-flash-by-the-iso-definition)</span></li>
 </ul>
 
 

@@ -785,9 +785,9 @@ entry lacks. Refer to ADR 0014, ADR 0165 and ADR 0166.
 
 #### Scenario: The reading psecheck applies
 
-- **WHEN** a rule set relied on `saturated-red`
-- **THEN** its interpretation in the JSON report has `applied_reading` "a red share of at least
-  0.8"
+- **WHEN** a rule set relied on `red-flash-by-the-iso-definition`
+- **THEN** its interpretation in the JSON report has `applied_reading` "ISO's red flash
+  definition, within the limits of luminance flashes"
 
 #### Scenario: A failure names an interpretation the rule set does not list
 
@@ -808,11 +808,11 @@ reading psecheck applies, with its identifier in parentheses. Refer to ADR 0165 
 
 #### Scenario: A failure rests on an interpretation alone
 
-- **WHEN** the report is given a red flash failure of ITU-R BT.1702-3 that rests on the saturated
-  red interpretation
+- **WHEN** the report is given a red flash failure of ITU-R BT.1702-3 that rests on the
+  interpretation `red-flash-by-the-iso-definition`
 - **THEN** the report writes that the failure rests on it alone, and the HTML report says that
-  under its lenient reading psecheck would not report it: "a red share of at least 0.8
-  (saturated-red)"
+  under its lenient reading psecheck would not report it: "ISO's red flash definition, within the
+  limits of luminance flashes (red-flash-by-the-iso-definition)"
 
 #### Scenario: A failure marked as resting on no interpretation it names
 

@@ -162,8 +162,8 @@ fn shows_each_failure_with_its_clause() {
 fn marks_a_failure_that_rests_on_an_interpretation_alone() {
     assert!(html().contains(
         "<p class=\"rests-on\">This failure rests on one interpretation alone, and under its \
-         lenient reading psecheck would not report it: a red share of at least 0.8 \
-         (saturated-red).</p>"
+         lenient reading psecheck would not report it: ISO&#39;s red flash definition, within \
+         the limits of luminance flashes (red-flash-by-the-iso-definition).</p>"
     ));
 }
 
@@ -178,11 +178,12 @@ fn a_failure_that_remains_names_the_lenient_readings_psecheck_does_not_evaluate(
     ));
     let mut rule_set = itu();
     let failure = &mut rule_set.failures[0];
-    failure.lenient_readings_evaluated = vec!["saturated-red".to_owned()];
+    failure.lenient_readings_evaluated = vec!["red-flash-by-the-iso-definition".to_owned()];
     assert_eq!(
         failure.lenient_readings_in_words(&rule_set.interpretations),
-        "This failure remains under every lenient reading psecheck evaluates for it: a red share \
-         of at least 0.8 (saturated-red). psecheck does not evaluate the lenient readings of \
+        "This failure remains under every lenient reading psecheck evaluates for it: ISO's red \
+         flash definition, within the limits of luminance flashes \
+         (red-flash-by-the-iso-definition). psecheck does not evaluate the lenient readings of \
          these interpretations, so the failure can still rest on one of them: the pixels that \
          each saw too many transitions within one second (flash-area-per-pixel)."
     );
@@ -195,15 +196,15 @@ fn a_failure_that_lenient_readings_remove_only_together_rests_on_none_alone() {
     failure.rests_on_interpretation = false;
     failure.rests_on = vec![];
     failure.lenient_readings_evaluated = vec![
-        "saturated-red".to_owned(),
+        "red-flash-by-the-iso-definition".to_owned(),
         "flash-area-per-pixel".to_owned(),
     ];
     assert_eq!(
         failure.lenient_readings_in_words(&rule_set.interpretations),
         "No interpretation alone removes this failure, but psecheck would not report it under \
-         the lenient readings it evaluates for it read together: a red share of at least 0.8 \
-         (saturated-red); the pixels that each saw too many transitions within one second \
-         (flash-area-per-pixel)."
+         the lenient readings it evaluates for it read together: ISO's red flash definition, \
+         within the limits of luminance flashes (red-flash-by-the-iso-definition); the pixels \
+         that each saw too many transitions within one second (flash-area-per-pixel)."
     );
 }
 
@@ -212,15 +213,15 @@ fn a_failure_that_rests_on_several_interpretations_alone_names_each() {
     let mut rule_set = itu();
     let mut failure = rule_set.failures.remove(1);
     failure.rests_on = vec![
-        "saturated-red".to_owned(),
+        "red-flash-by-the-iso-definition".to_owned(),
         "flash-area-per-pixel".to_owned(),
     ];
     assert_eq!(
         failure.lenient_readings_in_words(&rule_set.interpretations),
         "This failure rests on each of these interpretations alone, and under the lenient \
-         reading of any one of them psecheck would not report it: a red share of at least 0.8 \
-         (saturated-red); the pixels that each saw too many transitions within one second \
-         (flash-area-per-pixel)."
+         reading of any one of them psecheck would not report it: ISO's red flash definition, \
+         within the limits of luminance flashes (red-flash-by-the-iso-definition); the pixels \
+         that each saw too many transitions within one second (flash-area-per-pixel)."
     );
 }
 

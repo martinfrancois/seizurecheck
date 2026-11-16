@@ -72,7 +72,7 @@ the flash area is more than 25% of the pixels of the frame. An area of exactly 2
 ITU-R BT.1702-3 (11/2023), Annex 1, Guideline 1 accepts flashes whose leading edges are 360 ms
 or more apart at 50 Hz and 334 ms or more at 60 Hz. psecheck SHALL have no separate test for
 this: such flashes never put seven transitions within one second. This is an interpretation,
-recorded in ADR 0044.
+recorded in ADR 0157.
 
 #### Scenario: Leading edges 360 ms apart at 50 frames per second
 

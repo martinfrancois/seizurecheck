@@ -134,11 +134,11 @@
           "interpretations": [],
           "rests_on_interpretation": true,
           "rests_on": [
-            "saturated-red"
+            "red-flash-by-the-iso-definition"
           ],
           "removed_under_lenient_readings": true,
           "lenient_readings_evaluated": [
-            "saturated-red"
+            "red-flash-by-the-iso-definition"
           ],
           "lenient_readings_not_evaluated": [],
           "pattern": null,
@@ -162,9 +162,9 @@
           "lenient_reading": "none"
         },
         {
-          "id": "saturated-red",
-          "title": "Saturated red has a red share of at least 0.8",
-          "applied_reading": "a red share of at least 0.8",
+          "id": "red-flash-by-the-iso-definition",
+          "title": "A transition to or from a saturated red is measured as ISO 9241-391 defines it: a red share of at least 0.8 against a colour more than 0.2 away on the CIE 1976 u'v' diagram, within the count and area limits of luminance flashes.",
+          "applied_reading": "ISO's red flash definition, within the limits of luminance flashes",
           "record": "docs/adr/0016-iso-red-flash-definition-for-broadcast-standards.md",
           "lenient_reading": "evaluated"
         }

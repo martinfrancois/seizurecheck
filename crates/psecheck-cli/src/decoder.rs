@@ -137,7 +137,7 @@ fn placed_by_decoding_time(notes: &Notes, clock: Clock) -> Option<Interpretation
             count(placed.count, "frame had", "frames had"),
             if placed.count == 1 { "it" } else { "them" },
         ),
-        "docs/adr/0171-a-repeated-frame-time-shown-for-less-than-one-frame-is-placed-one-frame-on.md",
+        "docs/adr/0168-the-frame-after-a-placed-repeated-time-may-take-its-decoding-time-too.md",
     ))
 }
 
@@ -357,11 +357,9 @@ mod tests {
             .collect()
     }
 
-    #[test]
-    fn each_note_of_the_decoder_is_an_interpretation() {
-        // The repeated passes of a loop give no interpretation of their own: the loop of an
-        // animated image covers them.
-        let notes = Notes {
+    /// Notes with every count the decoder keeps above zero.
+    fn every_note() -> Notes {
+        Notes {
             estimated_timestamps: 1,
             transparent_frames: 2,
             frames_with_other_field_order: 3,
@@ -378,9 +376,15 @@ mod tests {
                 first_byte: Some(8),
             }),
             closed_gop_pictures: 9,
-        };
+        }
+    }
+
+    #[test]
+    fn each_note_of_the_decoder_is_an_interpretation() {
+        // The repeated passes of a loop give no interpretation of their own: the loop of an
+        // animated image covers them.
         assert_eq!(
-            ids(&notes),
+            ids(&every_note()),
             [
                 "colour-without-a-tag",
                 "frames-without-a-stored-time",
@@ -398,6 +402,24 @@ mod tests {
             ids(&Notes::default()),
             ["colour-without-a-tag", "animated-image-repeated-as-a-loop"]
         );
+    }
+
+    #[test]
+    fn each_interpretation_of_the_decoder_names_a_record_in_force() {
+        // A report links every interpretation to its record. A superseded record no longer says
+        // what the decoder does, so a reader who follows the link reads a rule that has gone.
+        let repository = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        for interpretation in found(&every_note(), &Options::default()) {
+            let record = &interpretation.record;
+            let text = std::fs::read_to_string(repository.join(record))
+                .unwrap_or_else(|error| panic!("{}: {record}: {error}", interpretation.id));
+            assert_eq!(
+                text.lines().nth(1),
+                Some("status: accepted"),
+                "{} links {record}",
+                interpretation.id
+            );
+        }
     }
 
     fn info_of(fixture: &str) -> psecheck_decode::VideoInfo {

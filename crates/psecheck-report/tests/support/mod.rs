@@ -139,7 +139,7 @@ fn balanced(transitions: u64, balanced: u64) -> Option<BalancedTransitions> {
 
 fn interpretation(id: &str, title: &str, applied_reading: &str, record: &str) -> Interpretation {
     let lenient_reading = match id {
-        "saturated-red" => LenientReading::Evaluated,
+        "red-flash-by-the-iso-definition" => LenientReading::Evaluated,
         "flash-area-per-pixel" => LenientReading::NotEvaluated,
         _ => LenientReading::None,
     };
@@ -168,9 +168,11 @@ fn itu_interpretations() -> Vec<Interpretation> {
             "docs/adr/0140-motion-stays-in-the-flash-count.md",
         ),
         interpretation(
-            "saturated-red",
-            "Saturated red has a red share of at least 0.8",
-            "a red share of at least 0.8",
+            "red-flash-by-the-iso-definition",
+            "A transition to or from a saturated red is measured as ISO 9241-391 defines it: a red \
+             share of at least 0.8 against a colour more than 0.2 away on the CIE 1976 u'v' \
+             diagram, within the count and area limits of luminance flashes.",
+            "ISO's red flash definition, within the limits of luminance flashes",
             "docs/adr/0016-iso-red-flash-definition-for-broadcast-standards.md",
         ),
     ]
@@ -225,9 +227,9 @@ pub fn itu() -> RuleSetResult {
                 ),
                 interpretations: vec![],
                 rests_on_interpretation: true,
-                rests_on: vec!["saturated-red".to_owned()],
+                rests_on: vec!["red-flash-by-the-iso-definition".to_owned()],
                 removed_under_lenient_readings: true,
-                lenient_readings_evaluated: vec!["saturated-red".to_owned()],
+                lenient_readings_evaluated: vec!["red-flash-by-the-iso-definition".to_owned()],
                 lenient_readings_not_evaluated: vec![],
                 pattern: None,
                 balanced_transitions: None,

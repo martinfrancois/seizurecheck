@@ -292,7 +292,7 @@ fn refuses_a_failure_with_an_unlisted_interpretation() {
     let mut rule_set = itu();
     rule_set
         .interpretations
-        .retain(|interpretation| interpretation.id != "saturated-red");
+        .retain(|interpretation| interpretation.id != "red-flash-by-the-iso-definition");
 
     let error = Report::new(
         "0.1.0",
@@ -308,7 +308,7 @@ fn refuses_a_failure_with_an_unlisted_interpretation() {
         error,
         ReportError::UnlistedInterpretation {
             rule_set: "itu-r-bt1702-3".to_owned(),
-            interpretation: "saturated-red".to_owned()
+            interpretation: "red-flash-by-the-iso-definition".to_owned()
         }
     );
 }
@@ -436,11 +436,14 @@ fn a_failure_says_what_the_lenient_readings_do_to_it() {
     assert_eq!(rule_set["verdict_under_lenient_readings"], "fail");
     let red = &rule_set["failures"][1];
     assert_eq!(red["rests_on_interpretation"], true);
-    assert_eq!(red["rests_on"], serde_json::json!(["saturated-red"]));
+    assert_eq!(
+        red["rests_on"],
+        serde_json::json!(["red-flash-by-the-iso-definition"])
+    );
     assert_eq!(red["removed_under_lenient_readings"], true);
     assert_eq!(
         red["lenient_readings_evaluated"],
-        serde_json::json!(["saturated-red"])
+        serde_json::json!(["red-flash-by-the-iso-definition"])
     );
     assert_eq!(
         rule_set["failures"][0]["lenient_readings_not_evaluated"],
@@ -707,12 +710,13 @@ fn refuses_a_file_name_that_holds_a_directory() {
 fn errors_say_what_is_wrong() {
     let error = ReportError::UnlistedInterpretation {
         rule_set: "itu-r-bt1702-3".to_owned(),
-        interpretation: "saturated-red".to_owned(),
+        interpretation: "red-flash-by-the-iso-definition".to_owned(),
     };
 
     assert_eq!(
         error.to_string(),
-        "rule set itu-r-bt1702-3 relies on interpretation saturated-red, which it does not list"
+        "rule set itu-r-bt1702-3 relies on interpretation red-flash-by-the-iso-definition, which \
+         it does not list"
     );
 }
 
@@ -1260,9 +1264,9 @@ fn each_interpretation_gives_the_reading_psecheck_applies() {
     let value = json_value(&example());
 
     let interpretation = &value["rule_sets"][0]["interpretations"][2];
-    assert_eq!(interpretation["id"], "saturated-red");
+    assert_eq!(interpretation["id"], "red-flash-by-the-iso-definition");
     assert_eq!(
         interpretation["applied_reading"],
-        "a red share of at least 0.8"
+        "ISO's red flash definition, within the limits of luminance flashes"
     );
 }

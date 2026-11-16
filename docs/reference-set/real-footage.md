@@ -101,8 +101,8 @@ The broadcast rule sets (ITU-R BT.1702-3, Ofcom, ISO 9241-391) must pass them. W
 Trace 2024 proposal limit a much smaller area (WCAG: a quarter of a 341 by 256 window, about 1%
 of a 1920 by 1080 frame, by default), so a small part that really flashes can fail them by
 design. A fail under those two was looked at frame by frame before calling it right or wrong.
-The command does not offer NHK/JBA yet
-([issue 41](https://github.com/martinfrancois/psecheck/issues/41)), so it is not covered.
+The NHK/JBA guideline has a verdict on every clip since the command offered it; the
+[results](#results) say which harmless clips fail it and why.
 
 Every ISO verdict on this page is provisional, and Trace 2024 is a proposal, not a standard
 ([reading the output](../reading-the-output.md#provisional-verdicts-and-proposals)).
