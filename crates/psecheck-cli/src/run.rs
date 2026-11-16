@@ -12,7 +12,7 @@ use std::path::{Path, PathBuf};
 use std::sync::mpsc;
 use std::thread;
 
-use psecheck_core::analysis::{Analyzer, Offered, not_checked};
+use psecheck_core::analysis::{Analysis, AnalysisError, Analyzer, Offered, not_checked};
 use psecheck_core::frame::{Frame, Timestamp};
 use psecheck_core::time_range::{Margins, Seconds, TimeRange};
 use psecheck_decode::{DecodeError, Notes, Options, VideoFile, VideoInfo};
@@ -114,8 +114,8 @@ fn check(check: &Check) -> Result<u8, NoVerdict> {
     {
         return Err(NoVerdict::file(path, beyond));
     }
-    let analysis = analyzer
-        .finish()
+    let analysis = file_read
+        .finish(analyzer)
         .map_err(|error| NoVerdict::file(path, error))?;
     let decided = decoder::interpretations(&info, &notes, &options, file_read.clock);
     let entries = mapping::entries(&analysis, file_read.clock, &decided).map_err(NoVerdict::run)?;
@@ -213,12 +213,24 @@ struct Decoded {
     clock: Clock,
     /// Where the file ends, or `None` when decoding stopped after a time range.
     end: Option<Seconds>,
+    /// When the last frame stops being shown, where the file states it and decoding reached it.
+    last_frame_ends: Option<Timestamp>,
     /// When the first frame the analysis read starts, the first frame of the file unless a time
     /// range skipped frames before its margin.
     read_from: Seconds,
 }
 
 impl Decoded {
+    /// Ends the analysis with the last frame shown as long as the file says. After a time range
+    /// stopped the run, the analysis ends it at the end of the margin after the range
+    /// (`docs/adr/0214-the-last-frame-lasts-as-long-as-the-file-says.md`).
+    fn finish(&self, analyzer: Analyzer) -> Result<Analysis, AnalysisError> {
+        match self.last_frame_ends {
+            Some(end) => analyzer.finish_at(end),
+            None => analyzer.finish(),
+        }
+    }
+
     /// The time range `range`, read with `margins`, as the report states it. Without --to the
     /// range runs to the end of the file, which decoding then reached.
     fn stated(&self, range: TimeRange, margins: Margins) -> report::TimeRange {
@@ -285,8 +297,8 @@ struct Offers {
 }
 
 impl Offers {
-    /// What decoding gave, for a file whose decoder says it ends at `end`, if it says.
-    fn decoded(&self, end: Option<Timestamp>) -> Result<Decoded, NoVerdict> {
+    /// What decoding gave, for a file whose decoder says it ends at `stated_end`, if it says.
+    fn decoded(&self, stated_end: Option<Timestamp>) -> Result<Decoded, NoVerdict> {
         let clock = Clock { first: self.first };
         let read_from = clock
             .seconds(self.first_read.unwrap_or(self.first))
@@ -296,13 +308,14 @@ impl Offers {
         } else {
             Some(
                 clock
-                    .seconds(end.unwrap_or(self.last))
+                    .seconds(stated_end.unwrap_or(self.last))
                     .map_err(NoVerdict::run)?,
             )
         };
         Ok(Decoded {
             clock,
             end,
+            last_frame_ends: if self.stopped { None } else { stated_end },
             read_from,
         })
     }

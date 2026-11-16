@@ -15,7 +15,8 @@ rule is tested through the library's public functions.
 ## Command tests
 
 The tests of `psecheck-cli` write their inputs as animated PNG files with
-`crates/psecheck-cli/tests/support/mod.rs`, which gives each frame a delay of exactly one frame,
+`crates/psecheck-cli/tests/support/mod.rs`, which gives each frame a delay of exactly one frame
+unless a test sets another with `Apng::push_for`,
 and use the decoder's fixtures for damaged files and for what the decoder decides. Why:
 [ADR 0109](../adr/0109-command-tests-write-animated-png-inputs.md) and
 [ADR 0170](../adr/0170-animated-png-delays-reach-the-analysis-at-their-stored-fraction.md).

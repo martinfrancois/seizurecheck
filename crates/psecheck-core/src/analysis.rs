@@ -1886,13 +1886,15 @@ fn luminance_limits_asked(rule_set: &RuleSet) -> [u32; 2] {
 }
 
 /// The warnings of a rule set in the order they begin: `tier_warnings`
-/// and those of `extended`. Where two begin at the same frame, the warning
-/// of the tier comes first.
+/// and those of `extended`, whose last frame ends at `end` where the
+/// analysis gives one. Where two begin at the same frame, the warning of the tier comes
+/// first.
 fn in_order(
     mut tier_warnings: Vec<Warning>,
     extended: Option<ExtendedFlashingState>,
+    end: Option<i64>,
 ) -> Vec<Warning> {
-    tier_warnings.extend(extended.into_iter().flat_map(ExtendedFlashingState::finish));
+    tier_warnings.extend(extended.into_iter().flat_map(|state| state.finish(end)));
     tier_warnings.sort_by_key(|warning| warning.start.frame);
     tier_warnings
 }
@@ -1957,6 +1959,11 @@ pub struct Analyzer {
     /// measure HDR content with the numbers for SDR content, while there are
     /// such states.
     before_sdr_numbers: Option<Lengths>,
+    /// The end of the margin after the time range, once a frame after it
+    /// ended the analysis: the newest frame lasts until then, as in a video
+    /// that holds only the frames read
+    /// (`docs/adr/0214-the-last-frame-lasts-as-long-as-the-file-says.md`).
+    margin_end: Option<Timestamp>,
 }
 
 /// How many rule states and stages of each kind an analysis has.
@@ -2041,6 +2048,7 @@ impl Analyzer {
             gate: Gate::EVERY_FRAME,
             pattern_staging: Staging::default(),
             before_sdr_numbers: None,
+            margin_end: None,
         };
         // The band and the tile depend on the frame's size and the viewing
         // condition only, so one serves every detector.
@@ -2559,16 +2567,16 @@ impl Analyzer {
         let position = self.gate.skipped + self.frames;
         let timestamp = frame.timestamp();
         let time = limits.time_of(timestamp, position)?;
-        let next = next
+        let next_time = next
             .map(|next| limits.time_of(next, position + 1))
             .transpose()?;
-        match limits.place(time, next) {
+        match limits.place(time, next_time) {
             Place::Before => {
                 if self.frames > 0 {
                     // Frames are skipped only before the first analysed one.
                     return Err(AnalysisError::TimestampNotIncreasing { frame: position });
                 }
-                if next.is_some_and(|next| next <= time) {
+                if next_time.is_some_and(|next| next <= time) {
                     return Err(AnalysisError::TimestampNotIncreasing {
                         frame: position + 1,
                     });
@@ -2576,7 +2584,10 @@ impl Analyzer {
                 self.gate.skipped += 1;
                 Ok(Offered::Skipped)
             }
-            Place::After => Ok(Offered::Ended),
+            Place::After => {
+                self.margin_end = limits.end_of_margin();
+                Ok(Offered::Ended)
+            }
             Place::Analysed { reported } => {
                 let at = FrameTime {
                     frame: position,
@@ -3012,15 +3023,60 @@ impl Analyzer {
         }
     }
 
-    /// Ends the video and gives the result per rule set.
+    /// Ends the video and gives the result per rule set. The last frame
+    /// lasts as long as the time between the last two frames, or, once a
+    /// frame after a time range's margin ended the analysis, until the end of
+    /// that margin.
     ///
     /// # Errors
     ///
     /// [`AnalysisError::NoFrames`] when no frame was pushed.
-    pub fn finish(mut self) -> Result<Analysis, AnalysisError> {
+    pub fn finish(self) -> Result<Analysis, AnalysisError> {
+        self.finish_with(None)
+    }
+
+    /// Ends the video, whose last frame stops being shown at `end`, and gives
+    /// the result per rule set. The last frame then lasts until `end`, where
+    /// [`Self::finish`] lets it last as long as the time between the last two
+    /// frames. An `end` at or before the last frame's start changes nothing,
+    /// and nor does it once a frame after a time range's margin ended the
+    /// analysis: the last frame then lasts until the end of that margin.
+    ///
+    /// # Errors
+    ///
+    /// Those of [`Self::finish`], and [`AnalysisError::TimeBaseChanged`] when
+    /// `end` has another time base than the frames.
+    pub fn finish_at(self, end: Timestamp) -> Result<Analysis, AnalysisError> {
+        self.finish_with(Some(end))
+    }
+
+    /// Ends the newest frame at the end of the margin after the time range,
+    /// when a frame after it ended the analysis, else at `stated`, when either
+    /// lies after the newest frame's start. Gives that end in ticks of the
+    /// frames' time base.
+    fn end_last_frame(&mut self, stated: Option<Timestamp>) -> Result<Option<i64>, AnalysisError> {
+        let Some(end) = self.margin_end.or(stated) else {
+            return Ok(None);
+        };
+        let end = self
+            .clock
+            .end_of_newest(end)
+            // The end belongs to the last frame analysed.
+            .map_err(|_| AnalysisError::TimeBaseChanged {
+                frame: self.gate.skipped + self.frames - 1,
+            })?;
+        if let (Some(timeline), Some(end)) = (self.timeline.as_mut(), end) {
+            timeline.end_at(end);
+        }
+        Ok(end)
+    }
+
+    /// [`Self::finish_at`] with the end the video states, if it states one.
+    fn finish_with(mut self, stated: Option<Timestamp>) -> Result<Analysis, AnalysisError> {
         if self.frames == 0 {
             return Err(AnalysisError::NoFrames);
         }
+        let end = self.end_last_frame(stated)?;
         self.gate.found_a_frame()?;
         self.count_runs(true);
         let counting_for = self.countings_for();
@@ -3082,7 +3138,7 @@ impl Analyzer {
                 }
                 let (tier_spans, tier_warnings) =
                     tier.map_or_else(Default::default, TierState::into_spans);
-                let warnings = in_order(tier_warnings, rule.extended);
+                let warnings = in_order(tier_warnings, rule.extended, end);
                 let scene = rule.scene.map(|scene| scene.spans);
                 let mut failures: Vec<Failure> = core::iter::once(luminance)
                     .chain(tier_spans)

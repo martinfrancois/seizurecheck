@@ -221,10 +221,15 @@ impl Apng {
     }
 
     pub fn push(&mut self, picture: &Picture) {
+        self.push_for(picture, (1, self.frames_per_second));
+    }
+
+    /// Writes `picture` with a delay of `numerator / denominator` seconds.
+    pub fn push_for(&mut self, picture: &Picture, (numerator, denominator): (u16, u16)) {
         assert_eq!((picture.width, picture.height), (self.width, self.height));
         if self.animated {
             self.writer
-                .set_frame_delay(1, self.frames_per_second)
+                .set_frame_delay(numerator, denominator)
                 .expect("a frame delay");
         }
         self.writer

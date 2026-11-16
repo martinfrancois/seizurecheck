@@ -91,6 +91,29 @@ impl Clock {
         Ok(number)
     }
 
+    /// Where the newest frame stops being shown when the analysis ends it at
+    /// `end`: the ticks of `end` when it comes after the newest frame's start,
+    /// or none, when the frame before the newest one decides how long it
+    /// lasts.
+    ///
+    /// # Errors
+    ///
+    /// [`ClockError::TimeBaseChanged`] when `end` has another time base than
+    /// the frames.
+    pub(crate) fn end_of_newest(&self, end: Timestamp) -> Result<Option<i64>, ClockError> {
+        if self
+            .time_base
+            .is_some_and(|time_base| time_base != end.time_base)
+        {
+            return Err(ClockError::TimeBaseChanged);
+        }
+        Ok(self
+            .recent
+            .back()
+            .is_some_and(|&(_, newest)| end.pts > newest)
+            .then_some(end.pts))
+    }
+
     /// The number of the oldest frame within `span` before the newest frame.
     /// The newest frame is within every span, so this is at most its number.
     ///

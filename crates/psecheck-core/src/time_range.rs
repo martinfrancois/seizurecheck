@@ -338,6 +338,24 @@ impl Limits {
             .ok_or(AnalysisError::TimestampNotIncreasing { frame: position })
     }
 
+    /// Where the margin after the range ends, in the first frame's time base,
+    /// rounded up to a whole tick: the end of a video that holds only the
+    /// frames read. `None` for a range without an end, before the first
+    /// frame, or when the end can't be written in 64 bits.
+    pub(crate) fn end_of_margin(&self) -> Option<Timestamp> {
+        let first = self.first?;
+        let end = self.range.to?.checked_add(self.margins.after)?;
+        let time_base = first.time_base;
+        // The end is n / d seconds, which is n * den / (d * num) ticks of num / den seconds.
+        let numerator = u128::from(end.numerator) * u128::from(time_base.denominator());
+        let denominator = u128::from(end.denominator.get()) * u128::from(time_base.numerator());
+        let ticks = i64::try_from(numerator.div_ceil(denominator)).ok()?;
+        Some(Timestamp {
+            pts: first.pts.checked_add(ticks)?,
+            time_base,
+        })
+    }
+
     /// Where the frame shown at `time`, followed by a frame shown at `next`,
     /// lies. The analysis starts with the frame on screen when the margin
     /// before begins: the frame is skipped only when the next one is shown

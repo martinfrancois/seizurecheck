@@ -783,8 +783,11 @@ largest `n` such that the pixels with `n` or more runs in the last second exceed
 area limit at frame `f`, psecheck warns when `W >= 4` holds for at least 80% of the time of any
 five-second span. Four runs are two flashes in a second, two thirds of the limit.
 
-A frame near the limit lasts until the next frame begins, and the last frame as long as the time
-between the last two. A span is the five seconds that end where a frame begins or the last frame
+A frame near the limit lasts until the next frame begins, and the last frame until the end the
+file states, or as long as the time between the last two where it states none, or after a time
+range until the end of the margin after it
+([ADR 0214](../adr/0214-the-last-frame-lasts-as-long-as-the-file-says.md)). A span is the five
+seconds that end where a frame begins or the last frame
 ends, and a video shorter than five seconds has none. Spans whose frames near the limit overlap or
 touch make one warning, from its first such frame to its last, with the largest flash area among
 them. A time range reads the span before it, so that every span that ends in the range is judged. A

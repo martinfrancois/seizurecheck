@@ -14,7 +14,9 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use serde_json::Value;
-use support::{BLACK, Picture, WHITE, psecheck, rule_set, scratch, stderr, stdout, write_apng};
+use support::{
+    Apng, BLACK, Picture, WHITE, psecheck, rule_set, scratch, stderr, stdout, write_apng,
+};
 
 /// sRGB 128 on a screen with white at 200 cd/m2: about 43.2 cd/m2.
 const DIM: [u8; 3] = [128, 128, 128];
@@ -487,6 +489,52 @@ fn stripes() -> Picture {
         .fold(Picture::filled(640, 360, BLACK), |picture, left| {
             picture.with_rectangle((left, 0, 5, 360), WHITE)
         })
+}
+
+/// The verdicts of ITU-R BT.1702-3, Ofcom, ISO 9241-391 and NHK/JBA on an animated PNG of
+/// `pictures`, each shown for its delay in seconds as a fraction.
+fn pattern_verdicts(test: &str, pictures: &[(Picture, (u16, u16))]) -> [String; 4] {
+    let directory = scratch(test);
+    let video = directory.join("held.apng");
+    let frames = u32::try_from(pictures.len()).expect("a few pictures");
+    let mut apng = Apng::create(&video, 640, 360, frames, 20);
+    for (picture, delay) in pictures {
+        apng.push_for(picture, *delay);
+    }
+    apng.finish();
+    let (_, report, _, summary) = run(&directory, &video, &[]);
+    [
+        "itu-r-bt1702-3",
+        "ofcom-annex-1",
+        "iso-9241-391",
+        "nhk-jba-2020",
+    ]
+    .map(|id| {
+        let verdict = &rule_set(&report, id)["verdict"];
+        verdict
+            .as_str()
+            .unwrap_or_else(|| panic!("{id}: {summary}"))
+            .to_owned()
+    })
+}
+
+#[test]
+fn a_pattern_in_a_last_frame_held_for_half_a_second_fails_and_one_held_shorter_passes() {
+    // Black for 2.2 s, then the stripes for the delay of the last frame, played as a loop for 5 s
+    // after the first pass. The black is longer than 0.5 s, so each showing of the stripes counts
+    // on its own. The last frame read is the stripes of the third pass: lasting the 2.2 s since
+    // the frame before instead of its own delay, stripes held for 0.49 s would count.
+    let held = |delay: (u16, u16)| {
+        pattern_verdicts(
+            &format!("a_pattern_in_a_last_frame_held_for_{}_{}", delay.0, delay.1),
+            &[
+                (Picture::filled(640, 360, BLACK), (11, 5)),
+                (stripes(), delay),
+            ],
+        )
+    };
+    assert_eq!(held((1, 2)), ["fail"; 4]);
+    assert_eq!(held((49, 100)), ["pass"; 4]);
 }
 
 #[test]

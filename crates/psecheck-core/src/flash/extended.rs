@@ -80,12 +80,20 @@ impl ExtendedFlashingState {
         self.recent.push_back(Moment { at, near, reported });
     }
 
-    /// Ends the video. Its last frame lasts as long as the time between the last two frames,
-    /// as the pattern check reads it.
-    pub(crate) fn finish(mut self) -> Vec<Warning> {
-        if let [.., before, last] = *self.recent.make_contiguous() {
-            let end = 2 * ticks(&last) - ticks(&before);
-            self.end_newest(end, last.at.timestamp.time_base);
+    /// Ends the video. Its last frame lasts until `end`, in ticks of the frames' time base, where
+    /// the analysis gives one (the end the file states, or the end of a time range's margin),
+    /// else as long as the time between the last two frames, as the pattern check reads it.
+    pub(crate) fn finish(mut self, end: Option<i64>) -> Vec<Warning> {
+        let mut newest_first = self.recent.iter().rev().copied();
+        match (newest_first.next(), newest_first.next(), end) {
+            (Some(last), _, Some(end)) => {
+                self.end_newest(i128::from(end), last.at.timestamp.time_base);
+            }
+            (Some(last), Some(before), None) => {
+                let end = 2 * ticks(&last) - ticks(&before);
+                self.end_newest(end, last.at.timestamp.time_base);
+            }
+            _ => {}
         }
         self.closed.extend(self.open);
         self.closed
@@ -205,7 +213,7 @@ mod tests {
             state.track(at, is_near.then_some(near), true);
         }
         state
-            .finish()
+            .finish(None)
             .iter()
             .map(|warning| (warning.start.frame, warning.end.frame))
             .collect()

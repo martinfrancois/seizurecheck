@@ -462,10 +462,11 @@ Decision record:
 
 Per pixel the detector keeps `first` and `last`, the frame numbers at which the pixel became and
 last was a pattern pixel with 6 or more pairs. `t[f]` is the timestamp of frame `f`, and a frame
-ends at `t[f + 1]`. The core reads no duration from the container. The last frame of a video
-ends one frame interval after it starts, the time between the last two frames, and the only frame
-of a video of one frame ends where it starts
-([issue 51](https://github.com/martinfrancois/psecheck/issues/51)).
+ends at `t[f + 1]`. The last frame of a video ends where the file says, which the command passes
+to `Analyzer::finish_at`, or after the time between the last two frames where it says nothing
+([ADR 0214](../adr/0214-the-last-frame-lasts-as-long-as-the-file-says.md)). After a time range
+stopped the run, the last frame read ends at the end of the margin after the range, as in a video
+that holds only the frames read.
 
 ```text
 at frame f, for a pattern pixel:

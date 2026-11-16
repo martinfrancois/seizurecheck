@@ -9,7 +9,9 @@ informed: [martinfrancois, Future maintainers and coding agents working on this 
 # Extended flashing is timed on whole frames
 
 Narrowed by [ADR 0157](0157-a-pixels-last-direction-expires-after-the-counting-window.md):
-the margin before a time range gets a second counting window for the warning's span.
+the margin before a time range gets a second counting window for the warning's span. Narrowed by
+[ADR 0214](0214-the-last-frame-lasts-as-long-as-the-file-says.md): the last frame lasts until the
+end the file states, or after a time range until the end of the margin after it.
 
 ## Context and Problem Statement
 

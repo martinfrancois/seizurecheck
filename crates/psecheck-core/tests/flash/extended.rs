@@ -9,14 +9,16 @@
 //! times. The other tests change every 7 frames at 30 frames per second, so once the first
 //! second has passed every second holds 4 or 5 runs: near the limit of 6, never over it.
 
-use psecheck_core::analysis::{Analysis, Verdict, WarningKind};
+use psecheck_core::analysis::{Analysis, Analyzer, Verdict, WarningKind};
+use psecheck_core::frame::{TimeBase, Timestamp};
 use psecheck_core::rule_set::{RULE_SETS, RuleSetId};
+use psecheck_core::viewing_condition::ViewingCondition;
 
 use psecheck_testgen::{FRAME_RATES, FrameRate, PAL};
 
 use crate::support::{
     AT_MILLISECONDS, BLACK, CONTENTS, Content, Video, WHITE, analyse, analyse_at_milliseconds,
-    changing_at_milliseconds, layered, mask, small_toggling, toggling,
+    at_milliseconds, changing_at_milliseconds, layered, mask, small_toggling, toggling,
 };
 
 /// Frames per second of every video here.
@@ -297,6 +299,49 @@ fn at_variable_frame_times_a_video_that_ends_at_five_seconds_has_a_span_to_warn_
         assert_eq!(ending_at(4_966, 4_983), BROADCAST, "{content:?}");
         assert_eq!(ending_at(4_967, 4_983), [], "{content:?}");
     }
+}
+
+#[test]
+fn a_last_frame_held_until_five_seconds_gives_the_video_a_span_to_warn_in() {
+    // A change every 200 ms from 200 ms to 4,800 ms, so the frames from 800 ms to the end are
+    // near the limit, and the last frame at 4,900 ms. Without a stated end it lasts as long as
+    // the time before it and the video ends before 5 s. The file says when it ends.
+    let content = CONTENTS[0];
+    let changes: Vec<i64> = (200..4_900).step_by(200).collect();
+    let (colours, times) =
+        changing_at_milliseconds((content.black, content.bright), &changes, &[4_883], 4_900);
+    assert_eq!(
+        times[times.len() - 2..],
+        [4_883, 4_900],
+        "the last two frames"
+    );
+    let video = Video {
+        width: 8,
+        height: 8,
+        area_pixels: OVER_A_QUARTER,
+        ..Video::of(content, AT_MILLISECONDS, colours)
+    };
+    let definition = video.definition();
+    let ending_at = |end: Option<i64>| {
+        let mut frames = at_milliseconds(&definition, &times).peekable();
+        let format = *frames.peek().expect("frames").format();
+        let mut analyzer = Analyzer::new(&RULE_SETS, ViewingCondition::Default, format)
+            .expect("content the rule sets can measure");
+        for frame in frames {
+            analyzer.push(&frame).expect("frames in order");
+        }
+        let time_base = TimeBase::new(1, 1_000).expect("a time base");
+        let analysis = match end {
+            Some(pts) => analyzer.finish_at(Timestamp { pts, time_base }),
+            None => analyzer.finish(),
+        };
+        warned(&analysis.expect("frames analysed"))
+    };
+    assert_eq!(ending_at(None), []);
+    assert_eq!(ending_at(Some(5_000)), BROADCAST);
+    assert_eq!(ending_at(Some(4_999)), []);
+    // An end at or before the last frame's start is not a later end.
+    assert_eq!(ending_at(Some(4_900)), []);
 }
 
 #[test]

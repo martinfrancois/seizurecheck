@@ -5,11 +5,12 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Condvar, Mutex};
 use std::thread;
 
-use psecheck_core::analysis::{Analysis, Analyzer, Verdict};
+use psecheck_core::analysis::{Analysis, Analyzer, Offered, Verdict};
 use psecheck_core::colour::{ColourDescription, Matrix, Primaries, Range, Transfer};
 use psecheck_core::frame::{BitDepth, FieldOrder, Frame, FrameFormat, Pixels, TimeBase, Timestamp};
 use psecheck_core::pattern::{PatternResult, PatternWarningKind};
 use psecheck_core::rule_set::{ISO_9241_391, ITU_R_BT1702_3, NHK_JBA_2020, OFCOM_ANNEX_1, RuleSet};
+use psecheck_core::time_range::{Margins, TimeRange};
 use psecheck_core::viewing_condition::ViewingCondition;
 use psecheck_testgen::pattern::{Expected, Motion, Pattern, PatternLayer, PatternTest, Shape};
 use psecheck_testgen::trace::Verdict as Expectation;
@@ -147,7 +148,7 @@ pub fn analyse_frames(
     frames: impl Iterator<Item = Frame>,
     rule_sets: &[RuleSet],
 ) -> Analysis {
-    analyse_on(viewing_condition, frames, rule_sets, None)
+    analyse_on(viewing_condition, frames, rule_sets, None, Ending::Unstated)
 }
 
 /// Analyses `frames` against `rule_sets` under `viewing_condition` on `threads` threads.
@@ -157,15 +158,34 @@ pub fn analyse_frames_on_threads(
     rule_sets: &[RuleSet],
     threads: NonZeroUsize,
 ) -> Analysis {
-    analyse_on(viewing_condition, frames, rule_sets, Some(threads))
+    analyse_on(
+        viewing_condition,
+        frames,
+        rule_sets,
+        Some(threads),
+        Ending::Unstated,
+    )
 }
 
-/// Analyses `frames` on `threads` threads, or on its slot's share of the processors.
+/// Where a video's last frame stops being shown.
+#[derive(Clone, Copy)]
+pub enum Ending {
+    /// The video does not say.
+    Unstated,
+    /// The video says, at this time.
+    At(Timestamp),
+    /// The analysis reads the range with these margins, and the video goes on past them.
+    Range(TimeRange, Margins),
+}
+
+/// Analyses `frames` on `threads` threads, or on its slot's share of the processors, ending as
+/// `ending` says.
 fn analyse_on(
     viewing_condition: ViewingCondition,
     frames: impl Iterator<Item = Frame>,
     rule_sets: &[RuleSet],
     threads: Option<NonZeroUsize>,
+    ending: Ending,
 ) -> Analysis {
     let mut frames = frames.peekable();
     let format = *frames.peek().expect("at least one frame").format();
@@ -175,10 +195,30 @@ fn analyse_on(
     let mut analyzer = Analyzer::new(rule_sets, viewing_condition, format)
         .and_then(|analyzer| analyzer.with_threads(threads))
         .expect("content the rule sets can measure");
-    for frame in frames {
-        analyzer.push(&frame).expect("frames in order");
+    match ending {
+        Ending::Range(range, margins) => {
+            analyzer
+                .limit_to(range, margins)
+                .expect("no frame given yet");
+            // Each frame with the time of the one after it, as the command offers them.
+            while let Some(frame) = frames.next() {
+                let next = frames.peek().map(Frame::timestamp);
+                if analyzer.offer(&frame, next).expect("frames in order") == Offered::Ended {
+                    break;
+                }
+            }
+        }
+        Ending::Unstated | Ending::At(_) => {
+            for frame in frames {
+                analyzer.push(&frame).expect("frames in order");
+            }
+        }
     }
-    analyzer.finish().expect("at least one frame")
+    match ending {
+        Ending::At(end) => analyzer.finish_at(end),
+        Ending::Unstated | Ending::Range(..) => analyzer.finish(),
+    }
+    .expect("at least one frame")
 }
 
 /// Whether a rule set's pattern check found a failure.
@@ -314,6 +354,11 @@ impl Layered {
     /// What they find when its frames are shown from the millisecond `times` gives each: a
     /// video with a variable frame rate. Its own frame rate is not read.
     pub fn found_at_milliseconds(self, times: &[i64]) -> Found {
+        self.found_at_milliseconds_ending(times, Ending::Unstated)
+    }
+
+    /// The same, with the last frame ending as `ending` says, in a time base of milliseconds.
+    pub fn found_at_milliseconds_ending(self, times: &[i64], ending: Ending) -> Found {
         let test = self.test();
         assert_eq!(
             Ok(times.len()),
@@ -332,10 +377,12 @@ impl Layered {
                 };
                 core_frame(frame)
             });
-        found(&analyse_frames(
+        found(&analyse_on(
             ViewingCondition::Default,
             frames,
             &WITH_A_PATTERN_RULE,
+            None,
+            ending,
         ))
     }
 

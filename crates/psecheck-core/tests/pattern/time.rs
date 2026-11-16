@@ -10,11 +10,15 @@
 //! on a quarter of the pixels; `shown-14-frames` and `shown-15-frames` of the synthetic set
 //! test it at 1920 x 1080.
 
+use core::num::NonZeroU64;
+
+use psecheck_core::frame::{TimeBase, Timestamp};
 use psecheck_core::pattern::PatternWarningKind::ShortPattern;
+use psecheck_core::time_range::{Margins, Seconds, TimeRange};
 use psecheck_testgen::pattern::Motion;
 use psecheck_testgen::{FRAME_RATES, variable_frame_times};
 
-use crate::support::{ALL_FAIL, ALL_PASS, Found, Layered, layer, rect, upright_stripes};
+use crate::support::{ALL_FAIL, ALL_PASS, Ending, Found, Layered, layer, rect, upright_stripes};
 
 /// Stripes over 484 x 540 pixels, 50.4% of the frame, shown for the first `shown` frames of a
 /// video at `fps`, then four black frames.
@@ -71,6 +75,48 @@ fn a_pattern_shown_for_half_a_second_counts_and_one_frame_less_does_not() {
             "{frame_rate:?}"
         );
     }
+}
+
+#[test]
+fn a_pattern_in_a_last_frame_held_until_500_ms_counts_and_until_499_ms_does_not() {
+    // Two frames of stripes at 0 and 33 ms. The second lasts until the end the video states,
+    // and without one as long as the first, until 66 ms.
+    let held_until = |ending| {
+        let video = shown_for([1_000, 1], 2);
+        Layered { frames: 2, ..video }.found_at_milliseconds_ending(&[0, 33], ending)
+    };
+    let at = |pts| {
+        let time_base = TimeBase::new(1, 1_000).expect("a time base");
+        Ending::At(Timestamp { pts, time_base })
+    };
+    assert_eq!(held_until(Ending::Unstated), short());
+    assert_eq!(held_until(at(499)), short());
+    assert_eq!(held_until(at(500)), failed());
+}
+
+#[test]
+fn after_a_time_range_the_last_frame_read_ends_with_the_margin_after_it() {
+    // Stripes at 0 and 33 ms, then black at 2 s, after the margin. The range ends at 100 ms, so
+    // the stripes at 33 ms last until the end of the margin after it, not until the black frame
+    // nor for the 33 ms before them.
+    let margin_after = |milliseconds| {
+        let video = shown_for([1_000, 1], 2);
+        let range = TimeRange::new(Seconds::ZERO, Some(milliseconds_of(100)))
+            .expect("a range that ends after it starts");
+        let margins = Margins {
+            before: Seconds::ZERO,
+            after: milliseconds_of(milliseconds),
+        };
+        Layered { frames: 3, ..video }
+            .found_at_milliseconds_ending(&[0, 33, 2_000], Ending::Range(range, margins))
+    };
+    assert_eq!(margin_after(399), short());
+    assert_eq!(margin_after(400), failed());
+}
+
+/// `milliseconds` as seconds.
+fn milliseconds_of(milliseconds: u64) -> Seconds {
+    Seconds::new(milliseconds, NonZeroU64::new(1_000).expect("not 0"))
 }
 
 #[test]

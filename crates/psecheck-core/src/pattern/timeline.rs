@@ -13,6 +13,8 @@ pub(crate) struct Timeline {
     time_base: TimeBase,
     /// The timestamp of frame `n` at index `n - 1`.
     pts: Vec<i64>,
+    /// When the newest frame stops being shown, where the analysis gives an end.
+    end: Option<i64>,
 }
 
 impl Timeline {
@@ -20,6 +22,7 @@ impl Timeline {
         Self {
             time_base,
             pts: Vec::new(),
+            end: None,
         }
     }
 
@@ -46,10 +49,19 @@ impl Timeline {
         i128::from(self.pts[index(number)])
     }
 
-    /// When the newest frame ends: at the timestamp after it, which no frame has yet, so one
-    /// frame time after it as the frames before it were spaced. A single frame ends where it
-    /// starts, because the core has no container duration to read.
+    /// Ends the video: the newest frame stops being shown at `end`, a timestamp after its
+    /// start, the end the file states or the end of a time range's margin.
+    pub(crate) fn end_at(&mut self, end: i64) {
+        self.end = Some(end);
+    }
+
+    /// When the newest frame ends: at the end given, else at the timestamp after it, which
+    /// no frame has, so one frame time after it as the frames before it were spaced. A single
+    /// frame without a stated end ends where it starts.
     pub(crate) fn end_of_newest(&self) -> i128 {
+        if let Some(end) = self.end {
+            return i128::from(end);
+        }
         match self.pts.as_slice() {
             [.., before, newest] => 2 * i128::from(*newest) - i128::from(*before),
             [newest] => i128::from(*newest),
@@ -123,5 +135,15 @@ mod tests {
         let timeline = at_30_frames_per_second(3);
         assert_eq!(timeline.end_of_newest(), 3);
         assert_eq!(at_30_frames_per_second(1).end_of_newest(), 0);
+    }
+
+    #[test]
+    fn the_newest_frame_ends_where_the_video_says() {
+        let mut timeline = at_30_frames_per_second(3);
+        timeline.end_at(60);
+        assert_eq!(timeline.end_of_newest(), 60);
+        let mut single = at_30_frames_per_second(1);
+        single.end_at(15);
+        assert_eq!(single.end_of_newest(), 15);
     }
 }
