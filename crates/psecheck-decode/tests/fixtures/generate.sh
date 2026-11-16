@@ -1176,5 +1176,75 @@ bare="$media/h264-no-timestamps.h264"
 packet "$bare" 8
 truncated "$bare" "$offset" unnoticed-cut-at-a-frame-boundary.h264
 
+# --- Streams the decoder does not analyse -----------------------------------------------------
+# docs/adr/0191-an-error-about-a-stream-psecheck-does-not-analyse-does-not-end-the-decoding.md
+# has the rule these files test. MPEG-2 video and MPEG audio in a transport stream and in a
+# program stream, as a broadcast recording holds them. The tone is FFmpeg's own sine source.
+# Arguments: the output, then the options after the inputs.
+with_audio() {
+  local output=$1 input
+  shift
+  log "${output##*/}"
+  mapfile -t input < <(raw yuv420p 64x32)
+  ff "${input[@]}" -f lavfi -i sine=frequency=440:sample_rate=48000:duration=0.36 \
+    -map 0:v -map 1:a -frames:v 9 -threads 1 -map_metadata -1 -fflags +bitexact \
+    -flags:v +bitexact -flags:a +bitexact -c:v mpeg2video -q:v 2 -c:a mp2 -b:a 64k "$@" "$output"
+}
+with_audio "$scratch/audio.ts" -f mpegts
+with_audio "$scratch/audio.mpg" -f vob
+# The bytes of a file as hex digits, two per byte.
+hex_of() {
+  od -An -v -tx1 "$1" | tr -d ' \n'
+}
+# Writes 0x55 bytes into a file. Arguments: the file, the first byte and the byte after the last.
+fill() {
+  head -c "$(($3 - $2))" /dev/zero | tr '\0' '\125' |
+    dd of="$1" bs=1 seek="$2" conv=notrunc status=none
+}
+# Copies a file and overwrites the data of the first packet of an elementary stream after its
+# header. In a transport stream the overwrite ends with the 188-byte transport packet. In a
+# program stream it ends with the packet of the elementary stream. Arguments: the source, the
+# stream's start code as hex digits, prefix included, and the name of the copy.
+overwritten() {
+  local hex before at header end
+  log "$3"
+  cp "$1" "$media/$3"
+  hex=$(hex_of "$1")
+  before=${hex%%"$2"*}
+  if [ "$before" = "$hex" ] || [ $((${#before} % 2)) -ne 0 ]; then
+    log "$(basename "$1") holds no start code $2"
+    exit 1
+  fi
+  at=$((${#before} / 2))
+  # The header of a packet of an elementary stream: the start code, the packet length in 2
+  # bytes, 2 bytes of flags and the length of the rest of the header in 1 byte.
+  header=$((at + 9 + 16#${hex:$(((at + 8) * 2)):2}))
+  if [ "${1##*.}" = ts ]; then
+    end=$((at / 188 * 188 + 188))
+  else
+    end=$((at + 6 + 16#${hex:$(((at + 4) * 2)):4}))
+  fi
+  fill "$media/$3" "$header" "$end"
+}
+audio=000001c0
+video=000001e0
+# The audio starts in the middle of a frame, as in a recording cut out of a longer stream.
+overwritten "$scratch/audio.ts" "$audio" audio-starts-inside-a-frame.ts
+overwritten "$scratch/audio.mpg" "$audio" audio-starts-inside-a-frame.mpg
+# The same, and the data of the transport packet after the first one of the video overwritten
+# too: damage to both streams. That packet carries the rest of the first picture. It has the
+# video stream's number 0x100, no start of a packet of the elementary stream, and an adaptation
+# field of stuffing before the data.
+overwritten "$scratch/audio.ts" "$audio" damaged-audio-and-video.ts
+video_hex=$(hex_of "$scratch/audio.ts")
+video_start=${video_hex%%"$video"*}
+next_packet=$(((${#video_start} / 2 / 188 + 1) * 188))
+if [ "${video_hex:$((next_packet * 2)):7}" != 4701003 ]; then
+  log "the transport packet after the first video packet of audio.ts is not the one expected"
+  exit 1
+fi
+data=$((next_packet + 5 + 16#${video_hex:$(((next_packet + 4) * 2)):2}))
+fill "$media/damaged-audio-and-video.ts" "$data" "$((next_packet + 188))"
+
 rm -r "$scratch"
 ls -l "$media" >&2

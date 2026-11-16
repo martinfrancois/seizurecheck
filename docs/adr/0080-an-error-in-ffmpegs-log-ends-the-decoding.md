@@ -8,6 +8,10 @@ informed: [martinfrancois, Future maintainers and coding agents working on this 
 
 # An error in FFmpeg's log ends the decoding
 
+Narrowed by [ADR 0191](0191-an-error-about-a-stream-psecheck-does-not-analyse-does-not-end-the-decoding.md):
+a message of one of FFmpeg's own decoders for an audio, a subtitle or an attached stream no
+longer ends the decoding.
+
 ## Context and Problem Statement
 
 A damaged file must never get a verdict: a decoder that hides the damage shows grey or repeated

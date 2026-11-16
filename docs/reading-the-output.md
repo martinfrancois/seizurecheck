@@ -19,6 +19,11 @@ and an internal error of the program. Standard error says what was wrong. Standa
 empty, and no report of that run is left on disk. A report an earlier run wrote to the same path
 stays, so read the exit code rather than checking whether the report file exists.
 
+An error that FFmpeg's decoder for the audio or the subtitles of a file reports gives no code 2,
+for example audio that starts in the middle of an audio frame in a recording cut out of a
+broadcast. psecheck analyses the pictures alone. An error the container reports still gives
+code 2, also when it is about the audio, because psecheck cannot tell which stream it is about.
+
 A rule set you did not select with `--standard` never changes the exit code.
 
 ## What a verdict means

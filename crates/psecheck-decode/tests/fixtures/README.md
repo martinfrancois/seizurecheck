@@ -127,6 +127,11 @@ names the image by its digest and the version of the FFmpeg package. It works in
    `mpeg2-b-picture-first-in-a-group-marked-closed.m2v` is that file with `closed_gop` set by
    hand, so FFmpeg decodes the B picture. The flag is not true there, and the file pins that the
    decoder counts such a picture, not what the picture shows.
+   The two `audio-starts-inside-a-frame` files hold MPEG-2 video and MPEG audio, in a transport
+   and a program stream, with 0x55 bytes in place of the data of the first audio packet, as in a
+   recording whose audio starts inside an audio frame. The tone comes from FFmpeg's `sine`
+   source. `damaged-audio-and-video.ts` is the transport stream with the data of a video packet
+   overwritten the same way.
 
 ## What the tests do with them
 

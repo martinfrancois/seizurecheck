@@ -412,7 +412,7 @@ impl Source {
             .len();
         let sink = Box::new(Sink::default());
         let strays = log::strays();
-        let (input, decoder, facts) = {
+        let (mut input, decoder, facts) = {
             let _entered = sink.enter();
             let input = open_input(path, &sink)?;
             let stream = pick_stream(&input, wanted)?;
@@ -432,6 +432,8 @@ impl Source {
             let decoder = unsafe { open_decoder(&stream, &sink) }?;
             (input, decoder, facts)
         };
+        // Why: `docs/adr/0191-an-error-about-a-stream-psecheck-does-not-analyse-does-not-end-the-decoding.md`.
+        discard_all_but(&mut input, facts.stream);
         let codec = decoder.id();
         let mpeg_video = is_mpeg_video(codec);
         let (configuration, tag) = input
@@ -657,6 +659,10 @@ impl Source {
                 Ok(()) => {
                     self.check()?;
                     if packet.stream() != self.stream {
+                        // Packets FFmpeg read before the pick, packets of a demuxer that ignores
+                        // the mark, and those of a stream the container adds after the pick, as
+                        // a program stream does, which is marked here.
+                        discard(&mut self.input, &[packet.stream()]);
                         continue;
                     }
                     self.byte = u64::try_from(packet.position()).ok();
@@ -804,6 +810,28 @@ fn open_input(path: &Path, sink: &Sink) -> Result<format::context::Input, OpenFa
     // Without it, a name such as `concat:a|b` selects another input protocol.
     format::input_with_dictionary(&format!("file:{path}"), options)
         .map_err(|error| OpenFault::Unreadable(what_failed(sink, error)))
+}
+
+/// Tells the demuxer to leave out the packets of these streams. Most of FFmpeg's demuxers then
+/// skip them unread, and FFmpeg parses none of them.
+fn discard(input: &mut format::context::Input, streams: &[usize]) {
+    for &index in streams {
+        if let Some(mut stream) = input.stream_mut(index) {
+            // SAFETY: the stream is valid while its format context lives, which `stream`
+            // borrows, and `discard` is a field the caller of FFmpeg sets.
+            unsafe { (*stream.as_mut_ptr()).discard = sys::AVDiscard::AVDISCARD_ALL };
+        }
+    }
+}
+
+/// Leaves out the packets of every stream but `kept`, so that the demuxer reads only the
+/// video the decoder decodes.
+fn discard_all_but(input: &mut format::context::Input, kept: usize) {
+    let others: Vec<usize> = (0..input.nb_streams())
+        .filter_map(|index| usize::try_from(index).ok())
+        .filter(|&index| index != kept)
+        .collect();
+    discard(input, &others);
 }
 
 /// What went wrong in a failed call: the messages FFmpeg logged for the file, or the text of

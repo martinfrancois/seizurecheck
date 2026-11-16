@@ -13,6 +13,12 @@
 //! thread that calls it. A message that neither way places is counted as a stray, and every open
 //! file treats a new stray as its own damage: refusing an undamaged file is the smaller harm.
 //!
+//! One kind of message belongs to no file's damage: one from a decoder context of FFmpeg's own
+//! for an audio, a subtitle or an attached stream, which FFmpeg opens while it looks at a file.
+//! psecheck never analyses such a stream, so the message is dropped. Every other message about
+//! a stream, the video's included, ends the decoding. Why:
+//! `docs/adr/0191-an-error-about-a-stream-psecheck-does-not-analyse-does-not-end-the-decoding.md`.
+//!
 //! The MPEG-1 and MPEG-2 video decoder logs each start code it finds, at the debug level, when
 //! psecheck asks it to. Those lines go to the sink too, apart from the errors. Why:
 //! `crate::mpeg_start_codes`.
@@ -202,17 +208,22 @@ unsafe extern "C" fn callback<V>(
     if text.is_empty() {
         return;
     }
+    // SAFETY: `context` is what FFmpeg passed, see the function's contract.
+    let sink = match unsafe { destination_of(context) } {
+        Destination::Sink(sink) => sink,
+        Destination::Dropped => return,
+    };
     if is_start_code {
-        // SAFETY: `context` is what FFmpeg passed, and a pointer from a decoder context
-        // outlives the context, as below. Only a decoder that psecheck opened logs these
-        // lines, because only it has the option that asks for them.
-        if let Some(sink) = unsafe { sink_of(context).as_ref() } {
+        // SAFETY: a pointer from a decoder context outlives the context, as below. Only a
+        // decoder that psecheck opened logs these lines, because only it has the option that
+        // asks for them.
+        if let Some(sink) = unsafe { sink.as_ref() } {
             sink.log_start_code(text);
         }
         return;
     }
     // SAFETY: `context` is what FFmpeg passed, see the function's contract.
-    let (name, sink) = unsafe { (name_of(context), sink_of(context)) };
+    let name = unsafe { name_of(context) };
     let message = match name {
         Some(name) => format!("{name}: {text}"),
         None => text.to_owned(),
@@ -260,12 +271,36 @@ unsafe fn name_of(context: *mut c_void) -> Option<String> {
     }
 }
 
-/// The sink a message from `context` belongs to, or null.
+/// Where a message goes.
+enum Destination {
+    /// The sink of a file, or null for a stray.
+    Sink(*const Sink),
+    /// Nowhere: the message is about a stream psecheck never analyses.
+    Dropped,
+}
+
+/// The kinds of stream that are never the video, so that what FFmpeg's own decoders for them
+/// log is no damage to the video. A stream of data is not among them, as FFmpeg may find out
+/// that it holds a video.
+const NEVER_VIDEO: [sys::AVMediaType; 3] = [
+    sys::AVMediaType::AVMEDIA_TYPE_AUDIO,
+    sys::AVMediaType::AVMEDIA_TYPE_SUBTITLE,
+    sys::AVMediaType::AVMEDIA_TYPE_ATTACHMENT,
+];
+
+/// Whether a decoder context of this kind of stream decodes a stream that is never the video.
+/// FFmpeg's own decoder context for a stream decodes that stream alone. The kind is read as the
+/// integer FFmpeg stores, which may be one the bindings lack.
+fn is_never_video(kind: c_int) -> bool {
+    NEVER_VIDEO.iter().any(|&never| never as c_int == kind)
+}
+
+/// Where a message from `context` goes.
 ///
 /// # Safety
 ///
 /// As for [`class_of`].
-unsafe fn sink_of(context: *mut c_void) -> *const Sink {
+unsafe fn destination_of(context: *mut c_void) -> Destination {
     // SAFETY: `avcodec_get_class` has no preconditions.
     let decoder_class = unsafe { sys::avcodec_get_class() };
     let mut current = context;
@@ -276,12 +311,23 @@ unsafe fn sink_of(context: *mut c_void) -> *const Sink {
             break;
         }
         if class == decoder_class {
-            // SAFETY: a context of this class is an `AVCodecContext`.
-            let opaque = unsafe { (*current.cast::<sys::AVCodecContext>()).opaque };
+            let decoder = current.cast::<sys::AVCodecContext>();
+            // SAFETY: a context of this class is an `AVCodecContext`. `codec_type` is a C enum
+            // that the bindings declare as a Rust enum, so it is read as the integer it is
+            // stored as.
+            let (opaque, kind) = unsafe {
+                (
+                    (*decoder).opaque,
+                    (&raw const (*decoder).codec_type).cast::<c_int>().read(),
+                )
+            };
             // Only `Source::open` sets the field in this process. FFmpeg's own contexts, which
             // read ahead while a file opens, leave it null.
             if !opaque.is_null() {
-                return opaque.cast_const().cast();
+                return Destination::Sink(opaque.cast_const().cast());
+            }
+            if is_never_video(kind) {
+                return Destination::Dropped;
             }
             break;
         }
@@ -304,5 +350,35 @@ unsafe fn sink_of(context: *mut c_void) -> *const Sink {
                 .read_unaligned()
         };
     }
-    ENTERED.get()
+    Destination::Sink(ENTERED.get())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn messages_of_audio_subtitle_and_attachment_decoders_are_not_about_the_video() {
+        for kind in [
+            sys::AVMediaType::AVMEDIA_TYPE_AUDIO,
+            sys::AVMediaType::AVMEDIA_TYPE_SUBTITLE,
+            sys::AVMediaType::AVMEDIA_TYPE_ATTACHMENT,
+        ] {
+            assert!(is_never_video(kind as c_int), "{kind:?}");
+        }
+    }
+
+    #[test]
+    fn messages_of_every_other_decoder_stay_with_the_file() {
+        // A stream of data or of an unknown kind may turn out to be a video.
+        for kind in [
+            sys::AVMediaType::AVMEDIA_TYPE_VIDEO,
+            sys::AVMediaType::AVMEDIA_TYPE_DATA,
+            sys::AVMediaType::AVMEDIA_TYPE_UNKNOWN,
+        ] {
+            assert!(!is_never_video(kind as c_int), "{kind:?}");
+        }
+        // A number the bindings have no kind for.
+        assert!(!is_never_video(99));
+    }
 }

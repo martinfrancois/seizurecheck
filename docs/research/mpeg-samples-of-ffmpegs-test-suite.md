@@ -26,10 +26,10 @@ stream too, 21 in all, to see the stream apart from its container.
 | `sub/Closedcaption_rollup.m2v` | damaged: end mismatch | not read: zero bytes not shown to be stuffing | Issue 98 |
 | `sub/scte20.ts` | damaged: end mismatch | not read: zero bytes not shown to be stuffing | Issue 98 |
 | `mpeg2/sony-ct3.bs` | damaged: end mismatch | not read: field picture | Field pictures, [issue 104](https://github.com/martinfrancois/psecheck/issues/104) |
-| `mpeg2/t.mpg` | damaged: an audio frame header is missing | not read: field picture | Issue 104. The audio message is [issue 134](https://github.com/martinfrancois/psecheck/issues/134) |
+| `mpeg2/t.mpg` | damaged: an audio frame header is missing | not read: field picture | Issue 104. The audio error of the Before column no longer ends the decoding, [issue 134](https://github.com/martinfrancois/psecheck/issues/134) and ADR 0191 |
 | `mpeg2/mpeg2_field_encoding.ts` | damaged: invalid frame dimensions | not read: the stream starts in the middle of a picture | A recording cut out of a longer stream, [issue 133](https://github.com/martinfrancois/psecheck/issues/133). It has field pictures too |
 | `pcm-dvd/coolitnow-partial.vob` | damaged: invalid frame dimensions | not read: the stream starts in the middle of a picture | Issue 133 |
-| `probe-format/roundup997` | damaged: an audio frame header is missing | not read: the stream starts in the middle of a picture | Issue 133 |
+| `probe-format/roundup997` | damaged: an audio frame header is missing | not read: the stream starts in the middle of a picture | Issue 133. The audio error no longer ends the decoding, issue 134 |
 | `mpegts/pmtchange.ts` | damaged: invalid frame dimensions | not read: the stream starts before its first sequence header | Issue 133 |
 | `probe-format/roundup1414` | damaged: the container marks a packet as corrupt | the same | The sample is cut inside its last picture |
 | `mpeg2/hhi_burst_422_short.bits` | damaged: end mismatch | not read: an intra DC precision of 11 bits | Outside the set until a sample shows FFmpeg's pictures right, [issue 135](https://github.com/martinfrancois/psecheck/issues/135). It has zero stuffing too |

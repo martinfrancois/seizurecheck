@@ -237,7 +237,7 @@ Platform, language and decoding:
 - [ADR 0079](adr/0079-only-listed-containers-are-opened.md): only containers that hold their own
   video are opened
 - [ADR 0080](adr/0080-an-error-in-ffmpegs-log-ends-the-decoding.md): what counts as damage in a
-  file
+  file; narrowed by ADR 0191
 - [ADR 0081](adr/0081-rotation-and-pixel-shape-are-reported-not-applied.md): rotation,
   pixel shape and container cropping are not applied
 - [ADR 0082](adr/0082-the-video-stream-is-the-one-ffmpeg-picks.md): which video stream is decoded
@@ -273,6 +273,10 @@ Platform, language and decoding:
   MPEG-1 and MPEG-2 video gets a verdict only when psecheck has read every start code, header and
   slice start of the stream itself and found each inside a stated set; a refusal says whether the
   file is damaged or psecheck does not read its layout
+- [ADR 0191](adr/0191-an-error-about-a-stream-psecheck-does-not-analyse-does-not-end-the-decoding.md):
+  an error FFmpeg's own decoder reports about an audio, a subtitle or an attached stream does not
+  end the decoding, and once the video is picked the decoder leaves out the packets of every
+  other stream
 
 Evidence and publication:
 

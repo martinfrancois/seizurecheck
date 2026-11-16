@@ -15,6 +15,7 @@ mod facts;
 mod images;
 mod lossless;
 mod mpeg_set;
+mod other_streams;
 mod refusals;
 mod stuffing;
 mod times;

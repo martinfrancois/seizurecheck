@@ -8,6 +8,8 @@ f55719365336e0b1dedb83b6425a3bb1af1fb8fabad3111e5a8c2bab637f3ceb  apng-delays-of
 23d2156c286516e1b5797b888d318b0d971a282375232dedcbce08b4a6250c42  apng-rgb-8.apng
 9661be89e3aebae1b7ce22f72422474f518f05fad52b6dff5920ed4c7ef3d8e4  apng-rgba-8.apng
 refused  attached-picture-only.m4a
+eb613f79ff91f4defb229fc8c868d81bc9103f732a456e85b4ca30bc4eb4ca55  audio-starts-inside-a-frame.mpg
+b0b47e6715032f4e8e9e30ee659e8aae9c55cd5c2cf373877a91054d06c80b30  audio-starts-inside-a-frame.ts
 a89d8d04cf712e808883e730580e339f8442a64f4fa6723c62082bdd75ea483c  av1-420-10.mp4
 f23fa571e1a28a77dac7007c54474b1a7b154427b1971a0fdd2044ae0c405eb5  av1-420-8.mp4
 3003fb8631b31fdf2340b1549a0e28b1cb66c90d135f3e9c0e3c7d623b2c6a9f  av1-bare.obu
@@ -15,6 +17,7 @@ f23fa571e1a28a77dac7007c54474b1a7b154427b1971a0fdd2044ae0c405eb5  av1-420-8.mp4
 8cc8ef49941c8bb59c2aba30cc7660b315e19362404aca7b0273d00cd8e37fdd  avif-444-8.avif
 refused  colour-changes.h264
 refused  colour-changes.m2v
+refused  damaged-audio-and-video.ts
 refused  damaged-bit-before-a-sequence-end-code.m1v
 refused  damaged-bit-before-a-sequence-end-code.m2v
 refused  damaged-bit-in-the-stuffing-after-the-last-slice.m1v
