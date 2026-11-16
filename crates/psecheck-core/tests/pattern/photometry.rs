@@ -19,7 +19,7 @@ use psecheck_testgen::pattern::Shape;
 /// The pattern verdicts of ITU-R, Ofcom, ISO and NHK/JBA on upright stripes with a period of 20
 /// pixels over the whole 1920 x 1080 frame, still for 16 frames at 30 frames per second, between
 /// the code values `dark` and `light` of `encoding` at `bit_depth`.
-fn stripes(encoding: ColourEncoding, bit_depth: u8, dark: u16, light: u16) -> Verdicts {
+pub fn stripes(encoding: ColourEncoding, bit_depth: u8, dark: u16, light: u16) -> Verdicts {
     Layered {
         encoding,
         bit_depth,
@@ -41,8 +41,8 @@ const ITU_R_AND_NHK_JBA: Verdicts = [Fail, Pass, Pass, Fail];
 const ONLY_NHK_JBA: Verdicts = [Pass, Pass, Pass, Fail];
 
 const SDR: ColourEncoding = ColourEncoding::Bt709Video;
-const PQ: ColourEncoding = ColourEncoding::Bt2100Pq;
-const HLG: ColourEncoding = ColourEncoding::Bt2100Hlg;
+pub const PQ: ColourEncoding = ColourEncoding::Bt2100Pq;
+pub const HLG: ColourEncoding = ColourEncoding::Bt2100Hlg;
 
 #[test]
 fn sdr_video_stripes_on_both_sides_of_20_cd_m2() {

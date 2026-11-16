@@ -910,7 +910,8 @@ The prototype ran on sRGB content at 30 frames per second only. The implementati
 15. SDR video under ITU-R (BT.1886) and under Ofcom (table model) with code values on both sides
     of 20 and 160 cd/m2 between the stripes.
 16. PQ and HLG content: stripes with the darker stripe at 160 cd/m2 or above on both sides of a
-    Michelson contrast of 1/17, failing under ITU-R and NHK/JBA and passing under Ofcom and ISO.
+    Michelson contrast of 1/17, failing under ITU-R and NHK/JBA and passing under Ofcom and ISO,
+    and stripes below 160 cd/m2 on both sides of 20 cd/m2.
 17. A 4:3 and a portrait file, for the scaling of band and tile.
 18. A pattern that turns about its centre, a pattern under camera shake of 1 and of 5 pixels,
     and a pan across a fence-like pattern at one period per second.
