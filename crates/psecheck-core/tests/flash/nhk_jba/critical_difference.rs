@@ -9,19 +9,24 @@ use psecheck_core::analysis::Verdict;
 use psecheck_core::rule_set::ITU_R_BT1702_3;
 
 use super::{Found, THIRTY, found, video};
-use crate::support::{analyse, grey, toggling};
+use crate::support::{analyse, grey, the_same_at_30_and_25, toggling};
 
 /// Seven changes between two colours within a quarter of a second, over the
 /// whole frame.
+///
+/// A transition compares the light of two frames, so the frame rate cannot
+/// move these limits.
 fn flashing(bit_depth: u8, darker: [u16; 3], brighter: [u16; 3]) -> Found {
-    let mut video = video(
-        THIRTY,
-        (4, 4),
-        16,
-        toggling(darker, brighter, &[2, 3, 4, 5, 6, 7, 8], 40),
-    );
-    video.bit_depth = bit_depth;
-    found(&video.definition())
+    the_same_at_30_and_25(|frame_rate| {
+        let mut video = video(
+            frame_rate,
+            (4, 4),
+            16,
+            toggling(darker, brighter, &[2, 3, 4, 5, 6, 7, 8], 40),
+        );
+        video.bit_depth = bit_depth;
+        found(&video.definition())
+    })
 }
 
 #[test]
