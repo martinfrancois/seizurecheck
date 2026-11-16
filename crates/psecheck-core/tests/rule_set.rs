@@ -133,15 +133,16 @@ fn only_iso_9241_391_is_provisional() {
 /// when a tile whose stripes move to and fro without flipping half of its
 /// pixels began to count as changing. Every rule set raised it once more
 /// when the 66 ms of a transition began at the first frame that shows the
-/// change.
+/// change. The four rule sets with a pattern rule raised it again when a
+/// tile began to count as changing by the edges of its neighbourhood.
 #[test]
-fn the_broadcast_rule_sets_are_at_analysis_version_10_nhk_jba_at_8_and_the_others_at_5() {
+fn the_broadcast_rule_sets_are_at_analysis_version_11_nhk_jba_at_9_and_the_others_at_5() {
     for rule_set in BROADCAST {
-        assert_eq!(rule_set.analysis_version, 10, "{}", rule_set.standard);
+        assert_eq!(rule_set.analysis_version, 11, "{}", rule_set.standard);
     }
     assert_eq!(WCAG_2_3_1.analysis_version, 5);
     assert_eq!(TRACE_2024.analysis_version, 5);
-    assert_eq!(NHK_JBA_2020.analysis_version, 8);
+    assert_eq!(NHK_JBA_2020.analysis_version, 9);
 }
 
 #[test]

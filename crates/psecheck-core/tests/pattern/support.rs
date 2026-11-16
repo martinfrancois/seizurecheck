@@ -239,6 +239,14 @@ pub struct Found {
     pub warnings: Warnings,
 }
 
+/// A pass of every rule set with the warning for a flowing pattern under each.
+pub fn flowing() -> Found {
+    Found {
+        verdicts: ALL_PASS,
+        warnings: core::array::from_fn(|_| vec![PatternWarningKind::FlowingPattern]),
+    }
+}
+
 /// What the rule sets with a pattern rule found in `analysis`, which analysed
 /// [`WITH_A_PATTERN_RULE`].
 pub fn found(analysis: &Analysis) -> Found {
@@ -295,7 +303,12 @@ impl Layered {
 
     /// What the rule sets with a pattern rule find in it under the default viewing condition.
     pub fn found(self) -> Found {
-        found(&self.analysis(&WITH_A_PATTERN_RULE))
+        self.found_under(ViewingCondition::Default)
+    }
+
+    /// What the rule sets with a pattern rule find in it under `viewing_condition`.
+    pub fn found_under(self, viewing_condition: ViewingCondition) -> Found {
+        found(&self.analysis_under(viewing_condition, &WITH_A_PATTERN_RULE))
     }
 
     /// What they find when its frames are shown from the millisecond `times` gives each: a
@@ -328,12 +341,21 @@ impl Layered {
 
     /// Its analysis against `rule_sets` under the default viewing condition.
     pub fn analysis(self, rule_sets: &[RuleSet]) -> Analysis {
+        self.analysis_under(ViewingCondition::Default, rule_sets)
+    }
+
+    /// Its analysis against `rule_sets` under `viewing_condition`.
+    fn analysis_under(
+        self,
+        viewing_condition: ViewingCondition,
+        rule_sets: &[RuleSet],
+    ) -> Analysis {
         let test = self.test();
         let frames = test
             .frames_as(self.encoding, self.bit_depth)
             .expect("a video the generator draws")
             .map(core_frame);
-        analyse_frames(ViewingCondition::Default, frames, rule_sets)
+        analyse_frames(viewing_condition, frames, rule_sets)
     }
 
     /// The video as a test of the generator's format.
@@ -384,6 +406,38 @@ pub fn drawn_analysis(
     grey: impl Fn(u32, u32, u32) -> u16,
     rule_sets: &[RuleSet],
 ) -> Analysis {
+    let times: Vec<i64> = (0..i64::from(frames)).collect();
+    drawn_analysis_at(width, height, [1, 30], &times, grey, rule_sets)
+}
+
+/// What the rule sets with a pattern rule find in the video of [`drawn`] when its frame
+/// `frame` is shown at `times[frame]`, in units of `unit[0] / unit[1]` seconds.
+pub fn drawn_at(
+    width: u32,
+    height: u32,
+    unit: [u32; 2],
+    times: &[i64],
+    grey: impl Fn(u32, u32, u32) -> u16,
+) -> Found {
+    found(&drawn_analysis_at(
+        width,
+        height,
+        unit,
+        times,
+        grey,
+        &WITH_A_PATTERN_RULE,
+    ))
+}
+
+/// The analysis of the video of [`drawn_at`] against `rule_sets`.
+fn drawn_analysis_at(
+    width: u32,
+    height: u32,
+    unit: [u32; 2],
+    times: &[i64],
+    grey: impl Fn(u32, u32, u32) -> u16,
+    rule_sets: &[RuleSet],
+) -> Analysis {
     let format = FrameFormat {
         width,
         height,
@@ -391,16 +445,13 @@ pub fn drawn_analysis(
         colour: colour_of(ColourEncoding::Srgb),
         field_order: FieldOrder::Progressive,
     };
-    let time_base = TimeBase::new(1, 30).expect("a frame rate above zero");
+    let time_base = TimeBase::new(unit[0], unit[1]).expect("a unit of time above zero");
     let grey = &grey;
-    let frames = (0..frames).map(move |frame| {
+    let frames = (0u32..).zip(times).map(move |(frame, &pts)| {
         let samples = (0..height)
             .flat_map(|y| (0..width).flat_map(move |x| [grey(frame, x, y); 3]))
             .collect();
-        let timestamp = Timestamp {
-            pts: i64::from(frame),
-            time_base,
-        };
+        let timestamp = Timestamp { pts, time_base };
         Frame::new(format, timestamp, Pixels::PackedRgb(samples)).expect("a drawn frame is valid")
     });
     analyse_frames(ViewingCondition::Default, frames, rule_sets)

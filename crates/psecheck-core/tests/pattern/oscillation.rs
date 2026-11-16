@@ -12,6 +12,7 @@
 use psecheck_core::analysis::Analysis;
 use psecheck_core::pattern::{PatternKind, PatternWarningKind};
 use psecheck_core::rule_set::ITU_R_BT1702_3;
+use psecheck_core::viewing_condition::ViewingCondition;
 use psecheck_testgen::pattern::{Motion, Pattern, PatternLayer, Shape};
 
 use crate::support::{
@@ -96,16 +97,14 @@ const COARSE: i64 = 120;
 /// One pixel, in the generator's units.
 const PIXEL: i64 = 1_024;
 
-/// The least movement the detector sees in stripes turned by `degrees`: each edge moves by one
-/// sample of the line the stripes are found along at every turn. Upright and level stripes are
-/// found along rows or columns, a step of one pixel, so they move by half a pixel each way.
-/// Stripes at 30 degrees are found along rows too, and half a pixel across them moves their edges
-/// by more than half a pixel along a row. Stripes at 45 degrees are found along a diagonal, a step
-/// of 1.414 pixels, so they move by 0.707 pixels each way. Less than that leaves the edges on some
-/// lines where they are, and stripes whose edges never move are a stationary pattern.
-fn floor(degrees: u32) -> i64 {
-    if degrees == 45 { DIAGONAL } else { PIXEL / 2 }
-}
+/// The least movement the detector sees, each way: at every turn each edge moves by one sample
+/// of the line its stripes are found along. Upright and level stripes are found along rows or
+/// columns, a step of one pixel. Stripes at 30 degrees are found along rows too, and half a pixel
+/// across them moves their edges by more than half a pixel along a row. Stripes at 45 degrees are
+/// found along a diagonal, a step of 1.414 pixels: half a pixel across them moves the edge on
+/// some of those lines and leaves it on others, and the edges that moved agree on a way, which
+/// turns their tiles (issue 132). Stripes whose edges never move are a stationary pattern.
+const FLOOR: i64 = PIXEL / 2;
 
 /// 888 x 584 pixels from column and row 106, 25.009% of the frame, and the same turned: 888
 /// pixels hold more than 7 periods of the coarse stripes.
@@ -145,11 +144,11 @@ fn a_pattern_that_oscillates_by_one_pixel_over_a_quarter_fails() {
 
 #[test]
 fn a_pattern_whose_edges_move_by_one_pixel_over_a_quarter_fails() {
-    // The least movement the detector sees, see [`floor`].
+    // The least movement the detector sees, see [`FLOOR`].
     for period in [20, COARSE] {
         for (degrees, shape) in [0, 90].into_iter().zip(OVER_A_QUARTER) {
             assert_eq!(
-                verdicts(degrees, period, floor(degrees), shape),
+                verdicts(degrees, period, FLOOR, shape),
                 ALL_FAIL,
                 "period {period}, {degrees} degrees"
             );
@@ -179,7 +178,7 @@ fn every_tile_of_an_oscillating_pattern_is_changing_in_every_orientation() {
     // by 1 pixel and by the least the detector sees each way.
     for degrees in ANGLES {
         for period in [20, COARSE] {
-            for amp in [floor(degrees), PIXEL, 5 * PIXEL] {
+            for amp in [FLOOR, PIXEL, 5 * PIXEL] {
                 let analysis = oscillating(degrees, period, amp, 10, rect(96, 96, 1_440, 720))
                     .analysis(&[ITU_R_BT1702_3]);
                 let stationary = largest(&analysis, PatternKind::Stationary);
@@ -201,7 +200,7 @@ fn every_tile_of_an_oscillating_pattern_is_changing_at_640_x_360() {
     // 1 pixel each way.
     for degrees in ANGLES {
         for period in [8, 40] {
-            for amp in [floor(degrees), PIXEL] {
+            for amp in [FLOOR, PIXEL] {
                 let analysis = Layered {
                     width: 640,
                     height: 360,
@@ -306,4 +305,267 @@ fn an_oscillating_pattern_under_noise_is_changing() {
     for period in [20, 48, COARSE] {
         assert_eq!(noisy(period, PIXEL), ALL_FAIL, "period {period}");
     }
+}
+
+/// [`oscillating`] stripes for 45 frames, moving to and fro once every 30 frames: a turn every
+/// 0.5 s, so the move one way and the move back never fall into the same window.
+fn once_a_second(degrees: u32, period: i64, amp: i64, shape: Shape) -> Layered {
+    Layered {
+        frames: 45,
+        ..oscillating(degrees, period, amp, 30, shape)
+    }
+}
+
+#[test]
+fn a_pattern_that_oscillates_once_a_second_over_a_quarter_fails() {
+    // Issue 137: each edge moves once forward and, 15 frames later, once back. The tiles
+    // remember the way their edges last agreed on, however long ago.
+    //
+    // The rectangles of 888 x 584 pixels start 9 pixels before those of `OVER_A_QUARTER` along
+    // the stripes' period, so that they cut 24 pixels off a coarse stripe at each end. From
+    // column 106 the stripe at the start is 15 pixels wide, the least the chain rule joins to
+    // stripes of 60. One pixel narrower it is no part of the pattern, and with a turn every 15
+    // frames it is gone for 0.5 s, too long to keep its time on screen, so the pattern that
+    // counts is the rectangle without it, under a quarter of the frame.
+    const SHAPES: [Shape; 2] = [rect(97, 106, 888, 584), rect(106, 97, 584, 888)];
+    for period in [20, COARSE] {
+        for amp in [PIXEL / 2, PIXEL] {
+            for (degrees, shape) in [0, 90].into_iter().zip(SHAPES) {
+                assert_eq!(
+                    once_a_second(degrees, period, amp, shape).found().verdicts,
+                    ALL_FAIL,
+                    "period {period}, amplitude {amp}, {degrees} degrees"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn every_tile_of_a_pattern_that_oscillates_once_a_second_is_changing() {
+    // 1,440 x 720 pixels from column and row 96, as for the cycle of 10 frames, by 1 pixel each
+    // way in all four orientations.
+    for degrees in ANGLES {
+        for period in [20, COARSE] {
+            let analysis = once_a_second(degrees, period, PIXEL, rect(96, 96, 1_440, 720))
+                .analysis(&[ITU_R_BT1702_3]);
+            let stationary = largest(&analysis, PatternKind::Stationary);
+            assert!(stationary > 0, "{degrees} degrees, period {period}");
+            assert_eq!(
+                largest(&analysis, PatternKind::Changing),
+                stationary,
+                "{degrees} degrees, period {period}"
+            );
+        }
+    }
+}
+
+/// How much of the span from `from` to `to` along a row lies on a light stripe, when a light
+/// stripe `light` long starts at every multiple of `period`. All in 1/1,024 pixel.
+fn lit(from: i64, to: i64, period: i64, light: i64) -> i64 {
+    let up_to = |at: i64| at.div_euclid(period) * light + at.rem_euclid(period).min(light);
+    up_to(to) - up_to(from)
+}
+
+/// The code value of a pixel of which `lit` of `span` lies on a stripe of code value `light`
+/// and the rest on one of `dark`.
+fn shade(lit: i64, span: i64, light: i64, dark: i64) -> u16 {
+    u16::try_from(dark + (light - dark) * lit / span).expect("a code value")
+}
+
+/// A triangle from 0 up to `amp` and back once every `every` frames, at `frame`.
+fn triangle(frame: u32, every: i64, amp: i64) -> i64 {
+    let half = every / 2;
+    amp * (half - (i64::from(frame) % every - half).abs()) / half
+}
+
+/// The largest changing failure under ITU-R of black and white upright stripes of `period`
+/// pixels over 1,440 x 720 pixels from column and row 96 on a grey of 128, 50% of the frame,
+/// whose light stripes grow by up to `grow` pixels on each side and shrink back once every 10
+/// frames, for 45 frames. The period stays and the duty changes.
+fn breathing(period: i64, grow: i64) -> u64 {
+    let analysis = drawn_analysis(
+        1_920,
+        1_080,
+        45,
+        |frame, x, y| {
+            if !(96..1_536).contains(&x) || !(96..816).contains(&y) {
+                return 128;
+            }
+            let by = triangle(frame, 10, grow * PIXEL);
+            let from = i64::from(x) * PIXEL + by;
+            let light = period * PIXEL / 2 + 2 * by;
+            shade(
+                lit(from, from + PIXEL, period * PIXEL, light),
+                PIXEL,
+                255,
+                0,
+            )
+        },
+        &[ITU_R_BT1702_3],
+    );
+    largest(&analysis, PatternKind::Changing)
+}
+
+#[test]
+fn stripes_that_change_width_in_place_are_changing() {
+    // Issue 138: each edge moves to and fro against its neighbour, so no stripe moves. The
+    // rising edges of a neighbourhood agree on a way and turn, and so do the falling ones.
+    for period in [20, COARSE] {
+        for grow in [1, 2, 5] {
+            assert_eq!(
+                breathing(period, grow),
+                1_036_800,
+                "period {period}, {grow} pixels"
+            );
+        }
+    }
+}
+
+/// What the rule sets find in upright stripes of `period` pixels between code values 120 and
+/// 60 over columns 100 to 687, 30.6% of the frame, on a grey of 128. The stripes are scaled
+/// about column 394 so that the sides of the pattern move by up to `by` pixels and back once
+/// every `every` frames, for 45 frames.
+fn zooming(period: i64, by: i64, every: i64) -> Verdicts {
+    const CENTRE: i64 = 394 * PIXEL;
+    const HALF: i64 = 294 * PIXEL;
+    drawn(1_920, 1_080, 45, |frame, x, _| {
+        if !(100..688).contains(&x) {
+            return 128;
+        }
+        let grown = HALF + triangle(frame, every, by * PIXEL);
+        let source = |at: i64| CENTRE + (at * PIXEL - CENTRE) * HALF / grown;
+        let (from, to) = (source(i64::from(x)), source(i64::from(x) + 1));
+        let period = period * PIXEL;
+        shade(lit(from, to, period, period / 2), to - from, 120, 60)
+    })
+    .verdicts
+}
+
+#[test]
+fn a_pattern_that_zooms_in_and_out_over_a_quarter_fails() {
+    // Issue 144: the stripes left of the centre move one way and those right of it the other,
+    // and each neighbourhood turns with its own. The edges are drawn to a fraction of a pixel,
+    // so an end moves when its sample has changed by little, a few times a second.
+    for period in [20, 48, COARSE] {
+        for by in [5, 10] {
+            for every in [10, 30] {
+                assert_eq!(
+                    zooming(period, by, every),
+                    ALL_FAIL,
+                    "period {period}, {by} pixels, every {every} frames"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn a_pattern_whose_halves_move_opposite_ways_over_a_quarter_fails() {
+    // Upright stripes over columns 100 to 687 whose upper 540 rows jump a pixel forward while
+    // the lower 540 jump a pixel back, and return 15 frames later. A neighbourhood inside one
+    // half sees its own way.
+    for period in [20, COARSE] {
+        let found = drawn(1_920, 1_080, 45, |frame, x, y| {
+            if !(100..688).contains(&x) {
+                return 128;
+            }
+            let jump = if frame % 30 < 15 { PIXEL } else { 0 };
+            let from = i64::from(x) * PIXEL + if y < 540 { -jump } else { jump };
+            let period = period * PIXEL;
+            shade(lit(from, from + PIXEL, period, period / 2), PIXEL, 255, 0)
+        });
+        assert_eq!(found.verdicts, ALL_FAIL, "period {period}");
+    }
+}
+
+#[test]
+fn two_moves_of_a_pixel_more_than_a_window_apart_are_a_change_of_direction() {
+    // 640 x 360, upright stripes over columns 33 to 228, 30.6% of the frame: one pixel forward
+    // at frame 30 and back at frame 75, 1.5 s later. The way of the edges has no time limit.
+    // A pattern that moved once and stays there is still.
+    for period in [8, 40] {
+        let moved = |back_at: u32| {
+            drawn(640, 360, 90, move |frame, x, _| {
+                if !(33..229).contains(&x) {
+                    return 128;
+                }
+                let moved = i64::from((30..back_at).contains(&frame));
+                if (i64::from(x) - moved).rem_euclid(period) < period / 2 {
+                    255
+                } else {
+                    0
+                }
+            })
+            .verdicts
+        };
+        assert_eq!(moved(75), ALL_FAIL, "period {period}");
+        assert_eq!(moved(90), ALL_PASS, "period {period}, no move back");
+    }
+}
+
+/// What the rule sets find at 3840 x 2160 in upright stripes with a period of 580 pixels, the
+/// light ones 540 pixels wide, over the 800 rows from row 600, 37.0% of the frame, on a screen of
+/// 1,600 by 900 mm seen from 5,760 mm, where stripes of up to 588 pixels are in the band. The
+/// pattern moves by `motion`.
+fn wide_stripes(motion: Option<Motion>) -> Verdicts {
+    let stripes = Pattern::Stripes {
+        a: 1_024,
+        b: 0,
+        period: 580 * PIXEL,
+        duty: 540 * PIXEL,
+        light: 255,
+        dark: 0,
+        wave: None,
+    };
+    let screen = ViewingCondition::stated(1_600, 900, 5_760).expect("a screen");
+    Layered {
+        width: 3_840,
+        height: 2_160,
+        ..Layered::hd(30, on_grey(stripes, rect(0, 600, 3_840, 800), motion))
+    }
+    .found_under(screen)
+    .verdicts
+}
+
+#[test]
+fn stripes_wider_than_the_frame_map_reaches_are_changing_when_they_oscillate() {
+    // Issue 139: a pixel in the middle of a light stripe is 255 samples or more from both ends
+    // of it, and one nearer an end is as far from the other. The stripes move to and fro by 2
+    // pixels each way every 10 frames, and the flips reach only the tiles at their edges.
+    let to_and_fro = Motion::Oscillate {
+        amp: 2 * PIXEL,
+        period: 10,
+    };
+    assert_eq!(wide_stripes(Some(to_and_fro)), ALL_FAIL);
+    // Still, the pixels with no end in reach are changing too, the stricter reading. They are a
+    // strip of 30 samples in each light stripe, far less than a quarter of the frame.
+    assert_eq!(wide_stripes(None), ALL_PASS);
+}
+
+#[test]
+fn still_fine_stripes_with_soft_edges_never_flow_under_noise() {
+    // Issue 130: stripes with a period of 8 pixels between code values 120 and 60 over the
+    // middle 1,440 x 720 pixels, half of the frame, each edge a ramp 2 pixels wide, under noise
+    // with a standard deviation of 2.8 code values. The flips of the noise at the soft edges
+    // have one side more often than the other, and no edge moves with them. A pattern over half
+    // of the frame fails unless it flows, because a flowing pattern counts toward no limit.
+    const RAMP: i64 = 2 * PIXEL;
+    let found = drawn(1_920, 1_080, 45, |frame, x, y| {
+        let grey = if (240..1_680).contains(&x) && (180..900).contains(&y) {
+            let along = (i64::from(x) * PIXEL + PIXEL / 2).rem_euclid(8 * PIXEL);
+            let half = 4 * PIXEL;
+            let distance = if along < half {
+                along.min(half - along)
+            } else {
+                -(along - half).min(8 * PIXEL - along)
+            };
+            60 + 60 * (distance + RAMP / 2).clamp(0, RAMP) / RAMP
+        } else {
+            128
+        };
+        let noise: i64 = (0..4u64).map(|salt| uniform(frame, x, y, salt)).sum();
+        u16::try_from((grey + noise).clamp(0, 255)).expect("a code value")
+    });
+    assert_eq!(found.verdicts, ALL_FAIL);
 }

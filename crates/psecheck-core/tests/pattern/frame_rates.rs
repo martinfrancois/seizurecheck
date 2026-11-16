@@ -10,7 +10,9 @@
 use psecheck_testgen::pattern::{Motion, Pattern, Shape};
 use psecheck_testgen::{FRAME_RATES, FrameRate, variable_frame_times};
 
-use crate::support::{ALL_FAIL, ALL_PASS, Layered, Verdicts, layer, rect, upright_stripes};
+use crate::support::{
+    ALL_FAIL, ALL_PASS, Found, Layered, Verdicts, drawn_at, flowing, layer, rect, upright_stripes,
+};
 
 /// Level stripes with a period of `period` pixels, light at row 0.
 fn level_stripes(period: i64) -> Pattern {
@@ -150,6 +152,36 @@ fn a_pattern_that_oscillates_by_the_least_the_detector_sees_fails_over_a_quarter
     }
 }
 
+/// The verdicts on [`oscillating`] stripes with a cycle of about a second, for about 1.5 s. The
+/// move one way and the move back are about 0.5 s apart, so they never fall into one window, and
+/// the tiles go by the way their edges last agreed on.
+fn oscillating_once_a_second_at(frame_rate: FrameRate, width: u32) -> Verdicts {
+    oscillating(
+        width,
+        i64::try_from(frame_rate.one_second).expect("a small count"),
+        frame_rate.array(),
+        u32::try_from(3 * frame_rate.one_second / 2).expect("a small count"),
+    )
+    .found()
+    .verdicts
+}
+
+#[test]
+fn a_pattern_that_oscillates_once_a_second_fails_over_a_quarter_at_every_rate() {
+    for frame_rate in FRAME_RATES {
+        assert_eq!(
+            oscillating_once_a_second_at(frame_rate, 324),
+            ALL_PASS,
+            "{frame_rate:?}"
+        );
+        assert_eq!(
+            oscillating_once_a_second_at(frame_rate, 325),
+            ALL_FAIL,
+            "{frame_rate:?}"
+        );
+    }
+}
+
 #[test]
 fn at_variable_frame_times_the_limits_of_a_changing_pattern_hold() {
     // The frames come 17, 33 and 50 ms apart for 1.33 s, the contrast reverses every 8 frames,
@@ -172,4 +204,134 @@ fn at_variable_frame_times_the_limits_of_a_changing_pattern_hold() {
     };
     assert_eq!(oscillating(324), ALL_PASS);
     assert_eq!(oscillating(325), ALL_FAIL);
+    // A cycle of 30 frames is about a second here, for 1.5 s.
+    let times = variable_frame_times(&[], 1_500);
+    let frames = u32::try_from(times.len()).expect("a small count");
+    let once_a_second = |width| {
+        self::oscillating(width, 30, [1_000, 1], frames)
+            .found_at_milliseconds(&times)
+            .verdicts
+    };
+    assert_eq!(once_a_second(324), ALL_PASS);
+    assert_eq!(once_a_second(325), ALL_FAIL);
+}
+
+/// The code value at column `x` of upright stripes with a period of 10 pixels over columns 50
+/// to 349 of a frame 960 pixels wide, 31.25% of it, on a grey of 128, in a left and a right
+/// half of 15.6% each. The stripes of each half that `moved` lie a pixel to the right.
+fn halves(x: u32, moved: [bool; 2]) -> u16 {
+    if !(50..350).contains(&x) {
+        return 128;
+    }
+    let shift = u32::from(moved[usize::from(x >= 200)]);
+    if (x - 40 - shift) % 10 >= 5 { 0 } else { 255 }
+}
+
+#[test]
+fn a_turn_is_read_for_half_a_second_at_every_rate() {
+    // The stripes of each half move a pixel and, more than 0.5 s later, move back: a turn. One
+    // half alone is changing over 15.6% of the frame and passes. The right half does the same
+    // `apart` frames after the left. While the frame after the left half's move back lies in
+    // the window of the frame after the right half's, both are changing, over the limit of 25%.
+    for frame_rate in FRAME_RATES {
+        let half_second = i64::try_from(frame_rate.half_second).expect("a small count");
+        let [per_second, seconds] = frame_rate.array();
+        let found = |apart: i64| {
+            let (first, back) = (half_second + 1, 3 * half_second + 5);
+            let times: Vec<i64> = (0..back + apart + half_second + 3).collect();
+            drawn_at(960, 540, [seconds, per_second], &times, |frame, x, _| {
+                let moved = |later: i64| (first + later..back + later).contains(&i64::from(frame));
+                halves(x, [moved(0), moved(apart)])
+            })
+            .verdicts
+        };
+        assert_eq!(found(half_second - 1), ALL_FAIL, "{frame_rate:?}");
+        assert_eq!(found(half_second), ALL_PASS, "{frame_rate:?}");
+    }
+}
+
+#[test]
+fn at_variable_frame_times_a_turn_is_read_for_half_a_second() {
+    // The left half moves at 300 ms and back in the frame before the one at 1,500 ms, the right
+    // half at 800 ms and back in the frame before the one 499 or 500 ms after that.
+    let found = |apart: i64| {
+        let times = variable_frame_times(&[300, 800, 1_500, 1_500 + apart], 2_700);
+        let frame_at = |time: i64| times.iter().position(|&at| at == time).expect("a frame");
+        let moved =
+            |frame: usize, from: i64, to: i64| (frame_at(from)..frame_at(to) - 1).contains(&frame);
+        drawn_at(960, 540, [1, 1_000], &times, |frame, x, _| {
+            let frame = usize::try_from(frame).expect("a small count");
+            halves(
+                x,
+                [moved(frame, 300, 1_500), moved(frame, 800, 1_500 + apart)],
+            )
+        })
+        .verdicts
+    };
+    assert_eq!(found(499), ALL_FAIL);
+    assert_eq!(found(500), ALL_PASS);
+}
+
+/// Stripes with a period of 12 pixels, turned by 30 degrees, over a whole frame of 640 x 360
+/// pixels, that pan by `per_frame[0] / per_frame[1]` of 1/1,024 pixel a frame for `frames`
+/// frames at `fps`.
+fn slow_slanted_pan(fps: [u32; 2], frames: usize, per_frame: [i64; 2]) -> Layered {
+    let stripes = Pattern::Stripes {
+        a: 887,
+        b: 512,
+        period: 12 * 1_024,
+        duty: 6 * 1_024,
+        light: 255,
+        dark: 0,
+        wave: None,
+    };
+    let motion = Motion::Drift {
+        num: per_frame[0],
+        den: per_frame[1],
+    };
+    Layered {
+        width: 640,
+        height: 360,
+        fps,
+        ..Layered::hd(
+            u32::try_from(frames).expect("a small count"),
+            vec![layer(stripes, Shape::Full, Some(motion))],
+        )
+    }
+}
+
+/// What the rule sets find in a [`slow_slanted_pan`] by 0.6 periods a second for 1.5 s at
+/// `frame_rate`.
+fn slow_slanted_pan_at(frame_rate: FrameRate) -> Found {
+    let [per_second, seconds] = frame_rate.array();
+    slow_slanted_pan(
+        frame_rate.array(),
+        3 * frame_rate.one_second / 2,
+        [
+            6 * 12 * 1_024 * i64::from(seconds) / 10,
+            i64::from(per_second),
+        ],
+    )
+    .found()
+}
+
+#[test]
+fn a_slow_pan_across_slanted_stripes_flows_at_every_rate() {
+    // The edges of slanted stripes cross a sample on a few lines in each frame, fewer than
+    // agree at one frame from 50 frames per second on, and they agree over the frames of the
+    // window of 0.5 s. A pan flows and meets no limit. The window has no other side to test
+    // here: the flips that make a tile flow are counted over the same frames, so a pan whose
+    // edges moved too long ago has no flips left either and is stationary.
+    for frame_rate in FRAME_RATES {
+        assert_eq!(slow_slanted_pan_at(frame_rate), flowing(), "{frame_rate:?}");
+    }
+}
+
+#[test]
+fn at_variable_frame_times_a_slow_pan_across_slanted_stripes_flows() {
+    // The frames come 17, 33 and 50 ms apart for 1.5 s, and the stripes move 0.24 pixels a
+    // frame, 0.6 periods a second at the mean of 30 frames per second.
+    let times = variable_frame_times(&[], 1_500);
+    let pan = slow_slanted_pan([1_000, 1], times.len(), [6 * 12 * 1_024, 300]);
+    assert_eq!(pan.found_at_milliseconds(&times), flowing());
 }

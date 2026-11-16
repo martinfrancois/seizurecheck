@@ -1,5 +1,5 @@
-//! Motion: each tile is stationary, changing or flowing, from the flips of its pixels and the
-//! moves of their stripes' ends.
+//! Motion: each tile is stationary, changing or flowing, from the flips of its pixels, the
+//! moves of their stripes' ends and the way the edges of its neighbourhood moved.
 //!
 //! `docs/architecture/pattern-model.md`, section "Motion", is the design, and
 //! `docs/adr/0100-pattern-motion-classes-from-polarity-flips.md` the decision. The shares and
@@ -8,7 +8,7 @@
 use std::collections::VecDeque;
 
 use super::frame_map::{BandTiles, MapPixel, Tiles};
-use super::scan::DIRECTIONS;
+use super::scan::{DIRECTIONS, OUT_OF_REACH};
 use crate::bands::Bands;
 use crate::rule_set::Interval;
 
@@ -32,7 +32,8 @@ const SIDED_SHARE: (u32, u32) = (1, 4);
 
 /// ... and the flips against that direction are at most this share of those with it ...
 /// `stripes_turn` also bounds by it how often a tile's stripes may change width against how
-/// often both their ends moved the same way.
+/// often both their ends moved the same way, and `mark_edges` how many edges may move against
+/// the way the edges of a flow go over the window.
 const AGAINST_SHARE: (u32, u32) = (1, 4);
 
 /// ... and at most this share of all flips were deep.
@@ -41,6 +42,18 @@ const DEEP_SHARE: (u32, u32) = (1, 4);
 /// A flip is deep when the nearer end of the stripe the pixel left is at least this share of
 /// that stripe's width, less one, away.
 const DEEP_PIXEL: (u32, u32) = (1, 4);
+
+/// A tile reads a turn, an agreement or stripes without ends when at least this share of its
+/// pattern pixels do, the share of [`MOVED_SHARE`].
+const READ_SHARE: (u32, u32) = MOVED_SHARE;
+
+/// The edges of a neighbourhood agree on a way when the square of the difference between those
+/// that moved forward and those that moved back is more than this many times their sum: the
+/// difference is more than three standard deviations of what edges that each move either way
+/// with equal chance give.
+// `docs/adr/0167-a-tile-is-changing-when-the-edges-of-its-neighbourhood-turn.md` has the
+// measurements with 2 and with 4.
+const AGREED_SQUARE: u64 = 9;
 
 /// What a tile's pattern did over the window.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -68,6 +81,123 @@ const RETURNED: usize = DEEP + 1;
 const BOTH_ENDS: usize = RETURNED + 1;
 const RESIZED: usize = BOTH_ENDS + 1;
 const COUNTERS: usize = RESIZED + 1;
+
+/// What the pixels of one tile saw and read at one frame.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+struct Seen {
+    /// The edges that moved, by [`edge_move`].
+    moves: [u32; EDGE_MOVES],
+    /// The pattern pixels whose stripe has an end in a tile that turned or agreed within the
+    /// window, by [`TURNED`] and [`AGREED`], and those whose stripe has no end in reach, by
+    /// [`ENDLESS`].
+    read: [u32; READINGS],
+}
+
+/// An edge moves forward or back along a direction.
+const WAYS: usize = 2;
+/// An edge rises from a dark to a light stripe along its line, or falls.
+const KINDS: usize = 2;
+/// Edges of either kind move either way.
+const MOVES_PER_DIRECTION: usize = KINDS * WAYS;
+/// The edge moves along each of the four directions.
+const EDGE_MOVES: usize = MOVES_PER_DIRECTION * DIRECTIONS.len();
+/// The moves of a flow: either way along each of the four directions, both kinds together.
+const FLOW_MOVES: usize = WAYS * DIRECTIONS.len();
+const TURNED: usize = 0;
+const AGREED: usize = 1;
+const MARKS: usize = AGREED + 1;
+const ENDLESS: usize = MARKS;
+const READINGS: usize = ENDLESS + 1;
+
+/// The entry of [`Seen::moves`] for an edge that rises from a dark to a light stripe along a
+/// line of `direction`, or falls, and moved forward along it, or back. Each direction counts
+/// apart: forward along the rows and forward along the diagonal from the top right to the
+/// bottom left point to opposite sides of the screen, so a pan across stripes whose pixels take
+/// either as their primary direction moves its edges forward along one and back along the other.
+fn edge_move(direction: usize, rising: bool, forward: bool) -> usize {
+    MOVES_PER_DIRECTION * direction + WAYS * usize::from(rising) + usize::from(forward)
+}
+
+impl Seen {
+    fn add(&mut self, new: &Self) {
+        for (sum, new) in self.moves.iter_mut().zip(new.moves) {
+            *sum += new;
+        }
+        for (sum, new) in self.read.iter_mut().zip(new.read) {
+            *sum += new;
+        }
+    }
+}
+
+/// One frame as the motion stage reads it.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Planes<'a> {
+    /// The frame map of the frame before.
+    pub(crate) before: Option<&'a [MapPixel]>,
+    /// The frame map of the frame.
+    pub(crate) now: &'a [MapPixel],
+    /// The pixels that came back after an absence.
+    pub(crate) returned: &'a [bool],
+    /// The width of the frame, in pixels.
+    pub(crate) width: usize,
+}
+
+/// What the tiles did up to the frame before, as the pixels of a frame read it.
+#[derive(Clone, Copy, Debug)]
+struct Marks<'a> {
+    /// Per tile, what [`readable`] gives.
+    tiles: &'a [u8],
+    /// The bits that any tile has, so that a frame in which no tile did a thing looks up no
+    /// tile for it.
+    any: u8,
+}
+
+/// The bit of [`readable`] for entry `kind` of a tile's marks.
+const fn bit(kind: usize) -> u8 {
+    1 << kind
+}
+
+/// What the pixels of frame `number`, whose window starts at frame `from`, read from a tile with
+/// the marks `marked`, as a bit per entry. The edges of a frame are counted with its pixels, so
+/// a pixel reads what the tiles did up to the frame before: a turn whose next frame lies in the
+/// window, and an agreement over the window of the frame before, which has its window in it
+/// already.
+fn readable(marked: [u32; MARKS], number: u32, from: u32) -> u8 {
+    let recent = |kind: usize| {
+        let at = marked[kind];
+        let from = if kind == AGREED { number } else { from };
+        at != 0 && at + 1 >= from
+    };
+    [TURNED, AGREED]
+        .into_iter()
+        .filter(|&kind| recent(kind))
+        .fold(0, |bits, kind| bits | bit(kind))
+}
+
+/// The tile of a pixel from two tables, so that the pixels of a frame look up tiles without a
+/// division: [`Tiles::of`] divides twice.
+#[derive(Debug)]
+struct TileOf {
+    /// Per column of the frame, its column of tiles.
+    column: Vec<usize>,
+    /// Per row of the frame, the first tile of its row of tiles.
+    row: Vec<usize>,
+}
+
+impl TileOf {
+    /// The tables for the tiles `tiles` of a frame of `width` by `height` pixels.
+    fn new(tiles: Tiles, width: usize, height: usize) -> Self {
+        Self {
+            column: (0..width).map(|column| tiles.of(column, 0)).collect(),
+            row: (0..height).map(|row| tiles.of(0, row)).collect(),
+        }
+    }
+
+    /// The tile that holds the pixel at `column` and `row`, as [`Tiles::of`] gives it.
+    fn of(&self, column: usize, row: usize) -> usize {
+        self.row[row] + self.column[column]
+    }
+}
 
 /// Whether a pixel is a pattern pixel in both frames, with the same primary direction, so its
 /// flips and stripe moves can be read from the two.
@@ -156,69 +286,172 @@ fn stripe_move(
     done
 }
 
+/// What one band of rows gives [`MotionWindow::push`]: per tile it reaches, the counters, the
+/// pattern pixels and what they saw and read.
+type OfBand = (BandTiles<Counters>, BandTiles<u32>, BandTiles<Seen>);
+
 /// Counts the pixels of the band that starts at row `first_row`, whose stripe moves so far are
-/// `pending`, as [`MotionWindow::push`] does for the frame: the counters and the pattern pixels
-/// of the tiles the band reaches.
+/// `pending`, as [`MotionWindow::push`] does for the frame.
 fn count_band(
-    before: Option<&[MapPixel]>,
-    now: &[MapPixel],
-    returned: &[bool],
-    width: usize,
+    planes: Planes<'_>,
+    marks: Marks<'_>,
     first_row: usize,
     pending: &mut [Pending],
     tiles: Tiles,
-) -> (BandTiles<Counters>, BandTiles<u32>) {
+    tile_of: &TileOf,
+) -> OfBand {
+    let Planes {
+        before,
+        now,
+        returned,
+        width,
+        ..
+    } = planes;
     let height = now.len() / width;
     let rows = pending.len() / width;
     let mut counters: BandTiles<Counters> = BandTiles::new(tiles, first_row, rows);
     let mut present = BandTiles::new(tiles, first_row, rows);
-    for (pixel, pending) in (first_row * width..).zip(pending.iter_mut()) {
-        let map = now[pixel];
-        let kept = before
-            .map(|before| before[pixel])
-            .filter(|&before| comparable(before, map) && before.light() == map.light());
-        if kept.is_none() {
-            *pending = [0; 2];
-        }
-        if map.pairs == 0 {
-            continue;
-        }
-        let (column, row) = (pixel % width, pixel / width);
-        *present.of(column, row) += 1;
-        let tile = counters.of(column, row);
-        if returned[pixel] {
-            tile[RETURNED] += 1;
-        }
-        if let Some(before) = kept {
+    let mut seen: BandTiles<Seen> = BandTiles::new(tiles, first_row, rows);
+    for (row, pending) in (first_row..).zip(pending.chunks_exact_mut(width)) {
+        for (column, pending) in pending.iter_mut().enumerate() {
+            let pixel = row * width + column;
+            let map = now[pixel];
+            let kept = before
+                .map(|before| before[pixel])
+                .filter(|&before| comparable(before, map) && before.light() == map.light());
+            if kept.is_none() {
+                *pending = [0; 2];
+            }
+            if map.pairs == 0 {
+                continue;
+            }
+            let own = tile_of.of(column, row);
+            *present.of_tile(own) += 1;
             let direction = map.primary();
             let along = DIRECTIONS[direction].along();
-            let outside = |steps: isize| {
-                sample(column, row, along, steps, width, height)
-                    .is_none_or(|other| now[other].pairs == 0)
-            };
-            let side = |back: bool| direction + if back { MOVED_BACK } else { MOVED_FORWARD };
-            match stripe_move(before, map, pending, outside) {
-                Some(StripeMove::BothEnds { back }) => {
-                    tile[side(back)] += 1;
-                    tile[BOTH_ENDS] += 1;
-                }
-                Some(StripeMove::OneEnd { back }) => tile[side(back)] += 1,
-                Some(StripeMove::Resized) => tile[RESIZED] += 1,
-                None => {}
+            let beside = |steps: isize| step(column, row, along, steps, width, height);
+            let at = |steps: isize| beside(steps).map(|(column, row)| row * width + column);
+            let tile_at = |steps: isize| beside(steps).map(|(column, row)| tile_of.of(column, row));
+            see(map, marks, kept, tile_at, seen.of_tile(own));
+            let tile = counters.of_tile(own);
+            if returned[pixel] {
+                tile[RETURNED] += 1;
             }
-            continue;
+            if let Some(before) = kept {
+                let outside = |steps: isize| at(steps).is_none_or(|other| now[other].pairs == 0);
+                let side = |back: bool| direction + if back { MOVED_BACK } else { MOVED_FORWARD };
+                match stripe_move(before, map, pending, outside) {
+                    Some(StripeMove::BothEnds { back }) => {
+                        tile[side(back)] += 1;
+                        tile[BOTH_ENDS] += 1;
+                    }
+                    Some(StripeMove::OneEnd { back }) => tile[side(back)] += 1,
+                    Some(StripeMove::Resized) => tile[RESIZED] += 1,
+                    None => {}
+                }
+                continue;
+            }
+            let Some((direction, back, forward, deep)) =
+                before.and_then(|before| flip(before[pixel], map))
+            else {
+                continue;
+            };
+            tile[FLIP] += 1;
+            tile[DEEP] += u32::from(deep);
+            tile[BACK + direction] += u32::from(back);
+            tile[FORWARD + direction] += u32::from(forward);
         }
-        let Some((direction, back, forward, deep)) =
-            before.and_then(|before| flip(before[pixel], map))
-        else {
-            continue;
-        };
-        tile[FLIP] += 1;
-        tile[DEEP] += u32::from(deep);
-        tile[BACK + direction] += u32::from(back);
-        tile[FORWARD + direction] += u32::from(forward);
     }
-    (counters, present)
+    (counters, present, seen)
+}
+
+/// Adds what a pattern pixel saw and reads to `seen`, the counts of its tile. `map` is the
+/// pixel's entry of the frame map in this frame, `kept` the entry in the frame before when it
+/// kept its polarity and direction, and `tile_at(steps)` the tile of the pixel `steps` samples
+/// along its line, if inside the frame.
+///
+/// A pixel that was the first or the last of its stripe and no longer is saw the edge there
+/// move away from it.
+///
+/// The pixel reads the tiles that hold the two ends of its stripe and the sample past each,
+/// because an edge is counted in the tile of the stripe that grew.
+fn see(
+    map: MapPixel,
+    marks: Marks<'_>,
+    kept: Option<MapPixel>,
+    tile_at: impl Fn(isize) -> Option<usize>,
+    seen: &mut Seen,
+) {
+    if let Some(before) = kept {
+        let direction = map.primary();
+        if before.to_start == 0 && map.to_start != 0 {
+            seen.moves[edge_move(direction, map.light(), false)] += 1;
+        }
+        if before.to_end == 0 && map.to_end != 0 {
+            seen.moves[edge_move(direction, !map.light(), true)] += 1;
+        }
+    }
+    let start = (map.to_start != OUT_OF_REACH).then(|| -isize::from(map.to_start));
+    let end = (map.to_end != OUT_OF_REACH).then(|| isize::from(map.to_end));
+    let ends = [
+        start,
+        start.map(|start| start - 1),
+        end,
+        end.map(|end| end + 1),
+    ];
+    if marks.any != 0 {
+        let read = ends
+            .into_iter()
+            .flatten()
+            .filter_map(&tile_at)
+            .fold(0, |read, tile| read | marks.tiles[tile]);
+        seen.read[TURNED] += u32::from(read & bit(TURNED) != 0);
+        seen.read[AGREED] += u32::from(read & bit(AGREED) != 0);
+    }
+    seen.read[ENDLESS] += u32::from(start.is_none() && end.is_none());
+}
+
+/// The edges of `moves` as a [`Flow`]. A flow counts both kinds together, so the window keeps
+/// only these.
+fn flow_of(moves: &Moves) -> Flow {
+    let mut flow = [0; FLOW_MOVES];
+    for direction in 0..DIRECTIONS.len() {
+        for forward in [false, true] {
+            flow[flow_move(direction, forward)] = moves[edge_move(direction, false, forward)]
+                + moves[edge_move(direction, true, forward)];
+        }
+    }
+    flow
+}
+
+/// The entry of a [`Flow`] for the edges that moved forward along `direction`, or back.
+fn flow_move(direction: usize, forward: bool) -> usize {
+    WAYS * direction + usize::from(forward)
+}
+
+/// Whether the edges of `flow` went one way along the direction that holds the most of them:
+/// they agree, and at most [`AGAINST_SHARE`] as many moved against the way as with it.
+fn went_one_way(flow: &Flow) -> bool {
+    let direction = first_largest(|direction| {
+        flow[flow_move(direction, false)] + flow[flow_move(direction, true)]
+    });
+    let (back, forward) = (
+        flow[flow_move(direction, false)],
+        flow[flow_move(direction, true)],
+    );
+    agreed_way(u64::from(back), u64::from(forward)).is_some()
+        && at_most(back.min(forward), AGAINST_SHARE, back.max(forward))
+}
+
+/// The way the edges of one sense agree on, 1 for forward and -1 for back, when `forward` of
+/// them moved forward and `back` of them back, see [`AGREED_SQUARE`].
+fn agreed_way(back: u64, forward: u64) -> Option<i8> {
+    let difference = back.abs_diff(forward);
+    (difference * difference > AGREED_SQUARE * (back + forward)).then_some(if forward > back {
+        1
+    } else {
+        -1
+    })
 }
 
 /// Adds the counters of `new` to `sum`.
@@ -228,80 +461,225 @@ fn add_counters(sum: &mut Counters, new: &Counters) {
     }
 }
 
-/// The counters of the frames of the last 0.5 s and their sums, per tile.
+/// One frame of the window: its number and what its pixels counted per tile.
+#[derive(Debug, Default)]
+struct WindowFrame {
+    number: u32,
+    counters: Vec<Counters>,
+    /// Per tile, the edges of its neighbourhood that moved at the frame, then its own.
+    flows: Vec<[Flow; 2]>,
+}
+
+/// The edges that moved, by [`edge_move`].
+type Moves = [u32; EDGE_MOVES];
+
+/// The edges that moved back and forward along each direction, rising and falling together, by
+/// [`flow_move`].
+type Flow = [u32; FLOW_MOVES];
+
+/// The way of the falling and of the rising edges, per direction.
+type Ways = [[i8; KINDS]; DIRECTIONS.len()];
+
+/// The counters of the frames of the last 0.5 s and their sums, per tile, and what the edges of
+/// each tile did so far.
 #[derive(Debug)]
 pub(crate) struct MotionWindow {
     tiles: Tiles,
-    /// The frames in the window, oldest first: frame number and counters per tile.
-    frames: VecDeque<(u32, Vec<Counters>)>,
+    /// The frames in the window, oldest first.
+    frames: VecDeque<WindowFrame>,
     sums: Vec<Counters>,
     /// The pattern pixels per tile at the newest frame.
     present: Vec<u32>,
-    /// Counter arrays of frames that left the window, for reuse.
-    spare: Vec<Vec<Counters>>,
+    /// What the pixels of each tile saw and read at the newest frame.
+    seen: Vec<Seen>,
+    /// Per tile, the sums of `seen` over the tile and its neighbours inside the frame.
+    around: Vec<Seen>,
+    /// Per tile, the edges that moved over the frames of the window: first those of its
+    /// neighbourhood, then its own.
+    moved: Vec<[Flow; 2]>,
+    /// Frames that left the window, for reuse.
+    spare: Vec<WindowFrame>,
     /// Per pixel, how far its stripe's ends moved since its last stripe move.
     pending: Vec<Pending>,
+    /// Per tile and direction, the way the rising and the falling edges of its neighbourhood
+    /// last agreed on along that direction: 1 forward, -1 back, 0 for none since the tile last
+    /// held no pattern pixel.
+    way: Vec<Ways>,
+    /// Per tile, the frame at which its edges last turned and last agreed on a way over the
+    /// window, by [`TURNED`] and [`AGREED`]; 0 for never.
+    marked: Vec<[u32; MARKS]>,
+    /// Per tile, what the pixels of the newest frame read from it, see [`readable`].
+    readable: Vec<u8>,
+    /// The tile of each pixel of the frame.
+    tile_of: TileOf,
 }
 
 impl MotionWindow {
-    pub(crate) fn new(tiles: Tiles, pixels: usize) -> Self {
+    /// A window for frames of `pixels` pixels in rows of `width`, with the tiles `tiles`.
+    pub(crate) fn new(tiles: Tiles, width: usize, pixels: usize) -> Self {
         Self {
             tiles,
             frames: VecDeque::new(),
             sums: vec![[0; COUNTERS]; tiles.count()],
             present: vec![0; tiles.count()],
+            seen: vec![Seen::default(); tiles.count()],
+            around: Vec::with_capacity(tiles.count()),
+            moved: vec![[[0; FLOW_MOVES]; 2]; tiles.count()],
             spare: Vec::new(),
             pending: vec![[0; 2]; pixels],
+            way: vec![[[0; KINDS]; DIRECTIONS.len()]; tiles.count()],
+            marked: vec![[0; MARKS]; tiles.count()],
+            readable: Vec::with_capacity(tiles.count()),
+            tile_of: TileOf::new(tiles, width, pixels / width),
         }
     }
 
-    /// Counts the flips of frame `number` against the frame before, `returned` being the pixels
-    /// that came back after an absence, and drops the frames older than `oldest` from the window.
-    /// The pixels are counted on the threads of `bands`, and the counts of the bands add up in
-    /// the order of the bands, so the result is the same on any number of threads.
-    #[expect(
-        clippy::too_many_arguments,
-        reason = "one step of the detector with its inputs; a struct would serve this call alone"
-    )]
-    pub(crate) fn push(
-        &mut self,
-        number: u32,
-        before: Option<&[MapPixel]>,
-        now: &[MapPixel],
-        returned: &[bool],
-        width: usize,
-        oldest: u32,
-        bands: &Bands,
-    ) {
-        while let Some(&(front, _)) = self.frames.front()
-            && front < oldest
-        {
-            let (_, counters) = self.frames.pop_front().expect("a front frame");
-            for (sum, old) in self.sums.iter_mut().zip(&counters) {
+    /// Counts the flips of frame `number`, whose planes are `planes`, against the frame before,
+    /// and drops the frames older than `oldest` from the window. The pixels are counted on the
+    /// threads of `bands`, and the counts of the bands add up in the order of the bands, so the
+    /// result is the same on any number of threads.
+    pub(crate) fn push(&mut self, number: u32, planes: Planes<'_>, oldest: u32, bands: &Bands) {
+        while let Some(front) = self.frames.pop_front_if(|front| front.number < oldest) {
+            for (sum, old) in self.sums.iter_mut().zip(&front.counters) {
                 for (sum, old) in sum.iter_mut().zip(old) {
                     *sum -= old;
                 }
             }
-            self.spare.push(counters);
+            for (sum, old) in self.moved.iter_mut().zip(&front.flows) {
+                for (sum, old) in sum.iter_mut().flatten().zip(old.iter().flatten()) {
+                    *sum -= old;
+                }
+            }
+            self.spare.push(front);
         }
-        let mut counters = self.spare.pop().unwrap_or_default();
-        counters.clear();
-        counters.resize(self.tiles.count(), [0; COUNTERS]);
+        let mut frame = self.spare.pop().unwrap_or_default();
+        frame.number = number;
+        frame.counters.clear();
+        frame.counters.resize(self.tiles.count(), [0; COUNTERS]);
         self.present.fill(0);
+        self.seen.fill(Seen::default());
         let tiles = self.tiles;
+        self.readable.clear();
+        self.readable.extend(
+            self.marked
+                .iter()
+                .map(|&marked| readable(marked, number, oldest)),
+        );
+        let marks = Marks {
+            tiles: &self.readable,
+            any: self.readable.iter().fold(0, |any, tile| any | tile),
+        };
+        let tile_of = &self.tile_of;
         let jobs = bands.of_mut(&mut self.pending).enumerate().collect();
         let of_bands = bands.run(jobs, |(band, pending)| {
-            let first_row = Bands::first_row(band);
-            count_band(before, now, returned, width, first_row, pending, tiles)
+            count_band(
+                planes,
+                marks,
+                Bands::first_row(band),
+                pending,
+                tiles,
+                tile_of,
+            )
         });
-        for (of_band_counters, of_band_present) in &of_bands {
-            of_band_counters.add_into(&mut counters, add_counters);
+        for (of_band_counters, of_band_present, of_band_seen) in &of_bands {
+            of_band_counters.add_into(&mut frame.counters, add_counters);
             of_band_present.add_into(&mut self.present, |sum, new| *sum += new);
+            of_band_seen.add_into(&mut self.seen, Seen::add);
         }
-        for (sum, new) in self.sums.iter_mut().zip(&counters) {
+        for (sum, new) in self.sums.iter_mut().zip(&frame.counters) {
             add_counters(sum, new);
         }
-        self.frames.push_back((number, counters));
+        self.sum_around(bands);
+        frame.flows.clear();
+        frame.flows.extend(
+            self.around
+                .iter()
+                .zip(&self.seen)
+                .map(|(around, alone)| [flow_of(&around.moves), flow_of(&alone.moves)]),
+        );
+        for (sum, new) in self.moved.iter_mut().zip(&frame.flows) {
+            for (sum, new) in sum.iter_mut().flatten().zip(new.iter().flatten()) {
+                *sum += new;
+            }
+        }
+        self.mark_edges(number);
+        self.frames.push_back(frame);
+    }
+
+    /// Adds up, per tile, what the tile and its neighbours inside the frame saw at the newest
+    /// frame, into `around`. The rows of tiles are summed on the threads of `bands`. Each sum
+    /// reads the three rows of tiles around its own and adds integers, so the result is the
+    /// same on any number of threads.
+    fn sum_around(&mut self, bands: &Bands) {
+        let Tiles { columns, rows, .. } = self.tiles;
+        let seen = &self.seen;
+        self.around.clear();
+        self.around.resize(seen.len(), Seen::default());
+        let jobs = Bands::of_grid_mut(&mut self.around, columns)
+            .enumerate()
+            .collect();
+        bands.run(jobs, |(band, around)| {
+            let of_rows = (Bands::first_row(band)..).zip(around.chunks_exact_mut(columns));
+            for (row, around) in of_rows {
+                for (column, sum) in around.iter_mut().enumerate() {
+                    for near_row in row.saturating_sub(1)..(row + 2).min(rows) {
+                        let near = &seen[near_row * columns..][..columns];
+                        for seen in &near[column.saturating_sub(1)..(column + 2).min(columns)] {
+                            sum.add(seen);
+                        }
+                    }
+                }
+            }
+        });
+    }
+
+    /// Marks the tiles whose edges turned at frame `number`: agreed on the way along a direction
+    /// against the one they last agreed on along it. Marks, too, the tiles whose edges, rising
+    /// and falling together, went one way over the frames of the window along the direction that
+    /// holds the most of them: a tile flows by the flips of the window, and a slow pan across
+    /// slanted stripes moves too few edges in one frame to agree. A pan moves both kinds of edge
+    /// the same way and few against it, the share a flowing tile's flips may go against their
+    /// direction. The edges that noise moves at still stripes agree over the many moves of a
+    /// window by a small majority.
+    ///
+    /// One edge that moves says little: noise and compression move the ends of still stripes
+    /// by a sample here and there. The rising edges of a tile and its neighbours are counted
+    /// together, and the falling ones, because a pattern that moves moves them the same way, and
+    /// one that changes width moves each kind its own way. Where parts of a pattern move
+    /// opposite ways inside one neighbourhood, its edges cancel, so the edges of the tile alone
+    /// count where those of the neighbourhood do not agree. The way has no time limit: a pattern
+    /// that moved one way and moves back later changed direction, however long it rested between
+    /// the two. A tile that holds no pattern pixel forgets its way, so that a pattern does not
+    /// turn against the pattern of another scene. See
+    /// `docs/adr/0167-a-tile-is-changing-when-the-edges-of-its-neighbourhood-turn.md`.
+    fn mark_edges(&mut self, number: u32) {
+        for tile in 0..self.tiles.count() {
+            if self.moved[tile].iter().any(went_one_way) {
+                self.marked[tile][AGREED] = number;
+            }
+            for direction in 0..DIRECTIONS.len() {
+                for (sense, rising) in [false, true].into_iter().enumerate() {
+                    let way_of = |moves: &Moves| {
+                        let of_kind =
+                            |forward: bool| u64::from(moves[edge_move(direction, rising, forward)]);
+                        agreed_way(of_kind(false), of_kind(true))
+                    };
+                    let at_frame =
+                        way_of(&self.around[tile].moves).or_else(|| way_of(&self.seen[tile].moves));
+                    let Some(way) = at_frame else {
+                        continue;
+                    };
+                    let last = &mut self.way[tile][direction][sense];
+                    if *last == -way {
+                        self.marked[tile][TURNED] = number;
+                    }
+                    *last = way;
+                }
+            }
+            if self.present[tile] == 0 {
+                self.way[tile] = [[0; KINDS]; DIRECTIONS.len()];
+            }
+        }
     }
 
     /// The class of every tile at the newest frame, into `out`.
@@ -310,16 +688,27 @@ impl MotionWindow {
         out.extend((0..self.tiles.count()).map(|tile| self.class(tile)));
     }
 
-    /// The class of `tile`: by its own flips, except that a tile is changing when its stripes
-    /// turn, and a flowing tile is changing when its flips and those of the tile its stripes
-    /// continue into go against each other.
+    /// The class of `tile`: by its own flips, except that
+    ///
+    /// * a tile is changing when its stripes turn, or when its pixels read that the edges of
+    ///   their stripes turned;
+    /// * a stationary tile is changing when the stripes of its pixels have no end in reach;
+    /// * a flowing tile is changing when its flips and those of the tile its stripes continue
+    ///   into go against each other, or when its pixels read no edges that agreed on a way over
+    ///   the window: the flips that noise causes at soft edges can have one side, and no edge
+    ///   moves with them.
     fn class(&self, tile: usize) -> Class {
         let sums = &self.sums[tile];
-        match classify(sums, self.present[tile]) {
-            Class::Stationary | Class::Flowing if stripes_turn(sums, self.present[tile]) => {
+        let present = self.present[tile];
+        let reads = |kind: usize| at_least(self.seen[tile].read[kind], READ_SHARE, present);
+        match classify(sums, present) {
+            Class::Stationary | Class::Flowing
+                if present > 0 && (stripes_turn(sums, present) || reads(TURNED)) =>
+            {
                 Class::Changing
             }
-            Class::Flowing if self.turns_against_ahead(tile) => Class::Changing,
+            Class::Stationary if present > 0 && reads(ENDLESS) => Class::Changing,
+            Class::Flowing if self.turns_against_ahead(tile) || !reads(AGREED) => Class::Changing,
             class => class,
         }
     }
@@ -352,23 +741,23 @@ impl MotionWindow {
     }
 }
 
-/// The pixel `steps` samples along a line of step `along` from the pixel at `column` and `row`,
-/// if it lies inside the frame.
-fn sample(
+/// The column and row of the pixel `steps` samples along a line of step `along` from the pixel at
+/// `column` and `row`, if it lies inside the frame.
+fn step(
     column: usize,
     row: usize,
     (across, down): (isize, isize),
     steps: isize,
     width: usize,
     height: usize,
-) -> Option<usize> {
+) -> Option<(usize, usize)> {
     let column = column
         .checked_add_signed(across * steps)
         .filter(|&column| column < width)?;
     let row = row
         .checked_add_signed(down * steps)
         .filter(|&row| row < height)?;
-    Some(row * width + column)
+    Some((column, row))
 }
 
 /// Whether the stripes of a tile moved to and fro: its flips and stripe moves together are at
@@ -460,11 +849,50 @@ mod tests {
     use core::num::NonZeroUsize;
 
     use super::{
-        BACK, BOTH_ENDS, Class, Counters, DEEP, FLIP, FORWARD, MOVED_BACK, MOVED_FORWARD,
-        MotionWindow, RESIZED, RETURNED, StripeMove, classify, flip, stripe_move,
+        AGREED, BACK, BOTH_ENDS, Class, Counters, DEEP, EDGE_MOVES, ENDLESS, FLIP, FORWARD, MARKS,
+        MOVED_BACK, MOVED_FORWARD, MotionWindow, Planes, RESIZED, RETURNED, StripeMove, TURNED,
+        TileOf, agreed_way, classify, edge_move, flip, flow_of, stripe_move,
     };
     use crate::bands::Bands;
     use crate::pattern::frame_map::{MapPixel, Tiles};
+    use crate::pattern::scan::Direction;
+
+    /// The direction the stripes of the test frames are found along.
+    const ROWS: usize = Direction::Rows.index();
+
+    #[test]
+    fn the_tables_give_the_tile_of_every_pixel() {
+        // Tiles of 3 and of 20 pixels do not divide a frame of 24 by 40 pixels.
+        let (width, height) = (24, 40);
+        for side in [3, 16, 20] {
+            let tiles = Tiles::new(side, width, height);
+            let tile_of = TileOf::new(tiles, width, height);
+            let pixels = (0..height).flat_map(|row| (0..width).map(move |column| (column, row)));
+            for (column, row) in pixels {
+                assert_eq!(
+                    tile_of.of(column, row),
+                    tiles.of(column, row),
+                    "tiles of {side}, column {column}, row {row}"
+                );
+            }
+        }
+        // Tiles of 20 pixels: two columns and two rows of them, the second column 4 pixels wide.
+        let tile_of = TileOf::new(Tiles::new(20, width, height), width, height);
+        let at = [
+            (0, 0),
+            (19, 19),
+            (20, 19),
+            (23, 0),
+            (19, 20),
+            (0, 39),
+            (20, 20),
+            (23, 39),
+        ];
+        assert_eq!(
+            at.map(|(column, row)| tile_of.of(column, row)),
+            [0, 0, 1, 1, 2, 2, 3, 3]
+        );
+    }
 
     #[test]
     fn the_window_is_the_same_on_any_number_of_threads() {
@@ -499,10 +927,16 @@ mod tests {
             let pushed = |threads: usize| {
                 let threads = NonZeroUsize::new(threads).expect("at least one thread");
                 let bands = Bands::with_threads(width, threads).expect("threads");
-                let mut window = MotionWindow::new(tiles, pixels);
+                let mut window = MotionWindow::new(tiles, width, pixels);
                 let mut before = None;
                 for (number, now) in (1..).zip(&frames) {
-                    window.push(number, before, now, &returned, width, 0, &bands);
+                    let planes = Planes {
+                        before,
+                        now,
+                        returned: &returned,
+                        width,
+                    };
+                    window.push(number, planes, 0, &bands);
                     before = Some(now.as_slice());
                 }
                 window
@@ -514,7 +948,8 @@ mod tests {
                     .iter()
                     .any(|sums| sums[FLIP] > 0 && sums[MOVED_BACK] > 0)
             );
-            let (_, counted) = on_one.frames.back().expect("the newest frame");
+            assert!(on_one.seen.iter().any(|seen| seen.moves != [0; EDGE_MOVES]));
+            let counted = &on_one.frames.back().expect("the newest frame").counters;
             for (tile, present, returned) in newest {
                 assert_eq!(
                     on_one.present[tile], present,
@@ -532,11 +967,13 @@ mod tests {
                     "tiles of {side}, {threads} threads"
                 );
                 assert_eq!(
-                    on_more.present, on_one.present,
+                    (&on_more.present, &on_more.pending),
+                    (&on_one.present, &on_one.pending),
                     "tiles of {side}, {threads} threads"
                 );
                 assert_eq!(
-                    on_more.pending, on_one.pending,
+                    (&on_more.seen, &on_more.way, &on_more.marked),
+                    (&on_one.seen, &on_one.way, &on_one.marked),
                     "tiles of {side}, {threads} threads"
                 );
             }
@@ -592,12 +1029,361 @@ mod tests {
     }
 
     /// A window over two tiles, one above the other, with the given sums and 100 pattern
-    /// pixels in each. [`sums`] counts the flips along columns, from the top down.
+    /// pixels in each, all of which read edges that agreed on a way, as those of a pattern that
+    /// moves do. [`sums`] counts the flips along columns, from the top down.
     fn two_tiles(top: Counters, bottom: Counters) -> MotionWindow {
-        let mut window = MotionWindow::new(Tiles::new(16, 16, 32), 16 * 32);
+        let mut window = MotionWindow::new(Tiles::new(16, 16, 32), 16, 16 * 32);
         window.sums = vec![top, bottom];
         window.present = vec![100, 100];
+        for seen in &mut window.seen {
+            seen.read[AGREED] = 100;
+        }
         window
+    }
+
+    /// The class of a tile with 100 pattern pixels and `sums`, of which `reading` read the
+    /// thing of entry `kind`, and all read agreeing edges unless `kind` is [`AGREED`].
+    fn class_reading(sums: Counters, kind: usize, reading: u32) -> Class {
+        let mut window = two_tiles(sums, self::sums(0, 0, 0, 0, 0));
+        window.seen[0].read[kind] = reading;
+        window.class(0)
+    }
+
+    #[test]
+    fn edges_agree_from_more_than_three_standard_deviations() {
+        // 16 edges of one tile line by line: 14 one way and 2 the other differ by 12, and 12
+        // squared is 144, 9 times 16. One more the main way is over it.
+        assert_eq!(agreed_way(2, 14), None);
+        assert_eq!(agreed_way(2, 15), Some(1));
+        assert_eq!(agreed_way(15, 2), Some(-1));
+        // Nine edges that all moved the same way differ by exactly three standard deviations,
+        // and ten by more.
+        assert_eq!(agreed_way(0, 9), None);
+        assert_eq!(agreed_way(0, 10), Some(1));
+        assert_eq!(agreed_way(0, 0), None);
+        // As many each way never agree, however many.
+        assert_eq!(agreed_way(5_000, 5_000), None);
+    }
+
+    #[test]
+    fn a_tile_is_changing_when_half_of_its_pixels_read_a_turn() {
+        let still = sums(0, 0, 0, 0, 0);
+        assert_eq!(class_reading(still, TURNED, 49), Class::Stationary);
+        assert_eq!(class_reading(still, TURNED, 50), Class::Changing);
+        let drift = sums(60, 60, 0, 0, 0);
+        assert_eq!(class_reading(drift, TURNED, 49), Class::Flowing);
+        assert_eq!(class_reading(drift, TURNED, 50), Class::Changing);
+    }
+
+    #[test]
+    fn a_flowing_tile_needs_half_of_its_pixels_to_read_edges_that_agree() {
+        // The flips of noise at soft edges can have one side, and no edge moves with them.
+        let drift = sums(60, 60, 0, 0, 0);
+        assert_eq!(class_reading(drift, AGREED, 50), Class::Flowing);
+        assert_eq!(class_reading(drift, AGREED, 49), Class::Changing);
+        // A tile that does not flow by its flips needs no agreement.
+        assert_eq!(
+            class_reading(sums(0, 0, 0, 0, 0), AGREED, 0),
+            Class::Stationary
+        );
+    }
+
+    #[test]
+    fn a_stationary_tile_is_changing_when_half_of_its_pixels_read_no_end() {
+        let still = sums(0, 0, 0, 0, 0);
+        assert_eq!(class_reading(still, ENDLESS, 49), Class::Stationary);
+        assert_eq!(class_reading(still, ENDLESS, 50), Class::Changing);
+        // A pattern that flows is judged by its edges.
+        let drift = sums(60, 60, 0, 0, 0);
+        assert_eq!(class_reading(drift, ENDLESS, 100), Class::Flowing);
+    }
+
+    /// The side of the frames of [`Stripes`], three tiles of 16 pixels, so the tile in the
+    /// middle has all eight neighbours.
+    const SIDE: usize = 48;
+
+    /// Upright stripes 8 pixels wide over a frame of [`SIDE`] pixels a side.
+    #[derive(Clone, Copy)]
+    struct Stripes {
+        /// The column at which a light stripe starts, for the rows above row `split` and for
+        /// the rows from there on.
+        starts: [usize; 2],
+        split: usize,
+        /// Whether the frame holds the pattern at all.
+        shown: bool,
+    }
+
+    /// Still stripes.
+    const STILL: Stripes = Stripes {
+        starts: [0, 0],
+        split: 24,
+        shown: true,
+    };
+
+    /// [`STILL`] moved forward by `pixels`.
+    fn moved(pixels: usize) -> Stripes {
+        Stripes {
+            starts: [pixels, pixels],
+            ..STILL
+        }
+    }
+
+    impl Stripes {
+        /// The frame map.
+        fn map(self) -> Vec<MapPixel> {
+            (0..SIDE * SIDE)
+                .map(|pixel| {
+                    if !self.shown {
+                        return MapPixel::with_pairs(0);
+                    }
+                    let start = self.starts[usize::from(pixel / SIDE >= self.split)];
+                    let along = (pixel % SIDE + 16 - start) % 16;
+                    let to_start = u8::try_from(along % 8).expect("below 8");
+                    MapPixel::on_stripe(along < 8, to_start, 7 - to_start)
+                })
+                .collect()
+        }
+    }
+
+    /// The window after `frames`, one tile of 16 pixels a side at a time, with every frame in
+    /// the window that started at most `reach` frames before the newest.
+    fn shown(frames: &[Stripes], reach: u32) -> MotionWindow {
+        let bands = Bands::new(SIDE);
+        let mut window = MotionWindow::new(Tiles::new(16, SIDE, SIDE), SIDE, SIDE * SIDE);
+        let maps: Vec<_> = frames.iter().map(|frame| frame.map()).collect();
+        let returned = vec![false; SIDE * SIDE];
+        let mut before = None;
+        for (number, now) in (1..).zip(&maps) {
+            let planes = Planes {
+                before,
+                now,
+                returned: &returned,
+                width: SIDE,
+            };
+            window.push(number, planes, number.saturating_sub(reach), &bands);
+            before = Some(now.as_slice());
+        }
+        window
+    }
+
+    /// The way the falling and the rising edges of each tile last agreed on along the rows.
+    fn along_rows(window: &MotionWindow) -> Vec<[i8; 2]> {
+        window.way.iter().map(|ways| ways[ROWS]).collect()
+    }
+
+    /// The classes of the nine tiles.
+    fn classes(window: &MotionWindow) -> Vec<Class> {
+        let mut classes = Vec::new();
+        window.classes(&mut classes);
+        classes
+    }
+
+    #[test]
+    fn edges_that_move_one_way_agree_and_those_that_move_back_turn() {
+        // Every edge moves forward by a pixel: the tile in the middle holds a rising and a
+        // falling edge on each of its 16 rows.
+        let forward = shown(&[STILL, moved(1)], 14);
+        assert_eq!(forward.seen[4].moves[edge_move(ROWS, true, true)], 16);
+        assert_eq!(forward.seen[4].moves[edge_move(ROWS, false, true)], 16);
+        assert_eq!(forward.seen[4].moves[edge_move(ROWS, true, false)], 0);
+        assert_eq!(along_rows(&forward), vec![[1, 1]; 9]);
+        assert_eq!(forward.marked, vec![[0, 2]; 9]);
+        // One move is no turn: a slow drift moves every edge one way.
+        let drifted = shown(&[STILL, moved(1), moved(1)], 14);
+        assert_eq!(classes(&drifted), vec![Class::Stationary; 9]);
+        assert_eq!(drifted.seen[4].read[AGREED], 256);
+        // The move back is one, and the pixels of the frame after read it. Over the window the
+        // two moves cancel, so the edges last agreed at frame 2.
+        let back = shown(&[STILL, moved(1), STILL, STILL], 14);
+        assert_eq!(along_rows(&back), vec![[-1, -1]; 9]);
+        assert_eq!(back.marked, vec![[3, 2]; 9]);
+        assert_eq!(back.seen[4].read[TURNED], 256);
+        assert_eq!(classes(&back), vec![Class::Changing; 9]);
+    }
+
+    #[test]
+    fn a_turn_is_read_while_the_frame_after_it_lies_in_the_window() {
+        let frames = |rest: usize| {
+            let mut frames = vec![STILL, moved(1), STILL];
+            frames.extend(vec![STILL; rest]);
+            frames
+        };
+        // The turn is at frame 3. With a window of 15 frames, frame 18 starts at frame 4.
+        assert_eq!(classes(&shown(&frames(15), 14)), vec![Class::Changing; 9]);
+        assert_eq!(classes(&shown(&frames(16), 14)), vec![Class::Stationary; 9]);
+    }
+
+    #[test]
+    fn edges_turn_however_long_they_rested() {
+        // 100 frames between the move and the move back, far more than the window.
+        let mut frames = vec![STILL, moved(1)];
+        frames.extend(vec![moved(1); 100]);
+        frames.extend([STILL, STILL]);
+        // The move back at frame 103 is alone in its window, also at frame 104.
+        let window = shown(&frames, 14);
+        assert_eq!(window.marked, vec![[103, 104]; 9]);
+        assert_eq!(classes(&window), vec![Class::Changing; 9]);
+    }
+
+    #[test]
+    fn edges_that_move_a_few_at_a_frame_agree_over_the_window() {
+        // In every frame one more row of the last row of tiles moves forward by a pixel, with
+        // the 3 rising and the 3 falling edges of its 48 pixels. More than 9 edges must move
+        // one way to agree, so no frame agrees on its own and no tile gets a way. Over 2 frames
+        // 12 edges moved in the neighbourhoods that span the 3 columns of tiles and hold that
+        // row: those of the tiles in the middle column of the last two rows.
+        let frames: Vec<_> = (0..=2)
+            .map(|rows| Stripes {
+                starts: [0, 1],
+                split: SIDE - rows,
+                ..STILL
+            })
+            .collect();
+        let after_one = shown(&frames[..2], 14);
+        assert_eq!(after_one.marked, vec![[0; MARKS]; 9]);
+        let after_two = shown(&frames, 14);
+        assert_eq!(along_rows(&after_two), vec![[0; 2]; 9]);
+        let agreed: Vec<_> = after_two
+            .marked
+            .iter()
+            .map(|marked| marked[AGREED])
+            .collect();
+        assert_eq!(agreed, [0, 0, 0, 0, 3, 0, 0, 3, 0]);
+        // A window of 1 frame holds 6 of the moves.
+        assert_eq!(shown(&frames, 0).marked, vec![[0; MARKS]; 9]);
+    }
+
+    #[test]
+    fn rising_and_falling_edges_agree_over_the_window_when_they_move_the_same_way() {
+        // What the window sums of the tile in the middle and its neighbourhood make of edges
+        // that moved, in the order falling back, falling forward, rising back, rising forward.
+        let agreed = |moves: [u32; 4]| {
+            let mut window = shown(&[STILL], 14);
+            let mut along = [0; EDGE_MOVES];
+            for ((rising, forward), count) in
+                [(false, false), (false, true), (true, false), (true, true)]
+                    .into_iter()
+                    .zip(moves)
+            {
+                along[edge_move(ROWS, rising, forward)] = count;
+            }
+            window.moved[4] = [flow_of(&along); 2];
+            window.mark_edges(2);
+            window.marked[4][AGREED]
+        };
+        // 10 edges one way agree and 9 do not, whatever their kind.
+        assert_eq!(agreed([0, 5, 0, 5]), 2);
+        assert_eq!(agreed([0, 5, 0, 4]), 0);
+        assert_eq!(agreed([10, 0, 0, 0]), 2);
+        // Rising edges that move one way and falling ones that move the other are stripes that
+        // change width, and no flow.
+        assert_eq!(agreed([0, 20, 20, 0]), 0);
+        // At most a quarter as many may move against the way as with it: 10 against 40, and not
+        // 11, though 40 against 11 agree by the sign test.
+        assert_eq!(agreed([0, 40, 10, 0]), 2);
+        assert_eq!(agreed([0, 40, 11, 0]), 0);
+        assert_eq!(agreed_way(11, 40), Some(1));
+    }
+
+    #[test]
+    fn edges_along_two_directions_count_apart() {
+        // A pan across stripes halfway between the rows and the diagonal from the top right to
+        // the bottom left: the pixels found along the rows see their edges move forward, those
+        // found along the diagonal see theirs move back, 10 of each kind along each.
+        let down_left = Direction::DownLeft.index();
+        let mut moves = [0; EDGE_MOVES];
+        for rising in [false, true] {
+            moves[edge_move(ROWS, rising, true)] = 10;
+            moves[edge_move(down_left, rising, false)] = 10;
+        }
+        let mut window = shown(&[STILL], 14);
+        window.moved[4] = [flow_of(&moves); 2];
+        window.around[4].moves = moves;
+        window.mark_edges(2);
+        // The edges went one way along the rows, which hold as many as the diagonal and come
+        // first, and each direction keeps its own way, so nothing turned.
+        assert_eq!(window.marked[4], [0, 2]);
+        assert_eq!(window.way[4][ROWS], [1, 1]);
+        assert_eq!(window.way[4][down_left], [-1, -1]);
+        // The same moves the next frame are no turn either.
+        window.mark_edges(3);
+        assert_eq!(window.marked[4], [0, 3]);
+    }
+
+    #[test]
+    fn a_tile_that_held_no_pattern_forgets_the_way_of_its_edges() {
+        // The pattern leaves for a frame between the two moves, as at a cut to another scene
+        // and back.
+        let gone = Stripes {
+            shown: false,
+            ..STILL
+        };
+        let window = shown(&[STILL, moved(1), gone, moved(1), STILL, STILL], 14);
+        assert_eq!(along_rows(&window), vec![[-1, -1]; 9]);
+        assert!(window.marked.iter().all(|marked| marked[TURNED] == 0));
+    }
+
+    #[test]
+    fn edges_that_move_opposite_ways_in_one_neighbourhood_do_not_agree() {
+        // The upper 24 rows of the frame move forward and the lower 24 back. The neighbours of
+        // the tile in the middle are the whole frame: as many edges each way, and the tile itself
+        // holds 8 rows of each half.
+        let apart = Stripes {
+            starts: [1, 15],
+            ..STILL
+        };
+        let window = shown(&[STILL, apart], 14);
+        assert_eq!(along_rows(&window)[4], [0, 0]);
+        // The tile above it counts rows 0 to 31, 24 of them forward, and the tile below it rows
+        // 16 to 47, 24 of them back.
+        assert_eq!(along_rows(&window)[1], [1, 1]);
+        assert_eq!(along_rows(&window)[7], [-1, -1]);
+    }
+
+    #[test]
+    fn the_edges_of_a_tile_alone_agree_where_its_neighbourhood_does_not() {
+        // The upper 16 rows move forward and the 32 below them back. The tile in the middle of
+        // the upper row counts rows 0 to 31 among its neighbours, 16 each way, and its own 16
+        // rows all moved forward.
+        let apart = Stripes {
+            starts: [1, 15],
+            split: 16,
+            ..STILL
+        };
+        let window = shown(&[STILL, apart], 14);
+        assert_eq!(along_rows(&window)[1], [1, 1]);
+        // The tile in the middle counts the whole frame, 32 of 48 rows back.
+        assert_eq!(along_rows(&window)[4], [-1, -1]);
+    }
+
+    #[test]
+    fn a_pixel_whose_stripe_has_no_end_in_reach_reads_no_end() {
+        // A frame of pixels that are all `to_start` and `to_end` samples from the ends of their
+        // stripe: what the tile in the middle read, and the classes.
+        let read = |to_start: u8, to_end: u8| {
+            let map = vec![MapPixel::on_stripe(true, to_start, to_end); SIDE * SIDE];
+            let returned = vec![false; SIDE * SIDE];
+            let mut window = MotionWindow::new(Tiles::new(16, SIDE, SIDE), SIDE, SIDE * SIDE);
+            let planes = Planes {
+                before: None,
+                now: &map,
+                returned: &returned,
+                width: SIDE,
+            };
+            window.push(1, planes, 0, &Bands::new(SIDE));
+            (window.seen[4].read[ENDLESS], classes(&window))
+        };
+        // 255 samples from either end is out of reach, 254 from one of them is not.
+        assert_eq!(read(255, 255), (256, vec![Class::Changing; 9]));
+        assert_eq!(read(254, 255), (0, vec![Class::Stationary; 9]));
+        assert_eq!(read(255, 254), (0, vec![Class::Stationary; 9]));
+    }
+
+    #[test]
+    fn a_tile_without_pattern_pixels_is_stationary_whatever_was_read() {
+        let mut window = two_tiles(sums(0, 0, 0, 0, 0), sums(0, 0, 0, 0, 0));
+        window.present = vec![0, 100];
+        assert_eq!(window.class(0), Class::Stationary);
     }
 
     #[test]

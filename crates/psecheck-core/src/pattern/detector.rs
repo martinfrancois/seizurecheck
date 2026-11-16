@@ -9,7 +9,7 @@
 use super::area::{self, AreaScratch, FramePatterns};
 use super::band::Band;
 use super::frame_map::{self, Dropped, MapPixel, MapRule, TileRole, Tiles};
-use super::motion::{Class, MotionWindow};
+use super::motion::{Class, MotionWindow, Planes};
 use super::scan::{Chains, Staging};
 use super::timeline::Timeline;
 use crate::bands::Bands;
@@ -92,7 +92,7 @@ impl PatternDetector {
             first: vec![0; pixels],
             last: vec![0; pixels],
             returned: vec![false; pixels],
-            motion: MotionWindow::new(tiles, pixels),
+            motion: MotionWindow::new(tiles, width, pixels),
             classes: Vec::new(),
             pending: None,
             area: AreaScratch::default(),
@@ -166,15 +166,13 @@ impl PatternDetector {
             }
         });
         let window_from = timeline.oldest_within(number, super::motion::WINDOW);
-        self.motion.push(
-            number,
-            has_before.then_some(self.before.as_slice()),
-            &self.map,
-            &self.returned,
-            self.width,
-            window_from,
-            bands,
-        );
+        let planes = Planes {
+            before: has_before.then_some(self.before.as_slice()),
+            now: &self.map,
+            returned: &self.returned,
+            width: self.width,
+        };
+        self.motion.push(number, planes, window_from, bands);
         self.motion.classes(&mut self.classes);
         self.pending = Some(Pending { number, dropped });
     }

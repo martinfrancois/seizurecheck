@@ -724,3 +724,112 @@ frames minus a run of 10, divided by 30. The peak memory is that of the run of 4
 SDR video has two photometric models where sRGB content has one, so it keeps 16 bytes per pixel
 more against 11, which is the 31 MiB against 22. The figures of the sections above come from
 builds before this change.
+
+### The motion stage reads the edges of each tile's neighbourhood
+
+[ADR 0167](adr/0167-a-tile-is-changing-when-the-edges-of-its-neighbourhood-turn.md) gives every
+pattern pixel more to do: it counts the moves of the edges at its stripe's ends and reads what
+the tiles at the ends of its stripe did. Per tile and frame the stage sums the counts of each
+neighbourhood and tests them.
+
+The first build did that the plain way, and it also read the level of the stripes at their
+centres, which the review took out again (ADR 0167, "The level of the stripes that was not
+adopted"). It failed `cargo xtask benchmark` against `main` at 237da41, three rounds at a load
+of 21 before and 15 after:
+
+| Measurement | Threads | `main` | First build | Of `main` |
+| --- | --- | --- | --- | --- |
+| `pattern_speed`, stripes, period 20 pixels | 1 | 86.3 ms | 187.8 ms | 218% |
+| `analysis_speed`, all six, SDR video, pan | 1 | 446.5 ms | 586.0 ms | 131% |
+| `analysis_speed`, all six, SDR video, pan | 4 | 138.8 ms | 178.7 ms | 129% |
+| `pattern_speed`, uniform grey | 1 | 44.7 ms | 45.4 ms | 102% |
+| `pattern_speed`, binary noise per pixel | 1 | 157.3 ms | 156.6 ms | 100% |
+
+Four steps got most of it back. None changes a result: the reports of every build below are the
+same byte for byte. The builds of this list still read the level of the stripes.
+
+1. A byte per tile says what a pixel reads from it, a pixel reads its four tiles once for a turn
+   and an agreement together, and when no tile of the frame has a bit, no pixel looks a tile up
+   for it. A still pattern then looks up nothing.
+2. The tile of a sample comes from two tables, one per column and one per row of the frame, in
+   place of two divisions by the tile side.
+3. The tile of the pixel itself comes from the same tables, once for its three counts, and the
+   band is read by rows and columns without a division by the width.
+4. The sums over each tile's neighbourhood are made once per frame from rows and columns of
+   tiles, on the bands, in place of nine neighbours found by division for each sum.
+
+The `psecheck` command under ITU-R BT.1702-3 alone, on one thread kept on one performance core,
+user CPU time for 60 frames of 1920 by 1080 in which stripes with a period of 20 pixels pan by 2
+pixels a frame over the whole frame, each build in turn per round, at a load of 8 to 17:
+
+| Build | Round 1 | Round 2 | Round 3 |
+| --- | --- | --- | --- |
+| `main` | 6.99 s | 8.94 s | 9.43 s |
+| first build | 12.06 s | 15.17 s | 15.36 s |
+| with step 1 | 11.05 s | 12.53 s | 12.95 s |
+| with steps 1 and 2 | 10.67 s | 10.53 s | 12.21 s |
+| with steps 1 to 3 | 9.91 s | 10.31 s | 11.61 s |
+| with all four | 9.72 s | 9.96 s | 10.34 s |
+
+The load rose during round 1, so its later builds ran slower than its first. Step 4 shows in
+the wall time on many threads, because the sums per tile run on the analysis thread: the
+command with all six rule sets on 24 threads, three rounds in turn at a load of 18 to 20, took
+9.8 to 10.6 s on the fast cuts clip on `main`, 11.1 to 11.4 s with steps 1 to 3 and 9.7 to
+10.5 s with all four.
+
+#### The rule as adopted
+
+The measurements below are of the code of ADR 0167, without the level of the stripes and with
+the edges counted per scan direction, against `main` at 8af6c8d, release builds of both, each in
+turn per round.
+
+The `psecheck` command as above, on three clips of 60 frames at 1920 by 1080, the fastest of
+three or four rounds:
+
+| Clip | `main` | ADR 0167 | More than `main` |
+| --- | --- | --- | --- |
+| stripes of 20 pixels that pan by 2 pixels a frame over the whole frame | 5.07 s | 5.67 s | 12% |
+| stripes of 20 pixels that move to and fro by 3 pixels over the whole frame | 4.94 s | 5.45 s | 10% |
+| still stripes of 20 pixels over 30.6% of the frame | 3.35 s | 3.32 s | none |
+
+`cargo xtask benchmark`, three rounds at a load of 2 to 4:
+
+| Example | Arguments | Threads | `main`, ms per frame | ADR 0167, ms per frame | Of `main` |
+| --- | --- | --- | --- | --- | --- |
+| analysis_speed | all six --content sRGB --picture still | 1 | 75.4 | 76.2 | 101% |
+| analysis_speed | all six --content sRGB --picture flashing | 1 | 172.9 | 175.0 | 101% |
+| analysis_speed | all six --content SDR video --picture pan | 1 | 264.8 | 279.3 | 105% |
+| analysis_speed | all six --content PQ 10 bit --picture flashing red | 1 | 274.1 | 279.4 | 102% |
+| analysis_speed | all six --content sRGB --picture still | 4 | 29.8 | 30.3 | 102% |
+| analysis_speed | all six --content SDR video --picture pan | 4 | 113.3 | 122.7 | 108% |
+| pattern_speed | --picture uniform grey | 1 | 28.7 | 30.0 | 105% |
+| pattern_speed | --picture stripes, period 20 pixels | 1 | 64.7 | 64.6 | 100% |
+| pattern_speed | --picture binary noise per pixel | 1 | 125.5 | 126.3 | 101% |
+| pattern_speed | --picture binary noise per pixel | 4 | 42.2 | 43.0 | 102% |
+
+The command with all six rule sets on 24 threads, on four clips of the real footage, two to four
+rounds each and one of the forest clip, at a load of 2 to 23. Wall time and CPU time of all
+threads are the fastest round, the memory the highest:
+
+| Clip | Wall time, `main` against ADR 0167 | CPU time | Peak memory |
+| --- | --- | --- | --- |
+| fast cuts, 1920 by 1080, 30 fps | 9.3 s against 10.2 s | 127.7 s against 134.0 s | 1,132 against 1,105 MiB |
+| fade to black, 1920 by 1080, 30 fps | 9.4 s against 10.5 s | 126.2 s against 135.9 s | 1,271 against 1,243 MiB |
+| meadow, 1920 by 1080, 60 fps | 20.3 s against 21.8 s | 283.2 s against 289.0 s | 1,303 against 1,299 MiB |
+| forest, 3840 by 2160, 60 fps | 73.6 s against 87.0 s | 1,003.3 s against 1,049.7 s | 4,929 against 4,784 MiB |
+
+On footage the CPU time grows by 2% to 8% and the wall time by 7% to 18%, and the verdicts are
+the same. The wall time grows more than the CPU time because the work per tile of the motion
+stage, the sign tests and the sums over the window, runs on one thread while the others wait.
+Counting the edges per scan direction is about half of it: on the fast cuts, in both orders,
+the rule with the directions added together took 9.8 s and 138.4 s, this one 10.3 s and
+139.3 s, and `main` 9.3 s and 132.9 s. The peak memory is no higher than that of `main`: the
+window keeps 16 edge moves per tile and frame, those back and forward along each direction with
+both kinds together, which is all a flow reads. Keeping all 32 raised the meadow clip by 40 MiB.
+Skipping the sign tests of tiles whose neighbourhood moved no edge was measured and made no
+difference.
+
+What is left is the cost per pattern pixel of a pattern that moves, four tiles to look up where
+all pixels of one stripe on one scan line read the same four, and the work per tile on one
+thread.
+[Issue 164](https://github.com/martinfrancois/psecheck/issues/164) has both.

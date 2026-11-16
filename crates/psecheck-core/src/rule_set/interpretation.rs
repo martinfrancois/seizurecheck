@@ -592,6 +592,8 @@ const ADR_0098: &str =
     "docs/adr/0098-a-pattern-counts-once-it-has-been-on-screen-for-half-a-second.md";
 const ADR_0099: &str = "docs/adr/0099-pattern-area-is-the-pixels-of-one-connected-pattern.md";
 const ADR_0100: &str = "docs/adr/0100-pattern-motion-classes-from-polarity-flips.md";
+const ADR_0167: &str =
+    "docs/adr/0167-a-tile-is-changing-when-the-edges-of-its-neighbourhood-turn.md";
 const ADR_0175: &str =
     "docs/adr/0175-a-tile-at-the-edge-of-a-pattern-counts-toward-the-pattern-next-to-it.md";
 const ADR_0176: &str = "docs/adr/0176-a-flip-that-keeps-its-stripe-s-ends-is-a-reversal.md";
@@ -880,6 +882,17 @@ pub(super) const A_TILE_WHOSE_STRIPES_MOVE_TO_AND_FRO_IS_CHANGING: Interpretatio
         applies_to: Findings::PATTERNS,
     };
 
+pub(super) const A_TILE_IS_CHANGING_WHEN_THE_EDGES_OF_ITS_NEIGHBOURHOOD_TURN: Interpretation =
+    Interpretation {
+        id: "a-tile-is-changing-when-the-edges-of-its-neighbourhood-turn",
+        summary: "A tile is changing when the edges of its stripes moved one way and later the other, each time together with the edges around them, when its stripes have no end nearer than 255 samples, or when its flips have a side and no edges moved with them.",
+        applied_reading: "a tile is changing when the edges of its neighbourhood turn, when its stripes have no end in reach, or when its flips have a side and no edges moved with them",
+        record: ADR_0167,
+        relied_on: ReliedOn::Always,
+        lenient: Lenient::NeedsASecondStage(Stage::PatternCheck),
+        applies_to: Findings::PATTERNS,
+    };
+
 /// The interpretations of a pattern rule whose text states neither the time on screen nor the
 /// exemption of checkerboards: ITU-R and Ofcom.
 pub(super) const PATTERN_INTERPRETATIONS: &[Interpretation] = &[
@@ -908,4 +921,5 @@ pub(super) const PATTERN_INTERPRETATIONS: &[Interpretation] = &[
     A_FLIP_THAT_KEEPS_BOTH_STRIPE_ENDS_IS_DEEP,
     AN_END_TILE_IS_JUDGED_WITH_THE_TILE_AHEAD,
     A_TILE_WHOSE_STRIPES_MOVE_TO_AND_FRO_IS_CHANGING,
+    A_TILE_IS_CHANGING_WHEN_THE_EDGES_OF_ITS_NEIGHBOURHOOD_TURN,
 ];

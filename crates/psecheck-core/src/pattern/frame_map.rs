@@ -36,9 +36,10 @@ pub(crate) struct MapPixel {
     /// Bits 0 and 1: the primary direction. Bit 2: the pixel's stripe is light in it. Bit 3:
     /// its chain is even.
     flags: u8,
-    /// The distance to the first sample of the pixel's stripe in the primary direction.
+    /// The distance to the first sample of the pixel's stripe in the primary direction,
+    /// [`OUT_OF_REACH`](super::scan::OUT_OF_REACH) when it is that far or farther.
     pub(crate) to_start: u8,
-    /// The distance to the last sample of that stripe.
+    /// The distance to the last sample of that stripe, the same way.
     pub(crate) to_end: u8,
     /// The primary direction's mean period in 1/16 pixel.
     pub(crate) period: u16,
@@ -197,7 +198,12 @@ impl<T: Clone + Default> BandTiles<T> {
 
     /// The value of the tile that holds the pixel at `column` and `row`.
     pub(crate) fn of(&mut self, column: usize, row: usize) -> &mut T {
-        &mut self.values[self.tiles.of(column, row) - self.first]
+        self.of_tile(self.tiles.of(column, row))
+    }
+
+    /// The value of `tile`, which the band reaches.
+    pub(crate) fn of_tile(&mut self, tile: usize) -> &mut T {
+        &mut self.values[tile - self.first]
     }
 
     /// Adds the values to `sums`, which holds a value per tile of the frame, with `add`. A tile

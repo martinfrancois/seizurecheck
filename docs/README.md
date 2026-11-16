@@ -147,7 +147,7 @@ How regular patterns are measured, summed up in the [pattern model](architecture
 - [ADR 0097](adr/0097-checkerboards-are-not-counted.md): checkerboards are not counted
 - [ADR 0098](adr/0098-a-pattern-counts-once-it-has-been-on-screen-for-half-a-second.md): a pattern counts after half a second on screen
 - [ADR 0099](adr/0099-pattern-area-is-the-pixels-of-one-connected-pattern.md): pattern area is the pixels of one connected pattern, narrowed by ADR 0175
-- [ADR 0100](adr/0100-pattern-motion-classes-from-polarity-flips.md): stationary, changing and flowing patterns
+- [ADR 0100](adr/0100-pattern-motion-classes-from-polarity-flips.md): stationary, changing and flowing patterns, narrowed by ADR 0176, ADR 0177, ADR 0179 and ADR 0167
 - [ADR 0116](adr/0116-a-short-pattern-is-one-that-left-before-its-time-on-screen.md): a short pattern is one that left before its time on screen
 - [ADR 0117](adr/0117-turning-patterns-and-pans-across-unequal-stripes-stay-partly-changing.md): turning patterns and pans across unequal stripes stay partly changing, narrowed by ADR 0175
 - [ADR 0126](adr/0126-the-pattern-scan-hands-out-16-lines-of-a-direction-at-a-time.md): the
@@ -162,6 +162,11 @@ How regular patterns are measured, summed up in the [pattern model](architecture
 - [ADR 0179](adr/0179-a-tile-whose-stripes-move-to-and-fro-is-changing.md): a
   tile whose stripes move to and fro is changing, so an oscillating pattern is changing
   whatever the width of its stripes
+- [ADR 0180](adr/0180-changing-unless-shown-still-is-not-adopted.md): calling a tile changing
+  unless it is shown still is not adopted, with the counts of still patterns it fails
+- [ADR 0167](adr/0167-a-tile-is-changing-when-the-edges-of-its-neighbourhood-turn.md): a tile
+  is changing when the edges of its neighbourhood turn, and flows only with edges that agree,
+  so slow oscillations, zooms and stripes that change width are changing
 
 The program:
 

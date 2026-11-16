@@ -83,6 +83,12 @@ const REGULARITY_TOLERANCE: (usize, usize) = (3, 8);
 /// one. The flag is reported and changes no verdict.
 const EVEN_TOLERANCE: (usize, usize) = (1, 8);
 
+/// The distance to an end of a stripe that is this many samples away or farther: a distance
+/// takes one byte, so a sample that far from an end does not know where the end is. The motion
+/// stage counts a pixel with both ends out of reach as changing, an interpretation that
+/// `docs/adr/0167-a-tile-is-changing-when-the-edges-of-its-neighbourhood-turn.md` records.
+pub(crate) const OUT_OF_REACH: u8 = u8::MAX;
+
 /// What a chain writes to one sample of its line.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) struct ChainSample {
@@ -90,9 +96,9 @@ pub(crate) struct ChainSample {
     pub(crate) pairs: u8,
     /// Bit 0: the sample's stripe is light. Bit 1: the chain is even.
     flags: u8,
-    /// The distance to the first sample of the sample's stripe, at most 255.
+    /// The distance to the first sample of the sample's stripe, at most [`OUT_OF_REACH`].
     pub(crate) to_start: u8,
-    /// The distance to the last sample of the sample's stripe, at most 255.
+    /// The distance to the last sample of the sample's stripe, at most [`OUT_OF_REACH`].
     pub(crate) to_end: u8,
     /// The chain's mean period in 1/16 pixel, rounded down, at most 65,535.
     pub(crate) period: u16,
@@ -300,8 +306,8 @@ fn keep(edges: &[Edge], start: usize, end: usize, limits: ChainLimits, out: &mut
                 *sample = ChainSample {
                     pairs,
                     flags,
-                    to_start: u8::try_from(offset).unwrap_or(u8::MAX),
-                    to_end: u8::try_from(to - 1 - from - offset).unwrap_or(u8::MAX),
+                    to_start: u8::try_from(offset).unwrap_or(OUT_OF_REACH),
+                    to_end: u8::try_from(to - 1 - from - offset).unwrap_or(OUT_OF_REACH),
                     period,
                 };
             }

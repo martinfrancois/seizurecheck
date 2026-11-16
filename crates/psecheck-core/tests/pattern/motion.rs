@@ -8,11 +8,10 @@
 
 use psecheck_core::analysis::Analysis;
 use psecheck_core::pattern::PatternKind;
-use psecheck_core::pattern::PatternWarningKind::FlowingPattern;
 use psecheck_testgen::pattern::{Motion, Pattern, Shape};
 
 use crate::support::{
-    ALL_FAIL, ALL_PASS, Found, Layered, Verdicts, WITH_A_PATTERN_RULE, drawn, found, layer,
+    ALL_FAIL, ALL_PASS, Found, Layered, Verdicts, WITH_A_PATTERN_RULE, drawn, flowing, found, layer,
 };
 
 /// The kind of each pattern failure under ITU-R and the largest share of the frame it covered,
@@ -30,14 +29,6 @@ fn failed_shares(analysis: &Analysis) -> Vec<(PatternKind, u64)> {
             )
         })
         .collect()
-}
-
-/// A pass of every rule set with the warning for a flowing pattern under each.
-fn flowing() -> Found {
-    Found {
-        verdicts: ALL_PASS,
-        warnings: core::array::from_fn(|_| vec![FlowingPattern]),
-    }
 }
 
 #[test]
@@ -147,6 +138,36 @@ const ONE_PERIOD_A_SECOND: Motion = Motion::Drift { num: 6, den: 5 };
 fn a_pan_across_a_fence_of_equal_boards_and_gaps_flows() {
     assert_eq!(found(&fence(18, None)).verdicts, ALL_FAIL);
     assert_eq!(found(&fence(18, Some(ONE_PERIOD_A_SECOND))), flowing());
+}
+
+/// Stripes with a period of 12 pixels whose normal points along `(a, b)`, over the whole frame
+/// for 45 frames, that pan by one pixel a frame.
+fn slanted_pan(a: i64, b: i64) -> Found {
+    let stripes = Pattern::Stripes {
+        a,
+        b,
+        period: 12 * 1_024,
+        duty: 6 * 1_024,
+        light: 255,
+        dark: 0,
+        wave: None,
+    };
+    let motion = Motion::Drift { num: 1_024, den: 1 };
+    found(
+        &Layered::hd(45, vec![layer(stripes, Shape::Full, Some(motion))])
+            .analysis(&WITH_A_PATTERN_RULE),
+    )
+}
+
+#[test]
+fn a_pan_across_stripes_halfway_between_two_scan_directions_flows() {
+    // Stripes turned by 22.5 degrees lie halfway between the rows and a diagonal, so their
+    // pixels take either as their primary direction. A pan moves their edges forward along the
+    // rows and back along the diagonal from the top right to the bottom left, and both ways at
+    // once say nothing about where the pattern goes. The mirror image, between the rows and the
+    // other diagonal, moves its edges forward along both.
+    assert_eq!(slanted_pan(946, -392), flowing());
+    assert_eq!(slanted_pan(946, 392), flowing());
 }
 
 #[test]

@@ -8,6 +8,15 @@ informed: [martinfrancois, Future maintainers and coding agents working on this 
 
 # A pattern is stationary, changing or flowing by the polarity flips of its pixels
 
+Narrowed by [ADR 0176](0176-a-flip-that-keeps-its-stripe-s-ends-is-a-reversal.md),
+[ADR 0177](0177-an-end-tile-of-a-pattern-is-judged-with-the-tile-its-stripes-continue-into.md),
+[ADR 0179](0179-a-tile-whose-stripes-move-to-and-fro-is-changing.md) and
+[ADR 0167](0167-a-tile-is-changing-when-the-edges-of-its-neighbourhood-turn.md): a flip that
+keeps both ends of its stripe is deep, a flowing tile is judged once more with the tile its
+stripes continue into, and a tile that is stationary or flowing by its flips is changing when
+its stripes or the edges around them turn or its stripes have no end in reach, and flows only
+when edges move with its flips.
+
 ## Context and Problem Statement
 
 The texts treat a pattern by how it moves (Ofcom Annex 1, paragraphs 5 and 5.1; ITU-R
