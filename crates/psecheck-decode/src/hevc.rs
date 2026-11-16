@@ -19,7 +19,7 @@
 
 use std::collections::HashMap;
 
-use crate::alternative_transfer::{self, Scope, Transfers};
+use crate::alternative_transfer::{self, Transfers};
 use crate::colour_descriptions::{self, Description, Descriptions, Mixed};
 use crate::h264::{Bits, split_at_start_codes, split_length, units, without_emulation_prevention};
 
@@ -83,7 +83,7 @@ impl ColourDescriptions {
             sequence_sets: HashMap::new(),
             picture_sets: HashMap::new(),
             descriptions: Descriptions::new("HEVC", colour_descriptions::SEQUENCE_PARAMETER_SETS),
-            transfers: Transfers::new("HEVC", Scope::Sequence),
+            transfers: Transfers::new("HEVC"),
             picture_read: false,
             after_end: false,
         };
@@ -130,7 +130,6 @@ impl ColourDescriptions {
     /// one before, reaches a set that describes the colours in another way than the first.
     pub(crate) fn packet(&mut self, data: &[u8]) -> Result<(), Mixed> {
         let size = self.length_size;
-        self.transfers.packet();
         if size == 0 {
             units(data, split_at_start_codes).for_each(|unit| self.unit(unit, false));
         } else {
@@ -622,7 +621,6 @@ mod tests {
     /// The error of a coded video sequence without the HLG message after one with it.
     const MISSING: alternative_transfer::Mixed = alternative_transfer::Mixed::Missing {
         codec: "HEVC",
-        scope: alternative_transfer::Scope::Sequence,
         value: 18,
     };
 

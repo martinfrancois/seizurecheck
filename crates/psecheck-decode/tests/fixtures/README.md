@@ -109,10 +109,15 @@ names the image by its digest and the version of the FFmpeg package. It works in
    state BT.2020, as HLG broadcasts do. `hevc-hlg-message-every-sequence.mp4`, from x265 with a
    key frame every third frame, has it before each key frame, and
    `h264-hlg-message-every-packet.mkv`, from x264 where every frame is a key frame, before each
-   frame; both are read as HLG. `unproven-h264-hlg-message-in-key-frames.mkv`, from x264 with a
-   key frame every third frame, has it on key frames alone. The `.hevc` joins put a stream with
-   the message beside one without it, in both orders, beside one with the message of PQ, and
-   beside itself in `transfer-message-twice.hevc`.
+   frame. `h264-hlg-message-in-key-frames.mkv`, from x264 with a key frame every third frame, has
+   it on key frames alone, and `h264-hlg-message-in-key-frames-of-two-slices.mkv` too, with two
+   slices to a picture. All four are read as HLG. The `.hevc` joins put a stream with the
+   message beside one without it, in both orders, beside one with the message of PQ, and beside
+   itself in `transfer-message-twice.hevc`. The `.h264` joins do the same with x264 streams with
+   a key frame every third frame, and
+   `unproven-h264-unspecified-transfer-message-after-hlg.h264` puts the HLG stream before a copy
+   whose message says 2, unspecified, as
+   `unproven-unspecified-transfer-message-after-hlg.hevc` does with an x265 stream.
    Four more Matroska files come from `generate.sh`. Two cut what FFmpeg reads one packet at a time:
    `unproven-start-code-cut-between-two-packets` cuts the last sequence header of
    `mpeg1-joined.m1v` after its prefix, and `unproven-picture-cut-before-its-first-slice`

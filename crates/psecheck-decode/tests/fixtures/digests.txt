@@ -96,12 +96,15 @@ d2bcd1fc65469c5e97df4e86774d7ec827ea5721e548204812ee6d2496c76381  ffv1-untagged-
 475ae62e4cd1e4e8584abf0eb690029031c82700b367e15b140a45ef5a155460  h264-420-8-full-range.mp4
 8d78a784f8b3dada0472cdb65e078ded458a08585f35d3c7b6f9ad20f4c19064  h264-444-8.mkv
 b0959353d4dc1ffe35cef04a28ca0cff432b48a376ba4e395a5671a70e76809d  h264-hlg-message-every-packet.mkv
+86427cd8b92f0d34dc45151c2f1b122ee6cdcc9893747153a30f622ae89497d3  h264-hlg-message-in-key-frames-of-two-slices.mkv
+67d6e68173f15296ac2a8c09e3b9da5c6d94054860e0972f1ce0fafde38c9934  h264-hlg-message-in-key-frames.mkv
 5c3c46982f08e84b56f09b58c39bd70351bd4064a4bd7e8b26ee2f1522ca25ee  h264-new-parameter-sets.flv
 bbda0f1ca0197e85328bfa1bfb7c51996a7a55ec00c1a6b356cdab33edc7fd6e  h264-no-timestamps.h264
 c81e60990e6fd40d61fedeb9ac55c0d86a191153b5dcfd24aa3af90f7b6c92b1  h264-ntsc-1ms.mkv
 c81e60990e6fd40d61fedeb9ac55c0d86a191153b5dcfd24aa3af90f7b6c92b1  h264-ntsc.mp4
 5cbdbf5ec5fb837871e7f09ddbdf9f1988b0eaf58e5f92ff2f34b53e483065c9  h264-rotated-90-sar-4-3.mp4
 6a16d123351532d46487b6ad42e8c7f6543cf1e25755bf569d4ba47dae769422  h264-starts-without-idr.h264
+2f136a2f50f1ac247414ee4ede53cc6da863ec895d98d24057a1cd33e30d5969  h264-transfer-message-twice.h264
 9838882d7f8aaafe9f92f7a7a05188f6f2963c2e33ab915a21d8f552ae80ea19  h264-vfr.mkv
 d0d95c9971afd3353c5f5b48fc356eb69aaa6920453d3628d032d2dc32c35824  h264.flv
 3f1dd385246fbb8770ef8ac19e04edf9965195ced6e7068c6c138ac8e273d6fd  hevc-420-10-bt2020-pq.mkv
@@ -231,7 +234,10 @@ refused  unproven-extension-start-code-in-mpeg-1.m1v
 refused  unproven-field-picture.m2v
 refused  unproven-full-range-after-no-colour-description.h264
 refused  unproven-group-that-starts-with-a-p-picture.m2v
-refused  unproven-h264-hlg-message-in-key-frames.mkv
+refused  unproven-h264-no-transfer-message-after-one.h264
+refused  unproven-h264-other-transfer-message.h264
+refused  unproven-h264-transfer-message-after-none.h264
+refused  unproven-h264-unspecified-transfer-message-after-hlg.h264
 refused  unproven-low-delay-sequence-without-an-end-code.m2v
 refused  unproven-mpeg-1-sequence-after-mpeg-2-without-an-end-code.m2v
 refused  unproven-mpeg-2-configuration-for-an-mpeg-1-stream.mkv
@@ -263,6 +269,7 @@ refused  unproven-start-code-in-the-data-of-a-slice.m2v
 refused  unproven-theora-header-in-the-packets.ogv
 refused  unproven-transfer-message-after-none.hevc
 refused  unproven-two-frames-in-one-packet.mkv
+refused  unproven-unspecified-transfer-message-after-hlg.hevc
 refused  unproven-user-data-and-a-sequence-end-code-at-the-end.m2v
 refused  unproven-zeros-for-a-b-picture-before-a-cut-last-picture.m2v
 refused  unsupported-gbrpf32le.nut

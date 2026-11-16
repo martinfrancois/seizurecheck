@@ -1542,9 +1542,11 @@ joined bt709.mov bt601.mov "$media/colour-changes.mov"
 
 # --- Alternative transfer characteristics messages --------------------------------------------
 # docs/adr/0197-a-stream-gets-a-verdict-on-its-alternative-transfer-function-only-where-every-part-carries-it.md
-# has the rule these files test. An HLG broadcast states BT.2020 in its sets and HLG in this SEI
+# and docs/adr/0201-every-coded-video-sequence-carries-the-alternative-transfer-message-and-an-unspecified-one-counts.md
+# have the rule these files test. An HLG broadcast states BT.2020 in its sets and HLG in this SEI
 # message. x265 writes the message before every picture that can start a sequence, x264 before
-# every key frame. A key frame every third frame makes three sequences of nine frames.
+# every key frame, an IDR picture. A key frame every third frame makes three sequences of nine
+# frames.
 hlg_sets="$(tags tv bt2020 bt2020-10 bt2020nc)"
 x265_options=lossless=1:log-level=error:info=0:keyint=3:min-keyint=3:scenecut=0
 x264_options=keyint=3:min-keyint=3:scenecut=0
@@ -1552,22 +1554,52 @@ encode hevc-hlg-message-every-sequence.mp4 yuv420p10le 64x32 9 -vf "$hlg_sets" -
   -preset medium -x265-params "$x265_options:atc-sei=18"
 encode h264-hlg-message-every-packet.mkv yuv420p10le 16x8 3 -vf "$hlg_sets" "${x264[@]}" \
   -x264-params keyint=1:alternative-transfer=arib-std-b67
-encode unproven-h264-hlg-message-in-key-frames.mkv yuv420p10le 16x8 9 -vf "$hlg_sets" \
+encode h264-hlg-message-in-key-frames.mkv yuv420p10le 16x8 9 -vf "$hlg_sets" \
   "${x264[@]}" -x264-params "$x264_options:alternative-transfer=arib-std-b67"
-for parts in "hlg 18" "pq 16" "no-message"; do
-  read -r name value <<<"$parts"
+# Two slices to a picture, so that a picture is held against the message once, not per slice.
+encode h264-hlg-message-in-key-frames-of-two-slices.mkv yuv420p10le 64x32 9 -vf "$hlg_sets" \
+  "${x264[@]}" -x264-params "$x264_options:slices=2:alternative-transfer=arib-std-b67"
+for parts in "hlg 18 arib-std-b67" "pq 16 smpte2084" "no-message"; do
+  read -r name value x264_value <<<"$parts"
   encode "$scratch/$name.hevc" yuv420p10le 64x32 3 -vf "$hlg_sets" -c:v libx265 -preset medium \
     -x265-params "$x265_options${value:+:atc-sei=$value}" -f hevc
+  encode "$scratch/$name.h264" yuv420p10le 16x8 3 -vf "$hlg_sets" "${x264[@]}" \
+    -x264-params "$x264_options${x264_value:+:alternative-transfer=$x264_value}" -f h264
 done
 for parts in \
-  "hlg no-message unproven-no-transfer-message-after-one" \
-  "no-message hlg unproven-transfer-message-after-none" \
-  "hlg pq unproven-other-transfer-message" \
-  "hlg hlg transfer-message-twice"; do
-  read -r first_part last_part name <<<"$parts"
-  log "$name.hevc"
-  cat "$scratch/$first_part.hevc" "$scratch/$last_part.hevc" >"$media/$name.hevc"
+  "hlg no-message unproven-no-transfer-message-after-one unproven-h264-no-transfer-message-after-one" \
+  "no-message hlg unproven-transfer-message-after-none unproven-h264-transfer-message-after-none" \
+  "hlg pq unproven-other-transfer-message unproven-h264-other-transfer-message" \
+  "hlg hlg transfer-message-twice h264-transfer-message-twice"; do
+  read -r first_part last_part hevc_name h264_name <<<"$parts"
+  log "$hevc_name.hevc"
+  cat "$scratch/$first_part.hevc" "$scratch/$last_part.hevc" >"$media/$hevc_name.hevc"
+  log "$h264_name.h264"
+  cat "$scratch/$first_part.h264" "$scratch/$last_part.h264" >"$media/$h264_name.h264"
 done
+# x264 writes no message that leaves the transfer function unspecified. A copy of the HLG stream
+# whose message (type 147, size 1, HLG, then the stop bit) says 2, unspecified, follows the HLG
+# stream: FFmpeg gives the frames of an H.264 stream after it the transfer function of the sets.
+hex=$(hex_of "$scratch/hlg.h264")
+before=${hex%%93011280*}
+if [ "$before" = "$hex" ] || [ $((${#before} % 2)) -ne 0 ]; then
+  log "hlg.h264 holds no HLG message"
+  exit 1
+fi
+cp "$scratch/hlg.h264" "$scratch/unspecified.h264"
+printf '\002' | dd of="$scratch/unspecified.h264" bs=1 seek=$((${#before} / 2 + 2)) conv=notrunc \
+  status=none
+log unproven-h264-unspecified-transfer-message-after-hlg.h264
+cat "$scratch/hlg.h264" "$scratch/unspecified.h264" \
+  >"$media/unproven-h264-unspecified-transfer-message-after-hlg.h264"
+# x265 writes the message with the value it is given, 2 too. The two streams have the same sets,
+# so FFmpeg gives the frames of the second the HLG of the first stream's message, not what their
+# own message says.
+encode "$scratch/unspecified.hevc" yuv420p10le 64x32 3 -vf "$hlg_sets" -c:v libx265 -preset medium \
+  -x265-params "$x265_options:atc-sei=2" -f hevc
+log unproven-unspecified-transfer-message-after-hlg.hevc
+cat "$scratch/hlg.hevc" "$scratch/unspecified.hevc" \
+  >"$media/unproven-unspecified-transfer-message-after-hlg.hevc"
 
 rm -r "$scratch"
 ls -l "$media" >&2

@@ -21,8 +21,8 @@ colours in more than one way.
 Narrowed by
 [ADR 0197](0197-a-stream-gets-a-verdict-on-its-alternative-transfer-function-only-where-every-part-carries-it.md):
 the transfer function of an alternative transfer characteristics message is taken only where
-every packet of an H.264 stream, or every coded video sequence of an HEVC stream, carries the
-same message.
+every coded video sequence of an H.264 or HEVC stream carries the same message (for H.264 by
+ADR 0201).
 
 ## Context and Problem Statement
 

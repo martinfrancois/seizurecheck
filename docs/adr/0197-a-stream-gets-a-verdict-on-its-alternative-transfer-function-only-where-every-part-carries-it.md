@@ -8,6 +8,11 @@ informed: [martinfrancois, Future maintainers and coding agents working on this 
 
 # A stream gets a verdict on its alternative transfer function only where every part carries it
 
+Narrowed by [ADR 0201](0201-every-coded-video-sequence-carries-the-alternative-transfer-message-and-an-unspecified-one-counts.md):
+since the decoder runs on one thread, a part of an H.264 stream is a coded video sequence, as for
+HEVC, not a packet, and a message of an unspecified or unknown transfer function counts as a
+transfer function of its own.
+
 ## Context and Problem Statement
 
 An H.264 or HEVC stream can carry an alternative transfer characteristics message, an SEI

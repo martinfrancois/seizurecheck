@@ -20,7 +20,7 @@ use std::collections::BTreeMap;
 use std::fmt;
 use std::iter;
 
-use crate::alternative_transfer::{self, Scope, Transfers};
+use crate::alternative_transfer::{self, Transfers};
 use crate::colour_descriptions::{self, Description, Descriptions, Mixed, SEQUENCE_PARAMETER_SETS};
 
 /// A frame number that does not follow the one before.
@@ -102,7 +102,7 @@ impl Default for FrameNumbers {
             pictures: BTreeMap::new(),
             previous: None,
             colours: Descriptions::new("H.264", SEQUENCE_PARAMETER_SETS),
-            transfers: Transfers::new("H.264", Scope::Packet),
+            transfers: Transfers::new("H.264"),
         }
     }
 }
@@ -168,7 +168,7 @@ impl FrameNumbers {
     }
 
     /// An error once the alternative transfer characteristics messages read so far can give a
-    /// frame the transfer function of another packet.
+    /// frame the transfer function of another coded video sequence.
     pub(crate) fn transfers(&self) -> Result<(), alternative_transfer::Mixed> {
         self.transfers.check()
     }
@@ -180,7 +180,6 @@ impl FrameNumbers {
             return Ok(());
         }
         self.follow_framing(data);
-        self.transfers.packet();
         if !self.lengths {
             return units(data, split_at_start_codes).try_for_each(|unit| self.unit(unit));
         }
@@ -219,10 +218,16 @@ impl FrameNumbers {
         if let Some((&header, payload)) = unit.split_first() {
             match header & TYPE_BITS {
                 unit_type::SEI => self.transfers.unit(&without_emulation_prevention(payload)),
-                unit_type::SLICE | unit_type::SLICE_DATA_PARTITION_A => {
-                    self.transfers.picture(false);
+                kind @ (unit_type::SLICE
+                | unit_type::SLICE_DATA_PARTITION_A
+                | unit_type::IDR_SLICE)
+                    if starts_picture(payload) =>
+                {
+                    // Once per picture, or the second slice of an IDR picture counts as a picture
+                    // without the message; an IDR picture starts a coded video sequence. Why:
+                    // `docs/adr/0201-every-coded-video-sequence-carries-the-alternative-transfer-message-and-an-unspecified-one-counts.md`.
+                    self.transfers.picture(kind == unit_type::IDR_SLICE);
                 }
-                unit_type::IDR_SLICE => self.transfers.picture(true),
                 _ => {}
             }
         }
@@ -417,6 +422,13 @@ fn is_configuration_record(data: &[u8]) -> bool {
         }
     }
     true
+}
+
+/// Whether a slice is the first of its picture: its first macroblock, `first_mb_in_slice` (7.3.3
+/// of ITU-T H.264), is 0. A picture's slices come in any order only in the profiles that allow
+/// it, and one of them still starts at 0.
+fn starts_picture(payload: &[u8]) -> bool {
+    Bits::new(payload).unsigned() == Some(0)
 }
 
 /// A unit's payload without the bytes that keep it from containing a start code: a 3 after
@@ -709,8 +721,13 @@ mod tests {
     /// for a slice of an IDR picture, 0x41 for one of another picture that others depend on,
     /// 0x01 for one of a picture nothing depends on.
     fn slice(header: u8, number: u32, bits: u32) -> Vec<u8> {
+        slice_starting_at(header, 0, number, bits)
+    }
+
+    /// A slice as [`slice`] gives it, whose first macroblock is `first_macroblock`.
+    fn slice_starting_at(header: u8, first_macroblock: u32, number: u32, bits: u32) -> Vec<u8> {
         let head = Writer::default()
-            .unsigned(0)
+            .unsigned(first_macroblock)
             .unsigned(5)
             .unsigned(0)
             .put(number, bits);
@@ -751,6 +768,32 @@ mod tests {
         slices.iter().try_for_each(|&(header, number)| {
             numbers.packet(&with_start_codes(&[slice(header, number, 4)]))
         })
+    }
+
+    #[test]
+    fn a_picture_of_several_slices_needs_the_message_once_and_only_at_an_idr_picture() {
+        // An SEI unit with one alternative transfer characteristics message (type 147) of HLG.
+        let hlg_message = vec![unit_type::SEI, 147, 1, 18, 0x80];
+        let mut numbers = started(HIGH, false);
+        for _ in 0..2 {
+            let picture = [
+                hlg_message.clone(),
+                slice_starting_at(IDR, 0, 0, 4),
+                slice_starting_at(IDR, 1, 0, 4),
+            ];
+            assert_eq!(numbers.packet(&with_start_codes(&picture)), Ok(()));
+            assert_eq!(numbers.transfers(), Ok(()));
+        }
+        assert_eq!(feed(&mut numbers, &[(REFERENCE, 1)]), Ok(()));
+        assert_eq!(numbers.transfers(), Ok(()));
+        assert_eq!(feed(&mut numbers, &[(IDR, 0)]), Ok(()));
+        assert_eq!(
+            numbers.transfers(),
+            Err(alternative_transfer::Mixed::Missing {
+                codec: "H.264",
+                value: 18
+            })
+        );
     }
 
     #[test]

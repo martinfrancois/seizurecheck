@@ -413,8 +413,8 @@ enum PacketRule {
     /// the frames is not read.
     Theora,
     /// The frame numbers of an H.264 stream show a frame that is missing, its sequence
-    /// parameter sets must describe the colours alike, and its packets must all carry the same
-    /// alternative transfer characteristics message or none.
+    /// parameter sets must describe the colours alike, and every coded video sequence must carry
+    /// the same alternative transfer characteristics message or none.
     H264(FrameNumbers),
     /// The sequence parameter sets of an HEVC stream must describe the colours alike, and every
     /// coded video sequence must carry the same alternative transfer characteristics message or
@@ -1074,8 +1074,10 @@ unsafe fn open_decoder(
         .decoder();
     context.set_packet_time_base(stream.time_base());
     // One thread, so that FFmpeg logs damage while it decodes the packet the damage is in, never
-    // on a thread of its own at a time of its own. Why:
-    // `docs/adr/0200-the-decoder-runs-on-one-thread.md`.
+    // on a thread of its own at a time of its own, and so that H.264 frames get the alternative
+    // transfer message of their own coded video sequence. Why:
+    // `docs/adr/0200-the-decoder-runs-on-one-thread.md`,
+    // `docs/adr/0201-every-coded-video-sequence-carries-the-alternative-transfer-message-and-an-unspecified-one-counts.md`.
     context.set_threading(codec::threading::Config {
         kind: codec::threading::Type::None,
         count: 1,

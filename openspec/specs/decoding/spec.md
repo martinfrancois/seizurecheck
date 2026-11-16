@@ -1306,10 +1306,10 @@ far as the colours, and the error SHALL name both. Why:
 ### Requirement: Alternative transfer characteristics messages
 
 The decoder SHALL read an H.264 or HEVC video with the transfer function of its alternative
-transfer characteristics messages only where every part FFmpeg reads on its own comes after a
-message that names the same transfer function, and SHALL end with an error that it does not read
-any other video with such a message. Why:
-`docs/adr/0197-a-stream-gets-a-verdict-on-its-alternative-transfer-function-only-where-every-part-carries-it.md`.
+transfer characteristics messages only where every coded video sequence comes after a message
+that names the same transfer function, and SHALL end with an error that it does not read any
+other video with such a message. Why, after ADR 0197:
+`docs/adr/0201-every-coded-video-sequence-carries-the-alternative-transfer-message-and-an-unspecified-one-counts.md`.
 
 #### Scenario: An HLG broadcast
 
@@ -1330,9 +1330,21 @@ any other video with such a message. Why:
 
 #### Scenario: An H.264 stream with the message on key frames alone
 
-- **WHEN** an H.264 stream carries the message in the packets of its key frames and not in the
-  others
+- **WHEN** an H.264 stream from x264 carries the message before each IDR picture and not before
+  the pictures between them, with one slice or two to a picture
+- **THEN** every frame is read with the HLG transfer function
+
+#### Scenario: An H.264 coded video sequence without the message
+
+- **WHEN** an H.264 stream with the message goes on with a coded video sequence without it, or
+  the other way round
 - **THEN** decoding ends with an error that it does not read the video
+
+#### Scenario: A message of an unspecified transfer function
+
+- **WHEN** an H.264 or HEVC stream whose message names HLG goes on with a message whose transfer
+  function is unspecified
+- **THEN** decoding ends with an error that it does not read the video, which names both
 
 ### Requirement: The same outcome in every run
 

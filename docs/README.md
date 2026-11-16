@@ -300,12 +300,16 @@ Platform, language and decoding:
 - [ADR 0197](adr/0197-a-stream-gets-a-verdict-on-its-alternative-transfer-function-only-where-every-part-carries-it.md):
   an H.264 or HEVC stream with an alternative transfer characteristics message is read with its
   transfer function only where every packet (H.264) or coded video sequence (HEVC) carries the
-  same message
+  same message; narrowed by ADR 0201
 - [ADR 0198](adr/0198-an-mpeg-recording-cut-out-of-a-longer-stream-is-analysed-between-its-cuts.md):
   an MPEG-1 or MPEG-2 recording cut out of a longer stream is analysed from its first sequence
   header to its last whole picture, and the report names the packets and pictures left out
 - [ADR 0200](adr/0200-the-decoder-runs-on-one-thread.md): the decoder runs on one thread, so a
   file gets the same outcome in every run and on any number of processors
+- [ADR 0201](adr/0201-every-coded-video-sequence-carries-the-alternative-transfer-message-and-an-unspecified-one-counts.md):
+  an H.264 or HEVC stream with an alternative transfer characteristics message is read with its
+  transfer function where every coded video sequence carries the same message, and a message of
+  an unspecified or unknown transfer function counts as one of its own
 
 Evidence and publication:
 

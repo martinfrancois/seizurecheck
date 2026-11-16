@@ -4,66 +4,36 @@
 //!
 //! FFmpeg gives the frames the transfer function of the last message its decoder read, to the
 //! end of the stream (`h264_init_ps` in `libavcodec/h264_slice.c`,
-//! `export_stream_params_from_sei` in `libavcodec/hevc/hevcdec.c`). Its HEVC decoder hands that
-//! message from one frame thread to the next. Its H.264 decoder does not
-//! (`ff_h264_update_thread_context`), which is why ADR 0197 asks more of H.264.
+//! `export_stream_params_from_sei` in `libavcodec/hevc/hevcdec.c`). For H.264 that needs one
+//! decoder thread: each of FFmpeg's frame threads of H.264 keeps the message of its own packets
+//! (`ff_h264_update_thread_context`), and psecheck runs no frame threads
+//! (`docs/adr/0200-the-decoder-runs-on-one-thread.md`).
 //!
 //! So a frame is read with the transfer function of a message that belongs to it only where the
-//! messages state one value and come with every packet of an H.264 stream, or with every picture
-//! that starts a coded video sequence of an HEVC stream. Any other stream with such a message gets
-//! no verdict. Why:
-//! `docs/adr/0197-a-stream-gets-a-verdict-on-its-alternative-transfer-function-only-where-every-part-carries-it.md`.
-//! psecheck decodes on one thread (`docs/adr/0200-the-decoder-runs-on-one-thread.md`), which
-//! keeps the message of an H.264 stream as the HEVC decoder does; issue 185 is about applying the
-//! rule of a coded video sequence to H.264 as well.
+//! messages state one value and come with every picture that starts a coded video sequence. A
+//! message of an unspecified or unknown transfer function states a value of its own. Any other
+//! stream with such a message gets no verdict. Why:
+//! `docs/adr/0197-a-stream-gets-a-verdict-on-its-alternative-transfer-function-only-where-every-part-carries-it.md`,
+//! as narrowed by
+//! `docs/adr/0201-every-coded-video-sequence-carries-the-alternative-transfer-message-and-an-unspecified-one-counts.md`.
 
 use std::fmt;
 
 /// The type of an SEI message that states an alternative transfer function.
 const ALTERNATIVE_TRANSFER_CHARACTERISTICS: u32 = 147;
-/// The transfer function a message can state that FFmpeg passes over: unspecified.
-const UNSPECIFIED: u8 = 2;
-/// The highest transfer function FFmpeg names, `AVCOL_TRC_ARIB_STD_B67`. FFmpeg passes over a
-/// message with a higher one.
-const HIGHEST_NAMED: u8 = 18;
-
-/// Which pictures must come with a message once a stream has one.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Scope {
-    /// The pictures of every packet, which ADR 0197 asks of an H.264 stream. Issue 185 is about
-    /// asking it only of the pictures that start a coded video sequence, as of HEVC.
-    Packet,
-    /// Every picture that starts a coded video sequence, and every picture before the first
-    /// message.
-    Sequence,
-}
-
-impl Scope {
-    /// What the scope is called, one and several.
-    fn names(self) -> (&'static str, &'static str) {
-        match self {
-            Self::Packet => ("packet", "packets"),
-            Self::Sequence => ("coded video sequence", "coded video sequences"),
-        }
-    }
-}
-
 /// Messages of one stream that do not give every frame the transfer function of its own part.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Mixed {
     /// Two messages state different transfer functions.
     Values {
         codec: &'static str,
-        scope: Scope,
         first: u8,
         other: u8,
     },
-    /// Some parts of the stream have the message and some do not.
-    Missing {
-        codec: &'static str,
-        scope: Scope,
-        value: u8,
-    },
+    /// Some coded video sequences of the stream have the message and some do not.
+    Missing { codec: &'static str, value: u8 },
+    /// Pictures come before the first message, as in a stream cut inside a coded video sequence.
+    Before { codec: &'static str, value: u8 },
 }
 
 impl fmt::Display for Mixed {
@@ -71,29 +41,27 @@ impl fmt::Display for Mixed {
         match *self {
             Self::Values {
                 codec,
-                scope,
                 first,
                 other,
             } => write!(
                 formatter,
                 "the alternative transfer characteristics messages of the {codec} stream state \
                  two transfer functions ({first}, then {other}), and FFmpeg can give a frame the \
-                 transfer function of another {} than its own",
-                scope.names().0
+                 transfer function of another coded video sequence than its own"
             ),
-            Self::Missing {
-                codec,
-                scope,
-                value,
-            } => {
-                let (one, many) = scope.names();
-                write!(
-                    formatter,
-                    "the {codec} stream has {many} with an alternative transfer characteristics \
-                     message (transfer function {value}) and {many} without one, and FFmpeg can \
-                     give a frame the transfer function of the message of another {one}"
-                )
-            }
+            Self::Missing { codec, value } => write!(
+                formatter,
+                "the {codec} stream has coded video sequences with an alternative transfer \
+                 characteristics message (transfer function {value}) and coded video sequences \
+                 without one, and FFmpeg can give a frame the transfer function of the message of \
+                 another coded video sequence"
+            ),
+            Self::Before { codec, value } => write!(
+                formatter,
+                "the {codec} stream has pictures before its first alternative transfer \
+                 characteristics message (transfer function {value}), and FFmpeg gives them \
+                 another transfer function than the pictures after it"
+            ),
         }
     }
 }
@@ -103,14 +71,12 @@ impl fmt::Display for Mixed {
 #[derive(Debug)]
 pub(crate) struct Transfers {
     codec: &'static str,
-    scope: Scope,
     /// The transfer function of the first message FFmpeg takes.
     first: Option<u8>,
-    /// Whether the decoder configuration has a message, which FFmpeg reads before every frame
-    /// thread starts.
+    /// Whether the decoder configuration has a message, which FFmpeg reads before the pictures
+    /// that follow it.
     configured: bool,
-    /// Whether a message came after the last picture. In the scope of a packet, also whether
-    /// the packet's first picture was held already, which covers the rest.
+    /// Whether a message came after the last picture.
     since_last_picture: bool,
     /// Whether a picture that needed a message came before the first message.
     picture_before_first_message: bool,
@@ -118,10 +84,9 @@ pub(crate) struct Transfers {
 }
 
 impl Transfers {
-    pub(crate) fn new(codec: &'static str, scope: Scope) -> Self {
+    pub(crate) fn new(codec: &'static str) -> Self {
         Self {
             codec,
-            scope,
             first: None,
             configured: false,
             since_last_picture: false,
@@ -144,14 +109,6 @@ impl Transfers {
         }
     }
 
-    /// Starts a packet. In the scope of a packet a message of an earlier packet counts for
-    /// nothing.
-    pub(crate) fn packet(&mut self) {
-        if self.scope == Scope::Packet {
-            self.since_last_picture = false;
-        }
-    }
-
     /// Takes the messages of an SEI unit, given without its header and without the bytes that
     /// keep start codes out.
     pub(crate) fn unit(&mut self, payload: &[u8]) {
@@ -162,11 +119,12 @@ impl Transfers {
     }
 
     /// Takes the first slice of a picture. `starts_sequence` says whether the picture starts a
-    /// coded video sequence.
+    /// coded video sequence. That picture, and every picture before the first message, needs a
+    /// message before it.
     pub(crate) fn picture(&mut self, starts_sequence: bool) {
-        let needed = self.scope == Scope::Packet || starts_sequence || self.first.is_none();
+        let needed = starts_sequence || self.first.is_none();
         let had = self.since_last_picture || self.configured;
-        self.since_last_picture = self.scope == Scope::Packet;
+        self.since_last_picture = false;
         if !needed || had {
             return;
         }
@@ -190,13 +148,15 @@ impl Transfers {
         if first != value && self.mixed.is_none() {
             self.mixed = Some(Mixed::Values {
                 codec: self.codec,
-                scope: self.scope,
                 first,
                 other: value,
             });
         }
-        if self.picture_before_first_message {
-            self.missing();
+        if self.picture_before_first_message && self.mixed.is_none() {
+            self.mixed = Some(Mixed::Before {
+                codec: self.codec,
+                value,
+            });
         }
     }
 
@@ -204,7 +164,6 @@ impl Transfers {
         if let (None, Some(value)) = (self.mixed, self.first) {
             self.mixed = Some(Mixed::Missing {
                 codec: self.codec,
-                scope: self.scope,
                 value,
             });
         }
@@ -212,9 +171,15 @@ impl Transfers {
 }
 
 /// The transfer functions that the alternative transfer characteristics messages of an SEI unit
-/// state, those FFmpeg takes, in their order. The messages are read as FFmpeg reads them, up to
-/// one cut short (`ff_h264_sei_decode` in `libavcodec/h264_sei.c`, `ff_hevc_decode_nal_sei` in
-/// `libavcodec/hevc/sei.c`).
+/// state, in their order. The messages are read as FFmpeg reads them, up to one cut short
+/// (`ff_h264_sei_decode` in `libavcodec/h264_sei.c`, `ff_hevc_decode_nal_sei` in
+/// `libavcodec/hevc/sei.c`). A message that leaves the transfer function unspecified, or names
+/// one FFmpeg does not know, counts too. FFmpeg keeps it as the last message, and the frames
+/// after it do not get what it says. H.264 gives them, at every picture, the transfer function of
+/// the sequence parameter set where the set states one, and the one before where it does not
+/// (`h264_init_ps` in `libavcodec/h264_slice.c`). HEVC gives them the set's, or unspecified where
+/// the set states none, wherever a set comes into use, as at the first picture
+/// (`hevc_frame_start` in `libavcodec/hevc/hevcdec.c`), and the one before elsewhere.
 fn values(payload: &[u8]) -> Vec<u8> {
     /// The last byte of a unit: its stop bit.
     const STOP: u8 = 0x80;
@@ -235,8 +200,6 @@ fn values(payload: &[u8]) -> Vec<u8> {
         };
         if kind == ALTERNATIVE_TRANSFER_CHARACTERISTICS
             && let Some(&value) = message.first()
-            && value != UNSPECIFIED
-            && value <= HIGHEST_NAMED
         {
             found.push(value);
         }
@@ -288,30 +251,31 @@ mod tests {
     }
 
     #[test]
-    fn the_messages_ffmpeg_takes_are_read() {
+    fn the_messages_ffmpeg_keeps_are_read() {
         assert_eq!(values(&hlg()), [18]);
-        // Another message first, a type above 255, and the values FFmpeg passes over.
+        // Another message first, a type above 255, unspecified, one FFmpeg has no name for, and an
+        // empty one, which FFmpeg does not keep.
         let other = sei(&[(5, &[1; 17]), (147, &[14])]);
         assert_eq!(values(&other), [14]);
         let long_type = [&[255, 1, 1, 0][..], &hlg()].concat();
         assert_eq!(values(&long_type), [18]);
-        assert_eq!(values(&sei(&[(147, &[2]), (147, &[19]), (147, &[])])), []);
+        assert_eq!(
+            values(&sei(&[(147, &[2]), (147, &[19]), (147, &[])])),
+            [2, 19]
+        );
         // A message cut short ends the reading.
         assert_eq!(values(&[147, 5, 18]), []);
     }
 
     #[test]
-    fn hevc_needs_the_message_at_every_start_of_a_sequence() {
-        let mut transfers = Transfers::new("HEVC", Scope::Sequence);
+    fn the_message_is_needed_at_every_start_of_a_sequence() {
+        let mut transfers = Transfers::new("HEVC");
         for _ in 0..2 {
-            transfers.packet();
             transfers.unit(&hlg());
             transfers.picture(true);
-            transfers.packet();
             transfers.picture(false);
             assert_eq!(transfers.check(), Ok(()));
         }
-        transfers.packet();
         transfers.picture(true);
         assert_eq!(
             message(transfers.check()),
@@ -324,28 +288,26 @@ mod tests {
 
     #[test]
     fn pictures_before_the_first_message_are_refused() {
-        let mut transfers = Transfers::new("HEVC", Scope::Sequence);
+        let mut transfers = Transfers::new("HEVC");
         transfers.picture(true);
         transfers.picture(false);
         assert_eq!(transfers.check(), Ok(()));
         transfers.unit(&hlg());
         assert_eq!(
             transfers.check(),
-            Err(Mixed::Missing {
+            Err(Mixed::Before {
                 codec: "HEVC",
-                scope: Scope::Sequence,
                 value: 18
             })
         );
         // The same message in a new configuration that a packet brings along.
-        let mut transfers = Transfers::new("HEVC", Scope::Sequence);
+        let mut transfers = Transfers::new("HEVC");
         transfers.picture(true);
         transfers.configuration_unit(&hlg());
         assert_eq!(
             transfers.check(),
-            Err(Mixed::Missing {
+            Err(Mixed::Before {
                 codec: "HEVC",
-                scope: Scope::Sequence,
                 value: 18
             })
         );
@@ -353,7 +315,7 @@ mod tests {
 
     #[test]
     fn a_message_of_the_configuration_counts_for_every_sequence() {
-        let mut transfers = Transfers::new("HEVC", Scope::Sequence);
+        let mut transfers = Transfers::new("HEVC");
         transfers.configuration_unit(&hlg());
         transfers.picture(true);
         transfers.picture(true);
@@ -369,7 +331,7 @@ mod tests {
 
     #[test]
     fn a_new_configuration_without_the_message_needs_it_in_the_sequences_after_it() {
-        let mut transfers = Transfers::new("HEVC", Scope::Sequence);
+        let mut transfers = Transfers::new("HEVC");
         transfers.configuration();
         transfers.configuration_unit(&hlg());
         transfers.picture(true);
@@ -381,36 +343,15 @@ mod tests {
             transfers.check(),
             Err(Mixed::Missing {
                 codec: "HEVC",
-                scope: Scope::Sequence,
                 value: 18
             })
         );
     }
 
     #[test]
-    fn h264_needs_the_message_in_every_packet() {
-        let mut transfers = Transfers::new("H.264", Scope::Packet);
-        transfers.packet();
-        transfers.unit(&hlg());
-        transfers.picture(true);
-        // A second picture in the same packet, such as the second field.
-        transfers.picture(false);
-        transfers.packet();
-        transfers.unit(&hlg());
-        transfers.picture(false);
-        assert_eq!(transfers.check(), Ok(()));
-        transfers.packet();
-        transfers.picture(false);
-        assert!(message(transfers.check()).starts_with(
-            "the H.264 stream has packets with an alternative transfer characteristics message"
-        ));
-    }
-
-    #[test]
     fn a_stream_without_messages_is_read() {
-        let mut transfers = Transfers::new("H.264", Scope::Packet);
+        let mut transfers = Transfers::new("H.264");
         for _ in 0..3 {
-            transfers.packet();
             transfers.unit(&sei(&[(5, &[0; 16])]));
             transfers.picture(true);
         }
