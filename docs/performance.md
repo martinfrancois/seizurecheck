@@ -107,7 +107,8 @@ change.
 What Rust takes on the frames of the pattern model's cost table, `pattern_speed` with the pattern
 check on bands, each frame as a still picture at 1920 by 1080, the fastest of 3 runs of 60 frames,
 in the CI container at a one-minute load average of 0.5 to 1.8. Each figure is the pattern check's
-part of the time per frame, for one detector of ITU-R BT.1702-3:
+part of the time per frame, for one detector of ITU-R BT.1702-3. Figures of 2026-11-14, measured
+on the code of 8980434:
 
 | Frame | 1 thread | 8 threads | Design's target, 1 thread |
 | --- | --- | --- | --- |
@@ -119,6 +120,12 @@ part of the time per frame, for one detector of ITU-R BT.1702-3:
 | Binary noise per pixel | 131.3 ms | 27.6 ms | 165 ms |
 
 On one thread the three frames with a target are under it.
+
+These figures predate eight later changes to the pattern check, among them the rule of
+[ADR 0167](adr/0167-a-tile-is-changing-when-the-edges-of-its-neighbourhood-turn.md), which costs
+2% to 8% more CPU time and 7% to 18% more wall time on real footage
+([the rule as adopted](#the-rule-as-adopted)).
+[Issue 203](https://github.com/martinfrancois/psecheck/issues/203) is to measure the table again.
 
 ## Guards
 
@@ -143,7 +150,8 @@ shared with other work, in the CI container image with Rust 1.99.1. The analysis
 where a table does not name more. Each figure at 1920 by 1080 is the fastest of 3 runs of 60 frames
 at 30 frames per second, under all six rule sets, and each at 3840 by 2160 the fastest of 2. A load
 average near or above 24 means other work took processors away from the runs, so those figures are
-slower than the code.
+slower than the code. The date before each table is the day the commit that added its figures was
+written; a figure is that of the code of its day, and a later change can move it.
 
 ## Figures
 
@@ -151,7 +159,7 @@ slower than the code.
 
 These figures are for the analysis of commit `56331e0` of `main`. The example and the pictures of
 this page were added later, with no change to the analysis, and measured it. 1920 by 1080, load
-average 5.7 to 7.5:
+average 5.7 to 7.5. Figures of 2026-11-14:
 
 | Content | Still | Flashing | Flashing red | Noise | Pan | Peak memory | Per pixel |
 | --- | --- | --- | --- | --- | --- | --- | --- |
@@ -159,7 +167,7 @@ average 5.7 to 7.5:
 | SDR video | 39.2 ms | 146.5 ms | 328.4 ms | 470.9 ms | 98.0 ms | 811 to 872 MiB | 410 to 441 bytes |
 | PQ 10 bit | 29.0 ms | 134.8 ms | 261.8 ms | 478.5 ms | 91.9 ms | 726 to 779 MiB | 367 to 394 bytes |
 
-The same commit at 3840 by 2160, load average 9.7 to 27:
+The same commit at 3840 by 2160, load average 9.7 to 27. Figures of 2026-11-14:
 
 | Content | Still | Flashing | Flashing red | Noise | Pan | Peak memory | Per pixel |
 | --- | --- | --- | --- | --- | --- | --- | --- |
@@ -177,7 +185,7 @@ the size does, so only times measured in turn in one table compare.
 ### After the memory work
 
 The fastest of 3 runs of each build in turn, `main` and then the build with all three memory
-changes, so that both saw the same load, 9 to 12:
+changes, so that both saw the same load, 9 to 12. Figures of 2026-11-14:
 
 | Content | Picture | Before | After | Peak memory before | Peak memory after |
 | --- | --- | --- | --- | --- | --- |
@@ -200,7 +208,7 @@ changes, so that both saw the same load, 9 to 12:
 The noise of sRGB came out slower once. A second run of the same two builds gave 376.8 ms before
 and 352.7 ms after, so differences of up to 10% between two runs are the load on the machine.
 
-At 3840 by 2160, the fastest of 2 runs of each build in turn, at a load of 5.6 to 6.8:
+At 3840 by 2160, the fastest of 2 runs of each build in turn, at a load of 5.6 to 6.8. Figures of 2026-11-14:
 
 | Content | Picture | Before | After | Peak memory before | Peak memory after |
 | --- | --- | --- | --- | --- | --- |
@@ -222,7 +230,7 @@ Flashing red and noise keep most of their memory, since every stage sees transit
 than 2 GB. The parts of that memory are listed below.
 
 After each commit in turn, measured the same way, one build after the other, at a load of 9 to
-11:
+11. Figures of 2026-11-14:
 
 | Change | sRGB still | sRGB flashing | sRGB flashing red | PQ flashing |
 | --- | --- | --- | --- | --- |
@@ -251,7 +259,7 @@ top.
 The build with bands of rows against `main` at 613346f, with the memory work and before the
 pattern check, one build after the other per line, at a load of 7.8 to 18. `main` runs on one
 thread; the build with bands on the number of threads its column names. Its memory is the highest
-of its runs on 1, 8 and 24 threads:
+of its runs on 1, 8 and 24 threads. Figures of 2026-11-14:
 
 | Content | Picture | `main` | 1 thread | 8 threads | 24 threads | Peak memory `main` | with bands |
 | --- | --- | --- | --- | --- | --- | --- | --- |
@@ -272,7 +280,7 @@ of its runs on 1, 8 and 24 threads:
 | PQ 10 bit | pan | 88.3 ms | 79.9 ms | 60.7 ms | 52.8 ms | 346 MiB, 175 B/px | 352 MiB, 178 B/px |
 
 At 3840 by 2160, the fastest of 2 runs of 30 frames, at a load of 5.7 to 12.9, with the memory
-of the build with bands the higher of its runs on 1 and 24 threads:
+of the build with bands the higher of its runs on 1 and 24 threads. Figures of 2026-11-14:
 
 | Content | Picture | `main` | 1 thread | 24 threads | Peak memory `main` | with bands |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -325,7 +333,7 @@ the pan neither a gain nor a steady loss here.
 The `psecheck` command on three clips of the real footage, before the pattern check, the fastest
 of 3 runs of each build in turn, at a load of 15 to 27. `main` decodes and analyses one after the
 other; the build with bands decodes on a thread of its own and analyses on 24. The memory is the
-highest of the 3 runs:
+highest of the 3 runs. Figures of 2026-11-14:
 
 | Clip | Frames | `main` | with bands | Peak memory `main` | with bands |
 | --- | --- | --- | --- | --- | --- |
@@ -351,7 +359,7 @@ The pattern check on the bands of rows of
 `main` at b139f7f, which runs it on one thread, and the build with bands of the section above,
 which runs the stages before it on bands and the pattern check on one thread. All six rule sets
 at 1920 by 1080, one build after the other per line, at a load of 7.1 to 21.8. Each figure is the fastest of 3 runs of 60 frames,
-and the memory of each build with bands the highest of its runs on 1, 8 and 24 threads:
+and the memory of each build with bands the highest of its runs on 1, 8 and 24 threads. Figures of 2026-11-14:
 
 | Content | Picture | `main` | Stages on bands, 1 thread | 8 threads | Pattern check on bands, 1 thread | 8 threads | 24 threads | Peak memory, stages on bands | Pattern check on bands |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
@@ -384,7 +392,7 @@ The `pattern_speed` example measures the time and the memory of the pattern chec
 of ITU-R BT.1702-3, on one thread, on the frames of the
 [pattern model's cost table](architecture/pattern-model.md#cost). `main` at b139f7f against the
 pattern check on bands, the fastest of 3 runs of 60 frames of each build in turn, at a load of 11
-to 17:
+to 17. Figures of 2026-11-14:
 
 | Frame | `main` | Pattern check on bands | Memory `main` | Pattern check on bands |
 | --- | --- | --- | --- | --- |
@@ -399,7 +407,7 @@ On one thread the pattern check on bands takes 90 to 102% of its time on `main`.
 26 MiB more per detector: 12 MiB of it is the staging plane, and I did not trace the rest.
 
 At 3840 by 2160, sRGB and PQ, the same builds, the fastest of 2 runs of 30 frames, at a load of 8.4
-to 29.2. The memory of each build with bands is the higher of its runs on 1 and 24 threads:
+to 29.2. The memory of each build with bands is the higher of its runs on 1 and 24 threads. Figures of 2026-11-14:
 
 | Content | Picture | `main` | Stages on bands, 1 thread | 24 threads | Pattern check on bands, 1 thread | 24 threads | Peak memory, stages on bands | Pattern check on bands |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
@@ -459,7 +467,7 @@ from one run to the next. The figures below are instructions instead, which the 
 change: `perf stat -e cpu_atom/instructions/u` in the `psecheck-perf-profile` container, the
 process pinned to the efficiency cores with `taskset -c 8-23` so that one kind of core counts all
 of it, once with 40 frames and once with 10, and the difference divided by 30. That leaves out
-setting up and drawing the frames.
+setting up and drawing the frames. Figures of 2026-11-15:
 
 | Content | Picture | `main`, instructions per frame | With the lenient readings | Change |
 | --- | --- | --- | --- | --- |
@@ -504,7 +512,7 @@ per round, 3 rounds.
 
 Other work kept the load average at 33 to 42, more than the 24 processors, so the wall time says
 little. The time on the analysis thread does: it is the CPU time of the thread that hands the bands
-out and runs every step that is not on bands, read from `/proc` while the command runs.
+out and runs every step that is not on bands, read from `/proc` while the command runs. Figures of 2026-11-15:
 
 | Build | Analysis thread, fastest | Analysis thread, 3 rounds | User CPU time of all threads | Peak memory |
 | --- | --- | --- | --- | --- |
@@ -521,7 +529,7 @@ on the fast cuts clip.
 Wall time on the fast cuts clip, the builds in turn. On 24 threads each round waited until the
 load was under 12, so the load at the start of a round is 11 to 12 and rose with the runs. The
 rounds on 8 and 16 threads ran at a load of 12 to 19. The load at the start of each run is in
-brackets:
+brackets. Figures of 2026-11-15:
 
 | Threads | Round | `main` | integral images on bands | and the fine pattern test's pixels |
 | --- | --- | --- | --- | --- |
@@ -540,7 +548,7 @@ The fastest run with both changes took 30% less time than the fastest on `main` 
 
 At a higher load the gain on 24 threads disappears, while on 8 threads both changes stayed
 faster in all three rounds. The fastest of 5 rounds on 24 threads, of 3 on 8, and of 3 or 1 on
-other clips, at a load of 18 to 36:
+other clips, at a load of 18 to 36. Figures of 2026-11-15:
 
 | Clip | Threads | `main` | integral images on bands | and the fine pattern test's pixels |
 | --- | --- | --- | --- | --- |
@@ -573,7 +581,7 @@ the direction's stride.
 Counted with `perf stat -e cpu_atom/instructions/u,cpu_atom/cycles/u` in the
 `psecheck-perf-profile` container, the command pinned to the efficiency cores with
 `taskset -c 8-23`, `--threads 1`. Each run is listed with the load at its start, and the builds
-ran in turn:
+ran in turn. Figures of 2026-11-15:
 
 | Build | Instructions | Cycles (load) |
 | --- | --- | --- |
@@ -594,7 +602,7 @@ to 18 higher than the run of the copy. Taking `Line::pixel` from the stride move
 15.9%.
 
 Wall time on 24 threads, one run of each build in turn per round, with the load at the start of
-each run:
+each run. Figures of 2026-11-15:
 
 | Clip | Round | `main` | copy and stride gather | with `Line::pixel` from the stride |
 | --- | --- | --- | --- | --- |
@@ -631,7 +639,7 @@ first of each row included.
 
 The CPU time of the analysis thread, read from `/proc` while the command ran, on the fast cuts clip
 of Big Buck Bunny (242 frames of 1920 by 1080, all six rule sets, `--threads 24`): `main` at
-28eee44 and this change in turn, with the load at the start of each run.
+28eee44 and this change in turn, with the load at the start of each run. Figures of 2026-11-16:
 
 | Round | `main` | integral images overwritten |
 | --- | --- | --- |
@@ -660,7 +668,7 @@ counts per band into one type; round 4 and the longer clips are of the commits a
 time of the analysis thread is read from `/proc` while the command runs. The load is at the start
 of each run.
 
-The fast cuts clip of Big Buck Bunny (242 frames of 1920 by 1080), `--threads 24`:
+The fast cuts clip of Big Buck Bunny (242 frames of 1920 by 1080), `--threads 24`. Figures of 2026-11-16:
 
 | Round | `main` | first commit | both commits |
 | --- | --- | --- | --- |
@@ -669,7 +677,7 @@ The fast cuts clip of Big Buck Bunny (242 frames of 1920 by 1080), `--threads 24
 | 3 | 17.19 s (46) | 11.03 s (39) | 6.81 s (37) |
 | 4 | 10.06 s (12) | 6.41 s (15) | 6.68 s (15) |
 
-The same clip on fewer threads, `main` against both commits:
+The same clip on fewer threads, `main` against both commits. Figures of 2026-11-16:
 
 | Threads | Round | `main` | both commits |
 | --- | --- | --- | --- |
@@ -687,7 +695,7 @@ the load, wider than any change between builds. The user CPU time of all threads
 spread between rounds: 142.1 to 160.1 s on `main` against 152.1 to 165.5 s with both commits on 24
 threads in rounds 1 to 3, and 99.8 to 118.0 s against 102.9 to 113.4 s on 8 threads.
 
-One run each on 24 threads of two longer clips, `main` against both commits:
+One run each on 24 threads of two longer clips, `main` against both commits. Figures of 2026-11-16:
 
 | Clip | Analysis thread | Wall time | Peak memory |
 | --- | --- | --- | --- |
@@ -712,7 +720,7 @@ pixel.
 Measured with `analysis_speed "all six"` at 1920 by 1080 and 30 frames per second on one thread,
 on the commit before the change and with the change patched in. The machine was under other load,
 so the table counts instructions in user mode with `perf stat` in place of time: a run of 40
-frames minus a run of 10, divided by 30. The peak memory is that of the run of 40 frames.
+frames minus a run of 10, divided by 30. The peak memory is that of the run of 40 frames. Figures of 2026-11-16:
 
 | Content | Picture | Million instructions per frame before | After | Peak memory before | After |
 | --- | --- | --- | --- | --- | --- |
@@ -735,7 +743,7 @@ neighbourhood and tests them.
 The first build did that the plain way, and it also read the level of the stripes at their
 centres, which the review took out again (ADR 0167, "The level of the stripes that was not
 adopted"). It failed `cargo xtask benchmark` against `main` at 237da41, three rounds at a load
-of 21 before and 15 after:
+of 21 before and 15 after. Figures of 2026-11-16:
 
 | Measurement | Threads | `main` | First build | Of `main` |
 | --- | --- | --- | --- | --- |
@@ -760,7 +768,7 @@ same byte for byte. The builds of this list still read the level of the stripes.
 
 The `psecheck` command under ITU-R BT.1702-3 alone, on one thread kept on one performance core,
 user CPU time for 60 frames of 1920 by 1080 in which stripes with a period of 20 pixels pan by 2
-pixels a frame over the whole frame, each build in turn per round, at a load of 8 to 17:
+pixels a frame over the whole frame, each build in turn per round, at a load of 8 to 17. Figures of 2026-11-16:
 
 | Build | Round 1 | Round 2 | Round 3 |
 | --- | --- | --- | --- |
@@ -784,7 +792,7 @@ the edges counted per scan direction, against `main` at 8af6c8d, release builds 
 turn per round.
 
 The `psecheck` command as above, on three clips of 60 frames at 1920 by 1080, the fastest of
-three or four rounds:
+three or four rounds. Figures of 2026-11-16:
 
 | Clip | `main` | ADR 0167 | More than `main` |
 | --- | --- | --- | --- |
@@ -792,7 +800,7 @@ three or four rounds:
 | stripes of 20 pixels that move to and fro by 3 pixels over the whole frame | 4.94 s | 5.45 s | 10% |
 | still stripes of 20 pixels over 30.6% of the frame | 3.35 s | 3.32 s | none |
 
-`cargo xtask benchmark`, three rounds at a load of 2 to 4:
+`cargo xtask benchmark`, three rounds at a load of 2 to 4. Figures of 2026-11-16:
 
 | Example | Arguments | Threads | `main`, ms per frame | ADR 0167, ms per frame | Of `main` |
 | --- | --- | --- | --- | --- | --- |
@@ -809,7 +817,7 @@ three or four rounds:
 
 The command with all six rule sets on 24 threads, on four clips of the real footage, two to four
 rounds each and one of the forest clip, at a load of 2 to 23. Wall time and CPU time of all
-threads are the fastest round, the memory the highest:
+threads are the fastest round, the memory the highest. Figures of 2026-11-16:
 
 | Clip | Wall time, `main` against ADR 0167 | CPU time | Peak memory |
 | --- | --- | --- | --- |
