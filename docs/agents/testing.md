@@ -74,7 +74,9 @@ The number of threads is the one exception that may depend on the cores, because
 result. An analysis in the flash and pattern tests of the core takes the share of the processors
 that it holds of its binary's memory limit, at least one thread
 ([ADR 0129](../adr/0129-a-test-analysis-takes-its-memory-s-share-of-the-processors.md)), and the
-thread tests compare 2, 3 and 16 threads against one.
+thread tests compare 2, 3 and 16 threads against one. The Trace tests of the flash program start
+their own workers, four per 1.8 GB of the limit, at least one
+([ADR 0190](../adr/0190-the-trace-tests-start-workers-in-proportion-to-the-test-memory-limit.md)).
 
 Those memory limits are 1.8 GB unless `PSECHECK_TEST_MEMORY_MB` sets another, both from
 `crates/psecheck-core/tests/memory_limit/mod.rs`. The value is a whole number of megabytes of
@@ -145,6 +147,13 @@ to regenerate and what the licence is.
 - A test of a damaged file asserts the kind of error and its message, and the frame count only
   where the cause is found before decoding starts. The decoder works on several frames at once,
   so the number of frames handed out before the error varies from run to run.
+- MPEG-1 and MPEG-2 video gets a verdict only inside the set of streams that `Syntax` in
+  `crates/psecheck-decode/src/mpeg_video.rs` reads; every other stream is refused as not read or
+  as damaged
+  ([ADR 0186](../adr/0186-mpeg-video-gets-a-verdict-only-inside-a-set-psecheck-reads-itself.md)).
+  To admit a new layout, add it to that set with a unit test for its row in `mpeg_video.rs` and
+  a fixture from `generate.sh`, and give the reason in a record that narrows ADR 0186, as that
+  record gives one for each row of its tables.
 
 ## Pinned outputs of the report crate
 

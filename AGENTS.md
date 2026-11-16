@@ -35,6 +35,8 @@ Before any task, read [Default workflow](docs/agents/default-workflow.md) and fo
   expected result.
 - [Rust style and determinism](docs/agents/rust-style.md): read before writing Rust, above all
   arithmetic that can change a verdict.
+- [Performance](docs/performance.md): read before a change meant to make psecheck faster, and
+  before measuring one with `cargo xtask benchmark`.
 - [Dependencies](docs/agents/dependencies.md): read before adding or updating a crate, a tool, a
   GitHub action or the container image.
 - [Documentation and writing](docs/agents/documentation-and-writing.md): read before writing

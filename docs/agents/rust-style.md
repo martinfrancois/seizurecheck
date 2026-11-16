@@ -76,6 +76,13 @@ follow. Keep a performance change only when a measurement shows the gain, and pu
 in the pull request: what was run, on what input, the numbers before and after. A change that
 makes a verdict differ between platforms is never worth its speed.
 
+[Performance](../performance.md) says how to measure: the `analysis_speed` and `pattern_speed`
+examples of `psecheck-core` for one build, and `cargo xtask benchmark`, which compares two builds
+and fails when the head takes more than a quarter longer than the base.
+`.github/workflows/benchmark.yml` runs the benchmark when someone starts it by hand; nothing runs it
+on every change
+([ADR 0127](../adr/0127-the-benchmark-fails-when-the-head-takes-a-quarter-longer-than-the-base.md)).
+
 ## Comments
 
 A comment explains a lasting reason: why the code is this way, what breaks if the line goes, which
