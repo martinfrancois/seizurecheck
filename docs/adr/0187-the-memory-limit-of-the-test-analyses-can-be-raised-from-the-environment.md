@@ -8,6 +8,11 @@ informed: [martinfrancois, Future maintainers and coding agents working on this 
 
 # The memory limit of the test analyses can be raised from the environment
 
+Narrowed by
+[ADR 0190](0190-the-trace-tests-start-workers-in-proportion-to-the-test-memory-limit.md):
+the Trace tests of the flash program start four threads per 1.8 GB of the limit, no longer four at
+any limit.
+
 ## Context and Problem Statement
 
 The flash and pattern test programs of the core decide the time of the full check. Both run their

@@ -9,8 +9,6 @@
 
 use std::collections::BTreeSet;
 use std::sync::OnceLock;
-use std::sync::atomic::{AtomicUsize, Ordering};
-use std::thread;
 
 use psecheck_core::analysis::{Analysis, RuleSetResult};
 use psecheck_core::rule_set::{
@@ -22,7 +20,7 @@ use psecheck_testgen::trace::{
     KindVerdicts, RuleSet as TraceRuleSet, TraceTest, Verdict as TraceVerdict,
 };
 
-use crate::support::{Fail, Pass, analyse_with_patterns, flash_verdict};
+use crate::support::{Fail, Pass, analyse_side_by_side, analyse_with_patterns, flash_verdict};
 
 /// The sets whose lists state a result for luminance flashes or red
 /// flashes: every set Trace has published for the five rule sets. The first
@@ -185,8 +183,8 @@ fn result_of(media: &TraceMedia, test: &TraceTest) -> TraceResult {
 }
 
 /// Every test of `SETS`, analysed once for all tests of this file and for
-/// the result digest. Four threads share the videos, each of which is
-/// analysed on its own, so the thread count can't change a result.
+/// the result digest. The videos are analysed side by side, each on its own,
+/// so the number at once can't change a result.
 pub fn results() -> &'static [TraceResult] {
     static RESULTS: OnceLock<Vec<TraceResult>> = OnceLock::new();
     RESULTS.get_or_init(|| {
@@ -195,29 +193,7 @@ pub fn results() -> &'static [TraceResult] {
             .tests()
             .filter(|test| SETS.contains(&test.set()))
             .collect();
-        let next = AtomicUsize::new(0);
-        let mut found: Vec<(usize, TraceResult)> = thread::scope(|scope| {
-            let workers: Vec<_> = (0..4)
-                .map(|_| {
-                    scope.spawn(|| {
-                        let mut found = Vec::new();
-                        loop {
-                            let index = next.fetch_add(1, Ordering::Relaxed);
-                            let Some(test) = tests.get(index) else {
-                                break found;
-                            };
-                            found.push((index, result_of(&media, test)));
-                        }
-                    })
-                })
-                .collect();
-            workers
-                .into_iter()
-                .flat_map(|worker| worker.join().expect("a worker that finished"))
-                .collect()
-        });
-        found.sort_by_key(|&(index, _)| index);
-        found.into_iter().map(|(_, result)| result).collect()
+        analyse_side_by_side(&tests, |test| result_of(&media, test))
     })
 }
 

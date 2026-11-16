@@ -2,6 +2,7 @@
 
 use std::fmt::Debug;
 use std::num::NonZeroUsize;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Condvar, Mutex, PoisonError};
 use std::thread;
 
@@ -500,6 +501,57 @@ impl Drop for AnalysisMemory {
     }
 }
 
+/// How many threads [`analyse_side_by_side`] starts under the default memory
+/// limit. Fewer would slow the Trace tests on hosted CI, which runs under
+/// that limit; more would start more threads than a 4-processor runner has.
+const WORKERS_AT_THE_DEFAULT_LIMIT: u64 = 4;
+
+/// [`WORKERS_AT_THE_DEFAULT_LIMIT`] in proportion to `limit`, and exactly it
+/// under the default limit, at least one. A fixed number would leave a larger
+/// limit unused: under 5.4 GB on 24 processors, four analyses of Trace's
+/// broadcast videos, 896 MB each, take 3 threads each, and four of its
+/// videos for one rule set, 276 MB each, take one thread each. See
+/// `docs/adr/0190-the-trace-tests-start-workers-in-proportion-to-the-test-memory-limit.md`.
+fn workers_under(limit: u64) -> usize {
+    let workers = u128::from(WORKERS_AT_THE_DEFAULT_LIMIT) * u128::from(limit)
+        / u128::from(memory_limit::DEFAULT_BYTES);
+    usize::try_from(workers).unwrap_or(usize::MAX).max(1)
+}
+
+/// `analyse` applied to each of `items`, in their order. Threads take the
+/// items one after another, as many threads as `workers_under` gives for
+/// `memory_limit::bytes()` and no more than there are items, and the analyses they start wait in
+/// `AnalysisMemory::of` until they fit. Each item is analysed on its own, so
+/// the number of threads can't change a result.
+pub fn analyse_side_by_side<T: Sync, R: Send>(
+    items: &[T],
+    analyse: impl Fn(&T) -> R + Sync,
+) -> Vec<R> {
+    let next = AtomicUsize::new(0);
+    let mut found: Vec<(usize, R)> = thread::scope(|scope| {
+        let workers: Vec<_> = (0..workers_under(memory_limit::bytes()).min(items.len()))
+            .map(|_| {
+                scope.spawn(|| {
+                    let mut found = Vec::new();
+                    loop {
+                        let index = next.fetch_add(1, Ordering::Relaxed);
+                        let Some(item) = items.get(index) else {
+                            break found;
+                        };
+                        found.push((index, analyse(item)));
+                    }
+                })
+            })
+            .collect();
+        workers
+            .into_iter()
+            .flat_map(|worker| worker.join().expect("a worker that finished"))
+            .collect()
+    });
+    found.sort_by_key(|&(index, _)| index);
+    found.into_iter().map(|(_, result)| result).collect()
+}
+
 /// Analyses `frames` against `rule_sets` under `viewing_condition`, without
 /// the pattern check. Most flash tests assert flash results alone, which the
 /// pattern check never changes, so they spare its time and memory. The tests
@@ -895,4 +947,24 @@ pub fn verdicts_of_at_milliseconds<const N: usize>(
 pub fn kinds_at_milliseconds(definition: &VideoDefinition, times: &[i64]) -> Kinds {
     verdicts_at_milliseconds(definition, times);
     kinds_of(&analyse_at_milliseconds(definition, times, &WITHOUT_A_TIER))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_default_limit_keeps_four_workers() {
+        assert_eq!(workers_under(1_800_000_000), 4);
+    }
+
+    #[test]
+    fn three_times_the_default_limit_gets_three_times_the_workers() {
+        assert_eq!(workers_under(5_400_000_000), 12);
+    }
+
+    #[test]
+    fn a_limit_below_a_quarter_of_the_default_keeps_one_worker() {
+        assert_eq!(workers_under(400_000_000), 1);
+    }
 }
