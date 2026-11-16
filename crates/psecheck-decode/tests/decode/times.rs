@@ -221,6 +221,114 @@ fn an_mpeg_1_elementary_stream_shows_each_frame_one_frame_period_after_the_one_b
 }
 
 #[test]
+fn mpeg_1_video_in_avi_shows_each_frame_one_frame_period_after_the_one_before() {
+    // An AVI file stores only the order of the pictures. FFmpeg times the first I picture of
+    // these files at its decoding time, a frame period or more before the frames that follow it.
+    for (name, base, times, end) in [
+        (
+            "mpeg1-in-avi.avi",
+            time_base(1, 25),
+            vec![0, 1, 2, 3, 4, 5, 6, 7, 8],
+            9,
+        ),
+        // FFmpeg reads the chunks of a file without an index as they are stored.
+        (
+            "mpeg1-in-avi-without-an-index.avi",
+            time_base(1, 25),
+            vec![0, 1, 2, 3, 4, 5, 6, 7, 8],
+            9,
+        ),
+        (
+            "mpeg1-in-avi-without-b-pictures.avi",
+            time_base(1, 25),
+            vec![0, 1, 2, 3, 4, 5, 6, 7, 8],
+            9,
+        ),
+        // FFmpeg leaves out the B picture that predicts from before the stream.
+        (
+            "mpeg1-in-avi-starting-with-an-open-group.avi",
+            time_base(1, 600),
+            vec![0, 24, 48, 72, 96],
+            120,
+        ),
+        (
+            "mpeg1-in-avi-copied-from-a-program-stream.avi",
+            time_base(1, 600),
+            vec![0, 24, 48, 72, 96, 120, 144, 168, 192],
+            216,
+        ),
+    ] {
+        let (decoded, stated, last, estimated) = every_time(name);
+        assert_eq!(stated, base, "{name}");
+        assert_eq!(decoded, times, "{name}");
+        assert_eq!(last, Some(end), "{name}");
+        assert_eq!(estimated, u64::try_from(times.len()).unwrap(), "{name}");
+    }
+}
+
+#[test]
+fn mpeg_1_video_in_avi_whose_decoding_times_step_otherwise_is_not_read() {
+    for (name, frames) in [
+        // The seventh chunk is empty, so the seventh decoding time is two periods on.
+        ("mpeg1-in-avi-leaving-out-a-frame.avi", 5),
+        // A period of 1,001/24,000 s is no whole number of ticks of 1/600 s.
+        ("mpeg1-in-avi-at-24000-over-1001-in-ticks-of-1-600.avi", 0),
+        // The AVI file steps by 1/30 s, and the sequence header states 25 frames per second.
+        (
+            "mpeg1-in-avi-at-another-rate-than-its-sequence-header.avi",
+            0,
+        ),
+    ] {
+        let (decoded, error) = error_of(name);
+        let DecodeError::NotRead { reason, .. } = error else {
+            panic!("{name} is not refused as unread: {error}");
+        };
+        assert_eq!(
+            reason,
+            "MPEG-1 video in an AVI file whose decoding times do not step by one frame period of \
+             its sequence header, which psecheck cannot place",
+            "{name}"
+        );
+        assert_eq!(decoded, frames, "{name}");
+    }
+}
+
+#[test]
+fn mpeg_1_video_in_avi_whose_index_lists_other_chunks_than_ffmpeg_reads_is_not_read() {
+    // FFmpeg reads the stored chunks, and a reader that goes by the index reads the listed ones.
+    let left_out = "MPEG-1 video in an AVI file whose index, as FFmpeg reads it, does not list a \
+                    chunk at the decoding time FFmpeg reads it at, which psecheck cannot place";
+    let more = "MPEG-1 video in an AVI file whose index lists more chunks than FFmpeg reads, \
+                which psecheck cannot place";
+    for (name, expected, frames) in [
+        (
+            "mpeg1-in-avi-leaving-a-chunk-out-of-its-index.avi",
+            left_out,
+            3,
+        ),
+        (
+            "mpeg1-in-avi-leaving-its-last-chunk-out-of-its-index.avi",
+            left_out,
+            7,
+        ),
+        // FFmpeg moves the last entry to the last chunk when it reads it.
+        ("mpeg1-in-avi-indexing-a-chunk-twice.avi", left_out, 7),
+        (
+            "mpeg1-in-avi-indexing-a-chunk-it-does-not-store.avi",
+            more,
+            7,
+        ),
+    ] {
+        let (decoded, error) = error_of(name);
+        let DecodeError::NotRead { reason, .. } = error else {
+            panic!("{name} is not refused as unread: {error}");
+        };
+        assert_eq!(reason, expected, "{name}");
+        assert_eq!(decoded, frames, "{name}");
+    }
+}
+
+#[test]
 fn a_cut_mpeg_1_elementary_stream_takes_the_rate_of_its_first_sequence_header() {
     // This stream is at 30 frames per second, but FFmpeg finds no sequence header when it opens
     // it, so it states 25. The frames start at the second group, one period of 40,000 ticks apart.

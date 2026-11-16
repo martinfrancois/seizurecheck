@@ -196,6 +196,25 @@ names the image by its digest and the version of the FFmpeg package. It works in
    stream. `mpeg1-program-stream.mpg` stores the times of its pictures, and
    `mpeg2-without-b-pictures.m2v` is MPEG-2 that FFmpeg times right; the decoder keeps their
    times.
+   The files of the section "MPEG-1 video in AVI" pin the frame times of MPEG-1 video in an AVI
+   file, which FFmpeg holds at the first frame for two periods or more. `mpeg1-in-avi.avi` and
+   `mpeg1-in-avi-without-b-pictures.avi` are encoded into AVI at 25 frames per second, a step of
+   one tick. `mpeg1-in-avi-starting-with-an-open-group.avi` and
+   `mpeg1-in-avi-copied-from-a-program-stream.avi` are copies of
+   `mpeg1-starting-with-an-open-group.m1v` and `mpeg1-program-stream.mpg`, which the ffmpeg
+   program gives a time base of 1/600 s and a step of 24 ticks.
+   `mpeg1-in-avi-without-an-index.avi` is `mpeg1-in-avi.avi` with its index tagged as junk.
+   The decoder refuses the other seven. `mpeg1-in-avi-at-24000-over-1001-in-ticks-of-1-600.avi`
+   is a copy of `mpeg1-at-24000-over-1001.m1v` that steps by 25 ticks, where a period is 25.025.
+   `mpeg1-in-avi-at-another-rate-than-its-sequence-header.avi` holds the pictures of
+   `mpeg1-without-b-pictures.m1v` at 30 frames per second.
+   `mpeg1-in-avi-leaving-out-a-frame.avi` has an empty seventh chunk, which leaves a frame out.
+   `mpeg1-in-avi-leaving-a-chunk-out-of-its-index.avi` and
+   `mpeg1-in-avi-leaving-its-last-chunk-out-of-its-index.avi` are `mpeg1-in-avi.avi` with the
+   fifth or the last entry of its index marked as one of stream 99,
+   `mpeg1-in-avi-indexing-a-chunk-twice.avi` is `mpeg1-in-avi.avi` with the last entry of its
+   index at the seventh chunk, and `mpeg1-in-avi-indexing-a-chunk-it-does-not-store.avi` is
+   `mpeg1-in-avi.avi` with its last stored chunk tagged as junk.
    The two `audio-starts-inside-a-frame` files hold MPEG-2 video and MPEG audio, in a transport
    and a program stream, with 0x55 bytes in place of the data of the first audio packet, as in a
    recording whose audio starts inside an audio frame. The tone comes from FFmpeg's `sine`

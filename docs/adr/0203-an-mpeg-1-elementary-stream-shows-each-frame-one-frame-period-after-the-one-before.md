@@ -8,6 +8,12 @@ informed: [martinfrancois, Future maintainers and coding agents working on this 
 
 # An MPEG-1 elementary stream shows each frame one frame period after the one before
 
+Narrowed by
+[ADR 0213](0213-mpeg-1-video-in-an-avi-file-shows-each-frame-one-frame-period-after-the-one-before.md):
+MPEG-1 video in an AVI file no longer keeps FFmpeg's times. Each frame is shown one period of
+the sequence header's rate after the one before, and a file whose decoding times step by another
+length, or whose index lists other chunks than it stores, is not read.
+
 ## Context and Problem Statement
 
 An MPEG-1 or MPEG-2 elementary stream stores no frame times. FFmpeg makes them up while it reads

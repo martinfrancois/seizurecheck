@@ -1725,5 +1725,80 @@ ff -f lavfi -i color=gray:size=64x32:rate=25 -frames:v 4 -an -threads 1 -map_met
   "${x264[@]}" -bsf:v h264_metadata=crop_left=2:crop_top=2:crop_right=4:crop_bottom=4 \
   "$media/stream-crop-over-a-flashing-left-edge.mkv"
 
+# --- MPEG-1 video in AVI -----------------------------------------------------------------------
+# An AVI file stores the order of the pictures and no presentation times. psecheck shows each
+# frame one period of the sequence header's rate after the one before, where the file's decoding
+# times step by that period.
+encode mpeg1-in-avi.avi yuv420p 64x32 9 "${mpeg1_untimed[@]}" -bf 2 -f avi
+encode mpeg1-in-avi-without-b-pictures.avi yuv420p 64x32 9 "${mpeg1_untimed[@]}" -bf 0 -f avi
+copy_to_avi() {
+  log "$2"
+  ff -i "$media/$1" -c copy -map_metadata -1 -fflags +bitexact -f avi "$media/$2"
+}
+copy_to_avi mpeg1-starting-with-an-open-group.m1v mpeg1-in-avi-starting-with-an-open-group.avi
+# The program stream's times are in 1/90,000 s, so the AVI file gets a time base of its own
+# rather than one frame.
+copy_to_avi mpeg1-program-stream.mpg mpeg1-in-avi-copied-from-a-program-stream.avi
+# A period of 1,001/24,000 s is 25.025 ticks of 1/600 s, and the AVI file steps by 25.
+copy_to_avi mpeg1-at-24000-over-1001.m1v mpeg1-in-avi-at-24000-over-1001-in-ticks-of-1-600.avi
+log mpeg1-in-avi-at-another-rate-than-its-sequence-header.avi
+ff -i "$media/mpeg1-without-b-pictures.m1v" -c copy -bsf:v setts=ts=N:time_base=1/30 -r 30 \
+  -map_metadata -1 -fflags +bitexact -f avi \
+  "$media/mpeg1-in-avi-at-another-rate-than-its-sequence-header.avi"
+# Prints where an AVI tag of mpeg1-in-avi.avi starts, in bytes: the first one in the file, or
+# with "last" the last one before the index. Arguments: the tag in hex digits, "first" or "last".
+avi_tag_at() {
+  local hex stored before
+  hex=$(hex_of "$media/mpeg1-in-avi.avi")
+  if [ "$2" = last ]; then
+    stored=${hex%%69647831*}
+    if [ "$stored" = "$hex" ]; then
+      log "mpeg1-in-avi.avi holds no index"
+      exit 1
+    fi
+    before=${stored%"$1"*}
+  else
+    stored=$hex
+    before=${hex%%"$1"*}
+  fi
+  if [ "$before" = "$stored" ] || [ $((${#before} % 2)) -ne 0 ]; then
+    log "mpeg1-in-avi.avi holds no tag $1"
+    exit 1
+  fi
+  printf '%s' $((${#before} / 2))
+}
+# Copies mpeg1-in-avi.avi and writes 4 bytes over it. Arguments: the name of the copy, the offset
+# and the bytes.
+avi_overwritten() {
+  log "$1"
+  cp "$media/mpeg1-in-avi.avi" "$media/$1"
+  printf '%s' "$3" | dd of="$media/$1" bs=1 seek="$2" conv=notrunc status=none
+}
+index=$(avi_tag_at 69647831 first)
+# The tag "idx1" is overwritten with "JUNK", so the file has no index.
+avi_overwritten mpeg1-in-avi-without-an-index.avi "$index" JUNK
+# Entries of 16 bytes follow the tag "idx1" and the length of the chunk: a tag, flags, where the
+# chunk starts and its length. The fifth and the last are marked as entries of stream 99, which
+# the file does not have, so FFmpeg's index leaves those chunks out, while its reader reads them
+# from the stored chunks.
+avi_overwritten mpeg1-in-avi-leaving-a-chunk-out-of-its-index.avi $((index + 8 + 4 * 16)) 99dc
+avi_overwritten mpeg1-in-avi-leaving-its-last-chunk-out-of-its-index.avi \
+  $((index + 8 + 8 * 16)) 99dc
+# The last entry is given the start of the seventh chunk, so the index lists that chunk twice and
+# leaves the last one out. Given the start of the chunk of the entry just before it, FFmpeg would
+# take the file for one whose chunks are not stored in order, and read it by its index.
+log mpeg1-in-avi-indexing-a-chunk-twice.avi
+cp "$media/mpeg1-in-avi.avi" "$media/mpeg1-in-avi-indexing-a-chunk-twice.avi"
+dd if="$media/mpeg1-in-avi.avi" of="$media/mpeg1-in-avi-indexing-a-chunk-twice.avi" bs=1 \
+  skip=$((index + 8 + 6 * 16 + 8)) seek=$((index + 8 + 8 * 16 + 8)) count=4 conv=notrunc \
+  status=none
+# The tag of the last stored chunk, "00dc", is overwritten with "JUNK", so FFmpeg's reader skips
+# the chunk the index lists.
+last_chunk=$(avi_tag_at 30306463 last)
+avi_overwritten mpeg1-in-avi-indexing-a-chunk-it-does-not-store.avi "$last_chunk" JUNK
+# The seventh chunk is empty: the file leaves a frame out, and FFmpeg's reader skips it.
+encode mpeg1-in-avi-leaving-out-a-frame.avi yuv420p 64x32 9 "${mpeg1_untimed[@]}" -bf 0 \
+  -vf 'setpts=N+gte(N\,5)' -fps_mode passthrough -f avi
+
 rm -r "$scratch"
 ls -l "$media" >&2

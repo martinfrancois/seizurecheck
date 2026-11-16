@@ -57,7 +57,7 @@ pub(crate) const CONTAINERS: [&str; 23] = [
     "mov",
     "matroska",
     "webm",
-    "avi",
+    AVI,
     "mpegts",
     "mpeg",
     MPEG_ELEMENTARY_STREAM,
@@ -91,6 +91,10 @@ const MPEG4_ELEMENTARY_STREAM: &str = "m4v";
 /// FFmpeg's name for the reader of MPEG-1 and MPEG-2 elementary streams, which store no frame
 /// times.
 const MPEG_ELEMENTARY_STREAM: &str = "mpegvideo";
+
+/// FFmpeg's name for the reader of AVI files, which store the order of the frames and no
+/// presentation times.
+const AVI: &str = "avi";
 
 /// Decoder options that make every platform produce the same samples from the same file. Why:
 /// `docs/adr/0083-decoders-run-bit-exact-with-frame-threads.md`, as narrowed by
@@ -426,6 +430,11 @@ pub(crate) struct Source {
     end_sent: bool,
     byte: Option<u64>,
     packets_without_data: u64,
+    /// The decoding time of the packet sent last, for MPEG-1 video in an AVI file.
+    decoding_times: DecodingTimes,
+    /// The index of the stream of an AVI file, as FFmpeg read it before it read a packet, and
+    /// how far the packets sent have followed it. `None` for a file without one.
+    index: Option<Index>,
     /// How the packets of this codec are read beyond FFmpeg's own checks.
     packet_rule: PacketRule,
     /// Packets read and not yet sent, which in an MPEG-1 or MPEG-2 stream wait until the
@@ -473,9 +482,9 @@ impl Source {
             .len();
         let sink = Box::new(Sink::default());
         let strays = log::strays();
-        let (mut input, decoder, facts, configured_by_the_container) = {
+        let (mut input, decoder, facts, configured_by_the_container, indexed) = {
             let _entered = sink.enter();
-            let (input, configured) = open_input(path, &sink)?;
+            let (input, mut header) = open_input(path, &sink)?;
             let stream = pick_stream(&input, wanted)?;
             let facts = stream_facts(&input, &stream);
             if let Some((start, size)) = packet_beyond(&stream, length) {
@@ -491,8 +500,13 @@ impl Source {
             // SAFETY: the sink is in a box that `Source` keeps, and `Source` drops the decoder
             // before the sink, so the sink outlives the decoder and never moves.
             let decoder = unsafe { open_decoder(&stream, &sink) }?;
-            let configured = configured.contains(&stream.index());
-            (input, decoder, facts, configured)
+            let configured = header.configured.contains(&stream.index());
+            let indexed = header
+                .indexed
+                .get_mut(stream.index())
+                .map(std::mem::take)
+                .unwrap_or_default();
+            (input, decoder, facts, configured, indexed)
         };
         // Why: `docs/adr/0191-an-error-about-a-stream-psecheck-does-not-analyse-does-not-end-the-decoding.md`.
         discard_all_but(&mut input, facts.stream);
@@ -527,6 +541,8 @@ impl Source {
             end_sent: false,
             byte: None,
             packets_without_data: 0,
+            decoding_times: DecodingTimes::default(),
+            index: None,
             packet_rule,
             zero_stuffing: None,
             closed_gop_pictures: 0,
@@ -544,6 +560,9 @@ impl Source {
         };
         if mpeg_video && let Some(outside) = tag_decoded_another_way(tag) {
             return Err(OpenFault::Stopped(source.outside(outside)));
+        }
+        if source.facts.container == AVI {
+            source.index = Index::of(indexed);
         }
         // FFmpeg's reader of elementary streams states 25 frames per second for every stream
         // (`ff_raw_video_read_header` in `libavformat/rawdec.c`), and the first sequence header
@@ -614,17 +633,23 @@ impl Source {
     }
 
     /// The frame duration, in ticks of the stream, to give each frame in place of the time
-    /// FFmpeg made up for it: one period of the rate of the stream's first sequence header, for
-    /// MPEG-1 video in an elementary stream. FFmpeg learns that MPEG-1 video shows its I and P
-    /// pictures one picture late only after it has worked out the times of the first packets
+    /// FFmpeg made up for it. FFmpeg learns that MPEG-1 video shows its I and P pictures one
+    /// picture late only after it has worked out the times of the first packets
     /// (`compute_pkt_fields` in `libavformat/demux.c`), so those times hold one frame for two
-    /// frame periods. Known once psecheck has read that header, which in a recording cut out of
-    /// a longer stream comes after FFmpeg opened the stream at its rate of 25. `None` for other
-    /// streams, and for a period that is not a whole number of ticks, which none of the rates of
-    /// the sequence header is in FFmpeg's ticks of 1/1,200,000 s. Why:
-    /// `docs/adr/0203-an-mpeg-1-elementary-stream-shows-each-frame-one-frame-period-after-the-one-before.md`.
+    /// frame periods or more.
+    ///
+    /// For MPEG-1 video in an elementary stream or an AVI file: one period of the rate of the
+    /// stream's first sequence header, known once psecheck has read that header. In an
+    /// elementary stream cut out of a longer recording that header can come after FFmpeg opened
+    /// the stream at its rate of 25. `None` for other streams, and for a period that is not a
+    /// whole number of ticks. A period of every rate of the sequence header is a whole number of
+    /// FFmpeg's ticks of 1/1,200,000 s in an elementary stream, but not of every AVI file's. Why:
+    /// `docs/adr/0203-an-mpeg-1-elementary-stream-shows-each-frame-one-frame-period-after-the-one-before.md`
+    /// and
+    /// `docs/adr/0213-mpeg-1-video-in-an-avi-file-shows-each-frame-one-frame-period-after-the-one-before.md`.
     pub(crate) fn frame_duration_in_place_of_made_up_times(&self) -> Option<i64> {
-        if self.facts.container != MPEG_ELEMENTARY_STREAM || !self.held.is_mpeg1() {
+        let untimed = [MPEG_ELEMENTARY_STREAM, AVI].contains(&self.facts.container.as_str());
+        if !untimed || !self.held.is_mpeg1() {
             return None;
         }
         let rate = self.held.frame_rate()?;
@@ -637,6 +662,13 @@ impl Source {
             return None;
         }
         i64::try_from(span / tick).ok()
+    }
+
+    /// Whether the stream is MPEG-1 video in an AVI file, which stores only the decoding order,
+    /// and whose decoding times have to step by one frame period for psecheck to place the
+    /// frames.
+    fn timed_by_the_decoding_order(&self) -> bool {
+        self.facts.container == AVI && self.held.is_mpeg1()
     }
 
     fn fault(&self, message: String) -> Fault {
@@ -751,6 +783,35 @@ impl Source {
                 if let Some(start_codes) = self.start_codes.get_mut() {
                     start_codes.send(held.as_ref(), held.byte);
                 }
+                // Where the decoding times step otherwise, the file leaves a frame out, or a
+                // player shows the frames at another rate than the sequence header states.
+                if self.timed_by_the_decoding_order() {
+                    let period = self.frame_duration_in_place_of_made_up_times();
+                    if !self.decoding_times.follows(held.packet.dts(), period) {
+                        return Err(self.not_read(
+                            "MPEG-1 video in an AVI file whose decoding times do not step by one \
+                             frame period of its sequence header, which psecheck cannot place"
+                                .to_owned(),
+                        ));
+                    }
+                    // Where the index lists other chunks, a reader that goes by it shows other
+                    // pictures than FFmpeg, or the same ones at other times.
+                    let listed = match (&mut self.index, held.packet.dts()) {
+                        (None, _) => true,
+                        (Some(index), Some(time)) => {
+                            index.lists_next(time, chunk_of(held.packet.position()))
+                        }
+                        (Some(_), None) => false,
+                    };
+                    if !listed {
+                        return Err(self.not_read(
+                            "MPEG-1 video in an AVI file whose index, as FFmpeg reads it, does not \
+                             list a chunk at the decoding time FFmpeg reads it at, which psecheck \
+                             cannot place"
+                                .to_owned(),
+                        ));
+                    }
+                }
                 let sent = self.decoder.send_packet(&held.packet);
                 return sent
                     .map_err(|error| self.failed(error))
@@ -771,6 +832,15 @@ impl Source {
             }
             if self.end_sent {
                 return Ok(());
+            }
+            if self.timed_by_the_decoding_order()
+                && self.index.as_ref().is_some_and(|index| !index.all_read())
+            {
+                return Err(self.not_read(
+                    "MPEG-1 video in an AVI file whose index lists more chunks than FFmpeg reads, \
+                     which psecheck cannot place"
+                        .to_owned(),
+                ));
             }
             self.end_sent = true;
             let _entered = self.sink.enter();
@@ -996,11 +1066,19 @@ fn theora_frame_packet(data: &[u8]) -> Result<(), String> {
     }
 }
 
-/// Opens the container at `path` and reads what it says about its streams. Gives, too, the
-/// streams whose decoder configuration the container stores: the ones that have one before
-/// FFmpeg reads ahead into the packets. For every other stream FFmpeg takes the configuration
-/// from the first packet that holds one.
-fn open_input(path: &Path, sink: &Sink) -> Result<(format::context::Input, Vec<usize>), OpenFault> {
+/// What the container says about its streams before FFmpeg reads ahead into the packets.
+struct Header {
+    /// The streams whose decoder configuration the container stores. For every other stream
+    /// FFmpeg takes the configuration from the first packet that holds one.
+    configured: Vec<usize>,
+    /// The entries of the index of each stream of an AVI file, by stream number. Reading ahead,
+    /// FFmpeg's reader adds and moves entries for the chunks it reads past the last one listed.
+    indexed: Vec<Vec<Listed>>,
+}
+
+/// Opens the container at `path` and reads what it says about its streams, and what it said
+/// before FFmpeg read ahead into the packets.
+fn open_input(path: &Path, sink: &Sink) -> Result<(format::context::Input, Header), OpenFault> {
     let Some(path) = path.to_str() else {
         return Err(OpenFault::Unreadable(
             "the path is not valid UTF-8, which FFmpeg needs".to_owned(),
@@ -1038,12 +1116,99 @@ fn open_input(path: &Path, sink: &Sink) -> Result<(format::context::Input, Vec<u
             .filter(|stream| !extradata(&stream.parameters()).is_empty())
             .map(|stream| stream.index())
             .collect();
+        let indexed = if input.format().name() == AVI {
+            let streams = input.streams().count();
+            (0..streams)
+                .map(|stream| index_entries(&mut input, stream))
+                .collect()
+        } else {
+            Vec::new()
+        };
         let found = sys::avformat_find_stream_info(input.as_mut_ptr(), ptr::null_mut());
         if found < 0 {
             return Err(unreadable(found));
         }
-        Ok((input, configured))
+        Ok((
+            input,
+            Header {
+                configured,
+                indexed,
+            },
+        ))
     }
+}
+
+/// The entries of the index FFmpeg holds for a stream, in the order of their decoding times.
+fn index_entries(input: &mut format::context::Input, stream: usize) -> Vec<Listed> {
+    let Some(mut stream) = input.stream_mut(stream) else {
+        return Vec::new();
+    };
+    // SAFETY: the stream is valid while its format context lives, which `stream` borrows, and
+    // these two functions only read its index. Each entry is copied before the next call of
+    // FFmpeg, and an entry past the end is a null pointer, which `as_ref` makes `None`.
+    unsafe {
+        let stream = stream.as_mut_ptr();
+        (0..sys::avformat_index_get_entries_count(stream))
+            .filter_map(|entry| sys::avformat_index_get_entry(stream, entry).as_ref())
+            .map(|entry| Listed {
+                time: entry.timestamp,
+                chunk: entry.pos,
+            })
+            .collect()
+    }
+}
+
+/// An entry of an AVI file's index: the decoding time it gives a chunk, and where the chunk
+/// starts, in bytes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Listed {
+    time: i64,
+    chunk: i64,
+}
+
+/// The index of an AVI file's stream as FFmpeg read it from the file. While it reads the packets,
+/// FFmpeg's reader adds an entry for each chunk past the last one listed, or moves the entry with
+/// that decoding time to the chunk (`libavformat/avidec.c` lines 1388 to 1394 and
+/// `libavformat/seek.c` lines 94 to 115 at FFmpeg 9.0.2), so only the entries it had before it
+/// read a packet are the file's.
+#[derive(Debug)]
+struct Index {
+    /// The entries, in the order of their decoding times.
+    entries: Vec<Listed>,
+    /// How many entries the packets sent have followed.
+    next: usize,
+}
+
+impl Index {
+    /// The index of a stream with these entries, `None` when it has none.
+    fn of(entries: Vec<Listed>) -> Option<Self> {
+        (!entries.is_empty()).then_some(Self { entries, next: 0 })
+    }
+
+    /// Whether the next entry gives the chunk that starts at byte `chunk` the decoding time
+    /// `time`. When it does, the entry after it is the next one.
+    fn lists_next(&mut self, time: i64, chunk: Option<i64>) -> bool {
+        let listed =
+            chunk.is_some_and(|chunk| self.entries.get(self.next) == Some(&Listed { time, chunk }));
+        if listed {
+            self.next += 1;
+        }
+        listed
+    }
+
+    /// Whether the packets sent have followed every entry.
+    fn all_read(&self) -> bool {
+        self.next == self.entries.len()
+    }
+}
+
+/// Where the chunk of an AVI file starts whose data starts at `data`, in bytes: 8 bytes before,
+/// at its tag and length.
+fn chunk_of(data: isize) -> Option<i64> {
+    i64::try_from(data)
+        .ok()?
+        .checked_sub(8)
+        .filter(|&start| start >= 0)
 }
 
 /// Tells the demuxer to leave out the packets of these streams. Most of FFmpeg's demuxers then
@@ -1230,6 +1395,29 @@ unsafe fn open_decoder(
 /// follows the stream's sequence headers and not the codec the container names.
 fn is_mpeg_video(codec: codec::Id) -> bool {
     matches!(codec, codec::Id::MPEG1VIDEO | codec::Id::MPEG2VIDEO)
+}
+
+/// The decoding times of the packets of MPEG-1 video in an AVI file. FFmpeg's reader moves the
+/// decoding time on for every chunk, and also for an empty chunk, which leaves a frame out and
+/// gives no packet (`libavformat/avidec.c` lines 1371 to 1378 and 1692 to 1697 at FFmpeg 9.0.2).
+#[derive(Debug, Default)]
+struct DecodingTimes {
+    /// The decoding time of the packet sent last.
+    last: Option<i64>,
+}
+
+impl DecodingTimes {
+    /// Whether `time`, the decoding time of the next packet sent, is known and one `period` of
+    /// ticks after the one before, or is the first. It is the one before for the next packet.
+    fn follows(&mut self, time: Option<i64>, period: Option<i64>) -> bool {
+        let (Some(time), Some(period)) = (time, period) else {
+            return false;
+        };
+        let first = self.last.is_none();
+        let follows = first || self.last.and_then(|last| last.checked_add(period)) == Some(time);
+        self.last = Some(time);
+        follows
+    }
 }
 
 /// A packet read from the file and not yet sent to the decoder.
@@ -1618,5 +1806,42 @@ mod tests {
         assert_eq!(tag(13, &PRIMARIES, number), Tag::Number(13));
         assert_eq!(tag(200, &PRIMARIES, number), Tag::Number(200));
         assert_eq!(tag(-1, &PRIMARIES, number), Tag::Number(-1));
+    }
+
+    /// Whether each of `times` in turn follows the one before by one `period`.
+    fn followed(period: Option<i64>, times: &[Option<i64>]) -> Vec<bool> {
+        let mut decoding = DecodingTimes::default();
+        times
+            .iter()
+            .map(|&time| decoding.follows(time, period))
+            .collect()
+    }
+
+    #[test]
+    fn decoding_times_one_period_apart_follow_each_other() {
+        let times = [Some(0), Some(24), Some(48), Some(72)];
+        assert_eq!(followed(Some(24), &times), vec![true; 4]);
+        assert_eq!(followed(Some(1), &[Some(7)]), vec![true]);
+    }
+
+    #[test]
+    fn a_decoding_time_that_skips_a_period_or_steps_by_another_does_not_follow() {
+        let skipped = [Some(0), Some(1), Some(3)];
+        assert_eq!(followed(Some(1), &skipped), vec![true, true, false]);
+        // Steps of 20 ticks of 1/600 s and then one of 21.
+        let rounded = [Some(0), Some(20), Some(40), Some(61)];
+        assert_eq!(followed(Some(20), &rounded), vec![true, true, true, false]);
+        assert_eq!(followed(Some(20), &[Some(0), Some(24)]), vec![true, false]);
+    }
+
+    #[test]
+    fn a_missing_time_or_period_does_not_follow() {
+        assert_eq!(followed(Some(1), &[None]), vec![false]);
+        assert_eq!(followed(Some(1), &[Some(0), None]), vec![true, false]);
+        assert_eq!(followed(None, &[Some(0)]), vec![false]);
+        assert_eq!(
+            followed(Some(1), &[Some(i64::MAX), Some(i64::MAX)]),
+            vec![true, false]
+        );
     }
 }

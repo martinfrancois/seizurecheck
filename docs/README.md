@@ -327,7 +327,7 @@ Platform, language and decoding:
   often
 - [ADR 0203](adr/0203-an-mpeg-1-elementary-stream-shows-each-frame-one-frame-period-after-the-one-before.md):
   each frame of an MPEG-1 elementary stream starts one frame period after the one before, at the
-  rate of its sequence header, in place of the times FFmpeg makes up
+  rate of its sequence header, in place of the times FFmpeg makes up; narrowed by ADR 0213
 - [ADR 0204](adr/0204-a-file-whose-container-states-a-crop-gets-no-verdict.md): a file whose
   container states a crop gets no verdict, because players differ on whether they apply it, and
   `VideoInfo` reports the crop; narrowed by ADR 0212
@@ -346,6 +346,10 @@ Platform, language and decoding:
 - [ADR 0216](adr/0216-every-header-of-an-elementary-stream-states-its-frame-rate.md): an
   H.264, HEVC or AV1 elementary stream gets no verdict once one of its headers states no frame
   rate, and an AV1 elementary stream has the rate its sequence headers state
+- [ADR 0213](adr/0213-mpeg-1-video-in-an-avi-file-shows-each-frame-one-frame-period-after-the-one-before.md):
+  each frame of MPEG-1 video in an AVI file starts one frame period after the one before, at the
+  rate of its sequence header, and a file whose decoding times step by another length, or whose
+  index lists other chunks than it stores, gets no verdict
 
 Evidence and publication:
 
