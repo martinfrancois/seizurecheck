@@ -121,6 +121,12 @@ encode hevc-420-10-bt2020-pq.mkv yuv420p10le 64x32 3 \
 encode vp9-420-8.webm yuv420p 16x8 3 -vf "$bt709" -c:v libvpx-vp9 -lossless 1
 encode vp9-444-10.webm yuv444p10le 16x8 3 -vf "$bt709" -c:v libvpx-vp9 -lossless 1
 av1=(-c:v libaom-av1 -cpu-used 8 -aom-params lossless=1)
+# A bare AV1 stream states its frame rate only in the timing information of its sequence header,
+# which libaom leaves out. The av1_metadata filter writes one of the rate RATE gives the input.
+av1_timing() {
+  printf '%s\n' -bsf:v "av1_metadata=tick_rate=${RATE:-25}:num_ticks_per_picture=1"
+}
+mapfile -t av1_at_25 < <(av1_timing)
 encode av1-420-8.mp4 yuv420p 64x32 3 -vf "$bt709" "${av1[@]}"
 encode av1-420-10.mp4 yuv420p10le 64x32 3 -vf "$bt709" "${av1[@]}"
 
@@ -166,7 +172,7 @@ encode mpeg2-program-stream.mpg yuv420p 64x32 9 -c:v mpeg2video -q:v 2 -f vob  #
 encode mpeg4-bare.m4v yuv420p 64x32 3 -c:v mpeg4 -q:v 4 -f m4v                 # m4v
 encode hevc-bare.hevc yuv420p 64x32 3 \
   -c:v libx265 -preset medium -x265-params lossless=1:log-level=error:info=0 -f hevc  # hevc
-encode av1-bare.obu yuv420p 64x32 3 "${av1[@]}" -f obu                         # obu
+encode av1-bare.obu yuv420p 64x32 3 "${av1[@]}" "${av1_at_25[@]}" -f obu       # obu
 encode av1.ivf yuv420p 64x32 3 "${av1[@]}" -f ivf                              # ivf
 encode h264.flv yuv420p 16x8 3 "${x264[@]}" -f flv                             # flv
 encode wmv2.asf yuv420p 64x32 3 -c:v wmv2 -q:v 4 -f asf                        # asf
@@ -238,6 +244,17 @@ RATE=50 encode hevc-at-50.hevc yuv420p 64x32 3 "${elementary_x265[@]}" \
   -x265-params lossless=1:log-level=error:info=0
 RATE=50 encode hevc-without-a-frame-rate.hevc yuv420p 64x32 3 "${elementary_x265[@]}" \
   -x265-params lossless=1:log-level=error:info=0:vui-timing-info=0
+# The parameter sets of one part state no rate, and those of the other part do.
+for parts in \
+  "hevc-without-a-frame-rate hevc-at-50 unproven-frame-rate-after-none" \
+  "hevc-at-50 hevc-without-a-frame-rate unproven-no-frame-rate-after-one"; do
+  read -r first_part last_part name <<<"$parts"
+  log "$name.hevc"
+  cat "$media/$first_part.hevc" "$media/$last_part.hevc" >"$media/$name.hevc"
+done
+mapfile -t av1_at_30 < <(RATE=30 av1_timing)
+RATE=30 encode av1-at-30.obu yuv420p 64x32 3 "${av1[@]}" "${av1_at_30[@]}" -f obu
+encode av1-without-a-frame-rate.obu yuv420p 64x32 3 "${av1[@]}" -f obu
 # Xvid writes a fixed rate into the video object layer, FFmpeg's encoder a time resolution only.
 RATE=30000/1001 encode mpeg4-at-30000-over-1001.m4v yuv420p 64x32 3 -c:v libxvid -f m4v
 
@@ -1522,8 +1539,9 @@ joined() {
     "$3"
 }
 # AV1 joins its streams byte for byte, as H.264 and HEVC do.
-encode "$scratch/no-description.obu" yuv420p 64x32 3 "${av1[@]}" -f obu
-encode "$scratch/description.obu" yuv420p 64x32 3 -vf "$bt709" "${av1[@]}" -f obu
+encode "$scratch/no-description.obu" yuv420p 64x32 3 "${av1[@]}" "${av1_at_25[@]}" -f obu
+encode "$scratch/description.obu" yuv420p 64x32 3 -vf "$bt709" "${av1[@]}" "${av1_at_25[@]}" \
+  -f obu
 for parts in \
   "no-description description unproven-colour-description-after-none" \
   "description no-description unproven-no-colour-description-after-one" \

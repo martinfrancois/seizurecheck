@@ -8,6 +8,10 @@ informed: [martinfrancois, Future maintainers and coding agents working on this 
 
 # An elementary stream has the frame rate its headers state
 
+Narrowed by [ADR 0216](0216-every-header-of-an-elementary-stream-states-its-frame-rate.md): AV1
+in the low overhead bitstream format is treated as H.264 and HEVC are here, and a stream with a
+header that states no frame rate gets no verdict, also where an earlier or a later one states one.
+
 ## Context and Problem Statement
 
 An H.264, HEVC or MPEG-4 Part 2 elementary stream has no container around it. FFmpeg's readers

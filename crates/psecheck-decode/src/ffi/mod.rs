@@ -36,6 +36,7 @@ use crate::mjpeg::RangeComments;
 use crate::mpeg_start_codes::{self, NotFound, Sent};
 use crate::mpeg_video::{Outside, tag_decoded_another_way};
 use crate::png::ColourChunks;
+use crate::stated_rates::Unstated;
 use crate::stuffing::{HeldPackets, LeftOut};
 use crate::{av1, hevc, mpeg4};
 use log::Sink;
@@ -78,10 +79,10 @@ pub(crate) const CONTAINERS: [&str; 23] = [
     "jpeg_pipe",
 ];
 
-/// FFmpeg's names for the readers of H.264 and HEVC elementary streams, which store no frame
-/// times. FFmpeg's parser times each frame by the frame rate the stream's parameter sets state
-/// (`compute_frame_duration` in `libavformat/demux.c`).
-const TIMED_BY_THE_FRAME_RATE: [&str; 2] = ["h264", "hevc"];
+/// FFmpeg's names for the readers of H.264, HEVC and AV1 elementary streams, which store no
+/// frame times. FFmpeg's parser times each frame by the frame rate the stream's parameter sets
+/// or sequence headers state (`compute_frame_duration` in `libavformat/demux.c`).
+const TIMED_BY_THE_FRAME_RATE: [&str; 3] = ["h264", "hevc", "obu"];
 
 /// FFmpeg's name for the reader of MPEG-4 Part 2 elementary streams, whose pictures state their
 /// own times.
@@ -862,6 +863,9 @@ impl Source {
                     if let Err(message) = colours {
                         return Err(self.not_read(message));
                     }
+                    if let Err(unstated) = self.stated_rates() {
+                        return Err(self.not_read(unstated.to_string()));
+                    }
                     self.held.hold(Held {
                         packet,
                         byte: self.byte,
@@ -874,6 +878,21 @@ impl Source {
                 }
                 Err(error) => return Err(self.failed(error)),
             }
+        }
+    }
+
+    /// An error once a header of an elementary stream that FFmpeg times by the frame rate,
+    /// in the packets read so far, states no frame rate. Why:
+    /// `docs/adr/0216-every-header-of-an-elementary-stream-states-its-frame-rate.md`.
+    fn stated_rates(&self) -> Result<(), Unstated> {
+        if !self.facts.timed_by_the_frame_rate {
+            return Ok(());
+        }
+        match &self.packet_rule {
+            PacketRule::H264(numbers) => numbers.rates(),
+            PacketRule::Hevc(descriptions) => descriptions.rates(),
+            PacketRule::Av1(descriptions) => descriptions.rates(),
+            _ => Ok(()),
         }
     }
 
@@ -1106,8 +1125,10 @@ fn stream_facts(input: &format::context::Input, stream: &format::stream::Stream)
     let base = Rational::new((stream.rate().numerator(), stream.rate().denominator()));
     let timed_by_the_frame_rate = TIMED_BY_THE_FRAME_RATE.contains(&container.as_str());
     // FFmpeg's readers of elementary streams state 25 frames per second for every stream
-    // (`ff_raw_video_read_header` in `libavformat/rawdec.c`). Why:
-    // `docs/adr/0208-an-elementary-stream-has-the-frame-rate-its-headers-state.md`.
+    // (`ff_raw_video_read_header` in `libavformat/rawdec.c`, `av1_read_header` in
+    // `libavformat/av1dec.c`). Why:
+    // `docs/adr/0208-an-elementary-stream-has-the-frame-rate-its-headers-state.md`, as narrowed
+    // by `docs/adr/0216-every-header-of-an-elementary-stream-states-its-frame-rate.md`.
     let (frame_rate, base_frame_rate) = if timed_by_the_frame_rate {
         let stated = codec_frame_rate(&parameters);
         (stated, stated)

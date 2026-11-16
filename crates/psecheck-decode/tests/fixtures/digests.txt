@@ -13,7 +13,9 @@ eb613f79ff91f4defb229fc8c868d81bc9103f732a456e85b4ca30bc4eb4ca55  audio-starts-i
 b0b47e6715032f4e8e9e30ee659e8aae9c55cd5c2cf373877a91054d06c80b30  audio-starts-inside-a-frame.ts
 a89d8d04cf712e808883e730580e339f8442a64f4fa6723c62082bdd75ea483c  av1-420-10.mp4
 f23fa571e1a28a77dac7007c54474b1a7b154427b1971a0fdd2044ae0c405eb5  av1-420-8.mp4
+a991929123584eb33d1105ebfddb3f2945d763983c12d83bde8933c784058643  av1-at-30.obu
 3003fb8631b31fdf2340b1549a0e28b1cb66c90d135f3e9c0e3c7d623b2c6a9f  av1-bare.obu
+refused  av1-without-a-frame-rate.obu
 6862264eaa411def3cf537ed1a1f76fc3ae9bdb8a2b635109a0f5c29254281cb  av1.ivf
 8cc8ef49941c8bb59c2aba30cc7660b315e19362404aca7b0273d00cd8e37fdd  avif-444-8.avif
 refused  colour-changes.h264
@@ -252,6 +254,7 @@ refused  unproven-cut-recording-without-an-i-picture.m2v
 refused  unproven-encoder-mark-in-user-data.m1v
 refused  unproven-extension-start-code-in-mpeg-1.m1v
 refused  unproven-field-picture.m2v
+refused  unproven-frame-rate-after-none.hevc
 refused  unproven-full-range-after-no-colour-description.h264
 refused  unproven-group-that-starts-with-a-p-picture.m2v
 refused  unproven-h264-no-transfer-message-after-one.h264
@@ -266,6 +269,7 @@ refused  unproven-no-colour-description-after-one.avi
 refused  unproven-no-colour-description-after-one.h264
 refused  unproven-no-colour-description-after-one.hevc
 refused  unproven-no-colour-description-after-one.obu
+refused  unproven-no-frame-rate-after-one.hevc
 refused  unproven-no-range-comment-after-one.avi
 refused  unproven-no-transfer-message-after-one.hevc
 refused  unproven-other-transfer-message.hevc

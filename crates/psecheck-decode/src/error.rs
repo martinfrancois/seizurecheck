@@ -222,6 +222,11 @@ pub enum DecodeError {
     },
 }
 
+/// What to do with an elementary stream whose headers state no frame rate for some of its frames.
+pub(crate) const PUT_IT_IN_A_CONTAINER: &str = "Put the stream in a container that stores the \
+     times, at the rate it was made at, and check that file: for example `mkvmerge -o checked.mkv \
+     --default-duration 0:30fps <stream>` for 30 frames per second";
+
 impl fmt::Display for DecodeError {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
@@ -258,12 +263,10 @@ impl fmt::Display for DecodeError {
             ),
             Self::Timestamp { position, problem } => write!(formatter, "{problem} {position}"),
             Self::Frame { position, error } => write!(formatter, "{error} {position}"),
-            Self::NoFrameRate => formatter.write_str(
+            Self::NoFrameRate => write!(
+                formatter,
                 "the stream stores no frame times and its headers state no frame rate, so \
-                 nothing says when its frames are shown. Put it in a container that stores \
-                 the times, at the rate it was made at, and check that file: for example \
-                 `mkvmerge -o checked.mkv --default-duration 0:30fps <stream>` for 30 frames \
-                 per second",
+                 nothing says when its frames are shown. {PUT_IT_IN_A_CONTAINER}"
             ),
         }
     }

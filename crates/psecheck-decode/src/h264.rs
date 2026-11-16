@@ -13,8 +13,8 @@
 //! FFmpeg reports what is wrong with the stream, if anything is.
 //!
 //! The same reader follows how the sequence parameter sets describe the colours, see
-//! [`crate::colour_descriptions`], and the alternative transfer characteristics messages, see
-//! [`crate::alternative_transfer`].
+//! [`crate::colour_descriptions`], whether they state a frame rate, see [`crate::stated_rates`],
+//! and the alternative transfer characteristics messages, see [`crate::alternative_transfer`].
 
 use std::collections::BTreeMap;
 use std::fmt;
@@ -22,6 +22,7 @@ use std::iter;
 
 use crate::alternative_transfer::{self, Transfers};
 use crate::colour_descriptions::{self, Description, Descriptions, Mixed, SEQUENCE_PARAMETER_SETS};
+use crate::stated_rates::{StatedRates, Ticks, TimingInformation, Unstated};
 
 /// A frame number that does not follow the one before.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -90,6 +91,8 @@ pub(crate) struct FrameNumbers {
     previous: Option<u32>,
     /// How the sequence parameter sets describe the colours.
     colours: Descriptions,
+    /// Whether every sequence parameter set states a frame rate.
+    rates: StatedRates,
     transfers: Transfers,
 }
 
@@ -102,6 +105,7 @@ impl Default for FrameNumbers {
             pictures: BTreeMap::new(),
             previous: None,
             colours: Descriptions::new("H.264", SEQUENCE_PARAMETER_SETS),
+            rates: StatedRates::new("H.264", SEQUENCE_PARAMETER_SETS),
             transfers: Transfers::new("H.264"),
         }
     }
@@ -165,6 +169,11 @@ impl FrameNumbers {
     /// An error once two sequence parameter sets read so far describe the colours in two ways.
     pub(crate) fn colours(&self) -> Result<(), Mixed> {
         self.colours.check()
+    }
+
+    /// An error once a sequence parameter set read so far states no frame rate.
+    pub(crate) fn rates(&self) -> Result<(), Unstated> {
+        self.rates.check()
     }
 
     /// An error once the alternative transfer characteristics messages read so far can give a
@@ -250,11 +259,13 @@ impl FrameNumbers {
         let changed = match header & TYPE_BITS {
             unit_type::SEQUENCE_PARAMETER_SET => {
                 let payload = without_emulation_prevention(payload);
-                let Some((id, sequence, colours)) = sequence(&payload) else {
+                let Some((id, sequence, Usability { colours, rate })) = sequence(&payload) else {
                     self.colours.take(Description::Unread);
+                    self.rates.take(false);
                     return;
                 };
                 self.colours.take(colours);
+                self.rates.take(rate);
                 replace(&mut self.sequences, id, sequence)
             }
             unit_type::PICTURE_PARAMETER_SET => {
@@ -451,25 +462,52 @@ pub(crate) fn without_emulation_prevention(payload: &[u8]) -> Vec<u8> {
 /// lists of a sequence parameter set. The list is FFmpeg's, because FFmpeg decodes the stream.
 const PROFILES_WITH_CHROMA_FORMAT: [u32; 11] = [100, 110, 122, 244, 44, 83, 86, 118, 128, 138, 144];
 
+/// What a sequence parameter set says about showing its frames: how it describes the colours and
+/// whether it states a frame rate.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Usability {
+    colours: Description,
+    rate: bool,
+}
+
 /// Reads a sequence parameter set: its number, what a slice header needs from it when the rest
-/// of the set can be read, and how it describes the colours. `None` when not even the number
-/// can be read.
-fn sequence(payload: &[u8]) -> Option<(u32, Option<Sequence>, Description)> {
+/// of the set can be read, and what it says about showing its frames. A set that cannot be read
+/// as far as the colours has them `Description::Unread`, and one that cannot be read as far as
+/// its rate states none. `None` when not even the number can be read.
+fn sequence(payload: &[u8]) -> Option<(u32, Option<Sequence>, Usability)> {
     let mut bits = Bits::new(payload);
     let profile = bits.take(8)?;
     let _constraints_and_level = bits.take(16)?;
     let id = bits.small()?;
     let sequence = sequence_fields(profile, &mut bits);
-    let colours = sequence
-        .and_then(|_| colours(&mut bits))
-        .unwrap_or(Description::Unread);
-    Some((id, sequence, colours))
+    let usability = sequence
+        .and_then(|_| usability(&mut bits))
+        .unwrap_or(Usability {
+            colours: Description::Unread,
+            rate: false,
+        });
+    Some((id, sequence, usability))
 }
 
-/// How a sequence parameter set describes the colours, from the fields after
+/// Whether the video usability information states a frame rate, from the fields after the
+/// colour description: `chroma_loc_info_present_flag` and its two fields, then
+/// `timing_info_present_flag`, `num_units_in_tick` and `time_scale`, as
+/// `decode_vui_parameters` in FFmpeg's `libavcodec/h264_ps.c` reads them. `None` when the set is
+/// cut short.
+fn stated_rate(bits: &mut Bits) -> Option<bool> {
+    if bits.take(1)? == 1 {
+        let _top_field_chroma_location = bits.unsigned()?;
+        let _bottom_field_chroma_location = bits.unsigned()?;
+    }
+    Some(TimingInformation::read(bits)?.states_a_rate(Ticks::state_an_h264_rate))
+}
+
+/// What a sequence parameter set says about showing its frames, from the fields after
 /// `gaps_in_frame_num_value_allowed_flag`, as `ff_h264_decode_seq_parameter_set` in FFmpeg's
-/// `libavcodec/h264_ps.c` reads them. `None` when the set is cut short.
-fn colours(bits: &mut Bits) -> Option<Description> {
+/// `libavcodec/h264_ps.c` reads them. A set without video usability information describes no
+/// colours and states no rate. `None` when the set is cut short before the end of its colour
+/// description.
+fn usability(bits: &mut Bits) -> Option<Usability> {
     let _width = bits.unsigned()?;
     let _height = bits.unsigned()?;
     let frames_only = bits.take(1)? == 1;
@@ -483,9 +521,16 @@ fn colours(bits: &mut Bits) -> Option<Description> {
         }
     }
     if bits.take(1)? == 0 {
-        return Some(Description::None);
+        return Some(Usability {
+            colours: Description::None,
+            rate: false,
+        });
     }
-    colour_descriptions::signal_type(bits)
+    let colours = colour_descriptions::signal_type(bits)?;
+    Some(Usability {
+        colours,
+        rate: stated_rate(bits).unwrap_or(false),
+    })
 }
 
 /// What a slice header needs from a sequence parameter set, from the fields after the set's
@@ -576,6 +621,7 @@ fn skip_scaling_list(bits: &mut Bits, size: u32) -> Option<()> {
 }
 
 /// Reads bits from the front of some bytes, the highest bit of each byte first.
+#[derive(Clone, Copy, Debug)]
 pub(crate) struct Bits<'data> {
     data: &'data [u8],
     /// How many bits were read.
@@ -585,6 +631,25 @@ pub(crate) struct Bits<'data> {
 impl<'data> Bits<'data> {
     pub(crate) fn new(data: &'data [u8]) -> Self {
         Self { data, position: 0 }
+    }
+
+    /// How many bits are left before the stop bit, the last one bit of the data, as FFmpeg counts
+    /// the bits of a unit (`get_bit_length` in `libavcodec/h2645_parse.h`).
+    pub(crate) fn left_before_stop_bit(&self) -> usize {
+        let stop_bit = self
+            .data
+            .iter()
+            .rposition(|&byte| byte != 0)
+            .map_or(0, |index| {
+                index * 8 + 7 - usize::try_from(self.data[index].trailing_zeros()).unwrap_or(0)
+            });
+        stop_bit.saturating_sub(self.position)
+    }
+
+    /// The next `count` bits as a number, without passing over them.
+    pub(crate) fn peek(&self, count: u32) -> Option<u32> {
+        let mut ahead = *self;
+        ahead.take(count)
     }
 
     /// Passes over the next `count` bits.
@@ -1354,7 +1419,10 @@ mod tests {
 
     fn colours_of(set: &[u8]) -> Description {
         let payload = without_emulation_prevention(&set[1..]);
-        sequence(&payload).expect("the number can be read").2
+        sequence(&payload)
+            .expect("the number can be read")
+            .2
+            .colours
     }
 
     #[test]
@@ -1448,5 +1516,75 @@ mod tests {
             message(numbers.colours()),
             "psecheck cannot read the colour description of a sequence parameter set of the H.264 stream, and FFmpeg can give a frame the colour tags of another set than its own"
         );
+    }
+
+    /// Video usability information with the BT.709 colours, chroma locations of 1 and 2, and
+    /// timing information of `units` and `scale`.
+    fn timed(vui: Writer, units: u32, scale: u32) -> Writer {
+        bt709(vui)
+            .put(1, 1)
+            .unsigned(1)
+            .unsigned(2)
+            .put(1, 1)
+            .put(units, 32)
+            .put(scale, 32)
+            .put(1, 1)
+    }
+
+    /// A tick and a time scale with no long run of zeros, which a stream would have to break up
+    /// with emulation prevention bytes: 30 frames per second.
+    const UNITS_IN_TICK: u32 = 0x0101_0101;
+    const TIME_SCALE: u32 = 60 * UNITS_IN_TICK;
+
+    fn at_30(vui: Writer) -> Writer {
+        timed(vui, UNITS_IN_TICK, TIME_SCALE)
+    }
+
+    fn zero_ticks(vui: Writer) -> Writer {
+        timed(vui, 0, TIME_SCALE)
+    }
+
+    fn without_timing(vui: Writer) -> Writer {
+        bt709(vui).put(0, 1).put(0, 1)
+    }
+
+    fn timing_without_signal_type(vui: Writer) -> Writer {
+        before_colours(vui)
+            .put(0, 1)
+            .put(0, 1)
+            .put(1, 1)
+            .put(UNITS_IN_TICK, 32)
+            .put(TIME_SCALE, 32)
+            .put(1, 1)
+    }
+
+    fn rate_of(set: &[u8]) -> bool {
+        let payload = without_emulation_prevention(&set[1..]);
+        sequence(&payload).expect("the number can be read").2.rate
+    }
+
+    #[test]
+    fn whether_a_set_states_a_frame_rate_is_read() {
+        assert!(rate_of(&described_set(0, Some(at_30))));
+        assert!(rate_of(&described_set(0, Some(timing_without_signal_type))));
+        assert!(!rate_of(&described_set(0, Some(without_timing))));
+        // FFmpeg takes no rate from a tick of 0.
+        assert!(!rate_of(&described_set(0, Some(zero_ticks))));
+        assert!(!rate_of(&described_set(0, None)));
+        // Cut inside the timing information.
+        let set = described_set(0, Some(at_30));
+        assert!(!rate_of(&set[..set.len() - 5]));
+    }
+
+    #[test]
+    fn a_set_without_a_frame_rate_after_one_with_it_is_refused() {
+        let mut numbers = FrameNumbers::new(&[]);
+        let start = [0, 0, 0, 1];
+        let timed_set = [&start[..], &described_set(0, Some(at_30))].concat();
+        assert_eq!(numbers.packet(&timed_set), Ok(()));
+        assert_eq!(numbers.rates(), Ok(()));
+        let untimed_set = [&start[..], &described_set(0, Some(without_timing))].concat();
+        assert_eq!(numbers.packet(&untimed_set), Ok(()));
+        assert!(numbers.rates().is_err());
     }
 }

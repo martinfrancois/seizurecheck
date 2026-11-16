@@ -3,7 +3,7 @@
 use psecheck_core::frame::TimeBase;
 use psecheck_decode::{DecodeError, Rational, TimestampProblem, VideoFile};
 
-use crate::{fixture, frames, once, open};
+use crate::{error_of, fixture, frames, once, open};
 
 /// The timestamps of every frame of a fixture, its time base, and the end of its last frame.
 fn times(name: &str) -> (Vec<i64>, TimeBase, Option<i64>) {
@@ -87,6 +87,7 @@ fn an_elementary_stream_states_the_frame_rate_its_headers_give() {
     for (name, rate) in [
         ("h264-at-30.h264", Some((30, 1))),
         ("hevc-at-50.hevc", Some((50, 1))),
+        ("av1-at-30.obu", Some((30, 1))),
         ("mpeg4-at-30000-over-1001.m4v", Some((30_000, 1001))),
         ("mpeg4-bare.m4v", None),
     ] {
@@ -101,22 +102,60 @@ fn an_elementary_stream_states_the_frame_rate_its_headers_give() {
 
 #[test]
 fn an_elementary_stream_at_30_frames_per_second_has_frames_one_thirtieth_of_a_second_apart() {
-    let (times, base, end) = times("h264-at-30.h264");
-    assert_eq!(base, time_base(1, 1_200_000));
-    assert_eq!(times, [0, 40_000, 80_000]);
-    assert_eq!(end, Some(120_000));
+    for name in ["h264-at-30.h264", "av1-at-30.obu"] {
+        let (times, base, end) = times(name);
+        assert_eq!(base, time_base(1, 1_200_000), "{name}");
+        assert_eq!(times, [0, 40_000, 80_000], "{name}");
+        assert_eq!(end, Some(120_000), "{name}");
+    }
 }
 
 #[test]
 fn an_elementary_stream_that_states_no_frame_rate_is_refused() {
     // FFmpeg would show its frames 1/25 s apart, the rate it states for every elementary stream.
-    let error = VideoFile::open_with(fixture("hevc-without-a-frame-rate.hevc"), &once()).err();
-    assert_eq!(error, Some(DecodeError::NoFrameRate));
-    let message = error.map(|error| error.to_string()).unwrap_or_default();
-    assert!(
-        message.contains("`mkvmerge -o checked.mkv --default-duration 0:30fps <stream>`"),
-        "{message}"
-    );
+    for name in [
+        "hevc-without-a-frame-rate.hevc",
+        "av1-without-a-frame-rate.obu",
+    ] {
+        let error = VideoFile::open_with(fixture(name), &once()).err();
+        assert_eq!(error, Some(DecodeError::NoFrameRate), "{name}");
+        let message = error.map(|error| error.to_string()).unwrap_or_default();
+        assert!(
+            message.contains("`mkvmerge -o checked.mkv --default-duration 0:30fps <stream>`"),
+            "{name}: {message}"
+        );
+    }
+}
+
+#[test]
+fn an_elementary_stream_with_a_header_that_states_no_frame_rate_is_not_read() {
+    // Each joins a part whose parameter sets state no rate and one whose sets state 50 frames per
+    // second. FFmpeg would show the frames of the first part 1/25 s apart, or of the second part
+    // at the rate of the first. The decoder hands out one frame of a first part with a rate
+    // before it reads the sets of the second part.
+    for (name, frames_before) in [
+        ("unproven-frame-rate-after-none.hevc", 0),
+        ("unproven-no-frame-rate-after-one.hevc", 1),
+    ] {
+        let (decoded, error) = error_of(name);
+        assert!(
+            matches!(error, DecodeError::NotRead { .. }),
+            "{name}: {error:?}"
+        );
+        let reason = error.to_string();
+        assert!(
+            reason.contains(
+                "a parameter set of the HEVC stream states no frame rate, and the stream stores \
+                 no frame times"
+            ),
+            "{name}: {reason}"
+        );
+        assert!(
+            reason.contains("`mkvmerge -o checked.mkv"),
+            "{name}: {reason}"
+        );
+        assert_eq!(decoded, frames_before, "{name}");
+    }
 }
 
 #[test]

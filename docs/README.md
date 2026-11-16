@@ -339,9 +339,13 @@ Platform, language and decoding:
   grid that hold no frame, and the verdicts stay as they are; narrowed by ADR 0208
 - [ADR 0208](adr/0208-an-elementary-stream-has-the-frame-rate-its-headers-state.md): an H.264,
   HEVC or MPEG-4 Part 2 elementary stream has the frame rate its headers state instead of
-  FFmpeg's 25, and an H.264 or HEVC elementary stream that states none gets no verdict
+  FFmpeg's 25, and an H.264 or HEVC elementary stream that states none gets no verdict; narrowed
+  by ADR 0216
 - [ADR 0212](adr/0212-the-crop-a-stream-states-is-applied-exactly.md): FFmpeg applies the crop
   a video stream states exactly, also a left crop that does not keep the planes aligned
+- [ADR 0216](adr/0216-every-header-of-an-elementary-stream-states-its-frame-rate.md): an
+  H.264, HEVC or AV1 elementary stream gets no verdict once one of its headers states no frame
+  rate, and an AV1 elementary stream has the rate its sequence headers state
 
 Evidence and publication:
 

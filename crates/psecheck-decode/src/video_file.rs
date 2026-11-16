@@ -170,7 +170,8 @@ fn stated_by_the_image(
 /// The clock of the file's frames, given how they get their times.
 fn clock_of(timing: &Timing, facts: &StreamFacts, start: Position) -> Result<Clock, DecodeError> {
     // FFmpeg would time every frame by the 25 frames per second it states for an elementary
-    // stream. Why: `docs/adr/0208-an-elementary-stream-has-the-frame-rate-its-headers-state.md`.
+    // stream. Why: `docs/adr/0208-an-elementary-stream-has-the-frame-rate-its-headers-state.md`,
+    // as narrowed by `docs/adr/0216-every-header-of-an-elementary-stream-states-its-frame-rate.md`.
     if facts.timed_by_the_frame_rate && facts.frame_rate.is_none() {
         return Err(DecodeError::NoFrameRate);
     }

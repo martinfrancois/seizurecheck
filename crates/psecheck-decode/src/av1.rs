@@ -1,4 +1,5 @@
-//! Reads how the sequence headers of an AV1 stream describe the colours.
+//! Reads how the sequence headers of an AV1 stream describe the colours, and whether they state
+//! a frame rate, see [`crate::stated_rates`].
 //!
 //! FFmpeg's decoder for AV1, a wrapper of libdav1d, copies the primaries, the transfer function
 //! and the matrix of a sequence header to its decoder context only when the header states them
@@ -8,6 +9,7 @@
 
 use crate::colour_descriptions::{Description, Descriptions, Headers, Mixed};
 use crate::h264::Bits;
+use crate::stated_rates::{StatedRates, Ticks, Unstated};
 
 /// The headers of AV1 that state the colours.
 const SEQUENCE_HEADERS: Headers = Headers {
@@ -23,6 +25,8 @@ const SEQUENCE_HEADER: u8 = 1;
 #[derive(Debug)]
 pub(crate) struct ColourDescriptions {
     descriptions: Descriptions,
+    /// Whether every sequence header states a frame rate.
+    rates: StatedRates,
 }
 
 impl ColourDescriptions {
@@ -34,6 +38,7 @@ impl ColourDescriptions {
         const RECORD_HEAD: usize = 4;
         let mut descriptions = Self {
             descriptions: Descriptions::new("AV1", SEQUENCE_HEADERS),
+            rates: StatedRates::new("AV1", SEQUENCE_HEADERS),
         };
         let units = match configuration {
             [marker, ..] if marker & 0x80 != 0 => {
@@ -54,6 +59,11 @@ impl ColourDescriptions {
     pub(crate) fn packet(&mut self, data: &[u8]) -> Result<(), Mixed> {
         self.units(data);
         self.descriptions.check()
+    }
+
+    /// An error once a sequence header read so far states no frame rate.
+    pub(crate) fn rates(&self) -> Result<(), Unstated> {
+        self.rates.check()
     }
 
     /// Takes the sequence headers among the units of some bytes, each with its size, as section
@@ -83,9 +93,10 @@ impl ColourDescriptions {
                 (after, &[][..])
             };
             if kind == SEQUENCE_HEADER {
-                let description =
-                    sequence_header(&mut Bits::new(payload)).unwrap_or(Description::Unread);
+                let (description, rate) = sequence_header(&mut Bits::new(payload))
+                    .unwrap_or((Description::Unread, false));
                 self.descriptions.take(description);
+                self.rates.take(rate);
             }
             rest = next;
         }
@@ -106,9 +117,9 @@ fn leb128(data: &[u8]) -> Option<(u64, &[u8])> {
 }
 
 /// Reads a sequence header as far as its colour description, `sequence_header_obu()` and
-/// `color_config()` in sections 5.5.1 and 5.5.2 of the AV1 specification. `None` when the
-/// header is cut short.
-fn sequence_header(bits: &mut Bits) -> Option<Description> {
+/// `color_config()` in sections 5.5.1 and 5.5.2 of the AV1 specification: the description, and
+/// whether the header states a frame rate. `None` when the header is cut short.
+fn sequence_header(bits: &mut Bits) -> Option<(Description, bool)> {
     /// `seq_profile` of the professional profile, where 12 bits may follow the high bit depth.
     const PROFESSIONAL: u32 = 2;
     /// `seq_profile` of the high profile, which has no single-plane pictures.
@@ -120,10 +131,12 @@ fn sequence_header(bits: &mut Bits) -> Option<Description> {
     let _still_picture = bits.take(1)?;
     let reduced = bits.take(1)? == 1;
     let mut frame_ids = false;
+    // A reduced header, of a still picture, has no timing information.
+    let mut rate = false;
     if reduced {
         let _level = bits.take(5)?;
     } else {
-        skip_operating_points(bits)?;
+        rate = operating_points(bits)?;
     }
     let width_bits = bits.take(4)? + 1;
     let height_bits = bits.take(4)? + 1;
@@ -177,22 +190,29 @@ fn sequence_header(bits: &mut Bits) -> Option<Description> {
     } else {
         bits.take(1)? == 1
     };
-    Some(Description::SignalType {
-        full_range,
-        colours,
-    })
+    Some((
+        Description::SignalType {
+            full_range,
+            colours,
+        },
+        rate,
+    ))
 }
 
-/// Passes over the timing and decoder model information and the operating points of a sequence
-/// header that is not reduced.
-fn skip_operating_points(bits: &mut Bits) -> Option<()> {
+/// Reads the timing and decoder model information of a sequence header that is not reduced,
+/// and passes over its operating points: whether the timing information states a frame rate.
+/// It does when it has a display tick, a time scale and an equal number of ticks per picture,
+/// from which FFmpeg's parser takes the rate (`av1_parser_parse` in
+/// `libavcodec/av1_parser.c`). Without the equal number FFmpeg takes the rate of the ticks,
+/// which is not one of the frames.
+fn operating_points(bits: &mut Bits) -> Option<bool> {
     let mut decoder_model = false;
     let mut buffer_delay_bits = 0;
+    let mut rate = false;
     if bits.take(1)? == 1 {
-        // `num_units_in_display_tick` and `time_scale`.
-        bits.skip(64)?;
+        let ticks = Ticks::read(bits)?;
         if bits.take(1)? == 1 {
-            let _ticks_per_picture = uvlc(bits)?;
+            rate = ticks.state_an_av1_rate(uvlc(bits)?);
         }
         decoder_model = bits.take(1)? == 1;
         if decoder_model {
@@ -218,7 +238,7 @@ fn skip_operating_points(bits: &mut Bits) -> Option<()> {
             let _initial_display_delay = bits.take(4)?;
         }
     }
-    Some(())
+    Some(rate)
 }
 
 /// A number in the `uvlc()` code of the AV1 specification: some zero bits, a one, and as many
@@ -262,6 +282,7 @@ mod tests {
         sequence_header(&mut Bits::new(&from_bits(&sequence_header_bits(
             colours, range,
         ))))
+        .map(|(description, _)| description)
     }
 
     const BT709: &str = "1 00000001 00000001 00000001";
@@ -299,26 +320,57 @@ mod tests {
         );
     }
 
-    #[test]
-    fn the_operating_points_and_timing_information_are_passed_over() {
-        // Timing information with an equal picture interval of uvlc(2) = 011, a decoder model of
-        // buffer delays of 5 bits, a display delay, and two operating points: one of level 8
-        // with a tier, a decoder model and a display delay, one of level 0 without them.
+    /// A sequence header with timing information of a display tick of `units` and a time scale
+    /// of 30, an equal picture interval of uvlc(2) = 011 when `equal` holds, a decoder model of
+    /// buffer delays of 5 bits, a display delay, and two operating points: one of level 8 with
+    /// a tier, a decoder model and a display delay, one of level 0 without them.
+    fn timed_header(units: u32, equal: bool) -> Option<(Description, bool)> {
+        let interval = if equal { "1 011" } else { "0" };
         let bits = format!(
-            "000 0 0 1 {} {} 1 011 1 00100 {} 00000 00000 1 00001 000000000000 01000 0 1 \
-             00000000000 1 0011 000000000000 00000 0 0 0101 0100 111111 11111 0 000 0000 1 00 \
-             0 0 000 000 0 0 {BT709} 0",
-            "0".repeat(32),
-            "0".repeat(32),
+            "000 0 0 1 {units:032b} {:032b} {interval} 1 00100 {} 00000 00000 1 00001 \
+             000000000000 01000 0 1 00000000000 1 0011 000000000000 00000 0 0 0101 0100 111111 \
+             11111 0 000 0000 1 00 0 0 000 000 0 0 {BT709} 0",
+            30,
             "0".repeat(32),
         );
+        sequence_header(&mut Bits::new(&from_bits(&bits)))
+    }
+
+    const BT709_NARROW: Description = Description::SignalType {
+        full_range: false,
+        colours: Some([1, 1, 1]),
+    };
+
+    #[test]
+    fn the_operating_points_and_timing_information_are_read() {
+        assert_eq!(timed_header(1, true), Some((BT709_NARROW, true)));
+        // FFmpeg takes no rate from a display tick of 0, and the rate of the ticks without an
+        // equal picture interval.
+        assert_eq!(timed_header(0, true), Some((BT709_NARROW, false)));
+        assert_eq!(timed_header(1, false), Some((BT709_NARROW, false)));
         assert_eq!(
-            sequence_header(&mut Bits::new(&from_bits(&bits))),
-            Some(Description::SignalType {
-                full_range: false,
-                colours: Some([1, 1, 1])
-            })
+            sequence_header(&mut Bits::new(&from_bits(&sequence_header_bits(
+                BT709, "0"
+            )))),
+            Some((BT709_NARROW, false))
         );
+    }
+
+    #[test]
+    fn a_sequence_header_without_a_frame_rate_is_refused() {
+        let timed = from_bits(&format!(
+            "000 0 0 1 {:032b} {:032b} 1 1 0 0 00000 000000000000 00000 0101 0100 111111 11111 \
+             0 000 0000 1 00 0 0 000 000 0 0 {BT709} 0",
+            1, 30
+        ));
+        let mut descriptions = ColourDescriptions::new(&unit(SEQUENCE_HEADER, &timed));
+        assert_eq!(descriptions.rates(), Ok(()));
+        let untimed = from_bits(&sequence_header_bits(BT709, "0"));
+        assert_eq!(
+            descriptions.packet(&unit(SEQUENCE_HEADER, &untimed)),
+            Ok(())
+        );
+        assert!(descriptions.rates().is_err());
     }
 
     #[test]
@@ -326,10 +378,13 @@ mod tests {
         let bits = format!("000 1 1 00000 0101 0100 111111 11111 000 000 0 0 {BT709} 1");
         assert_eq!(
             sequence_header(&mut Bits::new(&from_bits(&bits))),
-            Some(Description::SignalType {
-                full_range: true,
-                colours: Some([1, 1, 1])
-            })
+            Some((
+                Description::SignalType {
+                    full_range: true,
+                    colours: Some([1, 1, 1])
+                },
+                false
+            ))
         );
     }
 

@@ -14,16 +14,29 @@
 //! its picture parameter set, when the slice comes. FFmpeg outputs the base layer alone by
 //! default, and exports the tags of its sets alone (`hevc_frame_start`).
 //!
-//! The same reader follows the alternative transfer characteristics messages, see
-//! [`crate::alternative_transfer`].
+//! The same reader follows whether the sets a slice of the base layer reaches state a frame
+//! rate, see [`crate::stated_rates`]: FFmpeg's parser takes the rate of the video parameter set
+//! when it has timing information and of the sequence parameter set otherwise
+//! (`hevc_parse_slice_header` in `libavcodec/hevc/parser.c`). It also follows the alternative
+//! transfer characteristics messages, see [`crate::alternative_transfer`].
 
 use std::collections::HashMap;
 
 use crate::alternative_transfer::{self, Transfers};
-use crate::colour_descriptions::{self, Description, Descriptions, Mixed};
+use crate::colour_descriptions::{self, Description, Descriptions, Headers, Mixed};
 use crate::h264::{Bits, split_at_start_codes, split_length, units, without_emulation_prevention};
+use crate::stated_rates::{StatedRates, Ticks, TimingInformation, Unstated};
 
-/// The type of a unit that is a sequence parameter set, `SPS_NUT` in the words of HEVC.
+/// The video and sequence parameter sets, which together state the frame rate of a slice.
+const PARAMETER_SETS: Headers = Headers {
+    one: "parameter set",
+    many: "parameter sets",
+    short: "set",
+};
+
+/// The type of a unit that is a video parameter set, `VPS_NUT` in the words of HEVC.
+const VIDEO_PARAMETER_SET: u8 = 32;
+/// The type of a unit that is a sequence parameter set, `SPS_NUT`.
 const SEQUENCE_PARAMETER_SET: u8 = 33;
 /// The type of a unit that is a picture parameter set, `PPS_NUT`.
 const PICTURE_PARAMETER_SET: u8 = 34;
@@ -61,12 +74,16 @@ pub(crate) struct ColourDescriptions {
     /// The size of the length before each unit of a packet, or 0 when the units follow start
     /// codes.
     length_size: usize,
-    /// The description of the last sequence parameter set of each number, of any layer.
-    sequence_sets: HashMap<u32, Description>,
+    /// The timing of the last video parameter set of each number, of any layer.
+    video_sets: HashMap<u32, Timing>,
+    /// What the last sequence parameter set of each number, of any layer, says.
+    sequence_sets: HashMap<u32, SequenceSet>,
     /// The number of the sequence parameter set the last picture parameter set of each number
     /// names, of any layer.
     picture_sets: HashMap<u32, u32>,
     descriptions: Descriptions,
+    /// Whether every set a slice of the base layer reached states a frame rate.
+    rates: StatedRates,
     transfers: Transfers,
     /// Whether a picture of the base layer was read.
     picture_read: bool,
@@ -80,9 +97,11 @@ impl ColourDescriptions {
     pub(crate) fn new(configuration: &[u8]) -> Self {
         let mut descriptions = Self {
             length_size: 0,
+            video_sets: HashMap::new(),
             sequence_sets: HashMap::new(),
             picture_sets: HashMap::new(),
             descriptions: Descriptions::new("HEVC", colour_descriptions::SEQUENCE_PARAMETER_SETS),
+            rates: StatedRates::new("HEVC", PARAMETER_SETS),
             transfers: Transfers::new("HEVC"),
             picture_read: false,
             after_end: false,
@@ -138,6 +157,12 @@ impl ColourDescriptions {
         self.descriptions.check()
     }
 
+    /// An error once a slice of the base layer, in the packets read so far, reached sets that
+    /// state no frame rate.
+    pub(crate) fn rates(&self) -> Result<(), Unstated> {
+        self.rates.check()
+    }
+
     /// An error once the alternative transfer characteristics messages read so far can give a
     /// frame the transfer function of another coded video sequence.
     pub(crate) fn transfers(&self) -> Result<(), alternative_transfer::Mixed> {
@@ -165,9 +190,13 @@ impl ColourDescriptions {
         let base_layer = layer == 0;
         let payload = without_emulation_prevention(payload);
         let mut bits = Bits::new(&payload);
-        if kind == SEQUENCE_PARAMETER_SET {
-            if let Some((id, description)) = sequence_set(&mut bits, base_layer) {
-                self.sequence_sets.insert(id, description);
+        if kind == VIDEO_PARAMETER_SET {
+            if let Some(id) = bits.take(4) {
+                self.video_sets.insert(id, video_set_timing(&mut bits));
+            }
+        } else if kind == SEQUENCE_PARAMETER_SET {
+            if let Some((id, set)) = sequence_set(&mut bits, base_layer) {
+                self.sequence_sets.insert(id, set);
             }
         } else if kind == PICTURE_PARAMETER_SET {
             if let (Some(id), Some(sequence_set)) = (bits.unsigned(), bits.unsigned()) {
@@ -195,25 +224,86 @@ impl ColourDescriptions {
                 let _no_output_of_prior_pictures = bits.take(1);
             }
             // A slice whose sets are missing is one FFmpeg refuses and reports.
-            let description = bits
+            let set = bits
                 .unsigned()
                 .and_then(|id| self.picture_sets.get(&id))
                 .and_then(|id| self.sequence_sets.get(id));
-            if let Some(&description) = description {
-                self.descriptions.take(description);
+            if let Some(set) = set {
+                self.descriptions.take(set.description);
+                let rate = match self.video_sets.get(&set.video_set) {
+                    Some(&Timing::Stated(rate)) => rate,
+                    Some(Timing::Absent) | None => set.rate,
+                };
+                self.rates.take(rate);
             }
         }
     }
 }
 
-/// Reads the number of a sequence parameter set and its description: `Description::Unread`
-/// when the set is cut short after its number or FFmpeg refuses it at a field before the
-/// colours. `None` when the set is cut short before its number.
-fn sequence_set(bits: &mut Bits, base_layer: bool) -> Option<(u32, Description)> {
+/// The timing information of a video parameter set.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Timing {
+    /// The set has none, so the sequence parameter set's counts.
+    Absent,
+    /// The set has timing information, and whether it states a rate. A set psecheck cannot
+    /// read as far as its timing states none.
+    Stated(bool),
+}
+
+/// What a sequence parameter set says about showing its frames.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct SequenceSet {
+    /// The number of the video parameter set it names.
+    video_set: u32,
+    description: Description,
+    /// Whether its video usability information states a frame rate.
+    rate: bool,
+}
+
+/// Reads the timing information of a video parameter set after its number,
+/// `video_parameter_set_rbsp` in HEVC as `ff_hevc_decode_nal_vps` in FFmpeg's
+/// `libavcodec/hevc/ps.c` reads it.
+fn video_set_timing(bits: &mut Bits) -> Timing {
+    video_set_fields(bits).unwrap_or(Timing::Stated(false))
+}
+
+/// `video_set_timing`, `None` when the set is cut short.
+fn video_set_fields(bits: &mut Bits) -> Option<Timing> {
+    /// `vps_base_layer_internal_flag`, `vps_base_layer_available_flag` and
+    /// `vps_max_layers_minus1`.
+    const BASE_LAYER_AND_LAYERS_BITS: u32 = 1 + 1 + 6;
+    /// `vps_temporal_id_nesting_flag` and `vps_reserved_0xffff_16bits`.
+    const NESTING_AND_RESERVED_BITS: u32 = 1 + 16;
+    bits.skip(BASE_LAYER_AND_LAYERS_BITS)?;
+    let sub_layers = bits.take(3)? + 1;
+    bits.skip(NESTING_AND_RESERVED_BITS)?;
+    profile_tier_level(bits, sub_layers)?;
+    let ordered = if bits.take(1)? == 1 { sub_layers } else { 1 };
+    for _ in 0..ordered {
+        let _buffering_minus_one = bits.unsigned()?;
+        let _reordering = bits.unsigned()?;
+        let _latency = bits.unsigned()?;
+    }
+    let max_layer_id = bits.take(6)?;
+    let layer_sets = bits.unsigned()?;
+    for _ in 0..layer_sets {
+        bits.skip(max_layer_id + 1)?;
+    }
+    Some(match TimingInformation::read(bits)? {
+        TimingInformation::Absent => Timing::Absent,
+        TimingInformation::Present(ticks) => Timing::Stated(ticks.state_an_hevc_rate()),
+    })
+}
+
+/// Reads the number of a sequence parameter set and what it says: a description of
+/// `Description::Unread` when the set is cut short after its number or FFmpeg refuses it at a
+/// field before the colours, and no rate when it cannot be read as far as its timing. `None`
+/// when the set is cut short before its number.
+fn sequence_set(bits: &mut Bits, base_layer: bool) -> Option<(u32, SequenceSet)> {
     /// The count of sub-layers by which a set of a higher layer says that it takes its format
     /// from the video parameter set, `sps_ext_or_max_sub_layers_minus1` of 7.
     const FORMAT_FROM_THE_VIDEO_PARAMETER_SET: u32 = 8;
-    let _video_parameter_set = bits.take(4)?;
+    let video_set = bits.take(4)?;
     let sub_layers = bits.take(3)? + 1;
     let format_from_video_set = !base_layer && sub_layers == FORMAT_FROM_THE_VIDEO_PARAMETER_SET;
     let id = if format_from_video_set {
@@ -222,21 +312,66 @@ fn sequence_set(bits: &mut Bits, base_layer: bool) -> Option<(u32, Description)>
         let _temporal_id_nesting = bits.take(1)?;
         profile_tier_level(bits, sub_layers).and_then(|()| bits.unsigned())?
     };
-    let description =
-        description(bits, sub_layers, format_from_video_set).unwrap_or(Description::Unread);
-    Some((id, description))
+    let (description, rate) = match description(bits, sub_layers, format_from_video_set) {
+        Some((description, true)) => (description, stated_rate(bits).unwrap_or(false)),
+        Some((description, false)) => (description, false),
+        None => (Description::Unread, false),
+    };
+    Some((
+        id,
+        SequenceSet {
+            video_set,
+            description,
+            rate,
+        },
+    ))
+}
+
+/// Whether the video usability information of a sequence parameter set states a frame rate,
+/// from the fields after the colour description, as `decode_vui` in FFmpeg's
+/// `libavcodec/hevc/ps.c` reads them. FFmpeg reads the default display window flag as absent
+/// where the 21 bits from it look like the timing fields of an older order, and reads the timing
+/// information again from that flag's place where fewer than 66 bits follow the timing flag.
+/// `None` when the set is cut short.
+fn stated_rate(bits: &mut Bits) -> Option<bool> {
+    /// The bits FFmpeg needs left before it takes the default display window flag as one.
+    const WINDOW_TEST_BITS: usize = 68;
+    /// The 21 bits that make FFmpeg take the default display window flag as absent.
+    const OLDER_ORDER: u32 = 0x10_0000;
+    /// The bits FFmpeg needs after the timing flag before it reads the timing information there.
+    const TIMING_BITS: usize = 66;
+    if bits.take(1)? == 1 {
+        let _top_field_chroma_location = bits.unsigned()?;
+        let _bottom_field_chroma_location = bits.unsigned()?;
+    }
+    // `neutral_chroma_indication_flag`, `field_seq_flag` and `frame_field_info_present_flag`.
+    bits.skip(3)?;
+    let before_window = *bits;
+    let older_order =
+        bits.left_before_stop_bit() >= WINDOW_TEST_BITS && bits.peek(21) == Some(OLDER_ORDER);
+    if !older_order && bits.take(1)? == 1 {
+        for _display_window_offset in 0..4 {
+            bits.unsigned()?;
+        }
+    }
+    let mut after_flag = *bits;
+    if after_flag.take(1)? == 1 && after_flag.left_before_stop_bit() < TIMING_BITS {
+        *bits = before_window;
+    }
+    Some(TimingInformation::read(bits)?.states_a_rate(Ticks::state_an_hevc_rate))
 }
 
 /// Reads a sequence parameter set after its number as far as its colour description,
 /// `seq_parameter_set_rbsp` in HEVC, as `ff_hevc_parse_sps` in FFmpeg's `libavcodec/hevc/ps.c`
 /// reads it. A set of a layer above the base layer may take its picture format from the video
-/// parameter set, and then leaves out the fields of it. `None` when the set is cut short or
-/// FFmpeg refuses it at one of these fields.
+/// parameter set, and then leaves out the fields of it. The description comes with whether the
+/// set has video usability information, whose rest follows. `None` when the set is cut short
+/// or FFmpeg refuses it at one of these fields.
 fn description(
     bits: &mut Bits,
     sub_layers: u32,
     format_from_video_set: bool,
-) -> Option<Description> {
+) -> Option<(Description, bool)> {
     /// The chroma format without subsampling, 4:4:4, which is the highest there is.
     const CHROMA_444: u32 = 3;
     /// The widest picture order count FFmpeg reads.
@@ -334,9 +469,9 @@ fn description(
     let _temporal_motion_vectors = bits.take(1)?;
     let _strong_intra_smoothing = bits.take(1)?;
     if bits.take(1)? == 0 {
-        return Some(Description::None);
+        return Some((Description::None, false));
     }
-    colour_descriptions::signal_type(bits)
+    Some((colour_descriptions::signal_type(bits)?, true))
 }
 
 /// Passes over `profile_tier_level` of a sequence parameter set: the profile and level of the
@@ -437,6 +572,11 @@ fn skip_short_term_reference_sets(bits: &mut Bits) -> Option<()> {
 mod tests {
     use super::*;
     use crate::colour_descriptions::from_bits;
+
+    /// The number of a sequence parameter set and its colour description.
+    fn sequence_set(bits: &mut Bits, base_layer: bool) -> Option<(u32, Description)> {
+        super::sequence_set(bits, base_layer).map(|(id, set)| (id, set.description))
+    }
 
     /// The error of a set without colours and a set with BT.709 below.
     const MIXED: &str = "the sequence parameter sets of the HEVC stream describe the colours in two \
@@ -820,5 +960,115 @@ mod tests {
         );
         let packet = with_start_codes(&[set_with_bt709(), slice()]);
         assert_eq!(message(descriptions.packet(&packet)), MIXED);
+    }
+
+    /// The video parameter set x265 writes, without timing information, and its sequence
+    /// parameter sets for 64 by 32 pixels at 50 frames per second, with timing information in
+    /// the video usability information and without.
+    const X265_VIDEO_SET: &str = "40010c01ffff0160000003009000000300000300ff959809";
+    const X265_SET_AT_50: &str = "4201010160000003009000000300000300ffa02082165959ae4cae68080000\
+                                  030008000003019040";
+    const X265_SET_WITHOUT_RATE: &str =
+        "4201010160000003009000000300000300ffa02082165959ae4cae680080";
+
+    /// A tick without a long run of zeros, which a stream would have to break up with emulation
+    /// prevention bytes.
+    const UNITS_IN_TICK: u32 = 0x0101_0101;
+
+    /// A video parameter set number 0 with one sub-layer and timing information of a tick of
+    /// `units` and 50 frames per second.
+    fn timed_video_set(units: u32) -> Vec<u8> {
+        let bits = format!(
+            "0000 1 1 000000 000 1 {} {} 1 1 1 1 000000 1 1 {units:032b} {:032b} 0 0",
+            "1".repeat(16),
+            "0".repeat(96),
+            50 * UNITS_IN_TICK,
+        );
+        [vec![VIDEO_PARAMETER_SET << 1, 1], from_bits(&bits)].concat()
+    }
+
+    fn video_timing(unit: &[u8]) -> Timing {
+        let payload = without_emulation_prevention(&unit[2..]);
+        let mut bits = Bits::new(&payload);
+        assert_eq!(bits.take(4), Some(0));
+        video_set_timing(&mut bits)
+    }
+
+    fn set_rate(unit: &[u8]) -> Option<bool> {
+        super::sequence_set(
+            &mut Bits::new(&without_emulation_prevention(&unit[2..])),
+            true,
+        )
+        .map(|(_, set)| set.rate)
+    }
+
+    #[test]
+    fn whether_the_sets_state_a_frame_rate_is_read() {
+        assert_eq!(video_timing(&bytes(X265_VIDEO_SET)), Timing::Absent);
+        assert_eq!(
+            video_timing(&timed_video_set(UNITS_IN_TICK)),
+            Timing::Stated(true)
+        );
+        assert_eq!(video_timing(&timed_video_set(0)), Timing::Stated(false));
+        assert_eq!(set_rate(&bytes(X265_SET_AT_50)), Some(true));
+        assert_eq!(set_rate(&bytes(X265_SET_WITHOUT_RATE)), Some(false));
+        // Cut inside the timing information: FFmpeg reads it again from the place of the default
+        // display window flag, which is 0.
+        let set = bytes(X265_SET_AT_50);
+        assert_eq!(set_rate(&set[..set.len() - 3]), Some(false));
+        // Cut so that the ticks can be read, with fewer than 66 bits after the timing flag:
+        // FFmpeg still reads the timing information again from the place of the window flag.
+        assert_eq!(set_rate(&set[..set.len() - 1]), Some(false));
+    }
+
+    #[test]
+    fn a_display_window_that_looks_like_timing_information_of_the_older_order_is_read_as_it() {
+        // From the default display window flag on: a one and the 20 zeros that start a tick of
+        // 0x101, then a time scale of 50 frames per second and `trailing`.
+        let rate = |trailing: &str| {
+            let bits = format!("0 000 1 {:032b} {:032b} {trailing}", 0x101, 50 * 0x101);
+            stated_rate(&mut Bits::new(&from_bits(&bits)))
+        };
+        // With 68 bits left from the flag, FFmpeg reads the flag as absent and the one as the
+        // timing flag.
+        assert_eq!(rate("000"), Some(true));
+        // With 67, it reads a window and then a timing flag with fewer than 66 bits after it, so
+        // it reads the timing information again from the place of the window flag.
+        assert_eq!(rate("00"), Some(true));
+        // With a time scale of 0 the window test still holds, and there is no rate.
+        let bits = format!("0 000 1 {:032b} {:032b} 000", 0x101, 0);
+        assert_eq!(stated_rate(&mut Bits::new(&from_bits(&bits))), Some(false));
+    }
+
+    #[test]
+    fn the_rate_of_the_video_set_counts_where_it_has_timing_information() {
+        let rates = |video_set: Vec<u8>, sequence_set: &str| {
+            let mut descriptions = ColourDescriptions::new(&[]);
+            let stream =
+                with_start_codes(&[video_set, bytes(sequence_set), picture_set(), slice()]);
+            let _ = descriptions.packet(&stream);
+            descriptions.rates().is_ok()
+        };
+        assert!(rates(bytes(X265_VIDEO_SET), X265_SET_AT_50));
+        assert!(!rates(bytes(X265_VIDEO_SET), X265_SET_WITHOUT_RATE));
+        assert!(rates(timed_video_set(UNITS_IN_TICK), X265_SET_WITHOUT_RATE));
+        // FFmpeg takes the video parameter set's timing information, and no rate from a tick
+        // beyond a signed 32-bit number, where the sequence parameter set states one. A tick of 0
+        // would be a run of zeros the start codes cut.
+        assert!(!rates(timed_video_set(0x8101_0101), X265_SET_AT_50));
+    }
+
+    #[test]
+    fn a_set_without_a_frame_rate_counts_only_once_a_slice_reaches_it() {
+        let mut descriptions = ColourDescriptions::new(&[]);
+        let sets = with_start_codes(&[
+            bytes(X265_VIDEO_SET),
+            bytes(X265_SET_WITHOUT_RATE),
+            picture_set(),
+        ]);
+        let _ = descriptions.packet(&sets);
+        assert!(descriptions.rates().is_ok());
+        let _ = descriptions.packet(&with_start_codes(&[slice()]));
+        assert!(descriptions.rates().is_err());
     }
 }
