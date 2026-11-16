@@ -20,6 +20,7 @@
 //! The crate replaces FFmpeg's log callback for the whole process, so nothing is printed to
 //! the standard error stream and an error FFmpeg only logs still ends the decoding.
 
+mod alternative_transfer;
 mod apng;
 mod av1;
 mod colour;

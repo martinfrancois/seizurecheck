@@ -102,8 +102,16 @@ names the image by its digest and the version of the FFmpeg package. It works in
    `unproven-` files that name a range comment join a narrow-range Motion JPEG stream, whose
    pictures carry the comment `CS=ITU601`, and a full-range one, in both orders. The
    `colour-description-twice` files, `colour-chunks-twice.mkv` and `range-comment-twice.avi` join
-   two streams whose headers describe the colours alike. Four more
-   Matroska files come from `generate.sh`. Two cut what FFmpeg reads one packet at a time:
+   two streams whose headers describe the colours alike. The files that name an HLG message or a
+   transfer message carry the alternative transfer characteristics message of HLG with sets that
+   state BT.2020, as HLG broadcasts do. `hevc-hlg-message-every-sequence.mp4`, from x265 with a
+   key frame every third frame, has it before each key frame, and
+   `h264-hlg-message-every-packet.mkv`, from x264 where every frame is a key frame, before each
+   frame; both are read as HLG. `unproven-h264-hlg-message-in-key-frames.mkv`, from x264 with a
+   key frame every third frame, has it on key frames alone. The `.hevc` joins put a stream with
+   the message beside one without it, in both orders, beside one with the message of PQ, and
+   beside itself in `transfer-message-twice.hevc`.
+   Four more Matroska files come from `generate.sh`. Two cut what FFmpeg reads one packet at a time:
    `unproven-start-code-cut-between-two-packets` cuts the last sequence header of
    `mpeg1-joined.m1v` after its prefix, and `unproven-picture-cut-before-its-first-slice`
    cuts the second picture of `mpeg2-joined.m2v` before its first slice. The third,

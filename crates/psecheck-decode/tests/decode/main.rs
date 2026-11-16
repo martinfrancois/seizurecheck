@@ -9,6 +9,7 @@
 )]
 mod support;
 
+mod alternative_transfer;
 mod colour_descriptions;
 mod digests;
 mod end_codes;

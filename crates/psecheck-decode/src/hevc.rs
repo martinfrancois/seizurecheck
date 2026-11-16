@@ -13,9 +13,13 @@
 //! The description that counts is the one of the set a slice of the base layer reaches through
 //! its picture parameter set, when the slice comes. FFmpeg outputs the base layer alone by
 //! default, and exports the tags of its sets alone (`hevc_frame_start`).
+//!
+//! The same reader follows the alternative transfer characteristics messages, see
+//! [`crate::alternative_transfer`].
 
 use std::collections::HashMap;
 
+use crate::alternative_transfer::{self, Scope, Transfers};
 use crate::colour_descriptions::{self, Description, Descriptions, Mixed};
 use crate::h264::{Bits, split_at_start_codes, split_length, units, without_emulation_prevention};
 
@@ -23,6 +27,17 @@ use crate::h264::{Bits, split_at_start_codes, split_length, units, without_emula
 const SEQUENCE_PARAMETER_SET: u8 = 33;
 /// The type of a unit that is a picture parameter set, `PPS_NUT`.
 const PICTURE_PARAMETER_SET: u8 = 34;
+/// The type of a unit that ends a sequence, `EOS_NUT`.
+const END_OF_SEQUENCE: u8 = 36;
+/// The type of a unit that ends the stream, `EOB_NUT`.
+const END_OF_STREAM: u8 = 37;
+/// The type of a unit of SEI messages before a picture, `PREFIX_SEI_NUT`. FFmpeg reads no
+/// alternative transfer characteristics message from the units after a picture.
+const PREFIX_SEI: u8 = 39;
+/// The last type of a slice of an IDR picture, `IDR_N_LP`.
+const IDR_N_LP: u8 = 20;
+/// The types of slices of a picture that always starts a coded video sequence: BLA and IDR.
+const SEQUENCE_STARTS: std::ops::RangeInclusive<u8> = BLA_W_LP..=IDR_N_LP;
 /// The last type of a slice of a picture that does not start a stream anew, `RASL_R`.
 const RASL_R: u8 = 9;
 /// The first type of a slice of a picture that starts a stream anew, `BLA_W_LP`.
@@ -39,7 +54,8 @@ const RANDOM_ACCESS_SLICES: std::ops::RangeInclusive<u8> = BLA_W_LP..=RSV_IRAP_2
 /// The layer whose units FFmpeg passes over.
 const PASSED_OVER_LAYER: u8 = 63;
 
-/// The colour descriptions of the sequence parameter sets of one HEVC stream.
+/// The colour descriptions of the sequence parameter sets of one HEVC stream, and its
+/// alternative transfer characteristics messages.
 #[derive(Debug)]
 pub(crate) struct ColourDescriptions {
     /// The size of the length before each unit of a packet, or 0 when the units follow start
@@ -51,6 +67,12 @@ pub(crate) struct ColourDescriptions {
     /// names, of any layer.
     picture_sets: HashMap<u32, u32>,
     descriptions: Descriptions,
+    transfers: Transfers,
+    /// Whether a picture of the base layer was read.
+    picture_read: bool,
+    /// Whether a unit that ends a sequence came after the last picture, so that a clean random
+    /// access picture starts a new one (`last_eos` in `libavcodec/hevc/hevcdec.c`).
+    after_end: bool,
 }
 
 impl ColourDescriptions {
@@ -61,6 +83,9 @@ impl ColourDescriptions {
             sequence_sets: HashMap::new(),
             picture_sets: HashMap::new(),
             descriptions: Descriptions::new("HEVC", colour_descriptions::SEQUENCE_PARAMETER_SETS),
+            transfers: Transfers::new("HEVC", Scope::Sequence),
+            picture_read: false,
+            after_end: false,
         };
         descriptions.configure(configuration);
         descriptions
@@ -71,6 +96,7 @@ impl ColourDescriptions {
     pub(crate) fn configure(&mut self, configuration: &[u8]) {
         /// The bytes of a record before its arrays of units.
         const RECORD_HEAD: usize = 23;
+        self.transfers.configuration();
         let is_record = configuration.len() >= RECORD_HEAD
             && match configuration {
                 [1, ..] => true,
@@ -79,7 +105,7 @@ impl ColourDescriptions {
             };
         if !is_record {
             self.length_size = 0;
-            units(configuration, split_at_start_codes).for_each(|unit| self.unit(unit));
+            units(configuration, split_at_start_codes).for_each(|unit| self.unit(unit, true));
             return;
         }
         let mut rest = &configuration[RECORD_HEAD..];
@@ -93,7 +119,7 @@ impl ColourDescriptions {
                     // FFmpeg refuses the record and reports it.
                     return;
                 };
-                self.unit(unit);
+                self.unit(unit, true);
                 rest = after;
             }
         }
@@ -104,18 +130,26 @@ impl ColourDescriptions {
     /// one before, reaches a set that describes the colours in another way than the first.
     pub(crate) fn packet(&mut self, data: &[u8]) -> Result<(), Mixed> {
         let size = self.length_size;
+        self.transfers.packet();
         if size == 0 {
-            units(data, split_at_start_codes).for_each(|unit| self.unit(unit));
+            units(data, split_at_start_codes).for_each(|unit| self.unit(unit, false));
         } else {
-            units(data, |rest| split_length(rest, size)).for_each(|unit| self.unit(unit));
+            units(data, |rest| split_length(rest, size)).for_each(|unit| self.unit(unit, false));
         }
         self.descriptions.check()
     }
 
-    /// Takes a unit: a parameter set of any layer, or a slice of the base layer, whose sets
-    /// give the description that counts. Any other unit changes nothing, and so does a unit
-    /// FFmpeg passes over.
-    fn unit(&mut self, unit: &[u8]) {
+    /// An error once the alternative transfer characteristics messages read so far can give a
+    /// frame the transfer function of another coded video sequence.
+    pub(crate) fn transfers(&self) -> Result<(), alternative_transfer::Mixed> {
+        self.transfers.check()
+    }
+
+    /// Takes a unit: a parameter set or SEI unit of any layer, a unit that ends a sequence, or
+    /// a slice of the base layer, whose sets give the description that counts. Any other unit
+    /// changes nothing, and so does a unit FFmpeg passes over. `configuration` says whether the
+    /// unit is one of the decoder configuration.
+    fn unit(&mut self, unit: &[u8], configuration: bool) {
         let [first, second, payload @ ..] = unit else {
             return;
         };
@@ -140,8 +174,24 @@ impl ColourDescriptions {
             if let (Some(id), Some(sequence_set)) = (bits.unsigned(), bits.unsigned()) {
                 self.picture_sets.insert(id, sequence_set);
             }
+        } else if kind == PREFIX_SEI {
+            if configuration {
+                self.transfers.configuration_unit(&payload);
+            } else {
+                self.transfers.unit(&payload);
+            }
+        } else if kind == END_OF_SEQUENCE || kind == END_OF_STREAM {
+            self.after_end = true;
         } else if base_layer && SLICES.iter().any(|slices| slices.contains(&kind)) {
-            let _first_slice_of_the_picture = bits.take(1);
+            if bits.take(1) == Some(1) {
+                // A clean random access picture starts a coded video sequence when it is the
+                // first picture or follows the end of one.
+                let starts = SEQUENCE_STARTS.contains(&kind)
+                    || (kind == CRA_NUT && (!self.picture_read || self.after_end));
+                self.transfers.picture(starts);
+                self.picture_read = true;
+                self.after_end = false;
+            }
             if RANDOM_ACCESS_SLICES.contains(&kind) {
                 let _no_output_of_prior_pictures = bits.take(1);
             }
@@ -432,7 +482,13 @@ mod tests {
     /// The first slice of a picture of type `IDR_W_RADL` that names picture parameter set
     /// number 0, cut after that number.
     fn slice() -> Vec<u8> {
-        vec![19 << 1, 1, 0b1010_0000]
+        random_access_slice(19)
+    }
+
+    /// The same for a picture of a random access type, whose header has the flag
+    /// `no_output_of_prior_pics_flag` before the number.
+    fn random_access_slice(kind: u8) -> Vec<u8> {
+        vec![kind << 1, 1, 0b1010_0000]
     }
 
     /// The same for a picture of type `TRAIL_R`, whose header has no flag before the number.
@@ -556,6 +612,47 @@ mod tests {
             message(descriptions.packet(&with_start_codes(&[trailing_slice()]))),
             MIXED
         );
+    }
+
+    /// A prefix SEI unit with a message that says HLG.
+    fn hlg_message() -> Vec<u8> {
+        vec![PREFIX_SEI << 1, 1, 147, 1, 18, 0x80]
+    }
+
+    /// The error of a coded video sequence without the HLG message after one with it.
+    const MISSING: alternative_transfer::Mixed = alternative_transfer::Mixed::Missing {
+        codec: "HEVC",
+        scope: alternative_transfer::Scope::Sequence,
+        value: 18,
+    };
+
+    #[test]
+    fn a_clean_random_access_picture_starts_a_sequence_after_an_end() {
+        let clean = random_access_slice(CRA_NUT);
+        for end in [END_OF_SEQUENCE, END_OF_STREAM] {
+            let configuration = with_start_codes(&[set_without_colours(), picture_set()]);
+            let mut descriptions = ColourDescriptions::new(&configuration);
+            // Within a sequence the picture needs no message.
+            for packet in [vec![hlg_message(), slice()], vec![clean.clone()]] {
+                descriptions.packet(&with_start_codes(&packet)).unwrap();
+            }
+            assert_eq!(descriptions.transfers(), Ok(()));
+            let packet = with_start_codes(&[vec![end << 1, 1], clean.clone()]);
+            descriptions.packet(&packet).unwrap();
+            assert_eq!(descriptions.transfers(), Err(MISSING));
+        }
+    }
+
+    #[test]
+    fn a_new_configuration_without_the_message_counts_for_no_sequence() {
+        let sets = [set_without_colours(), picture_set()];
+        let mut descriptions =
+            ColourDescriptions::new(&with_start_codes(&[&sets[..], &[hlg_message()]].concat()));
+        descriptions.packet(&with_start_codes(&[slice()])).unwrap();
+        assert_eq!(descriptions.transfers(), Ok(()));
+        descriptions.configure(&with_start_codes(&sets));
+        descriptions.packet(&with_start_codes(&[slice()])).unwrap();
+        assert_eq!(descriptions.transfers(), Err(MISSING));
     }
 
     #[test]

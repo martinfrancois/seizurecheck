@@ -16,6 +16,8 @@ psecheck has no reading for, an MPEG-1 or MPEG-2 video written in a layout psech
 an H.264, HEVC, AV1 or MPEG-4 Part 2 video whose headers describe the colours in more than one
 way, a PNG stream whose pictures carry different colour chunks, a Motion JPEG stream with the
 comment of the narrow range in some pictures but not all,
+an H.264 or HEVC video whose alternative transfer characteristics messages do not come alike with
+every packet or coded video sequence,
 a still image or a file with fewer than two frames, a report that can't be written, a file that
 changed while psecheck read it, a mistake in the arguments, a time range the file does not have,
 and an internal error of the program. Standard error says what was wrong. Standard output is

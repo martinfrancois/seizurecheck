@@ -1397,5 +1397,34 @@ encode "$scratch/bt601.mov" yuv422p10le 64x32 3 -vf "$(tags tv smpte170m smpte17
   -c:v prores_ks -profile:v proxy
 joined bt709.mov bt601.mov "$media/colour-changes.mov"
 
+# --- Alternative transfer characteristics messages --------------------------------------------
+# docs/adr/0197-a-stream-gets-a-verdict-on-its-alternative-transfer-function-only-where-every-part-carries-it.md
+# has the rule these files test. An HLG broadcast states BT.2020 in its sets and HLG in this SEI
+# message. x265 writes the message before every picture that can start a sequence, x264 before
+# every key frame. A key frame every third frame makes three sequences of nine frames.
+hlg_sets="$(tags tv bt2020 bt2020-10 bt2020nc)"
+x265_options=lossless=1:log-level=error:info=0:keyint=3:min-keyint=3:scenecut=0
+x264_options=keyint=3:min-keyint=3:scenecut=0
+encode hevc-hlg-message-every-sequence.mp4 yuv420p10le 64x32 9 -vf "$hlg_sets" -c:v libx265 \
+  -preset medium -x265-params "$x265_options:atc-sei=18"
+encode h264-hlg-message-every-packet.mkv yuv420p10le 16x8 3 -vf "$hlg_sets" "${x264[@]}" \
+  -x264-params keyint=1:alternative-transfer=arib-std-b67
+encode unproven-h264-hlg-message-in-key-frames.mkv yuv420p10le 16x8 9 -vf "$hlg_sets" \
+  "${x264[@]}" -x264-params "$x264_options:alternative-transfer=arib-std-b67"
+for parts in "hlg 18" "pq 16" "no-message"; do
+  read -r name value <<<"$parts"
+  encode "$scratch/$name.hevc" yuv420p10le 64x32 3 -vf "$hlg_sets" -c:v libx265 -preset medium \
+    -x265-params "$x265_options${value:+:atc-sei=$value}" -f hevc
+done
+for parts in \
+  "hlg no-message unproven-no-transfer-message-after-one" \
+  "no-message hlg unproven-transfer-message-after-none" \
+  "hlg pq unproven-other-transfer-message" \
+  "hlg hlg transfer-message-twice"; do
+  read -r first_part last_part name <<<"$parts"
+  log "$name.hevc"
+  cat "$scratch/$first_part.hevc" "$scratch/$last_part.hevc" >"$media/$name.hevc"
+done
+
 rm -r "$scratch"
 ls -l "$media" >&2

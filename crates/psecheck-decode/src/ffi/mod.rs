@@ -410,10 +410,13 @@ pub(crate) struct Source {
 enum PacketRule {
     /// A Theora packet without data repeats the frame before.
     Theora,
-    /// The frame numbers of an H.264 stream show a frame that is missing, and its sequence
-    /// parameter sets must describe the colours alike.
+    /// The frame numbers of an H.264 stream show a frame that is missing, its sequence
+    /// parameter sets must describe the colours alike, and its packets must all carry the same
+    /// alternative transfer characteristics message or none.
     H264(FrameNumbers),
-    /// The sequence parameter sets of an HEVC stream must describe the colours alike.
+    /// The sequence parameter sets of an HEVC stream must describe the colours alike, and every
+    /// coded video sequence must carry the same alternative transfer characteristics message or
+    /// none.
     Hevc(hevc::ColourDescriptions),
     /// The sequence headers of an AV1 stream must describe the colours alike.
     Av1(av1::ColourDescriptions),
@@ -733,7 +736,12 @@ impl Source {
                                 // FFmpeg would decode on with a copy of an earlier frame.
                                 return Err(self.fault(gap.to_string()));
                             }
-                            numbers.colours().map_err(|mixed| mixed.to_string())
+                            numbers
+                                .colours()
+                                .map_err(|mixed| mixed.to_string())
+                                .and_then(|()| {
+                                    numbers.transfers().map_err(|mixed| mixed.to_string())
+                                })
                         }
                         PacketRule::Hevc(descriptions) => {
                             if let Some(configuration) = new_extradata(&packet) {
@@ -742,6 +750,9 @@ impl Source {
                             descriptions
                                 .packet(packet.data().unwrap_or_default())
                                 .map_err(|mixed| mixed.to_string())
+                                .and_then(|()| {
+                                    descriptions.transfers().map_err(|mixed| mixed.to_string())
+                                })
                         }
                         PacketRule::Av1(descriptions) => descriptions
                             .packet(packet.data().unwrap_or_default())

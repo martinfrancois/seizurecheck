@@ -89,6 +89,7 @@ d2bcd1fc65469c5e97df4e86774d7ec827ea5721e548204812ee6d2496c76381  ffv1-untagged-
 8622a27e507424721178e8f963ba8ee091fb492f41ed21e7bfc4d795e7b91241  h264-420-8-bt709.mp4
 475ae62e4cd1e4e8584abf0eb690029031c82700b367e15b140a45ef5a155460  h264-420-8-full-range.mp4
 8d78a784f8b3dada0472cdb65e078ded458a08585f35d3c7b6f9ad20f4c19064  h264-444-8.mkv
+b0959353d4dc1ffe35cef04a28ca0cff432b48a376ba4e395a5671a70e76809d  h264-hlg-message-every-packet.mkv
 5c3c46982f08e84b56f09b58c39bd70351bd4064a4bd7e8b26ee2f1522ca25ee  h264-new-parameter-sets.flv
 bbda0f1ca0197e85328bfa1bfb7c51996a7a55ec00c1a6b356cdab33edc7fd6e  h264-no-timestamps.h264
 c81e60990e6fd40d61fedeb9ac55c0d86a191153b5dcfd24aa3af90f7b6c92b1  h264-ntsc-1ms.mkv
@@ -99,6 +100,7 @@ c81e60990e6fd40d61fedeb9ac55c0d86a191153b5dcfd24aa3af90f7b6c92b1  h264-ntsc.mp4
 d0d95c9971afd3353c5f5b48fc356eb69aaa6920453d3628d032d2dc32c35824  h264.flv
 3f1dd385246fbb8770ef8ac19e04edf9965195ced6e7068c6c138ac8e273d6fd  hevc-420-10-bt2020-pq.mkv
 3003fb8631b31fdf2340b1549a0e28b1cb66c90d135f3e9c0e3c7d623b2c6a9f  hevc-bare.hevc
+6a746556dbcd856275906564b9d2811895ddf565a307e475ad4bc8190f4bc06a  hevc-hlg-message-every-sequence.mp4
 9f166409175b22086fac11895b73686f8256a51abdfb7e11716ea82f3c258716  mjpeg-420-full-range.avi
 97482dbd9899b3822397575e4b3f1f868c6c7a0b4be745d974f20c71e2297f59  mpeg1-ending-with-a-sequence-end-code.m1v
 88012cfec184251928ad01b3b3a11745d638128c8ddf577602958b16199e1b61  mpeg1-joined-with-a-sequence-end-code.m1v
@@ -201,6 +203,7 @@ refused  times-out-of-order.mp4
 d3f14d221006937734f6838a4ace52166f28a27b474bf24ebce995d6132fa176  times-repeat-at-a-key-frame.mp4
 d3f14d221006937734f6838a4ace52166f28a27b474bf24ebce995d6132fa176  times-step-back-after-key-frames.mp4
 refused  times-step-back-at-a-join.mkv
+13e4e9b6c82b03cada9c24665d8bf9d13177575fb805e7a3aebcc753fb1ef691  transfer-message-twice.hevc
 ae96affa43ec259fdfb1f1a777f6a42c74279367c1fa0c37e94c03a334eee7a0  two-video-streams.mkv
 f55719365336e0b1dedb83b6425a3bb1af1fb8fabad3111e5a8c2bab637f3ceb  unnoticed-apng-without-an-end.apng
 45057a22e355da959184e507250ab91b10cbd906cce4e5a1030701dd1e3c0a22  unnoticed-cut-at-a-frame-boundary.h264
@@ -217,6 +220,7 @@ refused  unproven-extension-start-code-in-mpeg-1.m1v
 refused  unproven-field-picture.m2v
 refused  unproven-full-range-after-no-colour-description.h264
 refused  unproven-group-that-starts-with-a-p-picture.m2v
+refused  unproven-h264-hlg-message-in-key-frames.mkv
 refused  unproven-low-delay-sequence-without-an-end-code.m2v
 refused  unproven-mpeg-1-sequence-after-mpeg-2-without-an-end-code.m2v
 refused  unproven-mpeg-2-configuration-for-an-mpeg-1-stream.mkv
@@ -226,6 +230,8 @@ refused  unproven-no-colour-description-after-one.h264
 refused  unproven-no-colour-description-after-one.hevc
 refused  unproven-no-colour-description-after-one.obu
 refused  unproven-no-range-comment-after-one.avi
+refused  unproven-no-transfer-message-after-one.hevc
+refused  unproven-other-transfer-message.hevc
 refused  unproven-picture-cut-before-its-first-slice.mkv
 refused  unproven-range-comment-after-none.avi
 refused  unproven-reserved-start-code.m2v
@@ -244,6 +250,7 @@ refused  unproven-slice-written-twice.m2v
 refused  unproven-start-code-cut-between-two-packets.mkv
 refused  unproven-start-code-in-the-data-of-a-slice.m2v
 refused  unproven-stream-starting-inside-a-sequence.m2v
+refused  unproven-transfer-message-after-none.hevc
 refused  unproven-two-frames-in-one-packet.mkv
 refused  unproven-user-data-and-a-sequence-end-code-at-the-end.m2v
 refused  unsupported-gbrpf32le.nut

@@ -13,12 +13,14 @@
 //! FFmpeg reports what is wrong with the stream, if anything is.
 //!
 //! The same reader follows how the sequence parameter sets describe the colours, see
-//! [`crate::colour_descriptions`].
+//! [`crate::colour_descriptions`], and the alternative transfer characteristics messages, see
+//! [`crate::alternative_transfer`].
 
 use std::collections::BTreeMap;
 use std::fmt;
 use std::iter;
 
+use crate::alternative_transfer::{self, Scope, Transfers};
 use crate::colour_descriptions::{self, Description, Descriptions, Mixed, SEQUENCE_PARAMETER_SETS};
 
 /// A frame number that does not follow the one before.
@@ -54,6 +56,7 @@ mod unit_type {
     pub(super) const SLICE: u8 = 1;
     pub(super) const SLICE_DATA_PARTITION_A: u8 = 2;
     pub(super) const IDR_SLICE: u8 = 5;
+    pub(super) const SEI: u8 = 6;
     pub(super) const SEQUENCE_PARAMETER_SET: u8 = 7;
     pub(super) const PICTURE_PARAMETER_SET: u8 = 8;
 }
@@ -87,6 +90,7 @@ pub(crate) struct FrameNumbers {
     previous: Option<u32>,
     /// How the sequence parameter sets describe the colours.
     colours: Descriptions,
+    transfers: Transfers,
 }
 
 impl Default for FrameNumbers {
@@ -98,6 +102,7 @@ impl Default for FrameNumbers {
             pictures: BTreeMap::new(),
             previous: None,
             colours: Descriptions::new("H.264", SEQUENCE_PARAMETER_SETS),
+            transfers: Transfers::new("H.264", Scope::Packet),
         }
     }
 }
@@ -162,6 +167,12 @@ impl FrameNumbers {
         self.colours.check()
     }
 
+    /// An error once the alternative transfer characteristics messages read so far can give a
+    /// frame the transfer function of another packet.
+    pub(crate) fn transfers(&self) -> Result<(), alternative_transfer::Mixed> {
+        self.transfers.check()
+    }
+
     /// Reads a packet of the stream. An error is a frame number that skips at least one frame.
     pub(crate) fn packet(&mut self, data: &[u8]) -> Result<(), Gap> {
         if self.lengths && is_configuration_record(data) {
@@ -169,6 +180,7 @@ impl FrameNumbers {
             return Ok(());
         }
         self.follow_framing(data);
+        self.transfers.packet();
         if !self.lengths {
             return units(data, split_at_start_codes).try_for_each(|unit| self.unit(unit));
         }
@@ -201,9 +213,19 @@ impl FrameNumbers {
         }
     }
 
-    /// Reads one unit of a packet: a parameter set or a slice.
+    /// Reads one unit of a packet: a parameter set, an SEI unit or a slice.
     fn unit(&mut self, unit: &[u8]) -> Result<(), Gap> {
         self.parameter_set(unit);
+        if let Some((&header, payload)) = unit.split_first() {
+            match header & TYPE_BITS {
+                unit_type::SEI => self.transfers.unit(&without_emulation_prevention(payload)),
+                unit_type::SLICE | unit_type::SLICE_DATA_PARTITION_A => {
+                    self.transfers.picture(false);
+                }
+                unit_type::IDR_SLICE => self.transfers.picture(true),
+                _ => {}
+            }
+        }
         self.slice(unit)
     }
 
