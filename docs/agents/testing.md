@@ -146,6 +146,23 @@ to regenerate and what the licence is.
   where the cause is found before decoding starts. The decoder works on several frames at once,
   so the number of frames handed out before the error varies from run to run.
 
+## Pinned outputs of the report crate
+
+Three files of `psecheck-report` are compared byte for byte with what the code writes: the JSON
+schema `schema/report.schema.json`, and the example reports `tests/data/example-report.json`
+and `tests/data/example-report.html`. When a change to the report is meant to change one, set
+the variable its test names and run that test, which then writes the file again:
+
+```sh
+PSECHECK_WRITE_SCHEMA=1 ci/run cargo test -p psecheck-report --test schema
+PSECHECK_WRITE_EXAMPLE_JSON=1 ci/run cargo test -p psecheck-report --test json
+PSECHECK_WRITE_EXAMPLE_HTML=1 ci/run cargo test -p psecheck-report --test html
+```
+
+`ci/run` passes the three variables into the container. Read the diff of the file before you
+commit it, and open the HTML example in a browser to see what the change does to the page. A
+change to the schema also raises the schema version, as the schema test's message says.
+
 ## Media in the repository
 
 Commit no video, image or audio file unless its licence is open and stated next to it. Copyrighted

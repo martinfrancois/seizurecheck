@@ -408,3 +408,67 @@ fn observe(
     );
     Ok(observed)
 }
+
+#[cfg(test)]
+mod tests {
+    use std::fs;
+    use std::path::{Path, PathBuf};
+
+    use regex::Regex;
+
+    use super::repository;
+
+    /// The Rust files under `directory`, at any depth.
+    fn rust_files_under(directory: &Path) -> Vec<PathBuf> {
+        let mut files = Vec::new();
+        for entry in fs::read_dir(directory).expect("the directory is readable") {
+            let path = entry.expect("the entry is readable").path();
+            if path.is_dir() {
+                files.extend(rust_files_under(&path));
+            } else if path.extension().is_some_and(|extension| extension == "rs") {
+                files.push(path);
+            }
+        }
+        files
+    }
+
+    /// Whether a line of `run` outside a comment has `--env name` or `--env name=value`.
+    fn passes(run: &str, name: &str) -> bool {
+        run.lines()
+            .filter(|line| !line.trim_start().starts_with('#'))
+            .any(|line| {
+                let words: Vec<&str> = line.split_whitespace().collect();
+                words
+                    .windows(2)
+                    .any(|pair| pair[0] == "--env" && pair[1].split('=').next() == Some(name))
+            })
+    }
+
+    #[test]
+    fn ci_run_passes_every_variable_a_test_reads_into_the_container() {
+        // The tests run through `ci/run`, so a variable it leaves out never reaches them, and
+        // `PSECHECK_WRITE_SCHEMA=1 ci/run cargo test` would check the schema without writing it.
+        let variable = Regex::new(r#""(PSECHECK_[A-Z0-9_]+)""#).expect("a valid expression");
+        let run = fs::read_to_string(repository().join("ci/run")).expect("ci/run is readable");
+        let mut missing: Vec<String> = fs::read_dir(repository().join("crates"))
+            .expect("the crates directory is readable")
+            .map(|entry| entry.expect("the entry is readable").path().join("tests"))
+            .filter(|tests| tests.is_dir())
+            .flat_map(|tests| rust_files_under(&tests))
+            .flat_map(|file| {
+                let text = fs::read_to_string(&file).expect("the test file is readable");
+                variable
+                    .captures_iter(&text)
+                    .map(|captures| captures[1].to_owned())
+                    .collect::<Vec<_>>()
+            })
+            .filter(|name| !passes(&run, name))
+            .collect();
+        missing.sort();
+        missing.dedup();
+        assert!(
+            missing.is_empty(),
+            "ci/run does not pass these variables into the container: {missing:?}"
+        );
+    }
+}

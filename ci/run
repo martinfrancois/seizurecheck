@@ -63,6 +63,9 @@ fi
 # archive (docs/releasing.md).
 # PSECHECK_TEST_MEMORY_MB, when set, is the memory the flash and pattern tests of the core
 # analyse within, in place of 1.8 GB (docs/agents/testing.md).
+# PSECHECK_WRITE_SCHEMA, PSECHECK_WRITE_EXAMPLE_JSON and PSECHECK_WRITE_EXAMPLE_HTML, when set,
+# make the report crate's tests write the pinned schema and example reports again
+# (docs/agents/testing.md).
 # :z relabels the checkout so a host with SELinux lets the container read it.
 # The expansions of `terminal`, `broadcasts` and `footage` are written for bash 3.2, which
 # macOS ships and which treats an empty array as unset.
@@ -74,4 +77,7 @@ exec "$engine" run --rm ${terminal[@]+"${terminal[@]}"} ${broadcasts[@]+"${broad
   --env CARGO_BUILD_JOBS \
   --env SOURCE_DATE_EPOCH \
   --env PSECHECK_TEST_MEMORY_MB \
+  --env PSECHECK_WRITE_SCHEMA \
+  --env PSECHECK_WRITE_EXAMPLE_JSON \
+  --env PSECHECK_WRITE_EXAMPLE_HTML \
   "$image" ci/in-container.sh "$@"

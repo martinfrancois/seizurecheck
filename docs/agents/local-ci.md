@@ -40,7 +40,11 @@ the FFmpeg libraries are downloaded once per checkout. Set `PSECHECK_CONTAINER_E
 between the two engines, and `CARGO_BUILD_JOBS` to limit parallel compiler jobs on a shared
 machine. `PSECHECK_TEST_MEMORY_MB` sets the memory the flash and pattern tests of the core
 analyse within, 1.8 GB unless set; [Testing](testing.md#tests-give-the-same-result-everywhere)
-says what it does.
+says what it does. `PSECHECK_WRITE_SCHEMA`, `PSECHECK_WRITE_EXAMPLE_JSON` and
+`PSECHECK_WRITE_EXAMPLE_HTML` make the report crate's tests write their pinned files again;
+[Testing](testing.md#pinned-outputs-of-the-report-crate) says when. `ci/run` passes each of these
+variables into the container, and a test of `xtask` fails when a test program under
+`crates/*/tests` names a `PSECHECK_` variable that `ci/run` does not pass.
 
 The downloads go to `psecheck-ci-cargo`, which all checkouts share. The build output goes to a
 volume per checkout, `psecheck-ci-target-<checksum of the checkout's path>`, because two checkouts
