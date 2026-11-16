@@ -8,6 +8,10 @@ informed: [martinfrancois, Future maintainers and coding agents working on this 
 
 # Motion stays in the flash count until a reading keeps what flashes failing
 
+Narrowed by [ADR 0158](0158-a-luminance-flash-failure-says-how-many-of-its-transitions-balance.md):
+a failure for luminance flashes says how many of its transitions balance, and from one eighth on it
+names the interpretation `motion-counts-as-flashing`.
+
 ## Context and Problem Statement
 
 psecheck counts transitions per pixel
@@ -226,4 +230,5 @@ A box keeps both directions as soon as half of its pixels change.
   `psecheck-core` on the branch `feat/motion` (commit `39f8152`). Neither is merged.
 - One direction that was not tried: inside a box that is balanced, test whether a shift of
   bounded size explains the change. A pan does, and lights lit in turn and new noise do not.
+  ADR 0156 tried it later, and ADR 0178 one shift for the whole picture; neither was adopted.
 - [Issue 37](https://github.com/martinfrancois/psecheck/issues/37) stays open.

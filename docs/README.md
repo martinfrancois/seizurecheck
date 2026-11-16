@@ -81,7 +81,7 @@ How flashes are measured, summed up in the [analysis model](architecture/analysi
 - [ADR 0071](adr/0071-a-transition-is-dated-at-the-frames-in-which-the-pixel-changes.md): a
   transition is dated at the frames in which the pixel changes
 - [ADR 0044](adr/0044-count-runs-of-transitions-in-a-half-open-second.md): runs of transitions counted in a half-open second, superseded by ADR 0157
-- [ADR 0157](adr/0157-a-pixels-last-direction-expires-after-the-counting-window.md): a pixel's last direction expires after the counting window, so a run ends after a second without a transition and a time range reports the whole file's flash failures
+- [ADR 0157](adr/0157-a-pixels-last-direction-expires-after-the-counting-window.md): a pixel's last direction expires after the counting window, so a run ends after a second without a transition and a time range reports the whole file's flash failures, narrowed by ADR 0173
 - [ADR 0045](adr/0045-flash-area-is-the-pixels-that-each-exceed-the-limit.md): flash area is the pixels that each exceed the limit
 - [ADR 0046](adr/0046-trace-2024-admits-transitions-through-a-synchrony-gate.md): the synchrony gate of the Trace 2024 rule set
 - [ADR 0047](adr/0047-fast-flashes-merge-under-iso-and-the-trace-proposal.md): fast flashes merge under ISO and the Trace proposal
@@ -95,11 +95,11 @@ How flashes are measured, summed up in the [analysis model](architecture/analysi
 - [ADR 0049](adr/0049-flash-area-windows-scale-with-the-frame.md): flash area windows scale with the frame
 - [ADR 0050](adr/0050-nhk-jba-limits-in-candela-with-a-relaxed-tier-and-scene-changes.md): the NHK/JBA limits in cd/m2, the relaxed tier and scene changes
 - [ADR 0051](adr/0051-extended-flashing-warning-at-four-runs-for-80-percent-of-five-seconds.md): the level and span of the extended-flashing warning
-- [ADR 0149](adr/0149-extended-flashing-is-timed-on-whole-frames.md): how the extended-flashing warning is timed, and what a time range reads for it
+- [ADR 0149](adr/0149-extended-flashing-is-timed-on-whole-frames.md): how the extended-flashing warning is timed, and what a time range reads for it, narrowed by ADR 0157
 - [ADR 0150](adr/0150-a-warning-is-a-risk-the-text-names-without-a-limit-or-a-finding-the-check-cannot-judge.md): which conditions give a warning, and why near misses and a low frame rate don't
 - [ADR 0052](adr/0052-itu-r-guideline-1-wording-decides-the-hdr-flash-boundary.md): the ITU-R boundary for flashes between bright images
 - [ADR 0055](adr/0055-wcag-fine-balanced-patterns-by-a-block-and-balance-test.md): WCAG's exemption for fine balanced patterns
-- [ADR 0140](adr/0140-motion-stays-in-the-flash-count.md): motion stays in the flash count until a reading keeps what flashes failing
+- [ADR 0140](adr/0140-motion-stays-in-the-flash-count.md): motion stays in the flash count until a reading keeps what flashes failing, narrowed by ADR 0158
 - [ADR 0156](adr/0156-a-shift-test-with-a-return-test-is-not-adopted-either.md): a shift test with a return test keeps what flashes failing and is not adopted, and what a third attempt would need
 - [ADR 0178](adr/0178-one-shift-for-the-whole-picture-is-not-adopted-either.md): one shift for the whole picture passes flashes in every form and is not adopted, the pairs of a flash and a motion that give the same frames, and what a fourth attempt would need
 - [ADR 0158](adr/0158-a-luminance-flash-failure-says-how-many-of-its-transitions-balance.md): a luminance flash failure says how many of its transitions balance, and names that motion counts as flashing from an eighth on, narrowed by ADR 0166
@@ -125,7 +125,7 @@ How flashes are measured, summed up in the [analysis model](architecture/analysi
 - [ADR 0088](adr/0088-the-command-offers-a-rule-set-once-the-report-can-show-its-results.md): the command offers a rule set once the report can show its results, superseded by ADR 0147
 - [ADR 0147](adr/0147-the-command-offers-every-rule-set-and-a-failure-names-its-limit.md): the command offers every rule set, and a failure names its limit
 - [ADR 0089](adr/0089-the-flash-tests-analyse-within-a-memory-limit.md): the flash tests analyse within a memory limit, superseded by ADR 0118
-- [ADR 0118](adr/0118-the-flash-tests-analyse-without-the-pattern-check-within-a-1-8-gb-limit.md): the flash tests analyse without the pattern check within a 1.8 GB limit, narrowed by ADR 0187
+- [ADR 0118](adr/0118-the-flash-tests-analyse-without-the-pattern-check-within-a-1-8-gb-limit.md): the flash tests analyse without the pattern check within a 1.8 GB limit, narrowed by ADR 0187, ADR 0126 and ADR 0157
 - [ADR 0187](adr/0187-the-memory-limit-of-the-test-analyses-can-be-raised-from-the-environment.md): the memory limit of the test analyses can be raised from the environment, narrowed by ADR 0190
 - [ADR 0190](adr/0190-the-trace-tests-start-workers-in-proportion-to-the-test-memory-limit.md): the Trace tests start workers in proportion to the test memory limit
 - [ADR 0123](adr/0123-rule-sets-share-a-counting-stage-while-their-runs-are-the-same.md): rule sets share a counting stage while their runs are the same
@@ -140,13 +140,13 @@ How regular patterns are measured, summed up in the [pattern model](architecture
 - [ADR 0093](adr/0093-four-rule-sets-judge-regular-patterns-with-itu-r-numbers-for-nhk-jba.md): which rule sets judge patterns, and the limits of each
 - [ADR 0094](adr/0094-stripes-count-when-they-differ-by-the-flash-critical-difference.md): stripes count when they differ by the flash critical difference
 - [ADR 0095](adr/0095-pattern-band-of-0-41-to-18-5-cycles-per-degree.md): stripe pairs count between 0.41 and 18.5 cycles per degree
-- [ADR 0096](adr/0096-find-patterns-by-chains-of-edges-along-scan-lines.md): patterns are chains of edges along scan lines, with the regularity tolerance
+- [ADR 0096](adr/0096-find-patterns-by-chains-of-edges-along-scan-lines.md): patterns are chains of edges along scan lines, with the regularity tolerance, narrowed by ADR 0175
 - [ADR 0097](adr/0097-checkerboards-are-not-counted.md): checkerboards are not counted
 - [ADR 0098](adr/0098-a-pattern-counts-once-it-has-been-on-screen-for-half-a-second.md): a pattern counts after half a second on screen
-- [ADR 0099](adr/0099-pattern-area-is-the-pixels-of-one-connected-pattern.md): pattern area is the pixels of one connected pattern
+- [ADR 0099](adr/0099-pattern-area-is-the-pixels-of-one-connected-pattern.md): pattern area is the pixels of one connected pattern, narrowed by ADR 0175
 - [ADR 0100](adr/0100-pattern-motion-classes-from-polarity-flips.md): stationary, changing and flowing patterns
 - [ADR 0116](adr/0116-a-short-pattern-is-one-that-left-before-its-time-on-screen.md): a short pattern is one that left before its time on screen
-- [ADR 0117](adr/0117-turning-patterns-and-pans-across-unequal-stripes-stay-partly-changing.md): turning patterns and pans across unequal stripes stay partly changing
+- [ADR 0117](adr/0117-turning-patterns-and-pans-across-unequal-stripes-stay-partly-changing.md): turning patterns and pans across unequal stripes stay partly changing, narrowed by ADR 0175
 - [ADR 0126](adr/0126-the-pattern-scan-hands-out-16-lines-of-a-direction-at-a-time.md): the
   pattern scan hands out 16 lines of a direction at a time, so it runs on bands of rows
 - [ADR 0175](adr/0175-a-tile-at-the-edge-of-a-pattern-counts-toward-the-pattern-next-to-it.md): a
@@ -182,9 +182,9 @@ The program:
 - [ADR 0108](adr/0108-still-frames-come-from-a-second-pass-over-the-file.md): still frames come
   from a second pass over the file
 - [ADR 0109](adr/0109-command-tests-write-animated-png-inputs.md): the command's tests write
-  animated PNG files as their input
+  animated PNG files as their input, narrowed by ADR 0170
 - [ADR 0110](adr/0110-the-report-says-where-the-cores-result-is-incomplete.md): the report says
-  where the core's result is incomplete, narrowed by ADR 0165
+  where the core's result is incomplete, narrowed by ADR 0165, ADR 0148, ADR 0147 and ADR 0149
 - [ADR 0148](adr/0148-the-mapping-matches-the-cores-enums-without-a-wildcard-arm.md): the mapping
   matches the core's enums without a wildcard arm
 - [ADR 0111](adr/0111-what-the-decoder-decided-is-an-interpretation-of-every-verdict.md): what
@@ -206,7 +206,7 @@ The program:
 - [ADR 0128](adr/0128-commands-that-run-side-by-side-share-the-processors-equally.md): commands
   that run side by side share the processors equally
 - [ADR 0129](adr/0129-a-test-analysis-takes-its-memory-s-share-of-the-processors.md): a test
-  analysis takes its memory's share of the processors, narrowed by ADR 0187
+  analysis takes its memory's share of the processors, narrowed by ADR 0187 and ADR 0157
 
 Platform, language and decoding:
 
@@ -231,7 +231,7 @@ Platform, language and decoding:
 - [ADR 0076](adr/0076-transparent-pictures-are-put-on-a-white-backdrop.md): transparent pixels on
   a white or black backdrop
 - [ADR 0077](adr/0077-frame-times-are-exact-also-when-the-container-rounds-them.md): exact frame
-  times from containers with a coarse time base, superseded by ADR 0169
+  times from containers with a coarse time base, narrowed by ADR 0169 and ADR 0170
 - [ADR 0078](adr/0078-animated-images-are-analysed-as-loops.md): animated images repeat for a
   loop tail of 5 seconds
 - [ADR 0079](adr/0079-only-listed-containers-are-opened.md): only containers that hold their own
@@ -252,12 +252,12 @@ Platform, language and decoding:
   place and its decoding time is one frame on, and the frame after it confirms the place
 - [ADR 0169](adr/0169-a-frame-time-that-does-not-rise-takes-its-decoding-time-one-frame-on.md): a
   frame time that repeats or steps back takes its decoding time when that is one frame on, or ends
-  the decoding, superseded by ADR 0171
+  the decoding, narrowed by ADR 0171
 - [ADR 0170](adr/0170-animated-png-delays-reach-the-analysis-at-their-stored-fraction.md):
   animated PNG delays reach the analysis at the fraction the file states
 - [ADR 0171](adr/0171-a-repeated-frame-time-shown-for-less-than-one-frame-is-placed-one-frame-on.md):
   a repeated frame time whose decoding time is less than one frame on is placed one frame after the
-  frame before too, superseded by ADR 0168
+  frame before too, narrowed by ADR 0168
 - [ADR 0172](adr/0172-zero-stuffing-after-the-last-slice-of-an-mpeg-1-picture-is-left-out.md):
   zero bytes after the last slice of an MPEG-1 picture are left out before FFmpeg reads them,
   where the groups of pictures show that no picture is missing; narrowed by ADR 0186
@@ -285,7 +285,7 @@ Evidence and publication:
 - [ADR 0130](adr/0130-real-footage-is-downloaded-by-digest-and-its-verdicts-are-pinned.md): real
   footage is downloaded by its digest, and its verdicts are pinned
 - [ADR 0155](adr/0155-the-real-footage-check-reads-time-ranges-side-by-side.md): the real-footage
-  check reads time ranges of the long files, several files side by side
+  check reads time ranges of the long files, several files side by side, narrowed by ADR 0157
 - [ADR 0011](adr/0011-standards-texts-stay-out-of-the-repository.md): standards texts stay out of the repository
 - [ADR 0034](adr/0034-longevity-measures.md): measures against decay
 - [ADR 0040](adr/0040-vendor-the-trace-center-test-definitions.md): the Trace Center's test

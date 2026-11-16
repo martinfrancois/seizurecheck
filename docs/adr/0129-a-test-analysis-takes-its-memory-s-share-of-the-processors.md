@@ -13,6 +13,10 @@ Narrowed by
 the share is of the limit the environment sets, so a larger limit runs more analyses at once on
 fewer threads each.
 
+Narrowed by [ADR 0157](0157-a-pixels-last-direction-expires-after-the-counting-window.md):
+the estimate takes 63 bytes per pixel and rule set, so an analysis of a Trace video comes to
+896 MB, not 871 MB, and it still takes 11 threads on 24 processors.
+
 ## Context and Problem Statement
 
 The flash and pattern test binaries of the core run their analyses within a memory limit:

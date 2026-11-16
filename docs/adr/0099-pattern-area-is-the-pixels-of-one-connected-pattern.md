@@ -8,6 +8,10 @@ informed: [martinfrancois, Future maintainers and coding agents working on this 
 
 # Pattern area is the pixels of one connected pattern, as a share of the frame
 
+Narrowed by [ADR 0175](0175-a-tile-at-the-edge-of-a-pattern-counts-toward-the-pattern-next-to-it.md):
+the area of a pattern also counts the pixels of its edge tiles, and which tiles form a pattern does
+not change.
+
 ## Context and Problem Statement
 
 The texts limit the share of the screen that a pattern occupies: more than 40% when

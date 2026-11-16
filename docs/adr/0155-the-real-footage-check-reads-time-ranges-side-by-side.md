@@ -8,6 +8,11 @@ informed: [martinfrancois, Future maintainers and coding agents working on this 
 
 # The real-footage check reads time ranges, side by side
 
+Narrowed by [ADR 0157](0157-a-pixels-last-direction-expires-after-the-counting-window.md):
+with the wider margin before a range, a range reports the flash failures the whole file has on
+the range's frames, and that record lists what can still differ, such as a failure cut at an edge
+of the range or a pattern near its end.
+
 ## Context and Problem Statement
 
 `cargo xtask real-footage`

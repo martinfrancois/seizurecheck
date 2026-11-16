@@ -8,6 +8,12 @@ informed: [martinfrancois, Future maintainers and coding agents working on this 
 
 # Turning patterns and pans across unequal stripes stay partly changing
 
+Narrowed by [ADR 0175](0175-a-tile-at-the-edge-of-a-pattern-counts-toward-the-pattern-next-to-it.md):
+edge tiles count toward the pattern next to them, so the largest areas of the spokes' failures are
+no longer the 57.7% and 37.2% given below; both still fail, and
+`spokes_that_turn_at_one_period_a_second_are_partly_changing` in
+`crates/psecheck-core/tests/pattern/motion.rs` asserts the figures of today.
+
 ## Context and Problem Statement
 
 [ADR 0100](0100-pattern-motion-classes-from-polarity-flips.md) sorts each tile into stationary,

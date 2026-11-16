@@ -1,5 +1,5 @@
 ---
-status: superseded by [ADR 0171](0171-a-repeated-frame-time-shown-for-less-than-one-frame-is-placed-one-frame-on.md)
+status: accepted
 date: 2026-11-15
 decision-makers: ["implementing coding agent, under the owner's autonomy rule of 2026-11-13"]
 consulted: []
@@ -8,9 +8,10 @@ informed: [martinfrancois, Future maintainers and coding agents working on this 
 
 # A frame time that does not rise takes its decoding time one frame on
 
-[ADR 0171](0171-a-repeated-frame-time-shown-for-less-than-one-frame-is-placed-one-frame-on.md)
-replaces this decision: it keeps the rule described here and also places a repeated time whose
-decoding time is less than one frame after the frame before.
+Narrowed by
+[ADR 0171](0171-a-repeated-frame-time-shown-for-less-than-one-frame-is-placed-one-frame-on.md):
+it keeps the rule described here and also places a repeated time whose decoding time is less than
+one frame after the frame before.
 
 ## Context and Problem Statement
 

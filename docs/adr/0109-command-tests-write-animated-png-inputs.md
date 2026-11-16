@@ -8,8 +8,8 @@ informed: [martinfrancois, Future maintainers and coding agents working on this 
 
 # Command tests write animated PNG inputs
 
-[ADR 0170](0170-animated-png-delays-reach-the-analysis-at-their-stored-fraction.md) gives APNG
-frames their exact delays, so the grid of 1/50,000 s below is no longer needed.
+Narrowed by [ADR 0170](0170-animated-png-delays-reach-the-analysis-at-their-stored-fraction.md):
+APNG frames get their exact delays, so the grid of 1/50,000 s below is no longer needed.
 
 ## Context and Problem Statement
 

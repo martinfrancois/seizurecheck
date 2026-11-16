@@ -12,11 +12,13 @@ Narrowed by [ADR 0165](0165-a-failure-says-which-interpretations-it-rests-on.md)
 says which interpretations it rests on and whether the lenient readings psecheck evaluates remove
 it, so `rests_on_interpretation` is no longer always false.
 
-[ADR 0148](0148-the-mapping-matches-the-cores-enums-without-a-wildcard-arm.md) replaces the bullet
-on `#[non_exhaustive]` enums, and
-[ADR 0147](0147-the-command-offers-every-rule-set-and-a-failure-names-its-limit.md) fills
-`warnings` and splits overlapping count stretches. The core gives the warning for extended
-flashing since [ADR 0149](0149-extended-flashing-is-timed-on-whole-frames.md).
+Narrowed by
+[ADR 0148](0148-the-mapping-matches-the-cores-enums-without-a-wildcard-arm.md), which
+replaces the bullet on `#[non_exhaustive]` enums, by
+[ADR 0147](0147-the-command-offers-every-rule-set-and-a-failure-names-its-limit.md), which
+fills `warnings` and splits overlapping count stretches, and by
+[ADR 0149](0149-extended-flashing-is-timed-on-whole-frames.md), under which the core gives the
+warning for extended flashing.
 
 ## Context and Problem Statement
 

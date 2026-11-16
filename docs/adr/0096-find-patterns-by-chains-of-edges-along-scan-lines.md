@@ -8,6 +8,10 @@ informed: [martinfrancois, Future maintainers and coding agents working on this 
 
 # Find regular patterns by chains of edges along scan lines in four directions
 
+Narrowed by [ADR 0175](0175-a-tile-at-the-edge-of-a-pattern-counts-toward-the-pattern-next-to-it.md):
+a tile that fails the coherence test below keeps its pixels when it borders a kept tile, as an
+edge tile whose pixels count toward that tile's pattern.
+
 ## Context and Problem Statement
 
 The pattern rules count light-dark pairs of stripes, compare the luminance of dark and light

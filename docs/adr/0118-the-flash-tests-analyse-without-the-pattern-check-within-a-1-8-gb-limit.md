@@ -13,6 +13,13 @@ Narrowed by
 1.8 GB is the limit when the environment sets none, and `PSECHECK_TEST_MEMORY_MB` sets another for
 the flash and the pattern tests alike.
 
+Narrowed by [ADR 0126](0126-the-pattern-scan-hands-out-16-lines-of-a-direction-at-a-time.md)
+and [ADR 0157](0157-a-pixels-last-direction-expires-after-the-counting-window.md):
+the estimate takes 55 bytes per pixel for each pattern detector, for the staging plane of the
+pattern scan, and 63 for each rule set, for the frame of each pixel's last transition, where this
+record says 50 and 60, so an analysis of one of Trace's broadcast videos comes to 896 MB, not
+850 MB, and two still fit under 1.8 GB.
+
 ## Context and Problem Statement
 
 [ADR 0089](0089-the-flash-tests-analyse-within-a-memory-limit.md) let the analyses of the flash
