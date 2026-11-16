@@ -421,6 +421,56 @@ fn a_flash_on_the_frame_before_a_near_repeat_is_counted() {
     );
 }
 
+/// The five rule sets whose flash limit is six transitions in any one second. Under NHK/JBA
+/// the same changes are scene changes, which have a limit of their own.
+const FLASH_LIMIT_OF_SIX: [&str; 5] = [
+    "itu-r-bt1702-3",
+    "ofcom-annex-1",
+    "wcag-2-3-1",
+    "iso-9241-391",
+    "trace-2024",
+];
+
+#[test]
+fn a_file_with_a_variable_frame_rate_passes_a_second_and_fails_a_millisecond_less() {
+    // Seven transitions of the whole frame between black and white, the first at 100 ms and
+    // the next five 17 to 50 ms after the frame before. The seventh comes 1,000 ms after the
+    // first in one file and 999 ms in the other, which puts seven in one second. Matroska stores
+    // the times in milliseconds, so the decoder hands them over as they are.
+    let run_on = |name: &str| {
+        let output = psecheck([
+            "--json".as_ref(),
+            "-".as_ref(),
+            "--standard".as_ref(),
+            FLASH_LIMIT_OF_SIX.join(",").as_ref(),
+            fixture(name).as_os_str(),
+        ]);
+        let report = json(&output);
+        let verdicts: Vec<(&str, Value)> = FLASH_LIMIT_OF_SIX
+            .iter()
+            .map(|&id| (id, rule_set(&report, id)["verdict"].clone()))
+            .collect();
+        (output.status.code(), verdicts, report)
+    };
+
+    let (code, passed, _) = run_on("vfr-seventh-transition-1000-ms-after-the-first.mkv");
+    assert_eq!(code, Some(0));
+    assert!(
+        passed.iter().all(|(_, verdict)| verdict == "pass"),
+        "{passed:?}"
+    );
+
+    let (code, failed, report) = run_on("vfr-seventh-transition-999-ms-after-the-first.mkv");
+    assert_eq!(code, Some(1));
+    assert!(
+        failed.iter().all(|(_, verdict)| verdict == "fail"),
+        "{failed:?}"
+    );
+    let failure = &rule_set(&report, FLASH_LIMIT_OF_SIX[0])["failures"][0];
+    assert_eq!(failure["kind"], "luminance_flash");
+    assert_eq!(failure["measurements"][0]["measured"], 7);
+}
+
 #[test]
 fn what_the_decoder_decided_is_listed_as_an_interpretation() {
     for (file, interpretation) in [

@@ -239,6 +239,8 @@ refused  unsupported-rgb565le.nut
 refused  unsupported-yuv410p.nut
 refused  unsupported-yuv411p.nut
 refused  unsupported-yuv440p.nut
+fb9ff95af7b9130ac45ef2e7120f5d33b3d4cecdf6bdda23903e167d38403fbe  vfr-seventh-transition-1000-ms-after-the-first.mkv
+9d5ae59e18fdf248bb84363bd7b34d8d94795923ac8603afae3449e10f2d3492  vfr-seventh-transition-999-ms-after-the-first.mkv
 336664f83a04e5b73ceae5e937c33a8820b3a16541b9e54efc8565f687f23476  vp8.webm
 62b185e9c132881671eb222a91d0a88e593a497e6078baedd602feb8c30a7529  vp9-420-8.webm
 0d7522e34aea2b4dbcbe0bb698f3434030c5b7a5dc6c4929968b291dbc68069d  vp9-444-10.webm

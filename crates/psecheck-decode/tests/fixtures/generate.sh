@@ -193,6 +193,23 @@ RATE=30000/1001 encode h264-ntsc.mp4 yuv420p 16x8 9 -vf "$bt709" "${x264[@]}" -b
 encode h264-vfr.mkv yuv420p 16x8 5 \
   -vf "settb=1/1000,setpts='if(eq(N,0),0,if(eq(N,1),40,if(eq(N,2),120,if(eq(N,3),160,400))))',$bt709" \
   -fps_mode vfr "${x264[@]}" -bf 0
+# Variable frame rate at the flash count: the whole picture turns black or white by frame
+# number. Frames 2 to 7 at 100, 133, 183, 200, 250 and 300 ms, and frame 9 as many ms after
+# frame 2 as the file name says, are seven transitions, each a change from the frame before at
+# most 50 ms earlier. Frames 1 and 8 keep the black 33 ms before frames 2 and 9, and frame 10
+# keeps the white until 2,100 ms. The source runs twice for the eleven frames. The encoder counts time in
+# milliseconds, as the filter does; by default it counts frames of the source's 25 a second.
+mapfile -t looped < <(printf '%s\n' -stream_loop 1; raw yuv420p 16x8)
+first=100
+for apart in 1000 999; do
+  last=$((first + apart))
+  file="vfr-seventh-transition-$apart-ms-after-the-first.mkv"
+  log "$file"
+  ff "${looped[@]}" -frames:v 11 -an -threads 1 -map_metadata -1 -fflags +bitexact \
+    -flags:v +bitexact \
+    -vf "geq=lum='if(eq(N\\,0)+eq(N\\,1)+eq(N\\,3)+eq(N\\,5)+eq(N\\,7)+eq(N\\,8)\\,16\\,235)':cb=128:cr=128,settb=1/1000,setpts='if(eq(N,0),0,if(eq(N,1),$((first - 33)),if(eq(N,2),$first,if(eq(N,3),133,if(eq(N,4),183,if(eq(N,5),200,if(eq(N,6),250,if(eq(N,7),300,if(eq(N,8),$((last - 33)),if(eq(N,9),$last,2100))))))))))',$bt709" \
+    -fps_mode passthrough -enc_time_base:v 1/1000 "${x264[@]}" -bf 0 "$media/$file"
+done
 # Two frames with the same time, which Matroska can store: 0, 33 and 33 milliseconds. The
 # ffmpeg program counts the times of this stream in frames of 1001/30000 s, so the 34 ms the
 # filter sets become frame 1 both times, which is 33 ms in the file.

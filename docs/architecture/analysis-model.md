@@ -1081,9 +1081,13 @@ The test generator needs definitions for each, on both sides of the limit:
    160 cd/m2 under ITU-R, Ofcom and ISO.
 4. Frame rates other than 30: 24, 24,000/1,001, 25, 30,000/1,001, 50, 60,000/1,001, 60, 120 and
    variable frame times for every limit that counts or times, as the table in the
-   [reference set](../reference-set/README.md#synthetic-threshold-tests) shows. The Matroska
-   fixture with a 1 ms time base, `h264-ntsc-1ms.mkv`, has its frame times checked and no test
-   takes a verdict from it.
+   [reference set](../reference-set/README.md#synthetic-threshold-tests) shows. Two decoder
+   fixtures with variable frame times in Matroska,
+   `vfr-seventh-transition-1000-ms-after-the-first.mkv` and
+   `vfr-seventh-transition-999-ms-after-the-first.mkv`, put the flash count on both sides of its
+   limit through the command. The Matroska fixture with a 1 ms time base for 30,000/1,001 frames
+   per second, `h264-ntsc-1ms.mkv`, has its frame times checked and no test takes a verdict from
+   it.
 5. Fast flashes at 144 and 240 frames per second for ISO and the Trace proposal, and a fast burst
    between slow flashes.
 6. SDR video in BT.709 with narrow range at 8 and 10 bit, for BT.1886 under ITU-R and the table
