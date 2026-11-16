@@ -281,19 +281,25 @@ thi = ceil(pmaxw256 / step)             # step is 256 or 362
 A chain is a run of consecutive edges `e[s..=t]`, built from left to right:
 
 ```text
-s = 0; t = 0
+s = 0; t = 0; a = 0
 while t + 1 < M:
-    x = t + 1; restart = none
+    x = t + 1; restart = none; b = 0
     if x - s >= 2:
         if T[x] < tlo or T[x] > thi:           restart = x - 1
-        else if x - s >= 3 and not joins(x):   restart = x - 2
+        else if x - s >= 3 and not joins(x):
+            if x - s == 3 and cut first(s):    a = 1
+            else:
+                restart = x - 2
+                if x - s >= 4 and cut last(x): b = 1
     if restart is none: t = x
-    else: keep(s, t); s = restart; t = x
-keep(s, t)
+    else: keep(s, t + b, a, b); s = restart; t = x; a = 0
+keep(s, t, a, 0)
 
 joins(x) = similar(T[x], T[x - 1])
            and not (x == 3 and T[2] > T[3])                # stripe cut by the start of the line
            and not (x == M - 1 and T[M - 1] > T[M - 2])    # stripe cut by its end
+cut first(s) = s > 0 and T[s + 2] <= T[s + 3]  # first stripe cut by the side of a pattern
+cut last(x)  = x + 1 < M and T[x] <= T[x - 1]  # last stripe cut by the side of a pattern
 ```
 
 `T[2]` holds the stripe at the start of the line and `T[M - 1]` the one at its end. A stripe
@@ -301,12 +307,23 @@ that the frame cuts shows at most its whole width, so the period that holds it m
 shorter of two neighbouring periods and not the longer. Without the two conditions a margin of
 surround wider than the stripes would join a chain as one more stripe.
 
-`keep(s, t)` keeps a chain of `len = t - s + 1` edges when it has at least 2 stripe pairs and its
-mean period is not above the coarse limit:
+A stripe that the side of a pattern cuts shows any part of its width, between an edge to the
+surround and the next stripe. So the first stripe of a chain that starts after another stripe
+joins whenever it is no wider than the next stripe of its sense, and a chain whose next period
+is too short for it takes the stripe that ends that period as its last when it is no wider than
+the one before of its sense. Either way the chain takes one stripe more, whatever its width, for
+its samples only: `keep` takes the pairs, the mean period and evenness from the other stripes.
+Without this, a stripe cut to just under the share the tolerance allows, a quarter of the next
+one for even stripes, leaves the pattern, and stripes that move it across that width take it in
+and out ([issue 159](https://github.com/martinfrancois/psecheck/issues/159)).
+
+`keep(s, t, a, b)` keeps a chain of `len = t - s + 1 - a - b` edges, those of `e[s + a..=t - b]`,
+when it has at least 2 stripe pairs and its mean period is not above the coarse limit. `a` and
+`b` leave out a first and a last stripe that the side of a pattern cuts:
 
 ```text
 pairs = len div 2                                # at least 2
-span  = e[t] - e[s]
+span  = e[t - b] - e[s + a]
 2 * span * step <= pmaxw256 * (len - 1)
 per16 = (2 * span * step) div (16 * (len - 1))   # mean period in 1/16 pixel, at most 65,535
 even  = every pair of neighbouring periods of the chain is similar with 1/8 in place of 3/8
@@ -1001,7 +1018,6 @@ Analysis         failures of kind stationary pattern and changing pattern, and t
 | Moves too slow for ten edges to cross a sample in one frame | A turn is read from the edges that moved in one frame along one scan direction, so the floor of the sign test is a speed, and where the pixels of slanted stripes split between two directions each holds about half of the edges. Stripes of 120 pixels at 30 degrees over half of a 1920 x 1080 frame that move 5 pixels each way once in 15 seconds are stationary, and with 1 pixel each way once in 3 seconds 54% of them are changing ([issue 137](https://github.com/martinfrancois/psecheck/issues/137)) | none |
 | Stripes that get lighter and darker in place | No edge moves and no pixel flips while the light and the dark stripes stay critically different, so the pattern is stationary, or flowing when it drifts. Light stripes that go between code values 255 and 195 three times a second over 30.6% of the frame pass. Reading the level of the stripes was measured and not adopted: it failed still patterns that fade in and out, cuts between two patterns in one place and slow drifts of unequal stripes ([issue 149](https://github.com/martinfrancois/psecheck/issues/149), [ADR 0167](../adr/0167-a-tile-is-changing-when-the-edges-of-its-neighbourhood-turn.md)) | none |
 | Still patterns in compressed video | The scan puts the end of a stripe at the first sample past the middle between its two stripes. Where a sample of the edge lies close to that middle, compression that steps the samples at each I-frame moves it across, on many lines at once, and the pattern reads as one that moves to and fro. Of 250 encoded still patterns over 30.6% of the frame, 4 that passed before ADR 0207 fail by it, upright black and white stripes with a period of 20 pixels as MPEG-2 at 3 Mb/s at noise strengths 2 to 16 ([issue 205](https://github.com/martinfrancois/psecheck/issues/205), [ADR 0207](../adr/0207-an-edge-lies-at-the-middle-between-its-two-stripes.md)) | none |
-| A cut stripe at the least width a chain takes | A stripe that the side of a pattern cuts to a quarter of the next one is part of the pattern, and one pixel narrower it is not. Stripes that move it narrower for 0.5 s take it out of the pattern for good ([issue 159](https://github.com/martinfrancois/psecheck/issues/159)) | none |
 | Stripes with fine texture or grain on them | Texture that crosses the critical difference inside a stripe makes extra edges and breaks the chain, so a noisy pattern can pass where a clean one fails | none |
 | Interlaced video | Frames are analysed as decoded. Combing on moving edges is a pattern with a period of 2 lines. At the default viewing condition that is inside the band for frames of fewer than about 660 lines, such as standard definition, and outside it for larger ones. The interlaced clip of the reference media passes | the reference clip |
 

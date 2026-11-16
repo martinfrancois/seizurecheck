@@ -365,16 +365,13 @@ fn a_pattern_that_oscillates_once_a_second_over_a_quarter_fails() {
     // Issue 137: each edge moves once forward and, 15 frames later, once back. The tiles
     // remember the way their edges last agreed on, however long ago.
     //
-    // The rectangles of 888 x 584 pixels start 9 pixels before those of `OVER_A_QUARTER` along
-    // the stripes' period, so that they cut 24 pixels off a coarse stripe at each end. From
-    // column 106 the stripe at the start is 15 pixels wide, the least the chain rule joins to
-    // stripes of 60. One pixel narrower it is no part of the pattern, and with a turn every 15
-    // frames it is gone for 0.5 s, too long to keep its time on screen, so the pattern that
-    // counts is the rectangle without it, under a quarter of the frame.
-    const SHAPES: [Shape; 2] = [rect(97, 106, 888, 584), rect(106, 97, 584, 888)];
+    // From column 106 the coarse stripe at the start is 15 pixels wide and, one pixel along,
+    // 14: a period of 74 beside one of 120, outside the tolerance of 3/8. The chain takes it as
+    // a stripe that the side of the pattern cuts, so the pattern keeps it and covers more than
+    // a quarter in every frame (issue 159).
     for period in [20, COARSE] {
         for amp in [PIXEL / 2, PIXEL] {
-            for (degrees, shape) in [0, 90].into_iter().zip(SHAPES) {
+            for (degrees, shape) in [0, 90].into_iter().zip(OVER_A_QUARTER) {
                 assert_eq!(
                     once_a_second(degrees, period, amp, shape).found().verdicts,
                     ALL_FAIL,

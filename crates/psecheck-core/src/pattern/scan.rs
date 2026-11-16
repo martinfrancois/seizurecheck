@@ -333,37 +333,59 @@ fn write_chains(edges: &[Edge], limits: ChainLimits, out: &mut [ChainSample]) {
         ) && !(next == 3 && period(edges, 2) > period(edges, 3))
             && !(next == count - 1 && period(edges, count - 1) > period(edges, count - 2))
     };
-    let (mut start, mut end) = (0, 0);
+    // Without these a pattern's area shrinks when its side cuts a stripe narrow, see
+    // docs/adr/0219-a-stripe-that-the-side-of-a-pattern-cuts-joins-its-chain-at-any-width.md.
+    let cut_first =
+        |start: usize| start > 0 && period(edges, start + 2) <= period(edges, start + 3);
+    let cut_last = |next: usize| next + 1 < count && period(edges, next) <= period(edges, next - 1);
+    let (mut start, mut end, mut first_cut) = (0, 0, false);
     while end + 1 < count {
         let next = end + 1;
         let mut restart = None;
+        let mut last_cut = false;
         if next - start >= 2 {
             let next_period = period(edges, next);
             if !(SHORTEST_PERIOD_STEPS..=limits.longest).contains(&next_period) {
                 restart = Some(next - 1);
             } else if next - start >= 3 && !joins(next) {
-                restart = Some(next - 2);
+                if next - start == 3 && cut_first(start) {
+                    first_cut = true;
+                } else {
+                    last_cut = next - start >= 4 && cut_last(next);
+                    restart = Some(next - 2);
+                }
             }
         }
         if let Some(restart) = restart {
-            keep(edges, start, end, limits, out);
-            start = restart;
+            let last = if last_cut { next } else { end };
+            keep(edges, start, last, [first_cut, last_cut], limits, out);
+            (start, first_cut) = (restart, false);
         }
         end = next;
     }
-    keep(edges, start, end, limits, out);
+    keep(edges, start, end, [first_cut, false], limits, out);
 }
 
 /// Writes the chain of edges `start..=end` to the samples from its first edge up to and not
 /// including its last, when it has [`LEAST_PAIRS`] or more and its mean period is not above the
-/// coarse limit. A sample keeps the chain with more pairs, and on a tie the one before.
-fn keep(edges: &[Edge], start: usize, end: usize, limits: ChainLimits, out: &mut [ChainSample]) {
-    let length = end - start + 1;
+/// coarse limit. A sample keeps the chain with more pairs, and on a tie the one before. A stripe
+/// that `cut` marks at the start or the end, one the side of a pattern cuts, adds its samples
+/// and leaves the pairs, the period and whether the stripes are even to the others.
+fn keep(
+    edges: &[Edge],
+    start: usize,
+    end: usize,
+    cut: [bool; 2],
+    limits: ChainLimits,
+    out: &mut [ChainSample],
+) {
+    let (first, last) = (start + usize::from(cut[0]), end - usize::from(cut[1]));
+    let length = last - first + 1;
     let pairs = length / 2;
     if pairs < LEAST_PAIRS {
         return;
     }
-    let span = u64::try_from(edges[end].at - edges[start].at).expect("a line fits in 64 bits");
+    let span = u64::try_from(edges[last].at - edges[first].at).expect("a line fits in 64 bits");
     let intervals = u64::try_from(length - 1).expect("a line fits in 64 bits");
     let twice_span = 2 * span * limits.step;
     if twice_span > limits.coarsest * intervals {
@@ -372,7 +394,7 @@ fn keep(edges: &[Edge], start: usize, end: usize, limits: ChainLimits, out: &mut
     let period =
         u16::try_from(twice_span / ((PERIOD_UNITS / u64::from(CHAIN_PERIOD_UNITS)) * intervals))
             .unwrap_or(u16::MAX);
-    let even = (start + 3..=end).all(|index| {
+    let even = (first + 3..=last).all(|index| {
         within(
             self::period(edges, index),
             self::period(edges, index - 1),
@@ -687,7 +709,7 @@ impl Chains {
 #[cfg(test)]
 mod tests {
     use super::{
-        ChainLimits, ChainSample, DIRECTIONS, Direction, Edge, Line, StagedLines, find_edges,
+        ChainLimits, ChainSample, DIRECTIONS, Direction, EVEN, Edge, Line, StagedLines, find_edges,
         lines, scan_line, within,
     };
     use crate::bands::Bands;
@@ -873,6 +895,49 @@ mod tests {
         let wide = chains(&stripes(11, 10, 10, 5));
         assert_eq!(wide[0].pairs, 0);
         assert_eq!(wide[11].pairs, 5);
+    }
+
+    #[test]
+    fn a_stripe_that_the_side_of_a_pattern_cuts_joins_at_any_width() {
+        // A grey surround of 100 at both ends, between a light stripe cut to `first` samples and
+        // seven stripes of 60 dark and light, the last light one cut to `last`.
+        let line = |first: usize, last: usize| {
+            let mut line = vec![cd(100); 100];
+            line.extend(std::iter::repeat_n(cd(200), first));
+            for index in 0..7 {
+                line.extend(std::iter::repeat_n(0, 60));
+                let light = if index == 6 { last } else { 60 };
+                line.extend(std::iter::repeat_n(cd(200), light));
+            }
+            line.extend(std::iter::repeat_n(cd(100), 100));
+            line
+        };
+        // 15 samples make periods of 75 and 120, within three eighths, so the stripe counts
+        // toward the pairs; 1 sample does not, and the stripe joins without adding to them.
+        // Nor does it count toward the period: the chain keeps that of whole stripes.
+        let whole = chains(&line(60, 60))[400].period;
+        for (first, last, pairs) in [(15, 15, 8), (14, 14, 7), (1, 1, 7), (1, 60, 7), (15, 1, 7)] {
+            let chains = chains(&line(first, last));
+            let end = 100 + first + 6 * 120 + 60 + last;
+            assert_eq!(chains[100].pairs, pairs, "first {first}, last {last}");
+            assert_eq!(chains[100].to_start, 0, "first {first}, last {last}");
+            assert_eq!(chains[end - 1].pairs, pairs, "first {first}, last {last}");
+            assert_eq!(chains[end - 1].to_end, 0, "first {first}, last {last}");
+            if first == 1 {
+                assert_eq!(chains[100].period, whole, "last {last}");
+                assert_ne!(chains[100].flags & EVEN, 0, "last {last}");
+            }
+            assert_eq!(chains[99].pairs, 0);
+            assert_eq!(chains[end].pairs, 0);
+        }
+        // A stripe wider than the next of its sense is no cut stripe, at either end.
+        let wide = chains(&line(160, 60));
+        assert_eq!(wide[100].pairs, 0);
+        assert_eq!(wide[260].pairs, 7);
+        let wide = chains(&line(60, 160));
+        let end = 100 + 60 + 6 * 120 + 60;
+        assert_eq!(wide[end - 1].pairs, 7);
+        assert_eq!(wide[end].pairs, 0);
     }
 
     #[test]

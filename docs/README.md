@@ -145,7 +145,7 @@ How regular patterns are measured, summed up in the [pattern model](architecture
 - [ADR 0093](adr/0093-four-rule-sets-judge-regular-patterns-with-itu-r-numbers-for-nhk-jba.md): which rule sets judge patterns, and the limits of each
 - [ADR 0094](adr/0094-stripes-count-when-they-differ-by-the-flash-critical-difference.md): stripes count when they differ by the flash critical difference
 - [ADR 0095](adr/0095-pattern-band-of-0-41-to-18-5-cycles-per-degree.md): stripe pairs count between 0.41 and 18.5 cycles per degree
-- [ADR 0096](adr/0096-find-patterns-by-chains-of-edges-along-scan-lines.md): patterns are chains of edges along scan lines, with the regularity tolerance, narrowed by ADR 0175 and ADR 0207
+- [ADR 0096](adr/0096-find-patterns-by-chains-of-edges-along-scan-lines.md): patterns are chains of edges along scan lines, with the regularity tolerance, narrowed by ADR 0175, ADR 0207 and ADR 0219
 - [ADR 0097](adr/0097-checkerboards-are-not-counted.md): checkerboards are not counted, narrowed by ADR 0209
 - [ADR 0098](adr/0098-a-pattern-counts-once-it-has-been-on-screen-for-half-a-second.md): a pattern counts after half a second on screen
 - [ADR 0099](adr/0099-pattern-area-is-the-pixels-of-one-connected-pattern.md): pattern area is the pixels of one connected pattern, narrowed by ADR 0175
@@ -179,6 +179,9 @@ How regular patterns are measured, summed up in the [pattern model](architecture
 - [ADR 0218](adr/0218-an-edge-counts-where-it-arrives-when-the-pixel-it-left-turns-across-the-line.md):
   an edge counts where it arrives when the pixel it left turns across the line, so coarse
   stripes in bands that jump opposite ways are changing
+- [ADR 0219](adr/0219-a-stripe-that-the-side-of-a-pattern-cuts-joins-its-chain-at-any-width.md):
+  a stripe that the side of a pattern cuts joins its chain at any width, so a pattern's area
+  does not depend on how wide its outer stripes are cut
 
 The program:
 

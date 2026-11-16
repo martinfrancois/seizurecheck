@@ -148,15 +148,16 @@ fn only_iso_9241_391_is_provisional() {
 /// file began one frame period after the one before, and again when a red
 /// distance began to be compared on the exact fractions u' and v' are. The
 /// four with a pattern rule raised it again when an edge move began to count
-/// where the edge arrives.
+/// where the edge arrives, and again when a chain began to take a stripe that
+/// the side of a pattern cuts.
 #[test]
-fn the_broadcast_rule_sets_are_at_analysis_version_18_nhk_jba_at_16_and_the_others_at_9() {
+fn the_broadcast_rule_sets_are_at_analysis_version_19_nhk_jba_at_17_and_the_others_at_9() {
     for rule_set in BROADCAST {
-        assert_eq!(rule_set.analysis_version, 18, "{}", rule_set.standard);
+        assert_eq!(rule_set.analysis_version, 19, "{}", rule_set.standard);
     }
     assert_eq!(WCAG_2_3_1.analysis_version, 9);
     assert_eq!(TRACE_2024.analysis_version, 9);
-    assert_eq!(NHK_JBA_2020.analysis_version, 16);
+    assert_eq!(NHK_JBA_2020.analysis_version, 17);
 }
 
 #[test]
