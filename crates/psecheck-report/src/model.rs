@@ -13,7 +13,7 @@ use crate::ReportError;
 /// The version of the JSON report's schema, `MAJOR.MINOR`. A breaking change raises the major
 /// number and an addition the minor number; the rule is in
 /// `docs/adr/0060-json-report-is-a-versioned-contract-with-a-generated-schema.md`.
-pub const SCHEMA_VERSION: &str = "2.6";
+pub const SCHEMA_VERSION: &str = "2.7";
 
 /// The page that lists every known case a pass does not cover, as a path from the repository
 /// root. Every report points to it next to what psecheck does not check. Why:
@@ -236,6 +236,23 @@ pub struct Video {
     /// The slots of the grid of the video's frame rate that hold no frame, or null when the
     /// frames leave none empty or do not sit on such a grid. Added in schema version 2.6.
     pub empty_frame_slots: Option<EmptyFrameSlots>,
+    /// What an elementary stream or an MPEG transport or program stream, whose format states
+    /// neither its length nor its number of frames, shows about its end. Null for any other
+    /// format, also one of the others that state no length, such as Ogg, GIF and NUT. Added in
+    /// schema version 2.7.
+    pub unstated_length: Option<UnstatedLength>,
+}
+
+/// What a file whose format states neither its length nor its number of frames shows about its
+/// end: an elementary stream, or an MPEG transport or program stream. Such a file cut at a frame
+/// boundary looks complete, so a pass says nothing about frames after its end. Why:
+/// `docs/adr/0217-a-cut-at-a-frame-boundary-of-a-stream-that-states-no-length-is-named.md`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, JsonSchema)]
+pub struct UnstatedLength {
+    /// How many frames are missing from a hole in the order the frames are shown in, near the
+    /// end of the file: the stream was cut after a frame coded ahead of frames shown before it.
+    /// Null when the order shows no such hole or cannot tell.
+    pub missing_at_the_end: Option<u64>,
 }
 
 /// The slots of the grid of a video's frame rate that hold no frame, while the frames around

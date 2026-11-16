@@ -1432,6 +1432,43 @@ bare="$media/h264-no-timestamps.h264"
 packet "$bare" 8
 truncated "$bare" "$offset" unnoticed-cut-at-a-frame-boundary.h264
 
+# Streams with B pictures, which are coded ahead of pictures shown before them. Cut after such a
+# picture and before the pictures it skips, a stream leaves a hole in the order its pictures are
+# shown in, and the report names it. Each cut keeps the packets before the one named. FFmpeg's
+# testsrc2 moves enough for the encoders to code B pictures. Arguments: the path to write, the
+# number of frames, and the options of the encoder.
+moving() {
+  local file=$1 frames=$2
+  shift 2
+  log "${file##*/}"
+  ff -f lavfi -i testsrc2=size=64x32:rate=25 -frames:v "$frames" -an -threads 1 -map_metadata -1 \
+    -fflags +bitexact -flags:v +bitexact "$@" "$file"
+}
+moving "$media/h264-b-pictures.h264" 24 -c:v libx264 -preset medium -bf 3 -f h264
+moving "$media/hevc-b-pictures.hevc" 24 "${elementary_x265[@]}" -x265-params log-level=error:info=0
+moving "$media/mpeg2-b-pictures.m2v" 24 -c:v mpeg2video -g 12 -bf 2 -f mpeg2video
+# Open groups of 30 frames whose picture order count wraps every 32 frames, past two wraps.
+moving "$media/h264-open-groups.h264" 72 -c:v libx264 -preset medium -bf 3 \
+  -x264-params keyint=30:open-gop=1 -f h264
+# Each cut leaves a hole of two pictures.
+for cut in h264-b-pictures.h264:17:.h264 hevc-b-pictures.hevc:20:.hevc \
+  mpeg2-b-pictures.m2v:20:.m2v h264-open-groups.h264:70:-past-a-wrap.h264; do
+  IFS=: read -r stream before ending <<<"$cut"
+  packet "$media/$stream" "$before"
+  truncated "$media/$stream" "$offset" "cut-after-a-picture-shown-later$ending"
+done
+# The second group of a stream with groups of 28, 30 and 2 pictures alone, packets 28 to 57: an
+# open group whose two B pictures shown first FFmpeg leaves out, as they rest on a picture before
+# the stream. The group holds more pictures than a hole near the end can be from, so the places
+# it lacks at its start must not count.
+moving "$scratch/three-groups.m2v" 60 -c:v mpeg2video -g 30 -bf 2 -f mpeg2video
+log starts-with-an-open-group.m2v
+packet "$scratch/three-groups.m2v" 28
+group_start=$offset
+packet "$scratch/three-groups.m2v" 58
+bytes_of "$scratch/three-groups.m2v" "$group_start" "$((offset - group_start))" \
+  >"$media/starts-with-an-open-group.m2v"
+
 # --- Streams the decoder does not analyse -----------------------------------------------------
 # docs/adr/0191-an-error-about-a-stream-psecheck-does-not-analyse-does-not-end-the-decoding.md
 # has the rule these files test. MPEG-2 video and MPEG audio in a transport stream and in a

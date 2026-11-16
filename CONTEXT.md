@@ -223,6 +223,14 @@ encoder that leaves out a frame repeating the one before. The report names the e
 and the verdicts stay as they are.
 _Avoid_: Dropped frame, frame gap
 
+**Unstated length**:
+The case of a file whose format states neither the length of the video nor its number of frames.
+Cut at a frame boundary, such a file looks complete. For an elementary stream and an MPEG
+transport or program stream, the report says so, and names the frames a hole in display order
+near the end leaves out, the sign of a stream cut after a picture coded ahead of pictures shown
+before it. Other formats that state no length, such as Ogg, GIF and NUT, get no note.
+_Avoid_: Truncated stream, missing length
+
 **Cut recording**:
 An MPEG-1 or MPEG-2 video that was cut out of a longer stream, as a capture of a broadcast is:
 it starts inside a sequence, before its first sequence header, or stops inside its last

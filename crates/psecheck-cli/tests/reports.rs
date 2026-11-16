@@ -46,7 +46,7 @@ fn json_to_standard_output_replaces_the_summary() {
     assert_eq!(output.status.code(), Some(1), "{}", stderr(&output));
     assert_eq!(stderr(&output), "");
     let report = json(&output);
-    assert_eq!(report["schema_version"], "2.6");
+    assert_eq!(report["schema_version"], "2.7");
     assert_eq!(schema_errors(&report), Vec::<String>::new());
     assert_eq!(report["video"]["width"], 64);
     assert_eq!(report["video"]["height"], 36);

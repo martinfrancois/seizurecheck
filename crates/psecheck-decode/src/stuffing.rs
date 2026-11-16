@@ -27,11 +27,19 @@
 //! that stops before its last macroblock row, and counts them in [`LeftOut`]. Why:
 //! `docs/adr/0198-an-mpeg-recording-cut-out-of-a-longer-stream-is-analysed-between-its-cuts.md`.
 //!
+//! [`HeldPackets`] also takes where each picture FFmpeg decodes is shown, by its temporal reference
+//! within its group, into a [`DisplayOrder`], which finds a hole in display order near the end of
+//! the stream by one rule for H.264, HEVC and MPEG video. [`Shown`] follows the same references
+//! for another question, whether zero bytes hide a picture. Taking the hole from it would give
+//! MPEG video a rule of its own, apart from the one of H.264 and HEVC. Why:
+//! `docs/adr/0217-a-cut-at-a-frame-boundary-of-a-stream-that-states-no-length-is-named.md`.
+//!
 //! "M1" is ISO/IEC 11172-2, whose clause numbers follow its Draft International Standard, and
 //! "M2" is ISO/IEC 13818-2.
 
 use std::collections::{BTreeMap, VecDeque};
 
+use crate::display_order::{DisplayOrder, Unwrapped};
 use crate::info::Rational;
 use crate::mpeg_video::{
     CodingType, ForwardReference, GroupHeader, Outside, PacketFacts, SEQUENCE_END_CODE, Syntax,
@@ -39,9 +47,11 @@ use crate::mpeg_video::{
     holds_an_extension_of_a_sequence_header,
 };
 
-/// How many values `temporal_reference` has: it is a field of 10 bits and counts modulo 1,024,
-/// M1 2.4.3.4 and M2 6.3.9.
-const TEMPORAL_REFERENCES: u16 = 1 << 10;
+/// The bits of `temporal_reference`, which counts modulo 1,024, M1 2.4.3.4 and M2 6.3.9.
+const TEMPORAL_REFERENCE_BITS: u32 = 10;
+
+/// How many values `temporal_reference` has.
+const TEMPORAL_REFERENCES: u16 = 1 << TEMPORAL_REFERENCE_BITS;
 
 /// `frame_rate_code` of 30,000/1,001 pictures per second, the one rate a drop-frame time code
 /// is for, M2 6.3.8.
@@ -466,6 +476,12 @@ pub(crate) struct HeldPackets<P> {
     /// packet follows, it is damage.
     may_be_cut_last: Option<PacketFacts>,
     left_out: LeftOut,
+    /// Where each picture FFmpeg decodes is shown: by its temporal reference within its group.
+    display_order: DisplayOrder,
+    /// The temporal references of the pictures before, which wrap around without a group header.
+    temporal_references: Unwrapped,
+    /// Where the picture held last is shown, while it may be a last picture cut short.
+    place_of_the_last: Option<i64>,
 }
 
 impl<P: AsRef<[u8]>> HeldPackets<P> {
@@ -513,6 +529,9 @@ impl<P: AsRef<[u8]>> HeldPackets<P> {
             stored_configuration: true,
             may_be_cut_last: None,
             left_out: LeftOut::default(),
+            display_order: DisplayOrder::default(),
+            temporal_references: Unwrapped::default(),
+            place_of_the_last: None,
         }
     }
 
@@ -591,6 +610,9 @@ impl<P: AsRef<[u8]>> HeldPackets<P> {
             rests_on_closed_gop: facts.forward_reference
                 == ForwardReference::GreyOnTheWordOfClosedGop,
         });
+        if let Ok(facts) = &read {
+            self.follow_display_order(facts);
+        }
         self.queue.push_back((packet, ending));
     }
 
@@ -601,6 +623,8 @@ impl<P: AsRef<[u8]>> HeldPackets<P> {
         if cut_short.is_some() {
             self.queue.pop_back();
             self.left_out.last_picture_cut_short = true;
+        } else if let Some(place) = self.place_of_the_last.take() {
+            self.display_order.take(place);
         }
         if let Some((packet, outside)) = self.cut_start.take() {
             self.queue.push_back((packet, Err(outside)));
@@ -610,6 +634,39 @@ impl<P: AsRef<[u8]>> HeldPackets<P> {
             (Some((_, shown)), None) => shown.end_stream(),
             (None, _) => {}
         }
+    }
+
+    /// Takes where the picture of a packet inside the set is shown, unless FFmpeg leaves it
+    /// out. A group header starts the temporal references again at 0, the place of the group's
+    /// first picture, unless FFmpeg leaves out B pictures of the group. The place of a picture
+    /// that may be a last picture cut short waits for the end of the stream.
+    fn follow_display_order(&mut self, facts: &PacketFacts) {
+        if facts.group.is_some() {
+            self.display_order.start_sequence(Some(0));
+            self.temporal_references = Unwrapped::default();
+        }
+        if facts.forward_reference == ForwardReference::Missing {
+            self.display_order.forget_origin();
+            return;
+        }
+        let place = self.temporal_references.value(
+            u32::from(facts.reference),
+            TEMPORAL_REFERENCE_BITS,
+            true,
+        );
+        if self.may_be_cut_last.is_some() {
+            self.place_of_the_last = Some(place);
+        } else {
+            self.display_order.take(place);
+        }
+    }
+
+    /// How many pictures are missing from a hole in display order near the end of the stream
+    /// read so far, or `None` when there is none, the order cannot tell, or the stream is no
+    /// MPEG-1 or MPEG-2 video. Why:
+    /// `docs/adr/0217-a-cut-at-a-frame-boundary-of-a-stream-that-states-no-length-is-named.md`.
+    pub(crate) fn missing_at_the_end(&self) -> Option<u64> {
+        self.display_order.missing_at_the_end()
     }
 
     /// What was left out at the two ends of the stream so far.

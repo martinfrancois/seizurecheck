@@ -84,6 +84,20 @@ pub(crate) const CONTAINERS: [&str; 23] = [
 /// or sequence headers state (`compute_frame_duration` in `libavformat/demux.c`).
 const TIMED_BY_THE_FRAME_RATE: [&str; 3] = ["h264", "hevc", "obu"];
 
+/// FFmpeg's names for the readers of formats that state neither the length of the video nor its
+/// number of frames: elementary streams, and MPEG transport and program streams. A file of
+/// these cut at a frame boundary reads as a complete, shorter video. Why:
+/// `docs/adr/0217-a-cut-at-a-frame-boundary-of-a-stream-that-states-no-length-is-named.md`.
+const LENGTH_UNSTATED: [&str; 7] = [
+    "h264",
+    "hevc",
+    "obu",
+    MPEG_ELEMENTARY_STREAM,
+    MPEG4_ELEMENTARY_STREAM,
+    "mpegts",
+    "mpeg",
+];
+
 /// FFmpeg's name for the reader of MPEG-4 Part 2 elementary streams, whose pictures state their
 /// own times.
 const MPEG4_ELEMENTARY_STREAM: &str = "m4v";
@@ -217,6 +231,8 @@ pub(crate) struct StreamFacts {
     /// Whether FFmpeg's reader is `h264` or `hevc`: the stream stores no frame times, and
     /// FFmpeg times every frame by the frame rate the parameter sets state.
     pub(crate) timed_by_the_frame_rate: bool,
+    /// Whether the format states neither the length of the video nor its number of frames.
+    pub(crate) length_unstated: bool,
     /// The stated number of frames, 0 when the file states none.
     pub(crate) frames: i64,
     /// The stated duration of the file in microseconds.
@@ -630,6 +646,18 @@ impl Source {
     /// What was left out so far at the two ends of an MPEG recording cut out of a longer stream.
     pub(crate) fn left_out(&self) -> LeftOut {
         self.held.left_out()
+    }
+
+    /// How many pictures are missing from a hole in display order near the end of the packets
+    /// read so far, for H.264, HEVC and MPEG-1 and MPEG-2 video. `None` when there is none, the
+    /// order cannot tell, or the codec is another. Why:
+    /// `docs/adr/0217-a-cut-at-a-frame-boundary-of-a-stream-that-states-no-length-is-named.md`.
+    pub(crate) fn missing_at_the_end(&self) -> Option<u64> {
+        match &self.packet_rule {
+            PacketRule::H264(numbers) => numbers.missing_at_the_end(),
+            PacketRule::Hevc(descriptions) => descriptions.missing_at_the_end(),
+            _ => self.held.missing_at_the_end(),
+        }
     }
 
     /// The frame duration, in ticks of the stream, to give each frame in place of the time
@@ -1289,6 +1317,7 @@ fn stream_facts(input: &format::context::Input, stream: &format::stream::Stream)
     ));
     let base = Rational::new((stream.rate().numerator(), stream.rate().denominator()));
     let timed_by_the_frame_rate = TIMED_BY_THE_FRAME_RATE.contains(&container.as_str());
+    let length_unstated = LENGTH_UNSTATED.contains(&container.as_str());
     // FFmpeg's readers of elementary streams state 25 frames per second for every stream
     // (`ff_raw_video_read_header` in `libavformat/rawdec.c`, `av1_read_header` in
     // `libavformat/av1dec.c`). Why:
@@ -1315,6 +1344,7 @@ fn stream_facts(input: &format::context::Input, stream: &format::stream::Stream)
         frame_rate,
         base_frame_rate,
         timed_by_the_frame_rate,
+        length_unstated,
         frames: stream.frames(),
         duration: Some(input.duration()).filter(|&duration| duration != sys::AV_NOPTS_VALUE),
         field_order: stated_field_order(&parameters),

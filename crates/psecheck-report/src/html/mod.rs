@@ -19,7 +19,7 @@ use base64::Engine as _;
 use crate::ReportError;
 use crate::model::{
     Area, EmptyFrameSlots, Failure, FailureKind, Interpretation, Measurement, PhotometricModel,
-    Report, RuleSetResult, Time, TimeRange, ViewingCondition, Warning, Window,
+    Report, RuleSetResult, Time, TimeRange, UnstatedLength, ViewingCondition, Warning, Window,
 };
 
 /// A still frame from a failure, decoded by the caller. The report never decodes video.
@@ -121,6 +121,15 @@ impl TimeRange {
     #[must_use]
     pub fn in_words(self) -> String {
         view::time_range_note(self)
+    }
+}
+
+impl UnstatedLength {
+    /// The note the HTML report gives under its heading, for example "The file's format states
+    /// neither its length nor its number of frames, ..."
+    #[must_use]
+    pub fn in_words(&self) -> String {
+        view::unstated_length_note(self)
     }
 }
 

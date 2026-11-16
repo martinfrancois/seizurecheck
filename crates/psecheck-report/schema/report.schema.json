@@ -24,7 +24,7 @@
     "schema_version": {
       "description": "The version of this schema, MAJOR.MINOR. The major number goes up with a breaking change, the minor number with an addition.",
       "type": "string",
-      "const": "2.6"
+      "const": "2.7"
     },
     "time_range": {
       "description": "The part of the file the verdicts cover, or null when they cover the whole file. Added in\nschema version 2.0.",
@@ -1117,6 +1117,21 @@
         "checkerboard_pixels"
       ]
     },
+    "UnstatedLength": {
+      "description": "What a file whose format states neither its length nor its number of frames shows about its\nend: an elementary stream, or an MPEG transport or program stream. Such a file cut at a frame\nboundary looks complete, so a pass says nothing about frames after its end. Why:\n`docs/adr/0217-a-cut-at-a-frame-boundary-of-a-stream-that-states-no-length-is-named.md`.",
+      "type": "object",
+      "properties": {
+        "missing_at_the_end": {
+          "description": "How many frames are missing from a hole in the order the frames are shown in, near the\nend of the file: the stream was cut after a frame coded ahead of frames shown before it.\nNull when the order shows no such hole or cannot tell.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint64",
+          "minimum": 0
+        }
+      }
+    },
     "Verdict": {
       "description": "A pass or fail of the video against one rule set.",
       "oneOf": [
@@ -1167,6 +1182,17 @@
           "type": "integer",
           "format": "uint32",
           "minimum": 0
+        },
+        "unstated_length": {
+          "description": "What an elementary stream or an MPEG transport or program stream, whose format states\nneither its length nor its number of frames, shows about its end. Null for any other\nformat, also one of the others that state no length, such as Ogg, GIF and NUT. Added in\nschema version 2.7.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/UnstatedLength"
+            },
+            {
+              "type": "null"
+            }
+          ]
         },
         "width": {
           "description": "Frame width in pixels.",

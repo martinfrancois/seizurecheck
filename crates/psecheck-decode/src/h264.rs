@@ -15,6 +15,8 @@
 //! The same reader follows how the sequence parameter sets describe the colours, see
 //! [`crate::colour_descriptions`], whether they state a frame rate, see [`crate::stated_rates`],
 //! and the alternative transfer characteristics messages, see [`crate::alternative_transfer`].
+//! It also follows the picture order count of each picture, to find a hole in display order
+//! near the end of the stream, see [`crate::display_order`].
 
 use std::collections::BTreeMap;
 use std::fmt;
@@ -22,6 +24,7 @@ use std::iter;
 
 use crate::alternative_transfer::{self, Transfers};
 use crate::colour_descriptions::{self, Description, Descriptions, Mixed, SEQUENCE_PARAMETER_SETS};
+use crate::display_order::{DisplayOrder, MOST_PICTURES_BUFFERED, Unwrapped};
 use crate::stated_rates::{StatedRates, Ticks, TimingInformation, Unstated};
 
 /// A frame number that does not follow the one before.
@@ -50,6 +53,23 @@ struct Sequence {
     frame_number_bits: u32,
     /// Whether the stream says that it may skip frame numbers on purpose.
     gaps_allowed: bool,
+    /// How the slices state where their picture is shown.
+    order: OrderCount,
+    /// Whether every picture is a frame, `frame_mbs_only_flag`, or `None` when the set is cut
+    /// short before it.
+    frames_only: Option<bool>,
+}
+
+/// How the slices of a sequence parameter set state where their picture is shown,
+/// `pic_order_cnt_type` in the words of H.264 (8.2.1).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum OrderCount {
+    /// The low bits of the picture order count, `pic_order_cnt_lsb`, of this many bits.
+    LowBits(u32),
+    /// Offsets from a cycle the set states, which psecheck does not follow.
+    Cycle,
+    /// The pictures are shown in the order they are decoded in.
+    DecodingOrder,
 }
 
 /// The unit types this module reads, `nal_unit_type` in the words of H.264.
@@ -93,6 +113,13 @@ pub(crate) struct FrameNumbers {
     colours: Descriptions,
     /// Whether every sequence parameter set states a frame rate.
     rates: StatedRates,
+    /// Where each picture is shown.
+    display_order: DisplayOrder,
+    /// The picture order count of the pictures before, for its highest bits.
+    order_count: Unwrapped,
+    /// How many pictures were decoded since the last IDR picture, which places the pictures
+    /// of a set whose pictures are shown in decoding order.
+    decoded: i64,
     transfers: Transfers,
 }
 
@@ -106,6 +133,9 @@ impl Default for FrameNumbers {
             previous: None,
             colours: Descriptions::new("H.264", SEQUENCE_PARAMETER_SETS),
             rates: StatedRates::new("H.264", SEQUENCE_PARAMETER_SETS),
+            display_order: DisplayOrder::default(),
+            order_count: Unwrapped::default(),
+            decoded: 0,
             transfers: Transfers::new("H.264"),
         }
     }
@@ -304,16 +334,54 @@ impl FrameNumbers {
         }
         let head = &payload[..payload.len().min(SLICE_HEADER_BYTES)];
         let head = without_emulation_prevention(head);
+        let reference = is_idr || header & REFERENCE_BITS != 0;
         let Some((number, sequence)) = self.frame_number(&head) else {
             // The count starts again at the next picture others depend on.
             self.previous = None;
+            if starts_picture(&head) {
+                self.display_order.take_unknown();
+            }
             return Ok(());
         };
+        if starts_picture(&head) {
+            self.take_place(&head, sequence, is_idr, reference);
+        }
         let gap = self.gap(number, sequence).filter(|_| !is_idr);
-        if is_idr || header & REFERENCE_BITS != 0 {
+        if reference {
             self.previous = Some(number);
         }
         gap.map_or(Ok(()), Err)
+    }
+
+    /// How many pictures are missing from a hole in display order near the end of the stream
+    /// read so far, or `None` when there is none or the order cannot tell. Why:
+    /// `docs/adr/0217-a-cut-at-a-frame-boundary-of-a-stream-that-states-no-length-is-named.md`.
+    pub(crate) fn missing_at_the_end(&self) -> Option<u64> {
+        self.display_order.missing_at_the_end()
+    }
+
+    /// Takes where the picture that a slice starts is shown, from its picture order count as
+    /// 8.2.1.1 of H.264 derives it for a set of `pic_order_cnt_type` 0. An IDR picture starts
+    /// the count again, and only a picture others depend on is the one the next count is held
+    /// against. A picture of a field, or of a set whose count psecheck does not follow, leaves
+    /// the order unknown. A picture after a unit that marks every earlier picture as unused also
+    /// starts the count again, and that mark lies deep in the slice header, where this module
+    /// does not read: the order then has uneven steps, which tell nothing.
+    fn take_place(&mut self, head: &[u8], sequence: Sequence, is_idr: bool, reference: bool) {
+        if is_idr {
+            self.display_order.start_sequence(None);
+            self.decoded = 0;
+        }
+        let place = shown_at(head, sequence, is_idr).map(|shown| match shown {
+            ShownAt::OrderCount { low, .. } if is_idr => self.order_count.start_at(low),
+            ShownAt::OrderCount { low, bits } => self.order_count.value(low, bits, reference),
+            ShownAt::DecodingOrder => self.decoded,
+        });
+        self.decoded += 1;
+        match place {
+            Some(place) => self.display_order.take(place),
+            None => self.display_order.take_unknown(),
+        }
     }
 
     /// The frame number in a slice header, with the sequence parameter set the slice uses.
@@ -550,8 +618,6 @@ fn sequence_fields(profile: u32, bits: &mut Bits) -> Option<Sequence> {
     const MAX_BITS_ABOVE_4: u32 = 12;
     /// The longest cycle of picture order counts.
     const MAX_ORDER_COUNT_CYCLE: u32 = 255;
-    /// The most frames a picture can depend on.
-    const MAX_REFERENCE_FRAMES: u32 = 16;
 
     if PROFILES_WITH_CHROMA_FORMAT.contains(&profile) {
         let chroma_format = bits.small().filter(|&format| format <= CHROMA_444)?;
@@ -572,10 +638,8 @@ fn sequence_fields(profile: u32, bits: &mut Bits) -> Option<Sequence> {
         }
     }
     let frame_number_bits = bits.small().filter(|&bits| bits <= MAX_BITS_ABOVE_4)? + 4;
-    match bits.small()? {
-        0 => {
-            let _order_count_bits = bits.small().filter(|&bits| bits <= MAX_BITS_ABOVE_4)?;
-        }
+    let order = match bits.small()? {
+        0 => OrderCount::LowBits(bits.small().filter(|&bits| bits <= MAX_BITS_ABOVE_4)? + 4),
         1 => {
             let _always_zero = bits.take(1)?;
             // Two offsets and then one per frame of the cycle. They are signed numbers, and
@@ -588,18 +652,60 @@ fn sequence_fields(profile: u32, bits: &mut Bits) -> Option<Sequence> {
             for _ in 0..cycle {
                 let _offset = bits.unsigned()?;
             }
+            OrderCount::Cycle
         }
-        2 => {}
+        2 => OrderCount::DecodingOrder,
         _ => return None,
-    }
+    };
     let _reference_frames = bits
         .small()
-        .filter(|&frames| frames <= MAX_REFERENCE_FRAMES)?;
+        .filter(|&frames| frames <= MOST_PICTURES_BUFFERED)?;
     let gaps_allowed = bits.take(1)? == 1;
+    let mut ahead = *bits;
+    let frames_only = (|| {
+        let _width = ahead.unsigned()?;
+        let _height = ahead.unsigned()?;
+        Some(ahead.take(1)? == 1)
+    })();
     Some(Sequence {
         frame_number_bits,
         gaps_allowed,
+        order,
+        frames_only,
     })
+}
+
+/// Where a slice header that starts a picture says the picture is shown.
+enum ShownAt {
+    /// At the picture order count whose low `bits` bits are `low`.
+    OrderCount { low: u32, bits: u32 },
+    /// In decoding order.
+    DecodingOrder,
+}
+
+/// Where a slice header that starts a picture says it is shown, from the fields after its frame
+/// number. `None` for a field, a set whose count psecheck does not follow, or a header cut
+/// short.
+fn shown_at(head: &[u8], sequence: Sequence, is_idr: bool) -> Option<ShownAt> {
+    let mut bits = Bits::new(head);
+    let _first_macroblock = bits.unsigned()?;
+    let _slice_type = bits.small()?;
+    let _picture = bits.unsigned()?;
+    bits.skip(sequence.frame_number_bits)?;
+    if !sequence.frames_only? && bits.take(1)? == 1 {
+        return None;
+    }
+    if is_idr {
+        let _idr_picture = bits.unsigned()?;
+    }
+    match sequence.order {
+        OrderCount::LowBits(count) => Some(ShownAt::OrderCount {
+            low: bits.take(count)?,
+            bits: count,
+        }),
+        OrderCount::Cycle => None,
+        OrderCount::DecodingOrder => Some(ShownAt::DecodingOrder),
+    }
 }
 
 /// Passes over a scaling list of `size` entries, `scaling_list` in the words of H.264 and
@@ -1108,6 +1214,8 @@ mod tests {
         let expected = Sequence {
             frame_number_bits: 9,
             gaps_allowed: true,
+            order: OrderCount::DecodingOrder,
+            frames_only: None,
         };
         assert_eq!(frame_fields(&set.bytes()), Some((0, Some(expected))));
     }
@@ -1140,6 +1248,8 @@ mod tests {
         let expected = Sequence {
             frame_number_bits: 4,
             gaps_allowed: false,
+            order: OrderCount::DecodingOrder,
+            frames_only: None,
         };
         let taken = rest_of_set(set_444().put(0, 1), 2);
         assert_eq!(frame_fields(&taken), Some((0, Some(expected))));
@@ -1187,6 +1297,8 @@ mod tests {
         let expected = Sequence {
             frame_number_bits: 5,
             gaps_allowed: true,
+            order: OrderCount::Cycle,
+            frames_only: None,
         };
         assert_eq!(frame_fields(&set.bytes()), Some((0, Some(expected))));
     }

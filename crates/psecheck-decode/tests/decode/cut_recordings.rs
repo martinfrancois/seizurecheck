@@ -7,20 +7,9 @@
 //! their I picture, so the frames are, in the order shown and by packet: 0, 2, 1; 4, 3, 6, 5;
 //! 8, 7. `tests/fixtures/generate.sh` says where each copy is cut.
 
-use crate::{error_of, fixture, frames, once};
+use crate::{decoded, error_of, frames, once};
 use psecheck_core::frame::Frame;
-use psecheck_decode::{DecodeError, Notes, VideoFile, ZeroStuffing};
-
-/// The frames of a fixture and what the decoder notes once it has read them all.
-fn decoded(name: &str) -> (Vec<Frame>, Notes) {
-    let mut video = VideoFile::open_with(fixture(name), &once())
-        .unwrap_or_else(|error| panic!("{name} does not open: {error}"));
-    let frames = video
-        .by_ref()
-        .collect::<Result<_, _>>()
-        .unwrap_or_else(|error| panic!("{name} does not decode: {error}"));
-    (frames, video.notes())
-}
+use psecheck_decode::{DecodeError, ZeroStuffing};
 
 /// Checks that a cut copy decodes to the frames `kept` of the file it was cut from.
 fn assert_frames_of(name: &str, cut: &[Frame], whole: &[Frame], kept: &[usize]) {

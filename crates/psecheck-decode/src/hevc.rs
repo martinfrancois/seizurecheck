@@ -18,12 +18,15 @@
 //! rate, see [`crate::stated_rates`]: FFmpeg's parser takes the rate of the video parameter set
 //! when it has timing information and of the sequence parameter set otherwise
 //! (`hevc_parse_slice_header` in `libavcodec/hevc/parser.c`). It also follows the alternative
-//! transfer characteristics messages, see [`crate::alternative_transfer`].
+//! transfer characteristics messages, see [`crate::alternative_transfer`], and the picture order
+//! count of each picture the base layer shows, to find a hole in display order near the end of
+//! the stream, see [`crate::display_order`].
 
 use std::collections::HashMap;
 
 use crate::alternative_transfer::{self, Transfers};
 use crate::colour_descriptions::{self, Description, Descriptions, Headers, Mixed};
+use crate::display_order::{DisplayOrder, MOST_PICTURES_BUFFERED, Unwrapped};
 use crate::h264::{Bits, split_at_start_codes, split_length, units, without_emulation_prevention};
 use crate::stated_rates::{StatedRates, Ticks, TimingInformation, Unstated};
 
@@ -47,8 +50,16 @@ const END_OF_STREAM: u8 = 37;
 /// The type of a unit of SEI messages before a picture, `PREFIX_SEI_NUT`. FFmpeg reads no
 /// alternative transfer characteristics message from the units after a picture.
 const PREFIX_SEI: u8 = 39;
+/// The first type of a slice of an IDR picture, `IDR_W_RADL`.
+const IDR_W_RADL: u8 = 19;
 /// The last type of a slice of an IDR picture, `IDR_N_LP`.
 const IDR_N_LP: u8 = 20;
+/// The first type of a slice of a picture shown before the random access picture it follows,
+/// `RADL_N`.
+const RADL_N: u8 = 6;
+/// The first type of such a slice that may depend on pictures before that random access
+/// picture, `RASL_N`.
+const RASL_N: u8 = 8;
 /// The types of slices of a picture that always starts a coded video sequence: BLA and IDR.
 const SEQUENCE_STARTS: std::ops::RangeInclusive<u8> = BLA_W_LP..=IDR_N_LP;
 /// The last type of a slice of a picture that does not start a stream anew, `RASL_R`.
@@ -79,11 +90,19 @@ pub(crate) struct ColourDescriptions {
     /// What the last sequence parameter set of each number, of any layer, says.
     sequence_sets: HashMap<u32, SequenceSet>,
     /// The number of the sequence parameter set the last picture parameter set of each number
-    /// names, of any layer.
-    picture_sets: HashMap<u32, u32>,
+    /// names, of any layer, and the fields of the set that come before the picture order count
+    /// in a slice header.
+    picture_sets: HashMap<u32, PictureSet>,
     descriptions: Descriptions,
     /// Whether every set a slice of the base layer reached states a frame rate.
     rates: StatedRates,
+    /// Where each picture is shown.
+    display_order: DisplayOrder,
+    /// The picture order count of the pictures before, for its highest bits.
+    order_count: Unwrapped,
+    /// Whether FFmpeg decodes the pictures that depend on pictures before the last random access
+    /// picture: it does where that picture did not start a coded video sequence.
+    leading_shown: bool,
     transfers: Transfers,
     /// Whether a picture of the base layer was read.
     picture_read: bool,
@@ -102,6 +121,9 @@ impl ColourDescriptions {
             picture_sets: HashMap::new(),
             descriptions: Descriptions::new("HEVC", colour_descriptions::SEQUENCE_PARAMETER_SETS),
             rates: StatedRates::new("HEVC", PARAMETER_SETS),
+            display_order: DisplayOrder::default(),
+            order_count: Unwrapped::default(),
+            leading_shown: false,
             transfers: Transfers::new("HEVC"),
             picture_read: false,
             after_end: false,
@@ -163,6 +185,77 @@ impl ColourDescriptions {
         self.rates.check()
     }
 
+    /// How many pictures are missing from a hole in display order near the end of the stream
+    /// read so far, or `None` when there is none or the order cannot tell. Why:
+    /// `docs/adr/0217-a-cut-at-a-frame-boundary-of-a-stream-that-states-no-length-is-named.md`.
+    pub(crate) fn missing_at_the_end(&self) -> Option<u64> {
+        self.display_order.missing_at_the_end()
+    }
+
+    /// Takes where the picture a slice of the base layer starts is shown, from the rest of its
+    /// header after the number of its picture parameter set, as 8.3.1 of HEVC derives the
+    /// picture order count. A picture that starts a coded video sequence starts the count
+    /// again; only a picture of temporal layer 0 that later pictures may depend on is the one
+    /// the next count is held against. A picture that depends on pictures before the start of
+    /// its coded video sequence is left out, as FFmpeg does not decode it (`hevc_frame_start` in
+    /// `libavcodec/hevc/hevcdec.c`). A picture whose header says it is not output keeps its
+    /// place on the steps of the stream.
+    fn take_place(
+        &mut self,
+        unit: Unit,
+        fields: Option<((bool, u32), OrderFields)>,
+        bits: &mut Bits,
+    ) {
+        /// The last type of a picture that later pictures of its temporal layer do not depend
+        /// on, the even types up to `RSV_VCL_N14`.
+        const SUB_LAYER_NON_REFERENCE: u8 = 14;
+        let leading = (RADL_N..=RASL_R).contains(&unit.kind);
+        let skipped_leading = (RASL_N..=RASL_R).contains(&unit.kind);
+        if unit.starts {
+            self.display_order.start_sequence(None);
+            self.leading_shown = false;
+        } else if RANDOM_ACCESS_SLICES.contains(&unit.kind) {
+            self.leading_shown = true;
+        }
+        if skipped_leading && !self.leading_shown {
+            return;
+        }
+        let Some(((output_flag_present, extra_bits), order)) = fields else {
+            self.display_order.take_unknown();
+            return;
+        };
+        let read = (|| {
+            bits.skip(extra_bits)?;
+            let _slice_type = bits.unsigned()?;
+            // A picture that is not output still has its place on the steps of the stream.
+            if output_flag_present {
+                let _output = bits.take(1)?;
+            }
+            if order.separate_colour_planes {
+                let _colour_plane = bits.take(2)?;
+            }
+            let low = if (IDR_W_RADL..=IDR_N_LP).contains(&unit.kind) {
+                0
+            } else {
+                bits.take(order.count_bits)?
+            };
+            Some(low)
+        })();
+        let Some(low) = read else {
+            self.display_order.take_unknown();
+            return;
+        };
+        let keep = unit.temporal_id == 0
+            && !leading
+            && !(unit.kind <= SUB_LAYER_NON_REFERENCE && unit.kind.is_multiple_of(2));
+        let place = if unit.starts {
+            self.order_count.start_at(low)
+        } else {
+            self.order_count.value(low, order.count_bits, keep)
+        };
+        self.display_order.take(place);
+    }
+
     /// An error once the alternative transfer characteristics messages read so far can give a
     /// frame the transfer function of another coded video sequence.
     pub(crate) fn transfers(&self) -> Result<(), alternative_transfer::Mixed> {
@@ -200,7 +293,17 @@ impl ColourDescriptions {
             }
         } else if kind == PICTURE_PARAMETER_SET {
             if let (Some(id), Some(sequence_set)) = (bits.unsigned(), bits.unsigned()) {
-                self.picture_sets.insert(id, sequence_set);
+                let slice_fields = (|| {
+                    let _dependent_slice_segments = bits.take(1)?;
+                    Some((bits.take(1)? == 1, bits.take(3)?))
+                })();
+                self.picture_sets.insert(
+                    id,
+                    PictureSet {
+                        sequence_set,
+                        slice_fields,
+                    },
+                );
             }
         } else if kind == PREFIX_SEI {
             if configuration {
@@ -211,11 +314,12 @@ impl ColourDescriptions {
         } else if kind == END_OF_SEQUENCE || kind == END_OF_STREAM {
             self.after_end = true;
         } else if base_layer && SLICES.iter().any(|slices| slices.contains(&kind)) {
-            if bits.take(1) == Some(1) {
-                // A clean random access picture starts a coded video sequence when it is the
-                // first picture or follows the end of one.
-                let starts = SEQUENCE_STARTS.contains(&kind)
-                    || (kind == CRA_NUT && (!self.picture_read || self.after_end));
+            let starts_picture = bits.take(1) == Some(1);
+            // A clean random access picture starts a coded video sequence when it is the first
+            // picture or follows the end of one.
+            let starts = SEQUENCE_STARTS.contains(&kind)
+                || (kind == CRA_NUT && (!self.picture_read || self.after_end));
+            if starts_picture {
                 self.transfers.picture(starts);
                 self.picture_read = true;
                 self.after_end = false;
@@ -224,10 +328,22 @@ impl ColourDescriptions {
                 let _no_output_of_prior_pictures = bits.take(1);
             }
             // A slice whose sets are missing is one FFmpeg refuses and reports.
-            let set = bits
+            let picture_set = bits
                 .unsigned()
-                .and_then(|id| self.picture_sets.get(&id))
-                .and_then(|id| self.sequence_sets.get(id));
+                .and_then(|id| self.picture_sets.get(&id).copied());
+            let set = picture_set
+                .and_then(|picture_set| self.sequence_sets.get(&picture_set.sequence_set).copied());
+            if starts_picture {
+                let unit = Unit {
+                    kind,
+                    temporal_id: (second & 0b111) - 1,
+                    starts,
+                };
+                let fields = picture_set
+                    .and_then(|picture_set| picture_set.slice_fields)
+                    .zip(set.and_then(|set| set.order));
+                self.take_place(unit, fields, &mut bits);
+            }
             if let Some(set) = set {
                 self.descriptions.take(set.description);
                 let rate = match self.video_sets.get(&set.video_set) {
@@ -238,6 +354,17 @@ impl ColourDescriptions {
             }
         }
     }
+}
+
+/// What the header of a slice unit that starts a picture says before the picture's sets.
+#[derive(Clone, Copy, Debug)]
+struct Unit {
+    /// `nal_unit_type`.
+    kind: u8,
+    /// `TemporalId`, the temporal layer.
+    temporal_id: u8,
+    /// Whether the picture starts a coded video sequence.
+    starts: bool,
 }
 
 /// The timing information of a video parameter set.
@@ -258,6 +385,28 @@ struct SequenceSet {
     description: Description,
     /// Whether its video usability information states a frame rate.
     rate: bool,
+    /// What a slice header needs from it to read the picture order count, or `None` when it
+    /// cannot be read as far.
+    order: Option<OrderFields>,
+}
+
+/// What a slice header needs from a sequence parameter set to read the picture order count.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct OrderFields {
+    /// How many bits the low bits of the count have, `log2_max_pic_order_cnt_lsb_minus4` plus 4.
+    count_bits: u32,
+    /// Whether the colour planes are coded apart, so that a slice header names its plane.
+    separate_colour_planes: bool,
+}
+
+/// What a slice header needs from a picture parameter set.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct PictureSet {
+    /// The number of the sequence parameter set it names.
+    sequence_set: u32,
+    /// `output_flag_present_flag`, `num_extra_slice_header_bits`, or `None` when the set is cut
+    /// short before them.
+    slice_fields: Option<(bool, u32)>,
 }
 
 /// Reads the timing information of a video parameter set after its number,
@@ -312,10 +461,12 @@ fn sequence_set(bits: &mut Bits, base_layer: bool) -> Option<(u32, SequenceSet)>
         let _temporal_id_nesting = bits.take(1)?;
         profile_tier_level(bits, sub_layers).and_then(|()| bits.unsigned())?
     };
-    let (description, rate) = match description(bits, sub_layers, format_from_video_set) {
-        Some((description, true)) => (description, stated_rate(bits).unwrap_or(false)),
-        Some((description, false)) => (description, false),
-        None => (Description::Unread, false),
+    let (description, rate, order) = match description(bits, sub_layers, format_from_video_set) {
+        Some((description, true, order)) => {
+            (description, stated_rate(bits).unwrap_or(false), Some(order))
+        }
+        Some((description, false, order)) => (description, false, Some(order)),
+        None => (Description::Unread, false, None),
     };
     Some((
         id,
@@ -323,6 +474,7 @@ fn sequence_set(bits: &mut Bits, base_layer: bool) -> Option<(u32, SequenceSet)>
             video_set,
             description,
             rate,
+            order,
         },
     ))
 }
@@ -365,21 +517,20 @@ fn stated_rate(bits: &mut Bits) -> Option<bool> {
 /// `seq_parameter_set_rbsp` in HEVC, as `ff_hevc_parse_sps` in FFmpeg's `libavcodec/hevc/ps.c`
 /// reads it. A set of a layer above the base layer may take its picture format from the video
 /// parameter set, and then leaves out the fields of it. The description comes with whether the
-/// set has video usability information, whose rest follows. `None` when the set is cut short
-/// or FFmpeg refuses it at one of these fields.
+/// set has video usability information, whose rest follows, and with the [`OrderFields`] a slice
+/// header needs. `None` when the set is cut short or FFmpeg refuses it at one of these fields.
 fn description(
     bits: &mut Bits,
     sub_layers: u32,
     format_from_video_set: bool,
-) -> Option<(Description, bool)> {
+) -> Option<(Description, bool, OrderFields)> {
     /// The chroma format without subsampling, 4:4:4, which is the highest there is.
     const CHROMA_444: u32 = 3;
     /// The widest picture order count FFmpeg reads.
     const MAX_ORDER_COUNT_BITS: u32 = 16;
-    /// The most pictures FFmpeg buffers: `HEVC_MAX_DPB_SIZE`.
-    const MAX_PICTURES_BUFFERED: u32 = 16;
     /// The most long-term reference pictures FFmpeg reads: `HEVC_MAX_LONG_TERM_REF_PICS`.
     const MAX_LONG_TERM_PICTURES: u32 = 32;
+    let mut separate_colour_planes = false;
     if format_from_video_set {
         // FFmpeg refuses a set that names another format than the first.
         if bits.take(1)? == 1 && bits.take(8)? != 0 {
@@ -387,7 +538,7 @@ fn description(
         }
     } else {
         let chroma_format = bits.unsigned().filter(|&format| format <= CHROMA_444)?;
-        let separate_colour_planes = chroma_format == CHROMA_444 && bits.take(1)? == 1;
+        separate_colour_planes = chroma_format == CHROMA_444 && bits.take(1)? == 1;
         let width = u64::from(bits.unsigned()?);
         let height = u64::from(bits.unsigned()?);
         if bits.take(1)? == 1 {
@@ -430,10 +581,10 @@ fn description(
             // reorders 16 pictures or more.
             let _buffering_minus_one = bits
                 .unsigned()
-                .filter(|&buffering_minus_one| buffering_minus_one < MAX_PICTURES_BUFFERED)?;
+                .filter(|&buffering_minus_one| buffering_minus_one < MOST_PICTURES_BUFFERED)?;
             let _reordering = bits
                 .unsigned()
-                .filter(|&reordering| reordering < MAX_PICTURES_BUFFERED)?;
+                .filter(|&reordering| reordering < MOST_PICTURES_BUFFERED)?;
             let _latency = bits.unsigned()?;
         }
     }
@@ -468,10 +619,14 @@ fn description(
     }
     let _temporal_motion_vectors = bits.take(1)?;
     let _strong_intra_smoothing = bits.take(1)?;
+    let order = OrderFields {
+        count_bits: order_count_bits,
+        separate_colour_planes,
+    };
     if bits.take(1)? == 0 {
-        return Some((Description::None, false));
+        return Some((Description::None, false, order));
     }
-    Some((colour_descriptions::signal_type(bits)?, true))
+    Some((colour_descriptions::signal_type(bits)?, true, order))
 }
 
 /// Passes over `profile_tier_level` of a sequence parameter set: the profile and level of the
@@ -763,6 +918,76 @@ mod tests {
         codec: "HEVC",
         value: 18,
     };
+
+    /// The places of pictures given as their kind, temporal layer, whether they start a coded
+    /// video sequence, and the bits of their slice header after the picture parameter set
+    /// number. `output_flag` and `extra_bits` are the fields of the picture parameter set.
+    fn places(
+        pictures: &[(u8, u8, bool, &str)],
+        (output_flag, extra_bits): (bool, u32),
+        order: OrderFields,
+    ) -> Vec<Vec<i64>> {
+        let mut descriptions = ColourDescriptions::new(&[]);
+        for &(kind, temporal_id, starts, header) in pictures {
+            let unit = Unit {
+                kind,
+                temporal_id,
+                starts,
+            };
+            let header = from_bits(header);
+            let fields = Some(((output_flag, extra_bits), order));
+            descriptions.take_place(unit, fields, &mut Bits::new(&header));
+        }
+        descriptions.display_order.places()
+    }
+
+    /// The types of trailing pictures that later pictures of their layer do not and do depend on.
+    const TRAIL_N: u8 = 0;
+    const TRAIL_R: u8 = 1;
+
+    /// A count of 4 bits, with the colour planes coded together.
+    const FOUR_BITS: OrderFields = OrderFields {
+        count_bits: 4,
+        separate_colour_planes: false,
+    };
+
+    #[test]
+    fn a_picture_that_is_not_output_keeps_its_place() {
+        // slice_type 0 as "1", pic_output_flag, then the low bits of the count.
+        let pictures = [
+            (IDR_W_RADL, 0, true, "1 1"),
+            (TRAIL_R, 0, false, "1 0 0100"),
+            (TRAIL_N, 0, false, "1 1 0010"),
+        ];
+        assert_eq!(places(&pictures, (true, 0), FOUR_BITS), [[0, 4, 2]]);
+    }
+
+    #[test]
+    fn a_leading_picture_counts_only_after_a_random_access_picture_inside_a_sequence() {
+        let pictures = [
+            (CRA_NUT, 0, true, "1 0100"),
+            // FFmpeg does not decode it: it rests on a picture before the sequence.
+            (RASL_N, 0, false, "1 0010"),
+            (TRAIL_R, 0, false, "1 1000"),
+            (CRA_NUT, 0, false, "1 1100"),
+            (RASL_N, 0, false, "1 1010"),
+        ];
+        assert_eq!(places(&pictures, (false, 0), FOUR_BITS), [[4, 8, 12, 10]]);
+    }
+
+    #[test]
+    fn the_extra_bits_and_the_colour_plane_come_before_the_count() {
+        let order = OrderFields {
+            count_bits: 4,
+            separate_colour_planes: true,
+        };
+        // Two extra bits, slice_type, colour_plane_id, then the low bits of the count.
+        let pictures = [
+            (IDR_W_RADL, 0, true, "11 1 01"),
+            (TRAIL_R, 0, false, "11 1 01 0110"),
+        ];
+        assert_eq!(places(&pictures, (false, 2), order), [[0, 6]]);
+    }
 
     #[test]
     fn a_clean_random_access_picture_starts_a_sequence_after_an_end() {

@@ -10,7 +10,7 @@ use std::num::NonZeroU64;
 
 use psecheck_report::{
     BalancedTransitions, CountEffect, CountLimit, CountStretch, FailureKind, Limit, Report,
-    ReportError, RuleSetKind, Verdict, ViewingCondition, Warning, WarningKind,
+    ReportError, RuleSetKind, UnstatedLength, Verdict, ViewingCondition, Warning, WarningKind,
 };
 use support::{
     default_viewing_condition, input, iso, itu, itu_pattern, nhk, nhk_failing, nine_empty_slots,
@@ -777,6 +777,31 @@ fn names_the_page_of_what_a_pass_does_not_cover() {
 }
 
 #[test]
+fn states_whether_the_format_states_no_length_and_what_a_hole_leaves_out() {
+    assert!(json_value(&example())["video"]["unstated_length"].is_null());
+    for (missing_at_the_end, expected) in [
+        (None, serde_json::Value::Null),
+        (Some(2), serde_json::json!(2)),
+    ] {
+        let mut video = video();
+        video.unstated_length = Some(UnstatedLength { missing_at_the_end });
+        let report = Report::new(
+            "0.1.0",
+            input(),
+            video,
+            default_viewing_condition(),
+            Vec::new(),
+            vec![itu()],
+        )
+        .expect("consistent");
+        assert_eq!(
+            json_value(&report)["video"]["unstated_length"],
+            serde_json::json!({ "missing_at_the_end": expected })
+        );
+    }
+}
+
+#[test]
 fn states_the_slots_of_the_frame_rate_that_hold_no_frame() {
     assert!(json_value(&example())["video"]["empty_frame_slots"].is_null());
     let mut video = video();
@@ -902,7 +927,7 @@ fn a_window_past_the_edge_of_the_frame_keeps_the_whole_window_as_its_region() {
 fn a_report_of_the_whole_file_has_no_time_range() {
     let value = json_value(&example());
 
-    assert_eq!(value["schema_version"], "2.6");
+    assert_eq!(value["schema_version"], "2.7");
     assert!(value["time_range"].is_null());
     assert_eq!(value["video"]["duration"]["seconds"], 10);
 }

@@ -267,6 +267,16 @@ frames of the rate, or as often by two frames or more as by one, get no note, an
 animated image. Why:
 [ADR 0206](adr/0206-frame-slots-that-hold-no-frame-are-named-in-the-report.md).
 
+An elementary stream, such as a bare `.h264`, `.hevc`, `.obu` or `.m2v` file, and an MPEG
+transport or program stream state neither the length of the video nor its number of frames. For
+such a file the summary and the HTML report say that a file cut at a frame boundary looks
+complete, and the JSON report gives `video.unstated_length`. Where an H.264, HEVC, MPEG-1 or
+MPEG-2 video stream with B pictures was cut after a picture coded ahead of pictures shown before
+it, the order its pictures are shown in has a hole near the end, and the sentence says how many
+frames the hole leaves out, as `video.unstated_length.missing_at_the_end` does. The verdicts stay
+as they are: they are those of the frames a player shows. Why:
+[ADR 0217](adr/0217-a-cut-at-a-frame-boundary-of-a-stream-that-states-no-length-is-named.md).
+
 ## Frame times that repeat or step back
 
 The analysis needs to know when each frame is shown. In some files a frame carries a time that is

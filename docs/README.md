@@ -356,6 +356,9 @@ Platform, language and decoding:
   each frame of MPEG-1 video in an AVI file starts one frame period after the one before, at the
   rate of its sequence header, and a file whose decoding times step by another length, or whose
   index lists other chunks than it stores, gets no verdict
+- [ADR 0217](adr/0217-a-cut-at-a-frame-boundary-of-a-stream-that-states-no-length-is-named.md): the
+  report of a file whose format states no length says that a cut at a frame boundary looks
+  complete, and names the frames a hole in display order near the end leaves out
 
 Evidence and publication:
 

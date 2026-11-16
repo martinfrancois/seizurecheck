@@ -626,6 +626,74 @@ fn frames_on_the_grid_of_their_rate_get_no_note() {
 }
 
 #[test]
+fn a_stream_cut_after_a_picture_shown_later_is_named_and_the_verdict_stands() {
+    let file = fixture("cut-after-a-picture-shown-later.h264");
+    let output = psecheck([file.as_os_str()]);
+
+    assert_eq!(
+        output.status.code(),
+        Some(0),
+        "stderr was: {}",
+        stderr(&output)
+    );
+    assert!(
+        stdout(&output).contains(
+            "\nThe file's format states neither its length nor its number of frames, and the \
+             order its frames are shown in skips 2 frames near its end, so the file was cut. A \
+             pass says nothing about the missing frames or any after them.\n"
+        ),
+        "stdout was: {}",
+        stdout(&output)
+    );
+    let output = psecheck(["--json".as_ref(), "-".as_ref(), file.as_os_str()]);
+    let report: serde_json::Value = serde_json::from_slice(&output.stdout).expect("JSON");
+    assert_eq!(report["video"]["unstated_length"]["missing_at_the_end"], 2);
+}
+
+#[test]
+fn a_check_that_stops_before_the_end_names_no_hole() {
+    let file = fixture("cut-after-a-picture-shown-later.h264");
+    let output = psecheck([
+        "--to".as_ref(),
+        "0:00.20".as_ref(),
+        "--json".as_ref(),
+        "-".as_ref(),
+        file.as_os_str(),
+    ]);
+    let report: serde_json::Value = serde_json::from_slice(&output.stdout).expect("JSON");
+    let unstated = &report["video"]["unstated_length"];
+    assert!(unstated.is_object() && unstated["missing_at_the_end"].is_null());
+}
+
+#[test]
+fn a_complete_stream_names_only_that_its_format_states_no_length() {
+    let file = fixture("h264-b-pictures.h264");
+    let output = psecheck([file.as_os_str()]);
+    assert!(
+        stdout(&output).contains(
+            "\nThe file's format states neither its length nor its number of frames, so a file \
+             cut at a frame boundary looks complete, and a pass says nothing about frames after \
+             its end.\n"
+        ),
+        "stdout was: {}",
+        stdout(&output)
+    );
+    let output = psecheck(["--json".as_ref(), "-".as_ref(), file.as_os_str()]);
+    let report: serde_json::Value = serde_json::from_slice(&output.stdout).expect("JSON");
+    let unstated = &report["video"]["unstated_length"];
+    assert!(unstated.is_object() && unstated["missing_at_the_end"].is_null());
+}
+
+#[test]
+fn a_format_that_states_its_length_gets_no_such_note() {
+    let file = fixture("h264-420-8-bt709.mp4");
+    let output = psecheck(["--json".as_ref(), "-".as_ref(), file.as_os_str()]);
+    let report: serde_json::Value = serde_json::from_slice(&output.stdout).expect("JSON");
+    assert!(report["video"]["unstated_length"].is_null());
+    assert!(!stdout(&psecheck([file.as_os_str()])).contains("states neither its length"));
+}
+
+#[test]
 fn a_damaged_first_frame_is_frame_1() {
     let output = psecheck([fixture("damaged-truncated-in-first-frame.mp4").as_os_str()]);
 

@@ -15,8 +15,8 @@ use crate::model::{
     Area, Comparison, CountEffect, CountLimit, CountScope, CountStretch, Curve, EmptyFrameSlots,
     Failure, FailureKind, Interpretation, Limit, Measurement, Number, PatternFound,
     PhotometricModel, Quantity, Region, Report, RuleSetKind, RuleSetResult, SCHEMA_VERSION,
-    StripePeriod, Time, TimeRange, UncountedPixels, Verdict, ViewingCondition, Warning,
-    WarningKind,
+    StripePeriod, Time, TimeRange, UncountedPixels, UnstatedLength, Verdict, ViewingCondition,
+    Warning, WarningKind,
 };
 
 /// The Git reference the links into the repository point at, so the report can link each
@@ -57,6 +57,7 @@ pub(crate) struct Page {
     counts: String,
     time_range: Option<String>,
     empty_frame_slots: Option<String>,
+    unstated_length: Option<String>,
     not_covered: NotCovered,
     summary: Vec<SummaryRow>,
     viewing: Viewing,
@@ -208,6 +209,11 @@ impl Page {
                 .empty_frame_slots
                 .as_ref()
                 .map(empty_frame_slots_note),
+            unstated_length: report
+                .video
+                .unstated_length
+                .as_ref()
+                .map(unstated_length_note),
             not_covered: NotCovered {
                 not_checked: not_checked(&report.not_checked),
                 url: repository_url(&report.what_a_pass_does_not_cover),
@@ -296,6 +302,28 @@ pub(crate) fn empty_frame_slots_note(slots: &EmptyFrameSlots) -> String {
          and still decode without an error, and a lost frame can be one that flashes, so a pass \
          says nothing about these slots."
     )
+}
+
+/// The note on a file whose format states neither its length nor its number of frames.
+pub(crate) fn unstated_length_note(unstated: &UnstatedLength) -> String {
+    const FORMAT: &str = "The file's format states neither its length nor its number of frames";
+    match unstated.missing_at_the_end {
+        None => format!(
+            "{FORMAT}, so a file cut at a frame boundary looks complete, and a pass says nothing \
+             about frames after its end."
+        ),
+        Some(missing) => {
+            let frames = if missing == 1 {
+                "one frame".to_owned()
+            } else {
+                format!("{} frames", format::grouped(missing))
+            };
+            format!(
+                "{FORMAT}, and the order its frames are shown in skips {frames} near its end, so \
+                 the file was cut. A pass says nothing about the missing frames or any after them."
+            )
+        }
+    }
 }
 
 /// What psecheck does not check yet, as one sentence, or nothing when it checks everything.

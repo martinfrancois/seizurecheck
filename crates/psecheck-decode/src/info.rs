@@ -148,6 +148,19 @@ pub struct EmptyFrameSlots {
     pub last: Timestamp,
 }
 
+/// What a file whose format states neither the length of the video nor its number of frames
+/// shows about its end: an elementary stream, or an MPEG transport or program stream. Cut at a
+/// frame boundary, such a file reads as a complete, shorter video. Why:
+/// `docs/adr/0217-a-cut-at-a-frame-boundary-of-a-stream-that-states-no-length-is-named.md`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct UnstatedLength {
+    /// How many pictures are missing from a hole in the order the pictures are shown in, near
+    /// the end of an H.264, HEVC, MPEG-1 or MPEG-2 video stream that was decoded to its end: the
+    /// stream was cut after a picture coded ahead of pictures shown before it. `None` when the
+    /// order shows no such hole, cannot tell, or the decoding did not reach the end.
+    pub missing_at_the_end: Option<u64>,
+}
+
 /// What the decoder had to decide while it read the frames. A report lists each count above
 /// zero, because each stands for a reading the file did not spell out.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -197,4 +210,8 @@ pub struct Notes {
     /// the grid of its rate and leave some empty. Animated images are not looked at: their
     /// frames last as long as each states.
     pub empty_frame_slots: Option<EmptyFrameSlots>,
+    /// What an elementary stream or an MPEG transport or program stream, whose format states no
+    /// length, shows about its end, and `None` for a file of any other format, also one of the
+    /// others that state no length, such as Ogg, GIF and NUT.
+    pub unstated_length: Option<UnstatedLength>,
 }

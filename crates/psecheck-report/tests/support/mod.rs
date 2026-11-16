@@ -48,6 +48,7 @@ pub fn video() -> Video {
             range: "limited".to_owned(),
         },
         empty_frame_slots: None,
+        unstated_length: None,
     }
 }
 

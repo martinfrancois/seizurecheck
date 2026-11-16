@@ -125,6 +125,7 @@ fn check(check: &Check) -> Result<u8, NoVerdict> {
     let video = mapping::video(&analysis.format, duration, &notes, file_read.clock)
         .map_err(NoVerdict::run)?;
     let empty_frame_slots = video.empty_frame_slots;
+    let unstated_length = video.unstated_length;
     let unchecked = unchecked(&info, &notes);
     let inconsistent = |error| NoVerdict::run(format!("the report is inconsistent: {error}"));
     let mut report = Report::new(
@@ -164,7 +165,7 @@ fn check(check: &Check) -> Result<u8, NoVerdict> {
             &entries,
             &summary::Context {
                 viewing_condition: &viewing_condition,
-                notices: notices(&info, empty_frame_slots),
+                notices: notices(&info, empty_frame_slots, unstated_length),
                 not_checked: &unchecked,
                 time_range: stated,
             },
@@ -192,12 +193,17 @@ fn unchecked(info: &VideoInfo, notes: &Notes) -> Vec<String> {
         .collect()
 }
 
-/// What the summary says of the file besides the verdicts: other video streams, and slots of
-/// the frame rate that hold no frame.
-fn notices(info: &VideoInfo, empty_frame_slots: Option<report::EmptyFrameSlots>) -> Vec<String> {
+/// What the summary says of the file besides the verdicts: other video streams, slots of the
+/// frame rate that hold no frame, and a format that states no length.
+fn notices(
+    info: &VideoInfo,
+    empty_frame_slots: Option<report::EmptyFrameSlots>,
+    unstated_length: Option<report::UnstatedLength>,
+) -> Vec<String> {
     decoder::several_streams_notice(info)
         .into_iter()
         .chain(empty_frame_slots.map(|slots| slots.in_words()))
+        .chain(unstated_length.map(|unstated| unstated.in_words()))
         .collect()
 }
 

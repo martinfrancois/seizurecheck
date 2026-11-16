@@ -497,6 +497,7 @@ mod tests {
             packets_before_the_first_sequence_header: 10,
             b_pictures_without_a_forward_reference: 11,
             last_picture_cut_short: true,
+            unstated_length: None,
         }
     }
 

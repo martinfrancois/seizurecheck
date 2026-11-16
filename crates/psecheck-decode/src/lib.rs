@@ -25,6 +25,7 @@ mod apng;
 mod av1;
 mod colour;
 mod colour_descriptions;
+mod display_order;
 mod error;
 mod ffi;
 mod frame_slots;
@@ -46,7 +47,8 @@ mod video_file;
 pub use colour::ColourTags;
 pub use error::{ColourProperty, DecodeError, Position, TimestampProblem};
 pub use info::{
-    Crop, EmptyFrameSlots, Notes, PlacedFrames, PlayCount, Rational, VideoInfo, ZeroStuffing,
+    Crop, EmptyFrameSlots, Notes, PlacedFrames, PlayCount, Rational, UnstatedLength, VideoInfo,
+    ZeroStuffing,
 };
 pub use picture::Backdrop;
 pub use video_file::{DEFAULT_LOOP_TAIL, Options, VideoFile};

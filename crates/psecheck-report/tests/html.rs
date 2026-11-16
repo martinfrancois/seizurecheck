@@ -4,8 +4,8 @@ mod support;
 
 use base64::Engine as _;
 use psecheck_report::{
-    CountStretch, Curve, FailureKind, PhotometricModel, Report, ReportError, Still, Verdict,
-    ViewingCondition,
+    CountStretch, Curve, FailureKind, PhotometricModel, Report, ReportError, Still, UnstatedLength,
+    Verdict, ViewingCondition,
 };
 use support::{
     MOTION_COUNTS_AS_FLASHING, default_viewing_condition, input, iso, itu, itu_pattern, nhk,
@@ -564,7 +564,7 @@ fn shows_the_versions_and_the_fingerprint() {
     let html = html();
 
     assert!(html.contains("psecheck 0.1.0"));
-    assert!(html.contains("JSON schema version 2.6"));
+    assert!(html.contains("JSON schema version 2.7"));
     assert!(html.contains("analysis version 3"));
     assert!(html.contains("000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f"));
     assert!(html.contains("1,048,576 bytes"));
@@ -833,6 +833,46 @@ fn says_under_the_heading_which_slots_of_the_frame_rate_hold_no_frame() {
     let header = &html[..html.find("</header>").expect("a header")];
     assert!(header.contains(note), "{header}");
     assert!(!self::html().contains("slots of that grid"));
+}
+
+#[test]
+fn says_under_the_heading_that_the_format_states_no_length_and_what_a_hole_leaves_out() {
+    let header_of = |missing_at_the_end| {
+        let mut video = video();
+        video.unstated_length = Some(UnstatedLength { missing_at_the_end });
+        let html = Report::new(
+            "0.1.0",
+            input(),
+            video,
+            default_viewing_condition(),
+            vec![],
+            vec![itu(), wcag(), nhk()],
+        )
+        .expect("the example report is consistent")
+        .to_html(&stills())
+        .expect("the stills match failures");
+        html[..html.find("</header>").expect("a header")].to_owned()
+    };
+
+    let format = "The file&#39;s format states neither its length nor its number of frames";
+    let header = header_of(None);
+    assert!(
+        header.contains(&format!(
+            "{format}, so a file cut at a frame boundary looks complete, and a pass says nothing \
+             about frames after its end."
+        )),
+        "{header}"
+    );
+    let header = header_of(Some(1));
+    assert!(
+        header.contains(&format!(
+            "{format}, and the order its frames are shown in skips one frame near its end, so \
+             the file was cut. A pass says nothing about the missing frames or any after them."
+        )),
+        "{header}"
+    );
+    assert!(header_of(Some(2)).contains("skips 2 frames near its end"));
+    assert!(!html().contains("states neither its length"));
 }
 
 #[test]

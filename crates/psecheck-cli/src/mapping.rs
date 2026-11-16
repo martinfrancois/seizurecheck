@@ -1088,6 +1088,11 @@ pub fn video(
             .as_ref()
             .map(|slots| empty_frame_slots(slots, clock))
             .transpose()?,
+        unstated_length: notes
+            .unstated_length
+            .map(|unstated| report::UnstatedLength {
+                missing_at_the_end: unstated.missing_at_the_end,
+            }),
     })
 }
 

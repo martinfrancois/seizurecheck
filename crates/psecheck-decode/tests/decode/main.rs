@@ -24,11 +24,12 @@ mod other_streams;
 mod refusals;
 mod stuffing;
 mod times;
+mod unstated_length;
 
 use std::path::PathBuf;
 
 use psecheck_core::frame::Frame;
-use psecheck_decode::{DecodeError, Options, VideoFile};
+use psecheck_decode::{DecodeError, Notes, Options, VideoFile};
 
 /// The directory of the fixtures.
 fn media() -> PathBuf {
@@ -68,6 +69,17 @@ fn once() -> Options {
 fn open(name: &str, options: &Options) -> VideoFile {
     VideoFile::open_with(fixture(name), options)
         .unwrap_or_else(|error| panic!("{name} does not open: {error}"))
+}
+
+/// The frames of a fixture and what the decoder notes once it has read them all.
+fn decoded(name: &str) -> (Vec<Frame>, Notes) {
+    let mut video = VideoFile::open_with(fixture(name), &once())
+        .unwrap_or_else(|error| panic!("{name} does not open: {error}"));
+    let frames = video
+        .by_ref()
+        .collect::<Result<_, _>>()
+        .unwrap_or_else(|error| panic!("{name} does not decode: {error}"));
+    (frames, video.notes())
 }
 
 /// Every frame of a fixture that must decode to its end.

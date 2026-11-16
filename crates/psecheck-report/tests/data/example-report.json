@@ -1,5 +1,5 @@
 {
-  "schema_version": "2.6",
+  "schema_version": "2.7",
   "tool_version": "0.1.0",
   "input": {
     "name": "clip.mp4",
@@ -20,7 +20,8 @@
       "matrix": "bt709",
       "range": "limited"
     },
-    "empty_frame_slots": null
+    "empty_frame_slots": null,
+    "unstated_length": null
   },
   "time_range": null,
   "viewing_condition": {

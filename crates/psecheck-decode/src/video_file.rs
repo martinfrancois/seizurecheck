@@ -11,7 +11,7 @@ use crate::colour::{self, Tags};
 use crate::error::{DecodeError, Position, TimestampProblem};
 use crate::ffi::{Fault, FrameFacts, Layout, OpenFault, Picture, Source, StreamFacts};
 use crate::frame_slots::FrameSlots;
-use crate::info::{Notes, PlacedFrames, PlayCount, VideoInfo};
+use crate::info::{Notes, PlacedFrames, PlayCount, UnstatedLength, VideoInfo};
 use crate::picture::{Backdrop, BackdropLevels, Plan, Reading};
 use crate::plays;
 use crate::timing::{Clock, StoredTime};
@@ -167,6 +167,17 @@ fn stated_by_the_image(
     })
 }
 
+/// What the decoder notes before the first frame: the packets without data it passed over to
+/// reach it, the delays it rounds, and whether the format states the length.
+fn opening_notes(packets_without_data: u64, timing: &Timing, length_unstated: bool) -> Notes {
+    Notes {
+        packets_without_data,
+        rounded_frame_delays: timing.rounded(),
+        unstated_length: length_unstated.then(UnstatedLength::default),
+        ..Notes::default()
+    }
+}
+
 /// The clock of the file's frames, given how they get their times.
 fn clock_of(timing: &Timing, facts: &StreamFacts, start: Position) -> Result<Clock, DecodeError> {
     // FFmpeg would time every frame by the 25 frames per second it states for an elementary
@@ -267,6 +278,7 @@ impl VideoFile {
             play_count: plays,
         };
         let packets_without_data = source.packets_without_data();
+        let length_unstated = facts.length_unstated;
         let mut file = Self {
             path,
             options: options.clone(),
@@ -286,11 +298,7 @@ impl VideoFile {
             first: None,
             pass_frames: 0,
             looping: None,
-            notes: Notes {
-                packets_without_data,
-                rounded_frame_delays: timing.rounded(),
-                ..Notes::default()
-            },
+            notes: opening_notes(packets_without_data, &timing, length_unstated),
             delays: timing.exact(),
             slots: None,
         };
@@ -525,7 +533,13 @@ impl VideoFile {
             match picture.map_err(|fault| stopped(frames, fault))? {
                 Some(picture) => return self.frame(&picture),
                 None if self.repeat()? => {}
-                None => return Ok(None),
+                None => {
+                    let missing = self.source.as_ref().and_then(Source::missing_at_the_end);
+                    if let Some(unstated) = &mut self.notes.unstated_length {
+                        unstated.missing_at_the_end = missing;
+                    }
+                    return Ok(None);
+                }
             }
         }
     }
