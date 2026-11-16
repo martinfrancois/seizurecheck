@@ -1,4 +1,5 @@
-//! Reads how the visual object headers of an MPEG-4 Part 2 stream describe the colours.
+//! Reads how the visual object headers of an MPEG-4 Part 2 stream describe the colours, and the
+//! frame rate its video object layer header states.
 //!
 //! FFmpeg's MPEG-4 decoder copies the range of a visual object header to its decoder context
 //! only when the header has a video signal type, and the primaries, the transfer function and
@@ -9,6 +10,7 @@
 
 use crate::colour_descriptions::{self, Description, Descriptions, Headers, Mixed};
 use crate::h264::Bits;
+use crate::info::Rational;
 
 /// The headers of MPEG-4 Part 2 that state the colours.
 const VISUAL_OBJECT_HEADERS: Headers = Headers {
@@ -21,6 +23,8 @@ const VISUAL_OBJECT_HEADERS: Headers = Headers {
 const VISUAL_OBJECT_SEQUENCE: u8 = 0xb0;
 /// `VISUAL_OBJ_STARTCODE`.
 const VISUAL_OBJECT: u8 = 0xb5;
+/// The start codes `VOL_STARTCODE` to `VOL_STARTCODE_MAX`, which start a video object layer.
+const VIDEO_OBJECT_LAYERS: std::ops::RangeInclusive<u8> = 0x20..=0x2f;
 /// `VOP_STARTCODE`, which starts a picture.
 const PICTURE: u8 = 0xb6;
 /// `AV_PROFILE_MPEG4_SIMPLE_STUDIO`: a visual object of this profile has no video signal type.
@@ -87,6 +91,83 @@ impl ColourDescriptions {
             }
         }
     }
+}
+
+/// The frame rate the first video object layer header of some bytes states: its time
+/// resolution in ticks per second over the ticks of its fixed picture duration. `None` when the
+/// header states no fixed duration, as FFmpeg's encoder writes it, or when the bytes hold no such
+/// header that FFmpeg reads. Each picture still states its own time.
+///
+/// FFmpeg gives its decoder the resolution over the fixed duration, or over 1 without one, so
+/// FFmpeg's rate of a stream without a fixed duration is the resolution, which counts ticks and
+/// not frames (`decode_vol_header` in `libavcodec/mpeg4videodec.c`). Why:
+/// `docs/adr/0208-an-elementary-stream-has-the-frame-rate-its-headers-state.md`.
+pub(crate) fn fixed_frame_rate(configuration: &[u8]) -> Option<Rational> {
+    let mut rest = configuration;
+    while let Some(at) = rest.windows(3).position(|window| window == [0, 0, 1]) {
+        let (&code, after) = rest[at + 3..].split_first()?;
+        if VIDEO_OBJECT_LAYERS.contains(&code) {
+            return video_object_layer(&mut Bits::new(after));
+        }
+        rest = after;
+    }
+    None
+}
+
+/// Reads a video object layer header as `decode_vol_header` does, up to the fixed picture
+/// duration. The headers of the studio profiles, which FFmpeg reads in another way, give `None`.
+fn video_object_layer(bits: &mut Bits) -> Option<Rational> {
+    /// `SIMPLE_STUDIO_VO_TYPE` and `CORE_STUDIO_VO_TYPE`.
+    const STUDIO_TYPES: [u32; 2] = [14, 15];
+    /// `FF_ASPECT_EXTENDED`: the pixel shape follows as a width and a height of 8 bits each.
+    const EXTENDED_ASPECT: u32 = 15;
+    /// `GRAY_SHAPE`.
+    const GRAY_SHAPE: u32 = 3;
+    /// The bits of the parameters of the video buffering verifier, their markers counted.
+    const BUFFER_PARAMETERS: u32 = 79;
+    bits.skip(1)?; // random_accessible_vol
+    if STUDIO_TYPES.contains(&bits.take(8)?) {
+        return None;
+    }
+    // is_object_layer_identifier
+    let version = if bits.take(1)? == 1 {
+        let version = bits.take(4)?;
+        bits.skip(3)?; // video_object_layer_priority
+        version
+    } else {
+        1
+    };
+    // aspect_ratio_info
+    if bits.take(4)? == EXTENDED_ASPECT {
+        bits.skip(8 + 8)?;
+    }
+    // vol_control_parameters
+    if bits.take(1)? == 1 {
+        bits.skip(2 + 1)?; // chroma_format, low_delay
+        // vbv_parameters
+        if bits.take(1)? == 1 {
+            bits.skip(BUFFER_PARAMETERS)?;
+        }
+    }
+    // video_object_layer_shape
+    if bits.take(2)? == GRAY_SHAPE && version != 1 {
+        bits.skip(4)?; // video_object_layer_shape_extension
+    }
+    bits.skip(1)?; // marker_bit
+    let resolution = bits.take(16)?; // vop_time_increment_resolution
+    bits.skip(1)?; // marker_bit
+    // fixed_vop_rate
+    if bits.take(1)? == 0 {
+        return None;
+    }
+    // FFmpeg reads the duration in as many bits as a tick count below the resolution needs,
+    // at least one.
+    let length = resolution.checked_sub(1)?.bit_width().max(1);
+    let duration = bits.take(length)?; // fixed_vop_time_increment
+    Rational::new((
+        i32::try_from(resolution).ok()?,
+        i32::try_from(duration).ok()?,
+    ))
 }
 
 /// Reads a visual object header as `mpeg4_decode_visual_object` does. `None` for a visual object
@@ -189,6 +270,59 @@ mod tests {
         let mut descriptions = ColourDescriptions::new(&[]);
         assert_eq!(descriptions.packet(&packet), Ok(()));
         assert_eq!(descriptions.packet(&A_PICTURE), Ok(()));
+    }
+
+    /// A video object layer header of the simple profile with a rectangular shape, up to its
+    /// time resolution, which `rest` starts with.
+    fn video_object_layer_header(before_the_shape: &str, rest: &str) -> Vec<u8> {
+        [
+            vec![0, 0, 1, *VIDEO_OBJECT_LAYERS.start()],
+            from_bits(&format!("0 00000001 {before_the_shape} 00 1 {rest}")),
+        ]
+        .concat()
+    }
+
+    #[test]
+    fn the_fixed_rate_of_a_video_object_layer_header_is_read() {
+        let rate = |numerator, denominator| Some(Rational::new((numerator, denominator)).unwrap());
+        // 30000 ticks a second, and a fixed duration of 1001 ticks in 15 bits.
+        let ntsc = "0111010100110000 1 1 000001111101001";
+        let header = video_object_layer_header("0 0001 0", ntsc);
+        assert_eq!(fixed_frame_rate(&header), rate(30_000, 1001));
+        // Before it, a visual object header; inside it, an identifier, an extended pixel shape
+        // and the parameters of the buffering verifier.
+        let parameters = format!("1 01 1 1 {}", "0".repeat(79));
+        let header = video_object_layer_header(
+            &format!("1 0001 001 1111 00001010 00001011 {parameters}"),
+            ntsc,
+        );
+        let stream = [visual_object_header(NO_SIGNAL_TYPE), header].concat();
+        assert_eq!(fixed_frame_rate(&stream), rate(30_000, 1001));
+        // 25 ticks a second, one tick per picture in 5 bits.
+        let header = video_object_layer_header("0 0001 0", "0000000000011001 1 1 00001");
+        assert_eq!(fixed_frame_rate(&header), rate(25, 1));
+        // One tick a second takes one bit.
+        let header = video_object_layer_header("0 0001 0", "0000000000000001 1 1 1");
+        assert_eq!(fixed_frame_rate(&header), rate(1, 1));
+    }
+
+    #[test]
+    fn a_video_object_layer_header_without_a_fixed_rate_states_none() {
+        let header = video_object_layer_header("0 0001 0", "0000000000011110 1 0");
+        assert_eq!(fixed_frame_rate(&header), None);
+        // A fixed duration of zero ticks, and a resolution of zero, which FFmpeg refuses.
+        let header = video_object_layer_header("0 0001 0", "0000000000011110 1 1 00000");
+        assert_eq!(fixed_frame_rate(&header), None);
+        let header = video_object_layer_header("0 0001 0", "0000000000000000 1 1 1");
+        assert_eq!(fixed_frame_rate(&header), None);
+        assert_eq!(fixed_frame_rate(&[]), None);
+        // FFmpeg reads the header of a studio profile in another way.
+        let studio = [
+            vec![0, 0, 1, *VIDEO_OBJECT_LAYERS.start()],
+            from_bits("0 00001110 0 0001 0 00 1 0000000000011001 1 1 00001"),
+        ]
+        .concat();
+        assert_eq!(fixed_frame_rate(&studio), None);
     }
 
     #[test]

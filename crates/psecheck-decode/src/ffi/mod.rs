@@ -78,6 +78,15 @@ pub(crate) const CONTAINERS: [&str; 23] = [
     "jpeg_pipe",
 ];
 
+/// FFmpeg's names for the readers of H.264 and HEVC elementary streams, which store no frame
+/// times. FFmpeg's parser times each frame by the frame rate the stream's parameter sets state
+/// (`compute_frame_duration` in `libavformat/demux.c`).
+const TIMED_BY_THE_FRAME_RATE: [&str; 2] = ["h264", "hevc"];
+
+/// FFmpeg's name for the reader of MPEG-4 Part 2 elementary streams, whose pictures state their
+/// own times.
+const MPEG4_ELEMENTARY_STREAM: &str = "m4v";
+
 /// Decoder options that make every platform produce the same samples from the same file. Why:
 /// `docs/adr/0083-decoders-run-bit-exact-with-frame-threads.md`, as narrowed by
 /// `docs/adr/0200-the-decoder-runs-on-one-thread.md`.
@@ -193,8 +202,12 @@ pub(crate) struct StreamFacts {
     /// The stated frames per second, when the file states them.
     pub(crate) frame_rate: Option<Rational>,
     /// FFmpeg's `r_frame_rate`: the rate the container or the codec states for the stream, or
-    /// one FFmpeg guesses from the first timestamps, on whose grid every frame time lies.
+    /// one FFmpeg guesses from the first timestamps, on whose grid every frame time lies. For an
+    /// H.264, HEVC or MPEG-4 Part 2 elementary stream whose headers state a rate, that rate.
     pub(crate) base_frame_rate: Option<Rational>,
+    /// Whether FFmpeg's reader is `h264` or `hevc`: the stream stores no frame times, and
+    /// FFmpeg times every frame by the frame rate the parameter sets state.
+    pub(crate) timed_by_the_frame_rate: bool,
     /// The stated number of frames, 0 when the file states none.
     pub(crate) frames: i64,
     /// The stated duration of the file in microseconds.
@@ -1046,8 +1059,27 @@ fn unattached(best: Option<usize>, real: &[usize]) -> Option<usize> {
 
 fn stream_facts(input: &format::context::Input, stream: &format::stream::Stream) -> StreamFacts {
     let parameters = stream.parameters();
+    let container = input.format().name().to_owned();
+    let average = Rational::new((
+        stream.avg_frame_rate().numerator(),
+        stream.avg_frame_rate().denominator(),
+    ));
+    let base = Rational::new((stream.rate().numerator(), stream.rate().denominator()));
+    let timed_by_the_frame_rate = TIMED_BY_THE_FRAME_RATE.contains(&container.as_str());
+    // FFmpeg's readers of elementary streams state 25 frames per second for every stream
+    // (`ff_raw_video_read_header` in `libavformat/rawdec.c`). Why:
+    // `docs/adr/0208-an-elementary-stream-has-the-frame-rate-its-headers-state.md`.
+    let (frame_rate, base_frame_rate) = if timed_by_the_frame_rate {
+        let stated = codec_frame_rate(&parameters);
+        (stated, stated)
+    } else if container == MPEG4_ELEMENTARY_STREAM {
+        let stated = mpeg4::fixed_frame_rate(&extradata(&parameters));
+        (stated, stated.or(base))
+    } else {
+        (average, base)
+    };
     StreamFacts {
-        container: input.format().name().to_owned(),
+        container,
         codec: parameters.id().name().to_owned(),
         stream: stream.index(),
         video_streams: input.streams().filter(is_real_video).count(),
@@ -1055,11 +1087,9 @@ fn stream_facts(input: &format::context::Input, stream: &format::stream::Stream)
             stream.time_base().numerator(),
             stream.time_base().denominator(),
         )),
-        frame_rate: Rational::new((
-            stream.avg_frame_rate().numerator(),
-            stream.avg_frame_rate().denominator(),
-        )),
-        base_frame_rate: Rational::new((stream.rate().numerator(), stream.rate().denominator())),
+        frame_rate,
+        base_frame_rate,
+        timed_by_the_frame_rate,
         frames: stream.frames(),
         duration: Some(input.duration()).filter(|&duration| duration != sys::AV_NOPTS_VALUE),
         field_order: stated_field_order(&parameters),
@@ -1185,6 +1215,16 @@ fn is_attached_picture(stream: &format::stream::Stream) -> bool {
 /// Whether a stream is a video and no picture attached to the file.
 fn is_real_video(stream: &format::stream::Stream) -> bool {
     is_video(stream) && !is_attached_picture(stream)
+}
+
+/// The frame rate FFmpeg's decoder read from the headers of the stream while FFmpeg opened the
+/// file: for H.264 and HEVC the one the timing information of the last parameter set it read
+/// states, when one states a rate.
+fn codec_frame_rate(parameters: &codec::Parameters) -> Option<Rational> {
+    // SAFETY: the parameters are valid while `parameters` lives, and `framerate` is a plain
+    // fraction.
+    let rate = unsafe { (*parameters.as_ptr()).framerate };
+    Rational::new((rate.num, rate.den))
 }
 
 /// What a stream's parameters say about interlacing, when they say anything.

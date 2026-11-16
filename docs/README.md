@@ -327,7 +327,10 @@ Platform, language and decoding:
   named in the report, and the image is still analysed as a loop
 - [ADR 0206](adr/0206-frame-slots-that-hold-no-frame-are-named-in-the-report.md): where the frames
   sit on the grid of the frame rate FFmpeg gives the stream, the report names the slots of that
-  grid that hold no frame, and the verdicts stay as they are
+  grid that hold no frame, and the verdicts stay as they are; narrowed by ADR 0208
+- [ADR 0208](adr/0208-an-elementary-stream-has-the-frame-rate-its-headers-state.md): an H.264,
+  HEVC or MPEG-4 Part 2 elementary stream has the frame rate its headers state instead of
+  FFmpeg's 25, and an H.264 or HEVC elementary stream that states none gets no verdict
 
 Evidence and publication:
 

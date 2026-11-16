@@ -1,9 +1,9 @@
 //! The timestamps of the yielded frames.
 
 use psecheck_core::frame::TimeBase;
-use psecheck_decode::{DecodeError, TimestampProblem};
+use psecheck_decode::{DecodeError, TimestampProblem, VideoFile};
 
-use crate::{frames, once, open};
+use crate::{fixture, frames, once, open};
 
 /// The timestamps of every frame of a fixture, its time base, and the end of its last frame.
 fn times(name: &str) -> (Vec<i64>, TimeBase, Option<i64>) {
@@ -77,6 +77,46 @@ fn a_stream_without_timestamps_gets_them_from_the_frame_durations() {
         (0..9).map(|frame| frame * 48_000).collect::<Vec<i64>>()
     );
     assert_eq!(video.notes().estimated_timestamps, 9);
+}
+
+#[test]
+fn an_elementary_stream_states_the_frame_rate_its_headers_give() {
+    // FFmpeg's readers of elementary streams state 25 frames per second for every stream. The
+    // MPEG-4 Part 2 stream of FFmpeg's encoder states a time resolution and no fixed rate, and
+    // each of its pictures states its own time.
+    for (name, rate) in [
+        ("h264-at-30.h264", Some((30, 1))),
+        ("hevc-at-50.hevc", Some((50, 1))),
+        ("mpeg4-at-30000-over-1001.m4v", Some((30_000, 1001))),
+        ("mpeg4-bare.m4v", None),
+    ] {
+        let video = open(name, &once());
+        let stated = video
+            .info()
+            .frame_rate
+            .map(|rate| (rate.numerator, rate.denominator));
+        assert_eq!(stated, rate, "{name}");
+    }
+}
+
+#[test]
+fn an_elementary_stream_at_30_frames_per_second_has_frames_one_thirtieth_of_a_second_apart() {
+    let (times, base, end) = times("h264-at-30.h264");
+    assert_eq!(base, time_base(1, 1_200_000));
+    assert_eq!(times, [0, 40_000, 80_000]);
+    assert_eq!(end, Some(120_000));
+}
+
+#[test]
+fn an_elementary_stream_that_states_no_frame_rate_is_refused() {
+    // FFmpeg would show its frames 1/25 s apart, the rate it states for every elementary stream.
+    let error = VideoFile::open_with(fixture("hevc-without-a-frame-rate.hevc"), &once()).err();
+    assert_eq!(error, Some(DecodeError::NoFrameRate));
+    let message = error.map(|error| error.to_string()).unwrap_or_default();
+    assert!(
+        message.contains("`mkvmerge -o checked.mkv --default-duration 0:30fps <stream>`"),
+        "{message}"
+    );
 }
 
 #[test]

@@ -133,12 +133,14 @@ pub struct ZeroStuffing {
 /// The slots of the stream's frame rate that hold no frame, although the frames before and
 /// after sit on its grid. A frame that no other frame depends on can be missing there without an
 /// error, or the frame before can be shown for longer. Why:
-/// `docs/adr/0206-frame-slots-that-hold-no-frame-are-named-in-the-report.md`.
+/// `docs/adr/0206-frame-slots-that-hold-no-frame-are-named-in-the-report.md`, as narrowed by
+/// `docs/adr/0208-an-elementary-stream-has-the-frame-rate-its-headers-state.md`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct EmptyFrameSlots {
     /// How many slots hold no frame.
     pub count: u64,
-    /// The frame rate whose grid the frames sit on: FFmpeg's `r_frame_rate` of the stream.
+    /// The frame rate whose grid the frames sit on: FFmpeg's `r_frame_rate` of the stream, or the
+    /// rate the headers of an elementary stream state.
     pub frame_rate: Rational,
     /// Where the first empty slot starts.
     pub first: Timestamp,

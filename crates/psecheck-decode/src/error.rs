@@ -210,6 +210,9 @@ pub enum DecodeError {
         /// What is wrong with its time.
         problem: TimestampProblem,
     },
+    /// The stream stores no frame times and its headers state no frame rate, so nothing says
+    /// when its frames are shown.
+    NoFrameRate,
     /// The analysis core refused a decoded frame.
     Frame {
         /// Which frame.
@@ -255,6 +258,13 @@ impl fmt::Display for DecodeError {
             ),
             Self::Timestamp { position, problem } => write!(formatter, "{problem} {position}"),
             Self::Frame { position, error } => write!(formatter, "{error} {position}"),
+            Self::NoFrameRate => formatter.write_str(
+                "the stream stores no frame times and its headers state no frame rate, so \
+                 nothing says when its frames are shown. Put it in a container that stores \
+                 the times, at the rate it was made at, and check that file: for example \
+                 `mkvmerge -o checked.mkv --default-duration 0:30fps <stream>` for 30 frames \
+                 per second",
+            ),
         }
     }
 }

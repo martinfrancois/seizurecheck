@@ -229,6 +229,17 @@ RATE=30000/1001 encode time-repeats.mkv yuv420p 16x8 3 \
   -vf "settb=1/1000,setpts='if(eq(N,0),0,34)',$bt709" -fps_mode passthrough "${ffv1[@]}"
 # A bare H.264 stream has no timestamp at all.
 encode h264-no-timestamps.h264 yuv420p 16x8 9 -vf "$bt709" "${x264[@]}" -bf 2 -f h264
+# An elementary stream states its frame rate in its headers or not at all, and FFmpeg's readers
+# of elementary streams state 25 frames per second for every stream. These state other rates,
+# or none.
+RATE=30 encode h264-at-30.h264 yuv420p 16x8 3 -vf "$bt709" "${x264[@]}" -f h264
+elementary_x265=(-c:v libx265 -preset medium -f hevc)
+RATE=50 encode hevc-at-50.hevc yuv420p 64x32 3 "${elementary_x265[@]}" \
+  -x265-params lossless=1:log-level=error:info=0
+RATE=50 encode hevc-without-a-frame-rate.hevc yuv420p 64x32 3 "${elementary_x265[@]}" \
+  -x265-params lossless=1:log-level=error:info=0:vui-timing-info=0
+# Xvid writes a fixed rate into the video object layer, FFmpeg's encoder a time resolution only.
+RATE=30000/1001 encode mpeg4-at-30000-over-1001.m4v yuv420p 64x32 3 -c:v libxvid -f m4v
 
 
 # --- Animated images --------------------------------------------------------------------------

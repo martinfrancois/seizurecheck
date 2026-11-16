@@ -2,9 +2,10 @@
 //!
 //! A frame that no other frame depends on can be missing from a file that decodes without an
 //! error. Where the frames sit on the grid of the frame rate FFmpeg gives the stream
-//! (`r_frame_rate`), such a frame leaves a slot of that grid empty, which the times show. Why
-//! the grid, the tolerance and the share of single steps:
-//! `docs/adr/0206-frame-slots-that-hold-no-frame-are-named-in-the-report.md`.
+//! (`r_frame_rate`), or the rate the headers of an elementary stream state, such a frame leaves a
+//! slot of that grid empty, which the times show. Why the grid, the tolerance and the share of
+//! single steps: `docs/adr/0206-frame-slots-that-hold-no-frame-are-named-in-the-report.md`, as
+//! narrowed by `docs/adr/0208-an-elementary-stream-has-the-frame-rate-its-headers-state.md`.
 
 use psecheck_core::frame::{TimeBase, Timestamp};
 

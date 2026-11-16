@@ -8,6 +8,10 @@ informed: [martinfrancois, Future maintainers and coding agents working on this 
 
 # Frame slots that hold no frame are named in the report
 
+Narrowed by [ADR 0208](0208-an-elementary-stream-has-the-frame-rate-its-headers-state.md): for an
+H.264, HEVC or MPEG-4 Part 2 elementary stream whose headers state a frame rate, the grid is that
+rate instead of `r_frame_rate`.
+
 ## Context and Problem Statement
 
 A stream that lost a frame no other frame depends on decodes without an error, and psecheck

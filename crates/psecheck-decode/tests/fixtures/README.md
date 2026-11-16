@@ -16,7 +16,7 @@ sound from anywhere else.
   with its version and settings. It describes the encoder and is not content. The HEVC files
   leave out the same text of the x265 encoder (`info=0`), because it also names the processor
   features of the machine that ran the script, which would make the bytes differ between
-  machines.
+  machines. The Xvid file carries the encoder's name and build number, `XviD0069`.
 
 The script is the record of how each file was made: it holds every FFmpeg command line. It runs a
 fixed FFmpeg in a container, because the FFmpeg that psecheck links has no encoder. The script
