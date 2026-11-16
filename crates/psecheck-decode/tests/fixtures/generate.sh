@@ -582,64 +582,84 @@ if [ "$(od -An -tx1 -j"$offset" -N4 "$mpeg1" | tr -d ' ')" != "000001b3" ]; then
   exit 1
 fi
 stuffing_bytes=324
-# Copies mpeg1.m1v with $stuffing_bytes bytes before one of its packets, or at its end, as an
-# old encoder wrote them in a clip of the media repository. Arguments: the packet, or "end", the
-# bytes as an octal escape for printf, the first one apart, and the name of the copy.
-stuffed() {
+# Octal escapes for printf of a run of bytes. Arguments: how many, and the byte as three octal
+# digits.
+run_of() {
+  local left
+  for ((left = $1; left > 0; left--)); do
+    printf '\\%s' "$2"
+  done
+}
+# Copies a file with bytes put in at a byte offset. Arguments: the file, the offset, the bytes
+# as octal escapes for printf, and the name of the copy.
+inserted_at() {
   log "$4"
-  local at
-  at=$(stat -c %s "$mpeg1")
-  if [ "$1" != end ]; then
-    packet "$mpeg1" "$1"
-    at=$offset
-  fi
   {
-    head -c "$at" "$mpeg1"
-    # shellcheck disable=SC2059 # the format strings are octal escapes of the bytes
-    printf "$2"
-    head -c "$((stuffing_bytes - 1))" /dev/zero | tr '\0' "$3"
-    tail -c "+$((at + 1))" "$mpeg1"
+    head -c "$2" "$1"
+    # shellcheck disable=SC2059 # the format string is octal escapes of the bytes
+    printf "$3"
+    tail -c "+$(($2 + 1))" "$1"
   } >"$media/$4"
 }
-# After the last picture of the first group, which the second group's time code confirms, and
-# after a picture in the middle of the second group.
-stuffed 3 '\000' '\000' mpeg1-zero-stuffing-after-the-last-slice.m1v
-stuffed 6 '\000' '\000' mpeg1-zero-stuffing-in-the-middle-of-a-group.m1v
-# In the last group, which nothing after it confirms.
-stuffed 8 '\000' '\000' unproven-zero-stuffing-in-the-last-group.m1v
-stuffed end '\000' '\000' unproven-zero-stuffing-after-the-last-picture.m1v
+# The same before one of the file's packets, or at its end. Arguments: the file, the packet or
+# "end", the bytes and the name of the copy.
+inserted() {
+  local at
+  at=$(stat -c %s "$1")
+  if [ "$2" != end ]; then
+    packet "$1" "$2"
+    at=$offset
+  fi
+  inserted_at "$1" "$at" "$3" "$4"
+}
+# Zero bytes as an old encoder wrote them in a clip of the media repository.
+stuffing=$(run_of "$stuffing_bytes" 000)
+# After the last picture of the first group and after a picture in the middle of the second
+# group: the pictures shown after the zeros are numbered on.
+inserted "$mpeg1" 3 "$stuffing" mpeg1-zero-stuffing-after-the-last-slice.m1v
+inserted "$mpeg1" 6 "$stuffing" mpeg1-zero-stuffing-in-the-middle-of-a-group.m1v
+# In the last group, before its last packet and after it. The stream shows every picture the
+# temporal references number.
+inserted "$mpeg1" 8 "$stuffing" mpeg1-zero-stuffing-in-the-last-group.m1v
+inserted "$mpeg1" end "$stuffing" mpeg1-zero-stuffing-after-the-last-picture.m1v
 # Every bit set, and only the first bit set.
-stuffed 3 '\377' '\377' damaged-bits-after-the-last-slice.m1v
-stuffed 3 '\200' '\000' damaged-bit-in-the-stuffing-after-the-last-slice.m1v
+inserted "$mpeg1" 3 "$(run_of "$stuffing_bytes" 377)" damaged-bits-after-the-last-slice.m1v
+inserted "$mpeg1" 3 "\\200$(run_of "$((stuffing_bytes - 1))" 000)" \
+  damaged-bit-in-the-stuffing-after-the-last-slice.m1v
+# One bit set after the first 100 of the zero bytes. FFmpeg looks at 23 bits after the last
+# macroblock of a picture and decodes this file without an error.
+inserted "$mpeg1" 3 "$(run_of 100 000)\\200$(run_of "$((stuffing_bytes - 101))" 000)" \
+  damaged-bit-late-in-the-stuffing-after-the-last-slice.m1v
 
-# Copies mpeg1.m1v with zeros in place of byte ranges. Arguments: the name of the copy, then
-# offset and size of each range.
+# Copies a file with zeros in place of byte ranges. Arguments: the file, the name of the copy,
+# then offset and size of each range.
 zeroed() {
-  log "$1"
-  local copy="$media/$1"
-  cp "$mpeg1" "$copy"
-  shift
+  log "$2"
+  local copy="$media/$2"
+  cp "$1" "$copy"
+  shift 2
   while [ "$#" -gt 0 ]; do
     head -c "$2" /dev/zero | dd of="$copy" bs=1 seek="$1" conv=notrunc 2>/dev/null
     shift 2
   done
 }
-# The byte ranges of packets of mpeg1.m1v. Arguments: the packets.
+# The byte ranges of packets of a file. Arguments: the file, then the packets.
 packets() {
-  local number
+  local file=$1 number
+  shift
   for number in "$@"; do
-    packet "$mpeg1" "$number"
+    packet "$file" "$number"
     printf '%s %s ' "$offset" "$size"
   done
 }
 # shellcheck disable=SC2046 # the ranges are words on purpose
 {
-  zeroed damaged-zeros-for-a-picture-in-the-middle-of-a-group.m1v $(packets 5)
-  zeroed damaged-zeros-for-the-first-picture-of-a-group.m1v $(packets 3)
-  zeroed damaged-zeros-for-the-last-picture-of-a-group.m1v $(packets 6)
-  zeroed damaged-zeros-for-a-whole-group.m1v $(packets 3 4 5 6)
-  zeroed damaged-zeros-for-two-pictures.m1v $(packets 5 6)
-  zeroed damaged-zeros-for-the-last-picture.m1v $(packets 8)
+  zeroed "$mpeg1" damaged-zeros-for-a-picture-in-the-middle-of-a-group.m1v $(packets "$mpeg1" 5)
+  zeroed "$mpeg1" damaged-zeros-for-the-first-picture-of-a-group.m1v $(packets "$mpeg1" 3)
+  zeroed "$mpeg1" damaged-zeros-for-the-last-picture-of-a-group.m1v $(packets "$mpeg1" 6)
+  zeroed "$mpeg1" damaged-zeros-for-a-whole-group.m1v $(packets "$mpeg1" 3 4 5 6)
+  zeroed "$mpeg1" damaged-zeros-for-two-pictures.m1v $(packets "$mpeg1" 5 6)
+  zeroed "$mpeg1" damaged-zeros-for-the-last-picture.m1v $(packets "$mpeg1" 8)
 }
 # Where a start code first begins in a packet of an MPEG video file, counted in bytes from the
 # start of the packet. Arguments: the file, the packet, then the start code as hex digits, prefix
@@ -660,15 +680,15 @@ bytes_before() {
 first_slice=$(bytes_before "$mpeg1" 5 00000101)
 last_slice=$(bytes_before "$mpeg1" 5 00000102)
 packet "$mpeg1" 5
-zeroed damaged-zeros-for-the-first-slice-of-a-picture.m1v "$((offset + first_slice))" \
+zeroed "$mpeg1" damaged-zeros-for-the-first-slice-of-a-picture.m1v "$((offset + first_slice))" \
   "$((last_slice - first_slice))"
-zeroed damaged-zeros-for-the-last-slice-of-a-picture.m1v "$((offset + last_slice))" \
+zeroed "$mpeg1" damaged-zeros-for-the-last-slice-of-a-picture.m1v "$((offset + last_slice))" \
   "$((size - last_slice))"
 # The sequence header that starts packet 3, up to the group header after it. The zeros follow
 # the last picture of the first group as stuffing would, and every picture is still there.
 group_header=$(bytes_before "$mpeg1" 3 000001b8)
 packet "$mpeg1" 3
-zeroed damaged-zeros-for-a-sequence-header.m1v "$offset" "$group_header"
+zeroed "$mpeg1" damaged-zeros-for-a-sequence-header.m1v "$offset" "$group_header"
 # Sets the pictures of the time code in the group header of a packet, the 6 bits that end 7 bits
 # before the end of the 4 bytes after the start code, and then zeros in place of another packet.
 # Packets are counted before the zeros, which the parser joins to the packet before them.
@@ -729,35 +749,59 @@ log accepted-zeros-for-a-sequence-end-code.m1v
 recounted "$scratch/joined-first.m1v" accepted-zeros-and-a-matching-time-code-for-the-last-picture.m1v \
   3 2 2
 
-# --- A sequence end code after the last slice of a picture -------------------------------------
-# MPEG-1 and MPEG-2 video end a sequence with the code 00 00 01 B7, which FFmpeg's encoder does
-# not write. mpeg2.m2v has the groups, pictures and slices of mpeg1.m1v.
+# --- Zero stuffing after the last slice of an MPEG-2 picture -----------------------------------
+# mpeg2.m2v has the groups, pictures and slices of mpeg1.m1v. The same copies of it: 324 zero
+# bytes after the last picture of the first group and after a picture in the middle of the
+# second, and zeros in place of a picture in the middle of a group.
 encode mpeg2.m2v yuv420p 64x32 9 -c:v mpeg2video -q:v 2 -g 4 -bf 1 -sc_threshold 1000000000 \
   -slices 2 -f mpeg2video
 mpeg2="$media/mpeg2.m2v"
+inserted "$mpeg2" 3 "$stuffing" mpeg2-zero-stuffing-after-the-last-slice.m2v
+inserted "$mpeg2" 6 "$stuffing" mpeg2-zero-stuffing-in-the-middle-of-a-group.m2v
+# shellcheck disable=SC2046 # the ranges are words on purpose
+zeroed "$mpeg2" damaged-zeros-for-a-picture-in-the-middle-of-a-group.m2v $(packets "$mpeg2" 5)
+# 16 zero bytes between the two slices of a picture: one fewer than the headers of an MPEG-2
+# picture take, so no other picture can have started in their place.
+second_slice=$(bytes_before "$mpeg2" 5 00000102)
+packet "$mpeg2" 5
+inserted_at "$mpeg2" "$((offset + second_slice))" "$(run_of 16 000)" \
+  mpeg2-zero-stuffing-between-two-slices.m2v
+# What FFmpeg's encoder writes at a constant bit rate: it fills each picture up to the rate with
+# zero bytes. At 200 kbit/s the pictures of this size need less, and most get some hundred zero
+# bytes after their last slice.
+encode mpeg2-constant-bit-rate.m2v yuv420p 64x32 9 -c:v mpeg2video -b:v 200k -minrate 200k \
+  -maxrate 200k -bufsize 40k -g 4 -bf 1 -sc_threshold 1000000000 -f mpeg2video
+# That file cut in the first slice of its last picture, as a recording that stops in the middle
+# of a picture is. The zero bytes after the picture before then wait for a picture that never
+# comes whole.
+constant_rate="$media/mpeg2-constant-bit-rate.m2v"
+first_slice=$(bytes_before "$constant_rate" 8 00000101)
+last_slice=$(bytes_before "$constant_rate" 8 00000102)
+packet "$constant_rate" 8
+truncated "$constant_rate" "$((offset + (first_slice + last_slice) / 2))" \
+  damaged-constant-bit-rate-cut-in-the-last-picture.m2v
+
+# --- A sequence end code after the last slice of a picture -------------------------------------
+# MPEG-1 and MPEG-2 video end a sequence with the code 00 00 01 B7, which FFmpeg's encoder does
+# not write.
 joined_mpeg2=("${joined[@]/mpeg1video/mpeg2video}")
 encode "$scratch/joined-first.m2v" yuv420p 64x32 6 "${joined_mpeg2[@]}"
 encode "$scratch/joined-last.m2v" yuv420p 64x32 3 "${joined_mpeg2[@]}" -timecode 00:00:00:06
 log mpeg2-joined.m2v
 cat "$scratch/joined-first.m2v" "$scratch/joined-last.m2v" >"$media/mpeg2-joined.m2v"
+# Zeros from the second slice of the second picture of the first file to the second slice of
+# its third picture, both P pictures. The parser makes one packet of what is left, and FFmpeg
+# decodes one picture out of the upper half of the one and the lower half of the other, with no
+# error.
+first_joined="$scratch/joined-first.m2v"
+upper_half=$(bytes_before "$first_joined" 1 00000102)
+packet "$first_joined" 1
+from=$((offset + upper_half))
+lower_half=$(bytes_before "$first_joined" 2 00000102)
+packet "$first_joined" 2
+zeroed "$first_joined" damaged-zeros-from-the-middle-of-a-picture-to-the-middle-of-the-next.m2v \
+  "$from" "$((offset + lower_half - from))"
 end_code='\000\000\001\267'
-# Copies a file with bytes put in before one of its packets, or at its end. Arguments: the file,
-# the packet or "end", the bytes as octal escapes for printf, and the name of the copy.
-inserted() {
-  log "$4"
-  local at
-  at=$(stat -c %s "$1")
-  if [ "$2" != end ]; then
-    packet "$1" "$2"
-    at=$offset
-  fi
-  {
-    head -c "$at" "$1"
-    # shellcheck disable=SC2059 # the format string is octal escapes of the bytes
-    printf "$3"
-    tail -c "+$((at + 1))" "$1"
-  } >"$media/$4"
-}
 # Writes the end code fixtures of one video format. Arguments: the plain file, the first and the
 # last part of the joined file, and the extension.
 end_codes() {
@@ -1043,9 +1087,9 @@ rewritten() {
     dd of="$media/$5" bs=1 seek="$2" conv=notrunc status=none
 }
 # Copies a file up to an offset, then bytes of a file and two zero bytes. Without the zero
-# bytes FFmpeg reads beyond the end of the last slice and reports that; two are too few to be
-# left out as stuffing. Arguments: the source, the offset, the file the bytes after it come
-# from, their offset and size there, and the name of the copy.
+# bytes FFmpeg reads beyond the end of the last slice and reports that; two are fewer than the
+# four that must be shown to be stuffing. Arguments: the source, the offset, the file the bytes
+# after it come from, their offset and size there, and the name of the copy.
 ending_with() {
   log "$6"
   {
@@ -1118,15 +1162,15 @@ log mpeg2-zero-bytes-before-the-first-start-code.m2v
   head -c 3 /dev/zero
   cat "$mpeg2"
 } >"$media/mpeg2-zero-bytes-before-the-first-start-code.m2v"
-# Four zero bytes before the first group header of mpeg2.m2v, which is stuffing too. FFmpeg's
+# Two zero bytes before the first group header of mpeg2.m2v, which is stuffing too. FFmpeg's
 # demuxer hands on the sequence header, the sequence extension and these zeros as the decoder
-# configuration, and the decoder logs the last four bytes of it as a start code with the number
-# 0. The pictures of mpeg2.m2v.
+# configuration. The extension ends in two zero bytes of its own, so the configuration ends in
+# four, and the decoder logs them as a start code with the number 0. The pictures of mpeg2.m2v.
 log mpeg2-zero-bytes-before-the-first-group-header.m2v
 group_header=$(bytes_before "$mpeg2" 0 000001b8)
 {
   head -c "$group_header" "$mpeg2"
-  head -c 4 /dev/zero
+  head -c 2 /dev/zero
   tail -c "+$((group_header + 1))" "$mpeg2"
 } >"$media/mpeg2-zero-bytes-before-the-first-group-header.m2v"
 # mpeg2.m2v from its second group on, which is open and stores the pictures I1 B0 P3 B2: FFmpeg

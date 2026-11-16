@@ -86,13 +86,13 @@ pub struct PlacedFrames {
     pub last: Timestamp,
 }
 
-/// The zero stuffing left out after the last slice of MPEG-1 pictures, where the groups of
-/// pictures count every picture around it. Why:
-/// `docs/adr/0172-zero-stuffing-after-the-last-slice-of-an-mpeg-1-picture-is-left-out.md`.
+/// The zero bytes after the last slice of MPEG-1 and MPEG-2 pictures that were read as stuffing,
+/// because the pictures around them are numbered without a gap. Only runs long enough to stand
+/// where an element of the stream was are counted. Why:
+/// `docs/adr/0183-zero-stuffing-is-judged-by-the-order-the-pictures-are-shown-in.md`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct LeftOutStuffing {
-    /// How many pictures were read without the zero bytes after their last slice. Each packet
-    /// that loses zero bytes ends in the last slice of one picture.
+pub struct ZeroStuffing {
+    /// How many pictures had such zero bytes after their last slice.
     pub pictures: u64,
     /// Where the packet of the first of them starts in the file, when the container says.
     pub first_byte: Option<u64>,
@@ -122,8 +122,9 @@ pub struct Notes {
     /// rounded time, because no time base that fits 32 bits holds every delay of the file. Why:
     /// `docs/adr/0170-animated-png-delays-reach-the-analysis-at-their-stored-fraction.md`.
     pub rounded_frame_delays: u64,
-    /// The zero stuffing left out, when there was any.
-    pub left_out_stuffing: Option<LeftOutStuffing>,
+    /// The pictures whose zero bytes after the last slice were read as stuffing, when there
+    /// were any.
+    pub zero_stuffing: Option<ZeroStuffing>,
     /// B pictures of an MPEG-1 or MPEG-2 stream that stand before its second reference picture
     /// in a group of pictures marked `closed_gop`. FFmpeg decodes them without the forward
     /// reference the stream does not hold, which gives the right pictures when the flag is

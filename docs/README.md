@@ -260,11 +260,12 @@ Platform, language and decoding:
   frame before too, narrowed by ADR 0168
 - [ADR 0172](adr/0172-zero-stuffing-after-the-last-slice-of-an-mpeg-1-picture-is-left-out.md):
   zero bytes after the last slice of an MPEG-1 picture are left out before FFmpeg reads them,
-  where the groups of pictures show that no picture is missing; narrowed by ADR 0186
+  where the groups of pictures show that no picture is missing; superseded by ADR 0183, narrowed
+  by ADR 0186
 - [ADR 0174](adr/0174-a-sequence-end-code-after-the-last-slice-of-a-picture-is-left-out.md):
   a sequence end code after the last slice of an MPEG-1 or MPEG-2 picture is left out before
   FFmpeg reads it, where a new sequence with the same parameters that needs no picture from
-  before it follows; narrowed by ADR 0185 and ADR 0186
+  before it follows; narrowed by ADR 0183, ADR 0185 and ADR 0186
 - [ADR 0185](adr/0185-every-mpeg-sequence-end-code-is-checked-and-a-sequence-header-keeps-its-values.md):
   every MPEG sequence end code is checked, and the file is refused where the stream goes on after
   one FFmpeg reads past, or where a sequence header changes its values without a code; narrowed by
@@ -272,7 +273,11 @@ Platform, language and decoding:
 - [ADR 0186](adr/0186-mpeg-video-gets-a-verdict-only-inside-a-set-psecheck-reads-itself.md):
   MPEG-1 and MPEG-2 video gets a verdict only when psecheck has read every start code, header and
   slice start of the stream itself and found each inside a stated set; a refusal says whether the
-  file is damaged or psecheck does not read its layout
+  file is damaged or psecheck does not read its layout; narrowed by ADR 0183
+- [ADR 0183](adr/0183-zero-stuffing-is-judged-by-the-order-the-pictures-are-shown-in.md):
+  zero bytes after the last slice of an MPEG-1 or MPEG-2 picture stay in the packet and count as
+  stuffing where the pictures shown around them are numbered without a gap, so video at a
+  constant bit rate gets a verdict
 - [ADR 0184](adr/0184-the-decode-crate-is-built-as-one-codegen-unit-in-release-builds.md):
   release builds compile `psecheck-decode` as one codegen unit, so that a change to one part of
   the decoder does not move the time of another

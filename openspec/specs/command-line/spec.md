@@ -420,19 +420,6 @@ list that as an interpretation, with the number of frame delays rounded to 1/100
   65,518/65,519 s
 - **THEN** every verdict lists the interpretation that 2 frame delays were rounded to 1/100,000 s
 
-### Requirement: Zero stuffing left out is listed
-
-When the decoder leaves out the zero stuffing after the last slice of MPEG-1 pictures, each
-verdict SHALL list that as an interpretation, with the number of pictures and, when the
-container gives it, the byte where the packet of the first starts.
-
-#### Scenario: One picture with stuffing left out
-
-- **WHEN** a user checks an MPEG-1 stream whose zero stuffing after one picture's last slice the
-  groups of pictures show to be stuffing
-- **THEN** every verdict lists the interpretation that the zero bytes after the last slice of 1
-  picture were left out, with the byte where its packet starts
-
 ### Requirement: Progress only on a terminal
 
 While it analyses, the command SHALL show its progress as one line on standard error that it
@@ -723,3 +710,17 @@ SHALL name them.
 - **WHEN** a failure remains under every evaluated reading of a video the decoder read with an
   interpretation
 - **THEN** its readings not evaluated include that interpretation
+
+### Requirement: Zero bytes read as stuffing are listed
+
+When the decoder reads 4 or more zero bytes after the last slice of MPEG-1 or MPEG-2 pictures
+as stuffing, each verdict SHALL list that as the interpretation `zero-bytes-read-as-stuffing`,
+with the number of pictures and, when the container gives it, the byte where the packet of the
+first starts.
+
+#### Scenario: One picture with zero stuffing
+
+- **WHEN** a user checks an MPEG-1 stream with 324 zero bytes after the last slice of one
+  picture, and the pictures around them are numbered without a gap
+- **THEN** every verdict lists the interpretation that the zero bytes after the last slice of 1
+  picture were read as stuffing, in the packet that starts at byte 452

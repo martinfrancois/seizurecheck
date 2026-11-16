@@ -78,3 +78,48 @@ in this sample.
 
 `mpeg2/tcela-6.bits` is a conformance stream with concealment motion vectors and one slice for
 each macroblock.
+
+## With the stuffing rule of ADR 0183
+
+[ADR 0183](../adr/0183-zero-stuffing-is-judged-by-the-order-the-pictures-are-shown-in.md)
+takes zero bytes after the last slice of a picture for stuffing where the pictures shown around
+them are numbered without a gap, and no longer runs FFmpeg with the error detection `bitstream`.
+Measured on 2026-11-16 against `main` at 237da41, the build of ADR 0186. 5 of the 23 files get a
+verdict now. These rows changed:
+
+| Sample | With ADR 0186 | With ADR 0183 | Why |
+| --- | --- | --- | --- |
+| `sub/scte20.ts` | not read: zero bytes not shown to be stuffing | pass | Its pictures end in up to 3 zero bytes, fewer than an element of a stream has |
+| `ac3/mp3ac325-4864-small.ts` | not read: zero bytes not shown to be stuffing | damaged at frame 11: the picture is cut short | The sample stops inside its last picture |
+| `sub/Closedcaption_rollup.m2v` | not read: zero bytes not shown to be stuffing, at frame 1 | the same, at frame 134 | Its pictures end in up to 183 zero bytes, which are read as stuffing now. The recording stops after the first B picture of its last group and ends in 36 zero bytes, so the picture numbers end with a gap. [Issue 133](https://github.com/martinfrancois/psecheck/issues/133) |
+
+The elementary streams:
+
+| Stream of | With ADR 0186 | With ADR 0183 | Why |
+| --- | --- | --- | --- |
+| `probe-format/roundup997` | not read: zero bytes not shown to be stuffing | not read: 4 or more zero bytes follow a picture coding extension | 6 zero bytes follow each of its 5 picture coding extensions. [Issue 151](https://github.com/martinfrancois/psecheck/issues/151) |
+| `pva/PVA_test-partial.pva` | not read: zero bytes not shown to be stuffing | damaged at frame 36: the picture is cut short | A partial sample |
+| `pcm-dvd/coolitnow-partial.vob`, `wtv/law-and-order-partial.wtv` | damaged: end mismatch | damaged at frames 16 and 39: the picture is cut short | Partial samples. Their 1 or 2 zero bytes of stuffing are read now |
+| `ea-mpc/THX_logo.mpc` | damaged: end mismatch | no verdict: unsupported matrix fcc | Its stuffing is read now. The stream names the FCC colour matrix, which psecheck does not convert |
+
+psecheck decodes 202 frames of `sub/scte20.ts`. Against libmpeg2 0.5.1, 200 frame pairs differ
+by 0.053 of 255 on average and by 0.095 at most. The stream starts with an open group, and
+FFmpeg leaves out the two B pictures before its first I picture, which libmpeg2 writes.
+
+No sample goes through the proof whole: the pictures of `sub/scte20.ts` end in too few zero
+bytes to need it. `sub/Closedcaption_rollup.m2v` goes through it once its last group is taken
+off, in which the recording stops: its first 1,544,797 bytes, 9 groups with drop-frame time
+codes, pass every rule set with the zero bytes after 134 pictures read as stuffing. psecheck
+decodes 133 frames of them, and 131 frame pairs differ from libmpeg2's by 0.030 of 255 on
+average and by 0.065 at most.
+
+Three samples have 4 or more zero bytes between two slices of a picture: `mpeg2/sony-ct3.bs` in
+runs of up to 11 bytes, `wtv/law-and-order-partial.wtv` up to 7 and `vcr2/VCR2test.avi` up
+to 4. All are fewer than the 17 bytes the headers of an MPEG-2 picture take, so ADR 0183 reads
+them as stuffing. None of the three gets a verdict, for the reasons in the tables above. No
+sample has 4 or more zero bytes after user data.
+
+Of the 18 files without a verdict, 5 wait for issue 133 (4 start inside a sequence and 1 stops
+between two pictures), 2 for issue 104, 1 has a header value outside the set, 1 is not MPEG-2
+video, 3 are cut or partial samples, 3 have no pictures to compare, and 3 are in containers
+psecheck does not read.

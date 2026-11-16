@@ -366,7 +366,10 @@ put any number of zero bytes before a start code, so these bits are stuffing, no
 the decoder leaves such zero bytes at the end of an MPEG-1 packet out before FFmpeg reads it,
 where the group time codes and temporal references show that no picture is missing there, and
 FFmpeg still checks every other bit. Each of the three pictures ends a group of 15, and the next
-group's time code is 15 pictures on. The clip now passes the broadcast rule sets and NHK/JBA, and
+group's time code is 15 pictures on. Since
+[ADR 0183](../adr/0183-zero-stuffing-is-judged-by-the-order-the-pictures-are-shown-in.md)
+the zero bytes stay in the packet, and the same count shows them to be stuffing. The clip passes
+the broadcast rule sets and NHK/JBA, and
 fails WCAG and the Trace proposal on the turning wheel of the cart (finding 1). Its row of the
 time table was measured on 2026-11-15 with that change, at a load average of 11 to 15, and not
 with the other rows. [Issue 38](https://github.com/martinfrancois/psecheck/issues/38) has the

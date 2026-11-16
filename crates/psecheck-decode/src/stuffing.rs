@@ -5,26 +5,25 @@
 //! and refuses a stream outside the set psecheck gives a verdict for. Why:
 //! `docs/adr/0186-mpeg-video-gets-a-verdict-only-inside-a-set-psecheck-reads-itself.md`.
 //!
-//! ISO/IEC 11172-2 lets an encoder put any number of zero bytes before a start code
-//! (`next_start_code()`, 2.3). FFmpeg's decoder, with the error detection `bitstream` that
-//! psecheck sets, reports more than 8 bits after the last macroblock of a picture as an error.
-//! A picture overwritten with zeros looks the same to it: FFmpeg's parser joins the zeros to the
-//! packet before. So the zero bytes count as stuffing only in a group of pictures of an MPEG-1
-//! stream whose temporal references number its pictures 0 to n - 1 in the order they are shown
-//! and whose next group's time code is n pictures later, and only when the packet after them
-//! starts with a picture or a sequence header. The decoder holds back a packet with zero bytes at
-//! its end until its group is decided, leaves the zeros out when they are shown to be stuffing,
-//! and refuses the file when they are not. Why:
-//! `docs/adr/0172-zero-stuffing-after-the-last-slice-of-an-mpeg-1-picture-is-left-out.md`.
+//! ISO/IEC 11172-2 and ISO/IEC 13818-2 let an encoder put any number of zero bytes before a
+//! start code (`next_start_code()`, M1 2.3 and M2 5.2.3), and an encoder at a constant bit rate
+//! fills each picture up with them. A picture overwritten with zeros looks the same: FFmpeg's
+//! parser joins the zeros to the packet before. Zero bytes that are long enough to stand where an
+//! element of the stream was therefore count as stuffing only when the temporal references of
+//! the pictures shown around them count on, and before a group header when the time code of that
+//! group counts the pictures of the one before, or, where that time code cannot be counted, when
+//! the group shows its I picture first. The decoder holds back a packet with such zero bytes
+//! until that is decided, and refuses the file when it is not shown. Why:
+//! `docs/adr/0172-zero-stuffing-after-the-last-slice-of-an-mpeg-1-picture-is-left-out.md` and
+//! `docs/adr/0183-zero-stuffing-is-judged-by-the-order-the-pictures-are-shown-in.md`.
 //!
-//! A sequence end code at the end of a packet counts among the bits after the last macroblock
-//! too, because FFmpeg's parser puts the code into the packet of the picture before it. The code
-//! carries no picture, and the decoder leaves it out. [`Syntax`] refuses the stream when what
-//! follows the code is not a sequence that every decoder shows the same way. Why:
+//! A sequence end code at the end of a packet carries no picture, and the decoder leaves it out.
+//! [`Syntax`] refuses the stream when what follows the code is not a sequence that every decoder
+//! shows the same way. Why:
 //! `docs/adr/0174-a-sequence-end-code-after-the-last-slice-of-a-picture-is-left-out.md`.
 //!
-//! The clause numbers follow the text of the Draft International Standard of ISO/IEC 11172-2;
-//! the published edition of 1993 was not at hand to compare.
+//! "M1" is ISO/IEC 11172-2, whose clause numbers follow its Draft International Standard, and
+//! "M2" is ISO/IEC 13818-2.
 
 use std::collections::{BTreeMap, VecDeque};
 
@@ -32,14 +31,14 @@ use crate::mpeg_video::{
     CodingType, FRAME_RATE_CODES, GroupHeader, Outside, PacketFacts, SEQUENCE_END_CODE, Syntax,
 };
 
-/// The most pictures a group can number: `temporal_reference` has 10 bits, 2.4.2.5. A group
-/// with more packets is not shown complete, which also bounds how many packets the decoder holds
-/// back.
-const MOST_PICTURES: usize = 1 << 10;
+/// How many values `temporal_reference` has: it is a field of 10 bits and counts modulo 1,024,
+/// M1 2.4.3.4 and M2 6.3.9.
+const TEMPORAL_REFERENCES: u16 = 1 << 10;
 
-/// The pictures per second a time code counts for each `picture_rate` of the sequence header,
-/// 2.4.3.2, rounded to whole pictures as the semantics of `time_code` in 2.4.3.3 say. The index
-/// is the code; 0 is forbidden, and a stream with a code past the table is refused before.
+/// The pictures per second a time code counts for each `frame_rate_code` of the sequence header,
+/// M1 2.4.3.2 and M2 table 6-4, rounded to whole pictures as the semantics of `time_code` say,
+/// M1 2.4.3.3 and M2 6.3.8. The index is the code; 0 is forbidden, and a stream with a code past
+/// the table is refused before.
 const TIME_CODE_RATES: [Option<u64>; *FRAME_RATE_CODES.end() as usize + 1] = [
     None,
     Some(24),
@@ -52,193 +51,310 @@ const TIME_CODE_RATES: [Option<u64>; *FRAME_RATE_CODES.end() as usize + 1] = [
     Some(60),
 ];
 
-/// Why the zero bytes of a group are not shown to be stuffing.
+/// `frame_rate_code` of 30,000/1,001 pictures per second, the one rate a drop-frame time code
+/// is for, M2 6.3.8.
+const DROP_FRAME_RATE_CODE: u8 = 4;
+
+/// The picture numbers a drop-frame time code leaves out at the start of each minute that is not
+/// a tenth minute, M2 6.3.8.
+const DROPPED_EACH_MINUTE: u64 = 2;
+
+/// A drop-frame time code leaves no picture number out at the start of the minutes this divides:
+/// 0, 10, 20 and on, M2 6.3.8.
+const WHOLE_MINUTE_EVERY: u64 = 10;
+
+/// The most packets the decoder holds back behind zero bytes that are not decided. In a group of
+/// pictures they are decided one or two packets later. At the start of a sequence without a
+/// group header they wait for the B pictures shown before its first I picture, and
+/// `temporal_reference` numbers no more pictures than this.
+const MOST_PACKETS_HELD: u64 = TEMPORAL_REFERENCES as u64;
+
+/// Why the zero bytes after a picture are not shown to be stuffing.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Unproven {
-    /// The group's time code cannot be counted.
-    NoCount,
-    /// The temporal references of the group do not number its pictures 0 to n - 1 in the order
-    /// they are shown, or it has more pictures than they can number.
+    /// A picture shown after the zero bytes does not have the temporal reference that follows
+    /// the picture shown before it.
     References,
-    /// The next group's time code is not this group's plus its pictures.
+    /// The next group's time code is not this group's plus its pictures. Or it cannot say, and
+    /// the next group shows a B picture before its I picture: that picture predicts from one
+    /// before the zero bytes.
     TimeCode,
-    /// The next group's time code cannot be counted at this group's rate.
-    NextNotCounted,
-    /// No group follows: nothing shows that no picture is missing at the end of the stream.
-    LastGroup,
-    /// The packet after the zero bytes starts with neither a picture nor a sequence header. The
+    /// The packet after the zero bytes starts with a group header and no sequence header. The
     /// zeros may stand where a sequence header was, which can load other quantiser matrices for
-    /// the pictures after it; a sequence header comes only right before a group of pictures,
-    /// 2.4.1 and 2.4.2.2.
+    /// the pictures after it. In MPEG-1 a sequence header comes only right before a group of
+    /// pictures, M1 2.4.2.2, and MPEG-2 allows one there, M2 6.2.2.
     NextPacket,
-    /// The stream is MPEG-2, whose zero bytes psecheck has no rule for.
-    Mpeg2,
+    /// More packets came after the zero bytes than the decoder holds back, and none decided them.
+    Held,
 }
 
-/// Where a group starts, counted in pictures from 00:00:00:00, by the time code and
-/// `broken_link` of its header, 2.4.2.4 and 2.4.3.3. `None` when the stream does not let it be
-/// counted: a drop-frame time code, which leaves out picture numbers, or a broken link, after
-/// which the group may follow an edit.
-fn group_start(header: GroupHeader, rate: Option<u64>) -> Option<u64> {
-    let rate = rate.filter(|_| !header.drop_frame && !header.broken_link)?;
-    let seconds =
-        (u64::from(header.hours) * 60 + u64::from(header.minutes)) * 60 + u64::from(header.seconds);
-    Some(seconds * rate + u64::from(header.pictures))
-}
-
-/// What a picture header says, 2.4.2.5 and 2.4.3.4.
+/// Where a group starts by its time code.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-struct Picture {
-    /// `temporal_reference`: where the picture is shown in its group, modulo 1024.
-    reference: u16,
-    coding_type: CodingType,
+struct Start {
+    /// The pictures from 00:00:00:00 to the start.
+    pictures: u64,
+    /// How many pictures the time code counts in a day, after which it starts again.
+    pictures_a_day: u64,
 }
 
-/// The pictures of one group, in the order the stream stores them.
-#[derive(Debug, Default)]
+/// Where the group with `header` starts, by its time code, M1 2.4.3.3 and M2 6.3.8. `None` when
+/// the time code cannot be counted: it has a value its field allows and a clock does not, or the
+/// drop-frame flag at another rate than the one it is for.
+fn group_start(header: GroupHeader, rate_code: Option<u8>) -> Option<Start> {
+    let rate_code = rate_code?;
+    let rate = TIME_CODE_RATES
+        .get(usize::from(rate_code))
+        .copied()
+        .flatten()?;
+    let (hours, minutes, seconds, pictures) = (
+        u64::from(header.hours),
+        u64::from(header.minutes),
+        u64::from(header.seconds),
+        u64::from(header.pictures),
+    );
+    if hours >= 24 || minutes >= 60 || seconds >= 60 || pictures >= rate {
+        return None;
+    }
+    let whole_minutes = hours * 60 + minutes;
+    let counted = (whole_minutes * 60 + seconds) * rate + pictures;
+    let pictures_a_day = 24 * 60 * 60 * rate;
+    if !header.drop_frame {
+        return Some(Start {
+            pictures: counted,
+            pictures_a_day,
+        });
+    }
+    let dropping_minute = !minutes.is_multiple_of(WHOLE_MINUTE_EVERY);
+    if rate_code != DROP_FRAME_RATE_CODE
+        || (dropping_minute && seconds == 0 && pictures < DROPPED_EACH_MINUTE)
+    {
+        return None;
+    }
+    let dropped = |minutes: u64| DROPPED_EACH_MINUTE * (minutes - minutes / WHOLE_MINUTE_EVERY);
+    Some(Start {
+        pictures: counted - dropped(whole_minutes),
+        pictures_a_day: pictures_a_day - dropped(24 * 60),
+    })
+}
+
+/// An I or P picture that is decoded and not yet shown.
+#[derive(Clone, Copy, Debug)]
+struct Waiting {
+    /// Its temporal reference.
+    reference: u16,
+    /// The number of its packet.
+    coded_in: u64,
+}
+
+/// The pictures of one group of pictures, as far as its time code needs them.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 struct Group {
-    /// The group's number in the stream, from 0.
-    number: u64,
-    /// Where it starts, when its header can be counted.
-    start: Option<u64>,
-    /// The pictures per second its time code counts.
-    rate: Option<u64>,
-    pictures: Vec<Picture>,
-    /// How many packets the group has had.
-    packets: usize,
-    /// Whether a packet of the group ends in zero bytes to leave out.
-    stuffed: bool,
-    /// Whether a packet after such zero bytes starts with neither a picture header nor a
-    /// sequence header, as a bare group header does.
-    bare_group_after_stuffing: bool,
+    /// Where it starts, when its time code can be counted.
+    start: Option<Start>,
+    /// How many pictures it has had.
+    pictures: u64,
+    /// Whether one of its pictures repeats a field or a frame, so that it is shown for longer
+    /// than one picture of the time code.
+    repeats: bool,
 }
 
 impl Group {
-    /// Whether the temporal references are 0 to n - 1 in the order the decoder shows the
-    /// pictures. Zeros in place of a picture that a B picture is shown before leave that B
-    /// picture shown out of its order, so the count alone would not find them.
-    fn numbers_its_pictures(&self) -> bool {
-        let mut shown = Vec::with_capacity(self.pictures.len());
-        let mut waiting = None;
-        for picture in &self.pictures {
-            if picture.coding_type == CodingType::Bidirectional {
-                shown.push(picture.reference);
-            } else {
-                shown.extend(waiting.replace(picture.reference));
-            }
+    /// Whether the time code of the group after this one, with the header `next`, counts the
+    /// pictures of this one. `None` when it cannot say: a time code that cannot be counted, a
+    /// group with a repeated field, a next group that may follow an edit, and a time code that
+    /// stands still, which an encoder that does not count writes.
+    fn counted_by(&self, next: GroupHeader, next_start: Option<Start>) -> Option<bool> {
+        let (start, next_start) = (self.start?, next_start?);
+        let a_day = start.pictures_a_day;
+        if self.repeats || next.broken_link || a_day != next_start.pictures_a_day {
+            return None;
         }
-        shown.extend(waiting);
-        shown
-            .into_iter()
-            .map(usize::from)
-            .eq(0..self.pictures.len())
-    }
-
-    /// Whether the group is complete, by its references and the group after it, if any.
-    fn check(&self, next: Option<&Group>) -> Result<(), Unproven> {
-        let start = self.start.ok_or(Unproven::NoCount)?;
-        if !self.numbers_its_pictures() {
-            return Err(Unproven::References);
-        }
-        let next = next.ok_or(Unproven::LastGroup)?;
-        let next_start = next
-            .start
-            .filter(|_| next.rate == self.rate)
-            .ok_or(Unproven::NextNotCounted)?;
-        let pictures = u64::try_from(self.pictures.len()).expect("a count of pictures fits");
-        if start + pictures != next_start {
-            Err(Unproven::TimeCode)
-        } else if self.bare_group_after_stuffing {
-            Err(Unproven::NextPacket)
-        } else {
-            Ok(())
-        }
+        let on = (next_start.pictures + a_day - start.pictures) % a_day;
+        (on != 0).then_some(on == self.pictures % a_day)
     }
 }
 
-/// The zero bytes at the end of a packet that are stuffing if their group is shown complete.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-struct Stuffed {
-    /// The packet's length without them.
-    length: usize,
-    /// The number of the group the packet ends in.
-    group: u64,
-}
-
-/// The groups of pictures of one MPEG-1 video stream, packet after packet.
+/// The pictures of one MPEG-1 or MPEG-2 video stream in the order a decoder shows them, packet
+/// after packet, and what that order says about the zero bytes between them.
+///
+/// A decoder shows a B picture as soon as it decodes it, and an I or P picture once it decodes
+/// the next I or P picture, or the group or the stream ends. `temporal_reference` numbers the
+/// pictures in that order, from 0 after a group header, modulo 1,024, M1 2.4.3.4 and M2 6.3.9.
+/// Zeros in place of a picture leave a picture after them shown with a number that does not
+/// follow, except in place of the last pictures of a group, which the next group's time code
+/// counts. Where that time code cannot say, the zero bytes before a group are stuffing only when
+/// the group shows its I picture first: then no picture after the zeros predicts from one before
+/// them, and all that zeros there can hide is the end of the group before, as the end of the
+/// stream hides it.
 #[derive(Debug, Default)]
-struct Groups {
-    /// The pictures per second the time codes count, from the last sequence header.
-    rate: Option<u64>,
-    group: Group,
-    /// Whether the last packet ended in zero bytes to leave out.
-    after_stuffing: bool,
-    /// What was decided for each group with stuffing that has ended.
+struct Shown {
+    /// `frame_rate_code` of the last sequence header.
+    rate_code: Option<u8>,
+    /// How many packets were read.
+    packets: u64,
+    /// The I or P picture decoded last, while it is not shown.
+    waiting: Option<Waiting>,
+    /// The temporal reference the next picture shown must have. `None` where any is right: at
+    /// the start of a stream or of a sequence without a group header.
+    next: Option<u16>,
+    /// Whether the references count from a picture that is known to come first: a group header
+    /// came, or an I or P picture of the sequence was shown. Before that, B pictures shown ahead
+    /// of the first I picture count on among themselves and decide nothing.
+    anchored: bool,
+    /// The number of the packet latest in the stream whose picture was shown.
+    latest: Option<u64>,
+    /// While no picture of the group that started last was shown and the zero bytes before its
+    /// header wait for its I picture to be shown first: the number of the group's first packet.
+    to_show_first: Option<u64>,
+    /// The group of pictures the last packet is in, when the sequence has had a group header.
+    group: Option<Group>,
+    /// Whether the last packet ended in zero bytes to decide.
+    after_zeros: bool,
+    /// The numbers of the packets whose zero bytes are not decided, in the order of the stream.
+    undecided: VecDeque<u64>,
+    /// What was decided for the zero bytes of each packet that has not been sent.
     decided: BTreeMap<u64, Result<(), Unproven>>,
 }
 
-impl Groups {
-    /// Takes in what the next packet holds. Gives the zero bytes at its end that are stuffing
-    /// if their group turns out complete, or `None` when the packet has none to leave out.
-    fn read(&mut self, facts: &PacketFacts) -> Option<Stuffed> {
-        // A packet that starts with a group header may stand after zeros that were a sequence
-        // header.
-        let bare_group = facts.group.is_some() && facts.rate.is_none();
-        if std::mem::take(&mut self.after_stuffing) && bare_group {
-            self.group.bare_group_after_stuffing = true;
-        }
-        if let Some(rate) = facts.rate {
-            self.rate = TIME_CODE_RATES.get(usize::from(rate)).copied().flatten();
+impl Shown {
+    /// Takes in what the next packet holds. Gives the number of the packet when it ends in zero
+    /// bytes that need to be shown to be stuffing, and `None` when it has none.
+    fn read(&mut self, facts: &PacketFacts) -> Option<u64> {
+        let number = self.packets;
+        self.packets += 1;
+        let after_zeros = std::mem::take(&mut self.after_zeros);
+        if let Some(rate_code) = facts.rate {
+            self.rate_code = Some(rate_code);
         }
         if let Some(header) = facts.group {
-            let next = Group {
-                number: self.group.number + 1,
-                start: group_start(header, self.rate),
-                rate: self.rate,
-                ..Group::default()
-            };
-            self.end_group(Some(&next));
-            self.group = next;
+            self.start_group(header, number, after_zeros && facts.rate.is_none());
         }
-        self.group.pictures.push(Picture {
+        if facts.coding_type == CodingType::Bidirectional {
+            self.show(facts.reference, number);
+        } else if let Some(before) = self.waiting.replace(Waiting {
             reference: facts.reference,
-            coding_type: facts.coding_type,
+            coded_in: number,
+        }) {
+            self.anchored = true;
+            self.show(before.reference, before.coded_in);
+        }
+        if let Some(group) = &mut self.group {
+            group.pictures += 1;
+            group.repeats |= facts.repeats;
+        }
+        if facts.zeros_to_prove {
+            self.undecided.push_back(number);
+        }
+        if facts.end_code {
+            // The sequence ends here. Nothing after it counts its pictures, as at the end of the
+            // stream.
+            self.end();
+            self.group = None;
+            self.next = None;
+            self.anchored = false;
+        } else if self
+            .undecided
+            .front()
+            .is_some_and(|&first| number - first >= MOST_PACKETS_HELD)
+        {
+            self.decide_all(Err(Unproven::Held));
+        }
+        self.after_zeros = facts.zeros_to_prove && !facts.end_code;
+        facts.zeros_to_prove.then_some(number)
+    }
+
+    /// Ends the group before the one that packet `number` starts with `header`, and starts that
+    /// one. Every picture of the group before is shown then, so the only zero bytes left to
+    /// decide are the ones right before the header.
+    fn start_group(&mut self, header: GroupHeader, number: u64, bare_after_zeros: bool) {
+        self.show_waiting();
+        let start = group_start(header, self.rate_code);
+        let counted = self.group.and_then(|group| group.counted_by(header, start));
+        if bare_after_zeros {
+            self.decide_all(Err(Unproven::NextPacket));
+        }
+        match counted {
+            Some(true) => self.decide_all(Ok(())),
+            Some(false) => self.decide_all(Err(Unproven::TimeCode)),
+            None => self.to_show_first = self.undecided.back().map(|_| number),
+        }
+        self.group = Some(Group {
+            start,
+            ..Group::default()
         });
-        self.group.packets += 1;
-        if self.group.packets > MOST_PICTURES {
-            self.decide(Err(Unproven::References));
-        }
-        let length = facts.without_stuffing?;
-        self.group.stuffed = true;
-        self.after_stuffing = true;
-        if facts.mpeg2 {
-            self.decide(Err(Unproven::Mpeg2));
-        }
-        Some(Stuffed {
-            length,
-            group: self.group.number,
-        })
+        self.next = Some(0);
+        self.anchored = true;
     }
 
-    /// Ends the last group at the end of the stream.
+    /// Ends the stream: it has no more packets. The pictures left are shown, and nothing after
+    /// them counts them.
     fn end(&mut self) {
-        self.end_group(None);
+        self.show_waiting();
+        self.decide_all(Ok(()));
     }
 
-    /// Whether the zero bytes are stuffing: `None` while their group has not ended.
-    fn decision(&self, stuffed: Stuffed) -> Option<Result<(), Unproven>> {
-        self.decided.get(&stuffed.group).copied()
-    }
-
-    fn end_group(&mut self, next: Option<&Group>) {
-        if self.group.stuffed {
-            self.decide(self.group.check(next));
+    /// Shows the I or P picture that waits, if one does.
+    fn show_waiting(&mut self) {
+        if let Some(waiting) = self.waiting.take() {
+            self.anchored = true;
+            self.show(waiting.reference, waiting.coded_in);
         }
     }
 
-    /// Decides the current group, unless it already is.
-    fn decide(&mut self, decision: Result<(), Unproven>) {
-        self.decided.entry(self.group.number).or_insert(decision);
+    /// Shows the picture with the temporal reference `reference` that packet `coded_in` holds.
+    /// When it does not count on from the picture shown before, no zero bytes that wait are
+    /// shown to be stuffing. When it does, the zero bytes of every packet before the last one
+    /// whose picture was shown are stuffing: a picture missing there would have been shown
+    /// before this one.
+    fn show(&mut self, reference: u16, coded_in: u64) {
+        let counts_on = self.next.is_none_or(|next| next == reference);
+        self.next = Some((reference + 1) % TEMPORAL_REFERENCES);
+        if !counts_on {
+            self.decide_all(Err(Unproven::References));
+        }
+        if let Some(first) = self.to_show_first.take()
+            && first != coded_in
+        {
+            // A B picture of the new group comes before its I picture. Only the zero bytes
+            // before the group's header rest on that order.
+            let before = self.undecided.partition_point(|&number| number < first);
+            for number in self.undecided.drain(..before) {
+                self.decided
+                    .entry(number)
+                    .or_insert(Err(Unproven::TimeCode));
+            }
+        }
+        let latest = self.latest.map_or(coded_in, |latest| latest.max(coded_in));
+        self.latest = Some(latest);
+        if !self.anchored {
+            return;
+        }
+        while let Some(first) = self
+            .undecided
+            .front()
+            .copied()
+            .filter(|&first| first < latest)
+        {
+            self.undecided.pop_front();
+            self.decided.entry(first).or_insert(Ok(()));
+        }
+    }
+
+    /// Decides the zero bytes of every packet that waits, unless they already are.
+    fn decide_all(&mut self, decision: Result<(), Unproven>) {
+        for number in self.undecided.drain(..) {
+            self.decided.entry(number).or_insert(decision);
+        }
+    }
+
+    /// Whether the zero bytes of packet `number` are stuffing: `None` while that is not decided.
+    fn decision(&self, number: u64) -> Option<Result<(), Unproven>> {
+        self.decided.get(&number).copied()
+    }
+
+    /// Forgets the decision for packet `number`, which has been sent.
+    fn forget(&mut self, number: u64) {
+        self.decided.remove(&number);
     }
 }
 
@@ -247,8 +363,9 @@ impl Groups {
 struct Ending {
     /// The packet's length without the sequence end code it ends in.
     without_end_code: Option<usize>,
-    /// The zero bytes after its last slice, before the end code if it has one.
-    stuffed: Option<Stuffed>,
+    /// The number of the packet, when zero bytes that need to be shown to be stuffing follow its
+    /// last slice.
+    zeros: Option<u64>,
     /// Whether its picture rests on `closed_gop`.
     rests_on_closed_gop: bool,
 }
@@ -256,24 +373,25 @@ struct Ending {
 /// How a packet goes to FFmpeg.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) struct Sending {
-    /// The bytes sent, from the start of the packet, when bytes at its end are left out: a
-    /// sequence end code, zero stuffing or both.
+    /// The bytes sent, from the start of the packet, when the sequence end code at its end is
+    /// left out.
     pub(crate) length: Option<usize>,
-    /// Whether zero stuffing is among the bytes left out.
-    pub(crate) stuffing: bool,
+    /// Whether the packet has zero bytes after its last slice that psecheck took for stuffing
+    /// on what the stream shows.
+    pub(crate) read_as_stuffing: bool,
     /// Whether the packet holds a B picture that FFmpeg decodes without its forward reference
     /// because its group is marked `closed_gop`.
     pub(crate) rests_on_closed_gop: bool,
 }
 
 /// Packets read and not yet sent. In an MPEG-1 or MPEG-2 video stream a packet with zero bytes
-/// after its last slice waits until its group of pictures has ended, and the packets after it
-/// wait behind it. Packets of other codecs pass straight through.
+/// to decide after its last slice waits until they are decided, and the packets after it wait
+/// behind it. Packets of other codecs pass straight through.
 #[derive(Debug)]
 pub(crate) struct HeldPackets<P> {
-    /// The syntax and the groups of pictures of an MPEG-1 or MPEG-2 video stream, and `None`
-    /// for any other codec.
-    stream: Option<(Syntax, Groups)>,
+    /// The syntax of an MPEG-1 or MPEG-2 video stream and the order its pictures are shown in,
+    /// and `None` for any other codec.
+    stream: Option<(Syntax, Shown)>,
     queue: VecDeque<(P, Result<Ending, Outside>)>,
 }
 
@@ -282,7 +400,7 @@ impl<P: AsRef<[u8]>> HeldPackets<P> {
     /// the decoder configuration the container stores for the stream.
     pub(crate) fn mpeg(configuration: &[u8]) -> Self {
         Self {
-            stream: Some((Syntax::opened_with(configuration), Groups::default())),
+            stream: Some((Syntax::opened_with(configuration), Shown::default())),
             queue: VecDeque::new(),
         }
     }
@@ -301,12 +419,12 @@ impl<P: AsRef<[u8]>> HeldPackets<P> {
         let ending = match &mut self.stream {
             None => Ok(Ending {
                 without_end_code: None,
-                stuffed: None,
+                zeros: None,
                 rests_on_closed_gop: false,
             }),
-            Some((syntax, groups)) => syntax.packet(data).map(|facts| Ending {
+            Some((syntax, shown)) => syntax.packet(data).map(|facts| Ending {
                 without_end_code: facts.end_code.then(|| data.len() - SEQUENCE_END_CODE.len()),
-                stuffed: groups.read(&facts),
+                zeros: shown.read(&facts),
                 rests_on_closed_gop: facts.rests_on_closed_gop,
             }),
         };
@@ -315,8 +433,8 @@ impl<P: AsRef<[u8]>> HeldPackets<P> {
 
     /// Ends the stream: it has no more packets.
     pub(crate) fn end(&mut self) {
-        if let Some((_, groups)) = &mut self.stream {
-            groups.end();
+        if let Some((_, shown)) = &mut self.stream {
+            shown.end();
         }
     }
 
@@ -331,37 +449,43 @@ impl<P: AsRef<[u8]>> HeldPackets<P> {
     }
 
     /// The first packet, when it may be sent, with how to send it, or with why the stream is
-    /// outside the set psecheck gives a verdict for. `None` while the group of a packet with
-    /// zero bytes at its end is not decided.
+    /// outside the set psecheck gives a verdict for. `None` while the zero bytes at its end are
+    /// not decided.
+    ///
+    /// Decoding ends at a packet outside the set, so no packet after it decides the zero bytes
+    /// that wait. When the packet held last is outside the set, it is the one given, with its
+    /// reason, and the packets that waited in front of it are dropped.
     pub(crate) fn release(&mut self) -> Option<(P, Result<Sending, Outside>)> {
-        let (_, ending) = self.queue.front()?;
-        let sending = self.sending(*ending)?;
-        let (packet, _) = self.queue.pop_front().expect("the front packet is there");
-        Some((packet, sending))
+        let ending = self.queue.front()?.1;
+        if let Some(sending) = self.sending(ending) {
+            let (packet, _) = self.queue.pop_front().expect("the front packet is there");
+            return Some((packet, sending));
+        }
+        let outside = self.queue.back()?.1.err()?;
+        let (packet, _) = self.queue.drain(..).next_back()?;
+        Some((packet, Err(outside)))
     }
 
     /// How a packet with this ending is sent: `None` while that is undecided.
-    fn sending(&self, ending: Result<Ending, Outside>) -> Option<Result<Sending, Outside>> {
+    fn sending(&mut self, ending: Result<Ending, Outside>) -> Option<Result<Sending, Outside>> {
         let ending = match ending {
             Ok(ending) => ending,
             Err(outside) => return Some(Err(outside)),
         };
-        let stuffing = match ending.stuffed {
-            None => None,
-            Some(stuffed) => {
-                let (_, groups) = self
-                    .stream
-                    .as_ref()
-                    .expect("only an MPEG stream finds zero bytes to leave out");
-                if groups.decision(stuffed)?.is_err() {
-                    return Some(Err(Outside::UnprovenStuffing));
-                }
-                Some(stuffed.length)
+        if let Some(number) = ending.zeros {
+            let (_, shown) = self
+                .stream
+                .as_mut()
+                .expect("only an MPEG stream finds zero bytes to decide");
+            let decision = shown.decision(number)?;
+            shown.forget(number);
+            if decision.is_err() {
+                return Some(Err(Outside::UnprovenStuffing));
             }
-        };
+        }
         Some(Ok(Sending {
-            length: stuffing.or(ending.without_end_code),
-            stuffing: stuffing.is_some(),
+            length: ending.without_end_code,
+            read_as_stuffing: ending.zeros.is_some(),
             rests_on_closed_gop: ending.rests_on_closed_gop,
         }))
     }
@@ -374,8 +498,7 @@ mod tests {
         self, B, I, P, RATE_25, mpeg1_headers, mpeg1_picture, mpeg2_headers, mpeg2_picture,
     };
 
-    /// `picture_rate` codes of 2.4.3.2.
-    const RATE_24_CODE: u8 = 2;
+    /// `frame_rate_code` codes of M2 table 6-4.
     const RATE_25_CODE: u8 = 3;
     const RATE_29_97_CODE: u8 = 4;
 
@@ -394,22 +517,22 @@ mod tests {
         }
     }
 
-    /// What an MPEG-1 packet with one picture holds, with stuffing after it or not.
-    fn picture(reference: u16, coding_type: CodingType, stuffed: bool) -> PacketFacts {
+    /// What a packet with one picture holds, with zero bytes to decide after it or not.
+    fn picture(reference: u16, coding_type: CodingType, zeros_to_prove: bool) -> PacketFacts {
         PacketFacts {
-            mpeg2: false,
             rate: None,
             group: None,
             reference,
             coding_type,
-            without_stuffing: stuffed.then_some(14),
+            zeros_to_prove,
+            repeats: false,
             end_code: false,
             rests_on_closed_gop: false,
         }
     }
 
     /// The packets of a group: a sequence header with the rate code `rate` and the group header
-    /// `header` before its first picture, a picture per reference, and stuffing after the
+    /// `header` before its first picture, a picture per reference, and zero bytes after the
     /// pictures `stuffed` names. A picture is a B picture when a picture before it has a higher
     /// reference, as an encoder codes them, and an I or P picture otherwise.
     fn packets(
@@ -436,20 +559,21 @@ mod tests {
         packets
     }
 
-    /// What is decided for the first stuffed packet of a stream.
+    /// What is decided for the first packet with zero bytes of a stream, once the stream has
+    /// ended.
     fn decision(packets: &[PacketFacts]) -> Result<(), Unproven> {
-        let mut groups = Groups::default();
-        let stuffed: Vec<Stuffed> = packets
+        let mut shown = Shown::default();
+        let stuffed: Vec<u64> = packets
             .iter()
-            .filter_map(|packet| groups.read(packet))
+            .filter_map(|packet| shown.read(packet))
             .collect();
-        groups.end();
-        groups
+        shown.end();
+        shown
             .decision(stuffed[0])
             .expect("a decision at the end of the stream")
     }
 
-    /// A first group of pictures from `first` at 25 pictures per second, with stuffing after
+    /// A first group of pictures from `first` at 25 pictures per second, with zero bytes after
     /// the picture `stuffed`, and a second group from `second`. A sequence header starts each.
     fn two_groups(
         first: GroupHeader,
@@ -465,32 +589,41 @@ mod tests {
     }
 
     #[test]
-    fn stuffing_in_a_group_that_the_next_group_confirms_is_left_out() {
+    fn zero_bytes_are_stuffing_once_a_picture_coded_after_them_is_shown_in_its_place() {
+        // I0 P2 B1 with zero bytes after the P picture. The B picture is shown right after the
+        // I picture, as its reference says, so nothing is missing between them.
         let all = two_groups(at(0, 0), &[0, 2, 1], 2, at(0, 3));
-        let mut groups = Groups::default();
-        let stuffed: Vec<Option<Stuffed>> = all.iter().map(|packet| groups.read(packet)).collect();
-        let first = stuffed[1].expect("the second packet has stuffing");
-        assert_eq!(first.length, 14);
-        assert_eq!([stuffed[0], stuffed[2], stuffed[3]], [None; 3]);
-        // The second group's header decides the first group.
-        assert_eq!(groups.decision(first), Some(Ok(())));
-        // Stuffing after the last picture of the group, as in the clip of issue 38.
-        assert_eq!(
-            decision(&two_groups(at(0, 0), &[0, 2, 1], 1, at(0, 3))),
-            Ok(())
-        );
+        let mut shown = Shown::default();
+        assert_eq!(shown.read(&all[0]), None);
+        assert_eq!(shown.read(&all[1]), Some(1));
+        assert_eq!(shown.decision(1), None);
+        assert_eq!(shown.read(&all[2]), None);
+        assert_eq!(shown.decision(1), Some(Ok(())));
     }
 
     #[test]
-    fn a_group_is_decided_only_when_it_ends() {
-        let all = two_groups(at(0, 0), &[0, 2, 1], 0, at(0, 3));
-        let mut groups = Groups::default();
-        let first = groups.read(&all[0]).expect("stuffing");
-        groups.read(&all[1]);
-        groups.read(&all[2]);
-        assert_eq!(groups.decision(first), None);
-        groups.read(&all[3]);
-        assert_eq!(groups.decision(first), Some(Ok(())));
+    fn zero_bytes_after_i_and_p_pictures_are_decided_two_pictures_later() {
+        // P pictures only: each is shown when the next one comes.
+        let all = packets(Some(RATE_25_CODE), Some(at(0, 0)), &[0, 1, 2, 3], &[0]);
+        let mut shown = Shown::default();
+        assert_eq!(shown.read(&all[0]), Some(0));
+        shown.read(&all[1]);
+        assert_eq!(shown.decision(0), None);
+        shown.read(&all[2]);
+        assert_eq!(shown.decision(0), Some(Ok(())));
+    }
+
+    #[test]
+    fn zero_bytes_after_the_last_picture_of_a_group_wait_for_the_next_group() {
+        // As in the clip of issue 38: the next group's time code counts the three pictures.
+        let all = two_groups(at(0, 0), &[0, 2, 1], 1, at(0, 3));
+        let mut shown = Shown::default();
+        shown.read(&all[0]);
+        shown.read(&all[1]);
+        assert_eq!(shown.read(&all[2]), Some(2));
+        assert_eq!(shown.decision(2), None);
+        shown.read(&all[3]);
+        assert_eq!(shown.decision(2), Some(Ok(())));
     }
 
     #[test]
@@ -504,7 +637,7 @@ mod tests {
     }
 
     /// What is decided for a first group from 00:00:00:00 at 25 pictures per second with the
-    /// given pictures, stuffing after the first, and a next group `next` pictures on.
+    /// given pictures, zero bytes after the first, and a next group `next` pictures on.
     fn coded_group(pictures: &[(u16, CodingType)], next: u8) -> Result<(), Unproven> {
         let mut first: Vec<PacketFacts> = pictures
             .iter()
@@ -518,7 +651,7 @@ mod tests {
     }
 
     #[test]
-    fn temporal_references_in_the_order_the_pictures_are_shown_complete_a_group() {
+    fn temporal_references_in_the_order_the_pictures_are_shown_count_on() {
         // The second group of the fixture mpeg1.m1v, and a group of I and P pictures only.
         assert_eq!(
             coded_group(
@@ -549,10 +682,17 @@ mod tests {
     }
 
     #[test]
-    fn temporal_references_other_than_0_to_n_minus_1_show_a_missing_picture() {
-        for references in [&[0, 3, 1][..], &[0, 0, 1], &[1, 2, 3]] {
+    fn a_temporal_reference_that_does_not_follow_shows_a_missing_picture() {
+        // The references of a group and the picture with the zero bytes. The first picture
+        // shown after a group header has the reference 0.
+        for (references, stuffed) in [
+            (&[0, 3, 1][..], 1),
+            (&[0, 0, 1], 0),
+            (&[1, 2, 3], 1),
+            (&[0, 2, 3], 0),
+        ] {
             assert_eq!(
-                decision(&two_groups(at(0, 0), references, references[2], at(0, 3))),
+                decision(&two_groups(at(0, 0), references, stuffed, at(0, 3))),
                 Err(Unproven::References),
                 "{references:?}"
             );
@@ -560,89 +700,231 @@ mod tests {
     }
 
     #[test]
-    fn a_group_longer_than_temporal_references_can_number_is_not_complete() {
-        let references: Vec<u16> = (0..1024).collect();
-        let mut groups = Groups::default();
-        let mut all = packets(Some(RATE_25_CODE), Some(at(0, 0)), &references, &[0]);
-        let first = groups.read(&all.remove(0)).expect("stuffing");
-        for packet in &all {
-            groups.read(packet);
-        }
-        // 1,024 pictures can still be complete.
-        assert_eq!(groups.decision(first), None);
-        groups.read(&picture(0, Intra, false));
-        assert_eq!(groups.decision(first), Some(Err(Unproven::References)));
+    fn a_picture_missing_after_the_zero_bytes_were_decided_does_not_undo_them() {
+        // I0 P2 B1 P5 B4 with zero bytes after the first P picture: B1 decides them. The B
+        // picture missing later stands after other bytes.
+        let all = packets(Some(RATE_25_CODE), Some(at(0, 0)), &[0, 2, 1, 5, 4], &[2]);
+        assert_eq!(decision(&all), Ok(()));
     }
 
     #[test]
-    fn a_drop_frame_time_code_proves_nothing() {
-        let dropping = |pictures| GroupHeader {
+    fn a_drop_frame_time_code_leaves_out_two_numbers_a_minute() {
+        let dropping = |minutes, seconds, pictures| GroupHeader {
             drop_frame: true,
-            ..at(0, pictures)
+            minutes,
+            ..at(seconds, pictures)
         };
-        let groups = |first, second| {
+        let two = |first, second| {
             [
                 packets(Some(RATE_29_97_CODE), Some(first), &[0, 1], &[1]),
                 packets(Some(RATE_29_97_CODE), Some(second), &[0], &[]),
             ]
             .concat()
         };
-        assert_eq!(decision(&groups(at(0, 0), at(0, 2))), Ok(()));
+        // 00:00:59:28 and two pictures: the numbers 0 and 1 of minute 1 do not exist.
         assert_eq!(
-            decision(&groups(dropping(0), at(0, 2))),
-            Err(Unproven::NoCount)
+            decision(&two(dropping(0, 59, 28), dropping(1, 0, 2))),
+            Ok(())
         );
         assert_eq!(
-            decision(&groups(at(0, 0), dropping(2))),
-            Err(Unproven::NextNotCounted)
+            decision(&two(dropping(0, 59, 28), dropping(1, 0, 3))),
+            Err(Unproven::TimeCode)
+        );
+        // Minute 10 keeps them.
+        assert_eq!(
+            decision(&two(dropping(9, 59, 28), dropping(10, 0, 0))),
+            Ok(())
+        );
+        assert_eq!(
+            decision(&two(dropping(9, 59, 28), dropping(10, 0, 2))),
+            Err(Unproven::TimeCode)
+        );
+    }
+
+    /// What is decided for zero bytes after the last picture of a group whose time code the next
+    /// group's cannot count, when the next group codes `next`.
+    fn before_a_group(next: &[(u16, CodingType)]) -> Result<(), Unproven> {
+        let mut second: Vec<PacketFacts> = next
+            .iter()
+            .map(|&(reference, coding_type)| picture(reference, coding_type, false))
+            .collect();
+        second[0].rate = Some(RATE_25_CODE);
+        second[0].group = Some(at(7, 3));
+        let first = packets(Some(RATE_25_CODE), Some(at(7, 3)), &[0, 1], &[1]);
+        decision(&[first, second].concat())
+    }
+
+    #[test]
+    fn where_the_time_code_cannot_say_the_next_group_must_show_its_i_picture_first() {
+        assert_eq!(before_a_group(&[(0, Intra)]), Ok(()));
+        assert_eq!(
+            before_a_group(&[(0, Intra), (2, Predicted), (1, Bidirectional)]),
+            Ok(())
+        );
+        // A B picture shown before the I picture predicts from the group before, where a
+        // picture may be missing.
+        assert_eq!(
+            before_a_group(&[(1, Intra), (0, Bidirectional)]),
+            Err(Unproven::TimeCode)
+        );
+        // The I picture is shown first and has another reference than 0.
+        assert_eq!(
+            before_a_group(&[(1, Intra), (2, Predicted)]),
+            Err(Unproven::References)
         );
     }
 
     #[test]
-    fn a_broken_link_proves_nothing() {
+    fn whatever_keeps_the_time_code_from_counting_a_b_picture_shown_first_is_not_proven() {
+        let broken_link = GroupHeader {
+            broken_link: true,
+            ..at(0, 2)
+        };
+        // The headers of the two groups, and whether a picture of the first repeats a field.
+        for (first, second, repeats) in [
+            // The next group sets `broken_link`.
+            (at(0, 0), broken_link, false),
+            // A picture of the group repeats a field.
+            (at(0, 0), at(0, 2), true),
+            // A picture number that 25 pictures per second do not have.
+            (at(0, 0), at(0, 25), false),
+        ] {
+            let decided = |next: &[(u16, CodingType)]| {
+                let mut all = packets(Some(RATE_25_CODE), Some(first), &[0, 1], &[1]);
+                all[0].repeats = repeats;
+                all.extend(
+                    next.iter()
+                        .map(|&(reference, coding_type)| picture(reference, coding_type, false)),
+                );
+                all[2].rate = Some(RATE_25_CODE);
+                all[2].group = Some(second);
+                decision(&all)
+            };
+            assert_eq!(decided(&[(0, Intra)]), Ok(()), "{second:?}");
+            assert_eq!(
+                decided(&[(1, Intra), (0, Bidirectional)]),
+                Err(Unproven::TimeCode),
+                "{second:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn zero_bytes_inside_an_open_group_do_not_rest_on_the_group_before() {
+        // The time code stands still. The zero bytes follow the I picture of the second group,
+        // whose B picture is shown before it.
+        let mut all = [
+            packets(Some(RATE_25_CODE), Some(at(7, 3)), &[0, 1], &[]),
+            packets(Some(RATE_25_CODE), Some(at(7, 3)), &[1, 0, 2], &[1]),
+        ]
+        .concat();
+        assert_eq!(decision(&all), Ok(()));
+        // With zero bytes before the group as well, those are not shown to be stuffing.
+        all[1].zeros_to_prove = true;
+        assert_eq!(decision(&all), Err(Unproven::TimeCode));
+    }
+
+    #[test]
+    fn a_time_code_that_cannot_be_counted_is_not_held_against_the_zero_bytes() {
+        let two = |rate, first, second| {
+            [
+                packets(Some(rate), Some(first), &[0, 1], &[1]),
+                packets(Some(rate), Some(second), &[0], &[]),
+            ]
+            .concat()
+        };
+        let dropping = |minutes, seconds, pictures| GroupHeader {
+            drop_frame: true,
+            minutes,
+            ..at(seconds, pictures)
+        };
+        // Counted, the next group would be one picture off each time.
+        assert_eq!(
+            decision(&two(RATE_25_CODE, at(0, 0), at(0, 3))),
+            Err(Unproven::TimeCode)
+        );
+        for (rate, first, second) in [
+            // The drop-frame flag at 25 pictures per second, which has no such count.
+            (RATE_25_CODE, dropping(0, 0, 0), dropping(0, 0, 3)),
+            // One time code with the flag and one without.
+            (RATE_29_97_CODE, at(0, 0), dropping(0, 0, 3)),
+            // A drop-frame time code with a number it leaves out.
+            (RATE_29_97_CODE, dropping(0, 59, 28), dropping(1, 0, 1)),
+            // A picture number the rate does not have, and a second past 59.
+            (RATE_25_CODE, at(0, 0), at(0, 25)),
+            (RATE_25_CODE, at(0, 0), at(60, 3)),
+        ] {
+            assert_eq!(decision(&two(rate, first, second)), Ok(()), "{second:?}");
+        }
+    }
+
+    #[test]
+    fn a_time_code_that_stands_still_is_not_held_against_the_zero_bytes() {
+        assert_eq!(
+            decision(&two_groups(at(7, 3), &[0, 2, 1], 1, at(7, 3))),
+            Ok(())
+        );
+    }
+
+    #[test]
+    fn a_next_group_with_a_broken_link_is_not_counted_and_this_one_still_counts() {
         let broken = |pictures| GroupHeader {
             broken_link: true,
             ..at(0, pictures)
         };
         assert_eq!(
-            decision(&two_groups(broken(0), &[0, 2, 1], 1, at(0, 3))),
-            Err(Unproven::NoCount)
+            decision(&two_groups(at(0, 0), &[0, 2, 1], 1, broken(9))),
+            Ok(())
         );
         assert_eq!(
-            decision(&two_groups(at(0, 0), &[0, 2, 1], 1, broken(3))),
-            Err(Unproven::NextNotCounted)
+            decision(&two_groups(broken(0), &[0, 2, 1], 1, at(0, 4))),
+            Err(Unproven::TimeCode)
+        );
+        assert_eq!(
+            decision(&two_groups(broken(0), &[0, 2, 1], 1, at(0, 3))),
+            Ok(())
         );
     }
 
     #[test]
-    fn a_time_code_counts_29_97_pictures_per_second_as_30() {
-        let all = [
-            packets(Some(RATE_29_97_CODE), Some(at(0, 29)), &[0], &[0]),
-            packets(Some(RATE_29_97_CODE), Some(at(1, 0)), &[0], &[]),
-        ]
-        .concat();
+    fn a_group_with_a_repeated_field_is_not_counted_by_the_time_code() {
+        let mut all = two_groups(at(0, 0), &[0, 2, 1], 1, at(0, 4));
+        assert_eq!(decision(&all), Err(Unproven::TimeCode));
+        all[1].repeats = true;
         assert_eq!(decision(&all), Ok(()));
     }
 
     #[test]
-    fn a_rate_that_changes_between_groups_proves_nothing() {
-        // 24 pictures at 25 per second end at 00:00:00:24, and at 24 per second at 00:00:01:00.
-        let references: Vec<u16> = (0..24).collect();
-        for (rate, next, expected) in [
-            (RATE_25_CODE, at(0, 24), Ok(())),
-            (RATE_24_CODE, at(1, 0), Err(Unproven::NextNotCounted)),
-        ] {
-            let all = [
-                packets(Some(RATE_25_CODE), Some(at(0, 0)), &references, &[23]),
-                packets(Some(rate), Some(next), &[0], &[]),
+    fn a_time_code_counts_29_97_pictures_per_second_as_30() {
+        let two = |next| {
+            [
+                packets(Some(RATE_29_97_CODE), Some(at(0, 29)), &[0], &[0]),
+                packets(Some(RATE_29_97_CODE), Some(next), &[0], &[]),
             ]
-            .concat();
-            assert_eq!(decision(&all), expected);
-        }
+            .concat()
+        };
+        assert_eq!(decision(&two(at(1, 0))), Ok(()));
+        assert_eq!(decision(&two(at(1, 1))), Err(Unproven::TimeCode));
     }
 
     #[test]
-    fn stuffing_proves_nothing_unless_a_picture_or_a_sequence_header_follows_it() {
+    fn a_time_code_counts_on_past_midnight() {
+        // Two pictures after 23:59:59:23 at 25 pictures per second is 00:00:00:00 of the next
+        // day.
+        let late = GroupHeader {
+            hours: 23,
+            minutes: 59,
+            ..at(59, 23)
+        };
+        assert_eq!(decision(&two_groups(late, &[0, 1], 1, at(0, 0))), Ok(()));
+        assert_eq!(
+            decision(&two_groups(late, &[0, 1], 1, at(0, 1))),
+            Err(Unproven::TimeCode)
+        );
+    }
+
+    #[test]
+    fn zero_bytes_prove_nothing_unless_a_picture_or_a_sequence_header_follows_them() {
         // Zeros there may stand where a sequence header was; a picture or a sequence header
         // after them shows that none was.
         for (rate, expected) in [
@@ -656,89 +938,175 @@ mod tests {
             .concat();
             assert_eq!(decision(&all), expected, "{rate:?}");
         }
-    }
-
-    #[test]
-    fn a_picture_outside_a_group_proves_nothing() {
+        // Zero bytes earlier in the group are not before the group header.
         let all = [
-            packets(Some(RATE_25_CODE), None, &[0], &[0]),
-            packets(Some(RATE_25_CODE), Some(at(0, 1)), &[0], &[]),
+            packets(Some(RATE_25_CODE), Some(at(0, 0)), &[0, 2, 1], &[2]),
+            packets(None, Some(at(0, 3)), &[0], &[]),
         ]
         .concat();
-        assert_eq!(decision(&all), Err(Unproven::NoCount));
+        assert_eq!(decision(&all), Ok(()));
     }
 
     #[test]
-    fn stuffing_in_the_last_group_proves_nothing() {
-        assert_eq!(
+    fn zero_bytes_in_the_last_group_rest_on_the_temporal_references() {
+        let last = |references: &[u16], stuffed| {
             decision(&packets(
                 Some(RATE_25_CODE),
                 Some(at(0, 0)),
-                &[0, 2, 1],
-                &[2]
-            )),
-            Err(Unproven::LastGroup)
-        );
+                references,
+                &[stuffed],
+            ))
+        };
+        // Nothing after the last picture of a stream counts it, as in a file that ends earlier.
+        assert_eq!(last(&[0, 2, 1], 1), Ok(()));
+        assert_eq!(last(&[0, 2, 1], 2), Ok(()));
+        assert_eq!(last(&[0], 0), Ok(()));
+        // I0 P3 B1: the picture B2 is missing after the zero bytes.
+        assert_eq!(last(&[0, 3, 1], 1), Err(Unproven::References));
     }
 
     #[test]
-    fn a_time_code_that_wraps_proves_nothing() {
-        // Two pictures after 23:59:59:23 at 25 pictures per second is 00:00:00:00 of the next
-        // day.
-        let late = |hours| GroupHeader {
-            hours,
-            minutes: 59,
-            ..at(59, 23)
+    fn pictures_without_a_group_header_count_on_from_their_first() {
+        // An MPEG-2 sequence needs no group header, M2 6.2.2. Its temporal references go on
+        // modulo 1,024. An I picture and P pictures, with zero bytes after the first.
+        let run = |references: &[u16]| {
+            let pictures: Vec<(u16, CodingType)> = references
+                .iter()
+                .enumerate()
+                .map(|(at, &reference)| (reference, if at == 0 { Intra } else { Predicted }))
+                .collect();
+            without_a_group_header(&pictures)
         };
-        let next = |hours| GroupHeader { hours, ..at(0, 0) };
+        assert_eq!(run(&[5, 6, 7]), Ok(()));
+        assert_eq!(run(&[1022, 1023, 0, 1]), Ok(()));
+        assert_eq!(run(&[5, 7, 8]), Err(Unproven::References));
+        assert_eq!(run(&[1023, 1, 2]), Err(Unproven::References));
+    }
+
+    /// What is decided for zero bytes after the first picture of an MPEG-2 stream without a
+    /// group header that codes `pictures`.
+    fn without_a_group_header(pictures: &[(u16, CodingType)]) -> Result<(), Unproven> {
+        let mut all: Vec<PacketFacts> = pictures
+            .iter()
+            .enumerate()
+            .map(|(at, &(reference, coding_type))| picture(reference, coding_type, at == 0))
+            .collect();
+        all[0].rate = Some(RATE_25_CODE);
+        decision(&all)
+    }
+
+    #[test]
+    fn b_pictures_shown_before_the_first_i_picture_decide_nothing_until_it_is_shown() {
+        // I2 B0 B1 P5: the B pictures come before the I picture, as their references say.
         assert_eq!(
-            decision(&two_groups(late(23), &[0, 1], 1, next(0))),
-            Err(Unproven::TimeCode)
-        );
-        // An hour earlier, the same count works.
-        assert_eq!(
-            decision(&two_groups(late(22), &[0, 1], 1, next(23))),
+            without_a_group_header(&[
+                (2, Intra),
+                (0, Bidirectional),
+                (1, Bidirectional),
+                (5, Predicted)
+            ]),
             Ok(())
         );
+        // I0 P3 B1 B2 P6 with the first P picture overwritten with zeros: the B pictures count
+        // on among themselves, and the I picture shown after them does not follow.
+        assert_eq!(
+            without_a_group_header(&[
+                (0, Intra),
+                (1, Bidirectional),
+                (2, Bidirectional),
+                (6, Predicted)
+            ]),
+            Err(Unproven::References)
+        );
     }
 
     #[test]
-    fn a_group_without_stuffing_is_not_decided() {
-        let dropping = GroupHeader {
-            drop_frame: true,
-            ..at(0, 0)
-        };
-        let mut groups = Groups::default();
+    fn zero_bytes_that_stay_undecided_for_1024_packets_are_not_stuffing() {
+        let mut shown = Shown::default();
+        let mut first = picture(0, Intra, true);
+        first.rate = Some(RATE_25_CODE);
+        assert_eq!(shown.read(&first), Some(0));
+        // B pictures without a group header, shown before the I picture.
+        for reference in 1..=1023 {
+            shown.read(&picture(reference, Bidirectional, false));
+            assert_eq!(shown.decision(0), None, "{reference}");
+        }
+        shown.read(&picture(0, Bidirectional, false));
+        assert_eq!(shown.decision(0), Some(Err(Unproven::Held)));
+    }
+
+    #[test]
+    fn a_sequence_header_without_a_group_header_does_not_start_the_count_again() {
+        let mut all = [
+            packets(Some(RATE_25_CODE), Some(at(0, 0)), &[0, 1], &[1]),
+            packets(Some(RATE_25_CODE), None, &[2, 3], &[]),
+            packets(Some(RATE_25_CODE), Some(at(0, 4)), &[0], &[]),
+        ]
+        .concat();
+        assert_eq!(decision(&all), Ok(()));
+        // The group has four pictures, and the next time code counts three.
+        all[4].group = Some(at(0, 3));
+        all[2].zeros_to_prove = true;
+        all[3].zeros_to_prove = true;
+        let mut shown = Shown::default();
+        let stuffed: Vec<u64> = all.iter().filter_map(|packet| shown.read(packet)).collect();
+        assert_eq!(stuffed, [1, 2, 3]);
+        assert_eq!(shown.decision(1), Some(Ok(())));
+        assert_eq!(shown.decision(3), Some(Err(Unproven::TimeCode)));
+    }
+
+    #[test]
+    fn a_sequence_end_code_ends_the_count_as_the_end_of_the_stream_does() {
+        let mut first = packets(Some(RATE_25_CODE), Some(at(0, 0)), &[0, 2, 1], &[1]);
+        first[2].end_code = true;
+        // The time code after the code belongs to another sequence, here one picture off.
+        let all = [
+            first.clone(),
+            packets(Some(RATE_25_CODE), Some(at(0, 4)), &[0], &[]),
+        ]
+        .concat();
+        let mut shown = Shown::default();
+        shown.read(&all[0]);
+        shown.read(&all[1]);
+        // Decided with the packet: the code is in it.
+        assert_eq!(shown.read(&all[2]), Some(2));
+        assert_eq!(shown.decision(2), Some(Ok(())));
+        // Zero bytes before the code, with the picture B2 missing there.
+        let mut cut = packets(Some(RATE_25_CODE), Some(at(0, 0)), &[0, 3, 1], &[1]);
+        cut[2].end_code = true;
+        assert_eq!(decision(&cut), Err(Unproven::References));
+        // An MPEG-2 sequence after the code starts where it likes.
+        let second = packets(Some(RATE_25_CODE), None, &[7, 8], &[7]);
+        let mut shown = Shown::default();
+        for packet in &first {
+            shown.read(packet);
+        }
+        assert_eq!(shown.read(&second[0]), Some(3));
+        shown.read(&second[1]);
+        shown.end();
+        assert_eq!(shown.decision(3), Some(Ok(())));
+    }
+
+    #[test]
+    fn a_stream_without_zero_bytes_is_not_decided() {
+        let mut shown = Shown::default();
         for packet in [
-            packets(Some(RATE_25_CODE), Some(dropping), &[3, 3], &[]),
-            packets(None, Some(at(0, 0)), &[0], &[]),
+            packets(Some(RATE_25_CODE), Some(at(0, 0)), &[3, 3], &[]),
+            packets(None, Some(at(0, 9)), &[0], &[]),
         ]
         .concat()
         {
-            assert_eq!(groups.read(&packet), None);
+            assert_eq!(shown.read(&packet), None);
         }
-        groups.end();
-        assert!(groups.decided.is_empty());
+        shown.end();
+        assert!(shown.decided.is_empty());
     }
 
-    #[test]
-    fn zero_bytes_in_an_mpeg_2_stream_are_not_shown_to_be_stuffing() {
-        let mut all = two_groups(at(0, 0), &[0, 2, 1], 2, at(0, 3));
-        for packet in &mut all {
-            packet.mpeg2 = true;
-        }
-        let mut groups = Groups::default();
-        groups.read(&all[0]);
-        let stuffed = groups.read(&all[1]).expect("stuffing");
-        // Decided at once: no later packet can change it.
-        assert_eq!(groups.decision(stuffed), Some(Err(Unproven::Mpeg2)));
-    }
-
-    /// Zero bytes enough to be left out.
+    /// The fewest zero bytes that need to be shown to be stuffing.
     const STUFFING: [u8; 4] = [0; 4];
 
     /// The packets of two groups of an MPEG-1 stream at 25 pictures per second: I, P and B
-    /// pictures with the references 0, 2 and 1 in a group at 00:00:00:00, with stuffing after
+    /// pictures with the references 0, 2 and 1 in a group at 00:00:00:00, with zero bytes after
     /// the B picture, and an I picture in a group `next` pictures later.
     fn stream(next: u32) -> Vec<Vec<u8>> {
         vec![
@@ -757,15 +1125,21 @@ mod tests {
         ]
     }
 
-    /// A packet sent whole.
+    /// A packet sent whole, with no zero bytes to decide.
     const WHOLE: Sending = Sending {
         length: None,
-        stuffing: false,
+        read_as_stuffing: false,
         rests_on_closed_gop: false,
     };
 
+    /// A packet sent whole whose zero bytes are stuffing.
+    const STUFFED: Sending = Sending {
+        read_as_stuffing: true,
+        ..WHOLE
+    };
+
     #[test]
-    fn a_held_packet_waits_for_its_group_and_the_packets_after_it_wait_behind_it() {
+    fn a_held_packet_waits_until_its_zero_bytes_are_decided_and_the_packets_after_it_wait_too() {
         let all = stream(3);
         let mut held = HeldPackets::mpeg(&[]);
         held.hold(all[0].clone());
@@ -775,24 +1149,13 @@ mod tests {
         assert_eq!(held.release(), Some((all[1].clone(), Ok(WHOLE))));
         assert_eq!(held.release(), None);
         held.hold(all[3].clone());
-        // A picture header of 9 bytes, two slices of 6 and the byte after the last set bit.
-        assert_eq!(
-            held.release(),
-            Some((
-                all[2].clone(),
-                Ok(Sending {
-                    length: Some(22),
-                    stuffing: true,
-                    rests_on_closed_gop: false,
-                })
-            ))
-        );
+        assert_eq!(held.release(), Some((all[2].clone(), Ok(STUFFED))));
         assert_eq!(held.release(), Some((all[3].clone(), Ok(WHOLE))));
         assert!(held.is_empty());
     }
 
     #[test]
-    fn a_held_packet_whose_group_is_not_shown_complete_is_refused() {
+    fn a_held_packet_whose_zero_bytes_are_not_shown_to_be_stuffing_is_refused() {
         let all = stream(4);
         let mut held = HeldPackets::mpeg(&[]);
         for packet in &all {
@@ -811,7 +1174,7 @@ mod tests {
     }
 
     #[test]
-    fn stuffing_in_the_last_group_is_refused_when_the_stream_ends() {
+    fn zero_bytes_after_the_last_picture_of_a_stream_are_decided_when_it_ends() {
         let all = &stream(3)[..3];
         let mut held = HeldPackets::mpeg(&[]);
         for packet in all {
@@ -821,22 +1184,42 @@ mod tests {
         assert_eq!(held.release(), Some((all[1].clone(), Ok(WHOLE))));
         assert_eq!(held.release(), None);
         held.end();
-        assert_eq!(
-            held.release(),
-            Some((all[2].clone(), Err(Outside::UnprovenStuffing)))
-        );
+        assert_eq!(held.release(), Some((all[2].clone(), Ok(STUFFED))));
         assert_eq!(held.release(), None);
     }
 
     #[test]
-    fn zero_bytes_in_an_mpeg_2_stream_are_refused_without_waiting() {
-        let first = [mpeg2_headers(), mpeg2_picture(0, I), STUFFING.to_vec()].concat();
+    fn zero_bytes_in_an_mpeg_2_stream_are_held_to_the_same_rule() {
+        let all = [
+            [mpeg2_headers(), mpeg2_picture(0, I), STUFFING.to_vec()].concat(),
+            mpeg2_picture(2, P),
+            mpeg2_picture(1, B),
+        ];
         let mut held = HeldPackets::mpeg(&[]);
-        held.hold(first.clone());
+        held.hold(all[0].clone());
+        held.hold(all[1].clone());
+        assert_eq!(held.release(), None);
+        held.hold(all[2].clone());
+        assert_eq!(held.release(), Some((all[0].clone(), Ok(STUFFED))));
+        // The same stream without its P picture. The B picture decides nothing before the I
+        // picture is shown, which the end of the stream does.
+        let mut held = HeldPackets::mpeg(&[]);
+        held.hold(all[0].clone());
+        held.hold(all[2].clone());
+        assert_eq!(held.release(), None);
+        held.end();
         assert_eq!(
             held.release(),
-            Some((first, Err(Outside::UnprovenStuffing)))
+            Some((all[0].clone(), Err(Outside::UnprovenStuffing)))
         );
+    }
+
+    #[test]
+    fn fewer_zero_bytes_than_an_element_has_hold_nothing_back() {
+        let first = [mpeg2_headers(), mpeg2_picture(0, I), vec![0; 3]].concat();
+        let mut held = HeldPackets::mpeg(&[]);
+        held.hold(first.clone());
+        assert_eq!(held.release(), Some((first, Ok(WHOLE))));
     }
 
     #[test]
@@ -860,6 +1243,25 @@ mod tests {
     }
 
     #[test]
+    fn a_packet_outside_the_set_ends_the_wait_for_the_zero_bytes_before_it() {
+        // A stream that stops inside a picture, as a recording cut short does: the picture
+        // lacks its second slice. The zero bytes of the packet before wait for a picture that
+        // is never read, and the file is refused for the cut, at the packet that has it.
+        let first = [mpeg2_headers(), mpeg2_picture(0, I), STUFFING.to_vec()].concat();
+        let whole = mpeg2_picture(1, P);
+        let cut = whole[..whole.len() - 6].to_vec();
+        let mut held = HeldPackets::mpeg(&[]);
+        held.hold(first);
+        assert_eq!(held.release(), None);
+        held.hold(cut.clone());
+        assert_eq!(
+            held.release(),
+            Some((cut, Err(Outside::LastRowWithoutASlice)))
+        );
+        assert!(held.is_empty());
+    }
+
+    #[test]
     fn a_sequence_end_code_is_left_out() {
         let first = [
             mpeg2_headers(),
@@ -869,15 +1271,17 @@ mod tests {
         .concat();
         let mut held = HeldPackets::mpeg(&[]);
         held.hold(first.clone());
-        // Decided at once: what follows the code is read when it comes.
+        // Decided at once: what follows the code is read when it comes. The packet is 55 bytes
+        // long: a sequence header of 12, a sequence extension of 10, a picture header of 8, a
+        // picture coding extension of 9, two slices of 6 and the code of 4. It is sent without
+        // the code.
         assert_eq!(
             held.release(),
             Some((
                 first.clone(),
                 Ok(Sending {
-                    length: Some(first.len() - 4),
-                    stuffing: false,
-                    rests_on_closed_gop: false,
+                    length: Some(51),
+                    ..WHOLE
                 })
             ))
         );
@@ -890,40 +1294,27 @@ mod tests {
     }
 
     #[test]
-    fn zero_stuffing_before_a_sequence_end_code_needs_its_group_shown_complete() {
-        let ended = |next| {
-            let mut all = stream(next);
-            all[2].extend(SEQUENCE_END_CODE);
-            all
-        };
-        let last_of_the_first_group = |all: Vec<Vec<u8>>| {
-            let mut held = HeldPackets::mpeg(&[]);
-            for packet in all {
-                held.hold(packet);
-            }
-            held.end();
-            std::iter::from_fn(|| held.release())
-                .nth(2)
-                .expect("a third packet")
-                .1
-        };
-        // The stuffing and the code after it are both left out.
+    fn zero_bytes_before_a_sequence_end_code_are_decided_with_their_packet() {
+        let mut all = stream(4);
+        all[2].extend(SEQUENCE_END_CODE);
+        let mut held = HeldPackets::mpeg(&[]);
+        for packet in &all[..3] {
+            held.hold(packet.clone());
+        }
+        let last = std::iter::from_fn(|| held.release())
+            .nth(2)
+            .expect("a third packet");
+        // The code is left out, and the zero bytes before it stay: a picture header of 9 bytes,
+        // two slices of 6 and 4 zero bytes.
         assert_eq!(
-            last_of_the_first_group(ended(3)),
-            Ok(Sending {
-                length: Some(22),
-                stuffing: true,
-                rests_on_closed_gop: false,
-            })
-        );
-        assert_eq!(
-            last_of_the_first_group(ended(4)),
-            Err(Outside::UnprovenStuffing)
-        );
-        // At the end of the stream no group follows.
-        assert_eq!(
-            last_of_the_first_group(ended(3)[..3].to_vec()),
-            Err(Outside::UnprovenStuffing)
+            last,
+            (
+                all[2].clone(),
+                Ok(Sending {
+                    length: Some(25),
+                    ..STUFFED
+                })
+            )
         );
     }
 

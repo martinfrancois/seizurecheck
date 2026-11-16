@@ -31,7 +31,7 @@ use psecheck_core::frame::FieldOrder;
 
 use crate::colour::{Tag, Tags};
 use crate::h264::FrameNumbers;
-use crate::info::{LeftOutStuffing, Rational};
+use crate::info::{Rational, ZeroStuffing};
 use crate::mpeg_start_codes::{self, NotFound, Sent};
 use crate::mpeg_video::{Outside, tag_decoded_another_way};
 use crate::stuffing::HeldPackets;
@@ -88,8 +88,10 @@ const ERROR_DETECTION_OPTION: &str = "err_detect";
 /// `docs/adr/0080-an-error-in-ffmpegs-log-ends-the-decoding.md`.
 const ERROR_DETECTION: &str = "+crccheck+bitstream+buffer";
 
-/// What the MPEG-1 and MPEG-2 video decoder checks on top of [`ERROR_DETECTION`]. With
-/// `explode` the decoder fails a packet whose picture has a macroblock that no
+/// What the MPEG-1 and MPEG-2 video decoder checks in another way than [`ERROR_DETECTION`]. It
+/// is added to that string: `-bitstream` takes the check out again.
+///
+/// With `explode` the decoder fails a packet whose picture has a macroblock that no
 /// slice decoded (`decode_chunks` in `libavcodec/mpeg12dec.c`). Without it the decoder fills
 /// such macroblocks in, and it does so without an error in its log where the last macroblock
 /// row of an MPEG-2 picture with an odd number of rows is missing, in a field picture, and
@@ -97,7 +99,15 @@ const ERROR_DETECTION: &str = "+crccheck+bitstream+buffer";
 /// `ff_er_add_slice` in `libavcodec/error_resilience.c`). psecheck refuses these layouts before
 /// FFmpeg reads them, so the switch is a second check behind its own. Why:
 /// `docs/adr/0186-mpeg-video-gets-a-verdict-only-inside-a-set-psecheck-reads-itself.md`.
-const MPEG_VIDEO_ERROR_DETECTION: &str = "+explode";
+///
+/// `compliant` stands where the other decoders have `bitstream`. This decoder reads `bitstream`
+/// in five places, and in four of them `compliant` does the same: an `f_code` of 0 in a picture
+/// header and a size or an aspect ratio of 0 in a sequence header. The fifth fails a picture
+/// with more than 8 bits after its last macroblock, which the zero stuffing of a stream at a
+/// constant bit rate always has. FFmpeg still fails a picture whose next 23 bits are not zero,
+/// and psecheck reads the bytes after them itself. Why:
+/// `docs/adr/0183-zero-stuffing-is-judged-by-the-order-the-pictures-are-shown-in.md`.
+const MPEG_VIDEO_ERROR_DETECTION: &str = "-bitstream+compliant+explode";
 
 /// Bits of [`Layout::flags`], as FFmpeg defines them.
 pub(crate) mod flag {
@@ -383,11 +393,11 @@ pub(crate) struct Source {
     packets_without_data: u64,
     /// How the packets of this codec are read beyond FFmpeg's own checks.
     packet_rule: PacketRule,
-    /// Packets read and not yet sent, which in an MPEG-1 stream wait until their group of
-    /// pictures shows whether zero bytes at their end are stuffing to leave out.
+    /// Packets read and not yet sent, which in an MPEG-1 or MPEG-2 stream wait until the
+    /// pictures after them show whether zero bytes at their end are stuffing.
     held: HeldPackets<Held>,
-    /// The pictures read without the zero stuffing after their last slice.
-    left_out_stuffing: Option<LeftOutStuffing>,
+    /// The pictures read with zero bytes after their last slice that psecheck took for stuffing.
+    zero_stuffing: Option<ZeroStuffing>,
     /// The B pictures sent that FFmpeg decodes without their forward reference because their
     /// group is marked `closed_gop`.
     closed_gop_pictures: u64,
@@ -461,7 +471,7 @@ impl Source {
             byte: None,
             packets_without_data: 0,
             packet_rule,
-            left_out_stuffing: None,
+            zero_stuffing: None,
             closed_gop_pictures: 0,
             held: if mpeg_video {
                 HeldPackets::mpeg(&configuration)
@@ -507,9 +517,9 @@ impl Source {
         self.packets_without_data
     }
 
-    /// The pictures read so far without the zero stuffing after their last slice.
-    pub(crate) fn left_out_stuffing(&self) -> Option<LeftOutStuffing> {
-        self.left_out_stuffing
+    /// The pictures read so far with zero bytes after their last slice taken for stuffing.
+    pub(crate) fn zero_stuffing(&self) -> Option<ZeroStuffing> {
+        self.zero_stuffing
     }
 
     /// The B pictures read so far that rest on the `closed_gop` flag of their group.
@@ -609,12 +619,12 @@ impl Source {
                 if let Some(length) = sending.length {
                     shorten(&mut held.packet, length).map_err(|error| self.failed(error))?;
                 }
-                if sending.stuffing {
-                    let left_out = self.left_out_stuffing.get_or_insert(LeftOutStuffing {
+                if sending.read_as_stuffing {
+                    let stuffing = self.zero_stuffing.get_or_insert(ZeroStuffing {
                         pictures: 0,
                         first_byte: held.byte,
                     });
-                    left_out.pictures += 1;
+                    stuffing.pictures += 1;
                 }
                 self.closed_gop_pictures += u64::from(sending.rests_on_closed_gop);
                 if let Some(start_codes) = self.start_codes.get_mut() {

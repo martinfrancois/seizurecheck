@@ -8,6 +8,14 @@ informed: [martinfrancois, Future maintainers and coding agents working on this 
 
 # MPEG video gets a verdict only inside a set psecheck reads itself
 
+Narrowed by
+[ADR 0183](0183-zero-stuffing-is-judged-by-the-order-the-pictures-are-shown-in.md),
+which changes what may follow the last slice of a picture (4 or more zero bytes that the order
+the pictures are shown in proves to be stuffing, in MPEG-2 too), puts 4 or more zero bytes after
+a header, an extension or user data, as many between two slices as the headers of a picture
+take, and a set bit after 23 zero bits in a slice or in user data outside the set, and runs
+FFmpeg's decoder without the error detection `bitstream`.
+
 ## Context and Problem Statement
 
 FFmpeg's MPEG-1 and MPEG-2 video decoder accepts many streams the standards do not allow. It

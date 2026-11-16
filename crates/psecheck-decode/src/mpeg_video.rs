@@ -64,17 +64,25 @@ const MACROBLOCK: u32 = 16;
 /// The `frame_rate_code` values that M2 table 6-4 and M1 2.4.3.2 give a rate.
 pub(crate) const FRAME_RATE_CODES: RangeInclusive<u8> = 1..=8;
 
-/// The most zero bits a macroblock can end in: motion code 12 of M1 table 2-B.4, `0000010000`,
-/// then its sign bit 0 and the longest residual, all zero.
-const MACROBLOCK_ZERO_BITS: usize = 11;
-/// The most bits FFmpeg's decoder accepts after the last macroblock of a picture with the error
-/// detection `bitstream` (`mpeg_decode_slice` in `libavcodec/mpeg12dec.c`).
-const FFMPEG_LEFT_BITS: usize = 8;
-/// The fewest zero bytes after the last slice of a picture that count as stuffing to leave out:
-/// with that many, the zero bits after the last set bit are more than a macroblock and FFmpeg's
-/// allowance together, so FFmpeg refuses the packet as it is, whatever its last macroblock. A
-/// packet with fewer may decode as it is, and it stays as it is.
-const FEWEST_STUFFING_BYTES: usize = (MACROBLOCK_ZERO_BITS + FFMPEG_LEFT_BITS) / 8 + 1;
+/// The fewest bytes an element of a video stream has: its start code alone, as a sequence end
+/// code is. Fewer zero bytes in a row cannot stand where an element was, so they are stuffing
+/// without a further look. That many or more could be an element overwritten with zeros.
+const SHORTEST_ELEMENT: usize = SEQUENCE_END_CODE.len();
+
+/// The fewest bytes a picture header has with its start code: the 32 bits of the code and
+/// `temporal_reference`, `picture_coding_type`, `vbv_delay` and `extra_bit_picture` of an I
+/// picture, 30 bits, M1 2.4.2.5 and M2 6.2.3.
+const SHORTEST_PICTURE_HEADER: usize = 8;
+
+/// The fewest bytes a picture coding extension has with its start code: the 32 bits of the code
+/// and 34 bits up to `composite_display_flag`, M2 6.2.3.1.
+const SHORTEST_PICTURE_CODING_EXTENSION: usize = 9;
+
+/// How many zero bits in a row FFmpeg takes for the end of a slice: it reads nothing after them
+/// in that slice (`mpeg_decode_slice` in `libavcodec/mpeg12dec.c`). That many zero bits and a 1
+/// are a start code prefix, M2 5.2.3, so a stream that follows the standards has them only
+/// before a start code.
+const FFMPEG_END_BITS: u32 = 23;
 
 /// The codec tags for which FFmpeg's decoder leaves the standards (`libavcodec/mpeg12dec.c`), in
 /// capital letters. For `VCR2` it swaps the two chroma planes, and for `VCR2` and `BW10` it
@@ -208,6 +216,18 @@ pub(crate) enum Outside {
     CutShort(Element),
     /// Set bits follow the last field of an element, before the next start code.
     BitsAfter(Element),
+    /// As many zero bytes follow a header, an extension or user data as an element has at
+    /// least. Another element overwritten with zeros, such as an extension with quantiser
+    /// matrices, looks the same.
+    ZerosAfter(Element),
+    /// As many zero bytes stand between two slices of a picture as the headers of a picture
+    /// have at least. Zeros from the middle of one picture to the middle of the next look the
+    /// same, and FFmpeg decodes one picture out of the two halves.
+    ZerosBetweenSlices,
+    /// A slice or user data has a set bit after as many zero bits in a row as a start code
+    /// prefix has. FFmpeg reads nothing after them in a slice, and a decoder that reads on
+    /// finds something there. In user data they may stand where a start code was.
+    BitsAfterZeros(Element),
     /// A marker bit of an element is 0.
     Marker(Element),
     /// An extension start code in an MPEG-1 stream, which M1 2.4.2.1 reserves. FFmpeg decodes
@@ -408,6 +428,22 @@ impl fmt::Display for Outside {
             Self::BitsAfter(element) => write!(
                 formatter,
                 "bits follow the last field of {element} that are not the zero bits of stuffing"
+            ),
+            Self::ZerosAfter(element) => write!(
+                formatter,
+                "{SHORTEST_ELEMENT} or more zero bytes follow {element}, where psecheck cannot \
+                 tell stuffing from a part of the stream overwritten with zeros"
+            ),
+            Self::ZerosBetweenSlices => formatter.write_str(
+                "as many zero bytes stand between two slices of a picture as the headers of a \
+                 picture take, where psecheck cannot tell stuffing from the end of one picture \
+                 and the start of the next overwritten with zeros",
+            ),
+            Self::BitsAfterZeros(element) => write!(
+                formatter,
+                "{element} has more bits after {FFMPEG_END_BITS} zero bits in a row, which the \
+                 standards allow only before a start code. FFmpeg reads nothing after such zero \
+                 bits in a slice"
             ),
             Self::Marker(element) => write!(formatter, "a marker bit of {element} is 0"),
             Self::ExtensionInMpeg1 => formatter.write_str(
@@ -612,9 +648,11 @@ pub(crate) struct GroupHeader {
 
 /// What psecheck read in one packet of a stream inside the set.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "each flag is one thing the packet has or lacks, and no two exclude each other"
+)]
 pub(crate) struct PacketFacts {
-    /// Whether the stream is MPEG-2: its sequence headers have a sequence extension.
-    pub(crate) mpeg2: bool,
     /// `frame_rate_code` of the sequence header the packet starts with, when it has one.
     pub(crate) rate: Option<u8>,
     /// The group of pictures header before the picture, when the packet has one.
@@ -623,9 +661,13 @@ pub(crate) struct PacketFacts {
     pub(crate) reference: u16,
     /// How the picture is coded.
     pub(crate) coding_type: CodingType,
-    /// The length of the packet without the zero bytes after its last slice, when they are
-    /// enough to be left out as stuffing, and without the sequence end code after them.
-    pub(crate) without_stuffing: Option<usize>,
+    /// Whether the zero bytes after the last slice of the picture, before a sequence end code
+    /// if the packet has one, are enough to stand where an element was. The stream has to show
+    /// that they are stuffing.
+    pub(crate) zeros_to_prove: bool,
+    /// Whether the picture repeats a field or a frame, `repeat_first_field` of M2 6.3.10, so
+    /// that it is shown for longer than one picture of a time code.
+    pub(crate) repeats: bool,
     /// Whether the packet ends in a sequence end code.
     pub(crate) end_code: bool,
     /// Whether the picture is a B picture between the first two reference pictures of the
@@ -689,7 +731,8 @@ impl<'a> Bits<'a> {
     }
 
     /// Ends the element: only zero bits, which are stuffing before the next start code, may
-    /// follow, M2 5.2.3. Gives the bytes the element took.
+    /// follow, M2 5.2.3, and fewer zero bytes than could stand where another element was. Gives
+    /// the bytes the element took.
     fn end(self) -> Result<usize, Outside> {
         let bytes = self.at.div_ceil(8);
         let last_bits = self
@@ -701,6 +744,9 @@ impl<'a> Bits<'a> {
             || whole_bytes.iter().any(|&byte| byte != 0)
         {
             return Err(Outside::BitsAfter(self.element));
+        }
+        if whole_bytes.len() >= SHORTEST_ELEMENT {
+            return Err(Outside::ZerosAfter(self.element));
         }
         Ok(bytes)
     }
@@ -1086,12 +1132,14 @@ impl Syntax {
         after = Element::PictureHeader;
         let rests_on_closed_gop =
             self.take_picture(coding_type, group.is_some(), starts_a_sequence, shape)?;
+        let mut repeats = false;
         if shape.mpeg2 {
             let unit = units.take()?.ok_or(Outside::NoPicture { after })?;
             if unit.extension_identifier() != Some(extension::PICTURE_CODING) {
                 return Err(Outside::NoPictureCodingExtension);
             }
             let coding = picture_coding_extension(unit.body, coding_type, shape)?;
+            repeats = coding.repeat_first_field;
             after = Element::PictureCodingExtension;
             picture_extensions(&mut units, &mut after, coding, shape)?;
         } else {
@@ -1111,12 +1159,12 @@ impl Syntax {
         }
         let picture_end = data.len() - if end_code { SEQUENCE_END_CODE.len() } else { 0 };
         Ok(PacketFacts {
-            mpeg2: shape.mpeg2,
             rate,
             group,
             reference,
             coding_type,
-            without_stuffing: length_without_stuffing(&data[..picture_end]),
+            zeros_to_prove: ends_in_zeros(&data[..picture_end], SHORTEST_ELEMENT),
+            repeats,
             end_code,
             rests_on_closed_gop,
         })
@@ -1238,6 +1286,10 @@ fn skip_user_data(units: &mut Units<'_>, after: &mut Element) -> Result<(), Outs
 /// data on to the end of the packet, start codes included, and looks for the mark at its first
 /// [`MARK_POSITIONS`] positions where more than 29 bytes follow the start code. psecheck looks at
 /// those positions however many bytes follow.
+///
+/// Refuses user data too that holds or ends in zeros that can stand where another element was.
+/// User data has no fields to end it: it runs up to the next start code and holds no 23 zero
+/// bits in a row, M2 6.3.4.1.
 fn user_data(unit: Unit<'_>) -> Result<(), Outside> {
     let looked_at = &unit.rest[..unit.rest.len().min(MARK_POSITIONS + TMPGENC_MARK.len() - 1)];
     if looked_at
@@ -1245,6 +1297,10 @@ fn user_data(unit: Unit<'_>) -> Result<(), Outside> {
         .any(|window| window == TMPGENC_MARK)
     {
         Err(Outside::EncoderWorkaround)
+    } else if has_bits_after_a_run_of_zeros(unit.body) {
+        Err(Outside::BitsAfterZeros(Element::UserData))
+    } else if ends_in_zeros(unit.body, SHORTEST_ELEMENT) {
+        Err(Outside::ZerosAfter(Element::UserData))
     } else {
         Ok(())
     }
@@ -1742,14 +1798,30 @@ fn first_column(body: &[u8], shape: Shape) -> Result<u32, Outside> {
 /// the first macroblock on. In an MPEG-2 picture every row has a slice at its first macroblock
 /// and a slice stays in its row, M2 6.1.2; an MPEG-1 slice may go on into the next rows, M1
 /// 2.4.1.
+///
+/// Zero bytes between two slices are stuffing while they are too few to stand where the headers
+/// of another picture were. A whole slice of this picture cannot hide in them: FFmpeg counts
+/// the macroblocks it decodes, and with `explode` it fails a picture that lacks one. Zeros over
+/// the last bytes of a slice are not seen here: ADR 0183, "What the proof does not see".
 fn slices(units: &mut Units<'_>, after: Element, shape: Shape) -> Result<(), Outside> {
+    let picture_headers = if shape.mpeg2 {
+        SHORTEST_PICTURE_HEADER + SHORTEST_PICTURE_CODING_EXTENSION
+    } else {
+        SHORTEST_PICTURE_HEADER
+    };
     // The row and the macroblock number of the slice before.
     let mut before: Option<(u32, u32)> = None;
+    let mut last: &[u8] = &[];
+    let mut bits_after_zeros = false;
+    let mut zeros_between = false;
     while let Some(unit) = units
         .peek()?
         .filter(|unit| code::SLICES.contains(&unit.code))
     {
         units.take()?;
+        zeros_between |= ends_in_zeros(last, picture_headers);
+        bits_after_zeros |= has_bits_after_a_run_of_zeros(unit.body);
+        last = unit.body;
         let row = u32::from(unit.code) - 1;
         if row >= shape.rows {
             return Err(Outside::SliceOutsideThePicture);
@@ -1778,27 +1850,86 @@ fn slices(units: &mut Units<'_>, after: Element, shape: Shape) -> Result<(), Out
         (Some((row, _)), _) if shape.mpeg2 && row + 1 != shape.rows => {
             Err(Outside::LastRowWithoutASlice)
         }
+        (Some(_), _) if bits_after_zeros => Err(Outside::BitsAfterZeros(Element::Slice)),
+        (Some(_), _) if zeros_between => Err(Outside::ZerosBetweenSlices),
         (Some(_), _) => Ok(()),
     }
 }
 
-/// The length of the bytes of a packet up to the end of its picture without the stuffing at
-/// their end, when they end in at least [`FEWEST_STUFFING_BYTES`] zero bytes. `None` when the
-/// packet has no stuffing to leave out. A set bit of the last slice stands before the zero
-/// bytes, in its quantiser scale code at the latest.
+/// Whether `bytes` end in `count` zero bytes or more.
+fn ends_in_zeros(bytes: &[u8], count: usize) -> bool {
+    bytes
+        .len()
+        .checked_sub(count)
+        .is_some_and(|start| bytes[start..].iter().all(|&byte| byte == 0))
+}
+
+/// How many bytes [`has_bits_after_a_run_of_zeros`] passes over in one step.
+const STRETCH: usize = size_of::<u128>();
+
+/// The step is sound while [`FFMPEG_END_BITS`] zero bits take two whole zero bytes in a row:
+/// one zero byte between two bytes with a set bit makes a run of 7 + 8 + 7 at most.
+const _: () = assert!(FFMPEG_END_BITS > 3 * u8::BITS - 2);
+
+/// The lowest bit of every byte of a stretch.
+const LOWEST_BITS: u128 = u128::from_ne_bytes([0x01; STRETCH]);
+
+/// The highest bit of every byte of a stretch.
+const HIGHEST_BITS: u128 = u128::from_ne_bytes([0x80; STRETCH]);
+
+/// Whether `bytes` have a set bit after [`FFMPEG_END_BITS`] or more zero bits in a row.
 ///
-/// The byte that holds the first zero bit after the last set bit stays: the end-of-block code
-/// `10` that ends most macroblocks can put the last bit of the slice there. A zero byte that was
-/// part of the slice after all makes FFmpeg read beyond the end and report it, so a cut that is
-/// too short refuses the file and never hides damage.
-fn length_without_stuffing(data: &[u8]) -> Option<usize> {
-    let zero_bytes = data.iter().rev().take_while(|&&byte| byte == 0).count();
-    let set = data.len() - zero_bytes;
-    if zero_bytes < FEWEST_STUFFING_BYTES {
-        return None;
+/// So many zero bits take two whole zero bytes in a row. A stretch in which no two zero bytes
+/// follow each other, after a byte with a set bit, is therefore passed over without a look at
+/// its bits. That keeps the pass over every slice of a stream cheap: two zero bytes in a row
+/// are rare in the data of a slice. ADR 0183 has what a plain loop over the bytes cost.
+fn has_bits_after_a_run_of_zeros(bytes: &[u8]) -> bool {
+    let mut zero_bits = 0;
+    let mut rest = bytes;
+    while let (Some(stretch), Some(shifted)) = (
+        rest.first_chunk::<STRETCH>(),
+        rest.get(1..).and_then(<[u8]>::first_chunk::<STRETCH>),
+    ) {
+        // A zero byte right before the stretch may be the first of two in a row.
+        if zero_bits >= u8::BITS || has_two_zero_bytes_in_a_row(*stretch, *shifted) {
+            if a_set_bit_follows_a_run_of_zeros(stretch, &mut zero_bits) {
+                return true;
+            }
+        } else {
+            // Zero bits before the last byte count for nothing: when that byte is zero, the
+            // byte before it and the byte after it are not, which makes a run of 22 at most.
+            zero_bits = stretch[STRETCH - 1].trailing_zeros();
+        }
+        rest = &rest[STRETCH..];
     }
-    let ends_in_a_set_bit = data[set - 1] & 1 == 1;
-    Some(set + usize::from(ends_in_a_set_bit))
+    a_set_bit_follows_a_run_of_zeros(rest, &mut zero_bits)
+}
+
+/// Whether a byte of `stretch` and the byte after it are both zero. `shifted` holds the bytes
+/// from the second byte of `stretch` on, one more than `stretch` has.
+fn has_two_zero_bytes_in_a_row(stretch: [u8; STRETCH], shifted: [u8; STRETCH]) -> bool {
+    // A byte of `both` is zero where a zero byte follows a zero byte.
+    let both = u128::from_ne_bytes(stretch) | u128::from_ne_bytes(shifted);
+    // Taking 1 from a zero byte sets its highest bit, which the byte itself has not set. A
+    // borrow can set that bit in a byte above a zero byte too, never without one.
+    both.wrapping_sub(LOWEST_BITS) & !both & HIGHEST_BITS != 0
+}
+
+/// Whether a set bit of `bytes` follows [`FFMPEG_END_BITS`] or more zero bits in a row, of
+/// which `zero_bits` stand right before `bytes`. Leaves in `zero_bits` how many zero bits in a
+/// row `bytes` end in, counted up to [`FFMPEG_END_BITS`]: a longer run decides nothing more,
+/// and a count without a limit would overflow in a packet of zeros.
+fn a_set_bit_follows_a_run_of_zeros(bytes: &[u8], zero_bits: &mut u32) -> bool {
+    for &byte in bytes {
+        if byte == 0 {
+            *zero_bits = (*zero_bits + u8::BITS).min(FFMPEG_END_BITS);
+        } else if *zero_bits + byte.leading_zeros() >= FFMPEG_END_BITS {
+            return true;
+        } else {
+            *zero_bits = byte.trailing_zeros();
+        }
+    }
+    false
 }
 
 /// Writes the elements of a video stream for the tests of this crate.
@@ -2333,33 +2464,27 @@ mod tests {
             closed: false,
             broken_link: false,
         };
-        for (mpeg2, packets) in [
-            (
-                true,
-                [
-                    first(),
-                    mpeg2_picture(3, P),
-                    mpeg2_picture(1, B),
-                    mpeg2_picture(2, B),
-                ],
-            ),
-            (
-                false,
-                [
-                    first_mpeg1(),
-                    mpeg1_picture(3, P),
-                    mpeg1_picture(1, B),
-                    mpeg1_picture(2, B),
-                ],
-            ),
+        for packets in [
+            [
+                first(),
+                mpeg2_picture(3, P),
+                mpeg2_picture(1, B),
+                mpeg2_picture(2, B),
+            ],
+            [
+                first_mpeg1(),
+                mpeg1_picture(3, P),
+                mpeg1_picture(1, B),
+                mpeg1_picture(2, B),
+            ],
         ] {
             let picture = |reference, coding_type| PacketFacts {
-                mpeg2,
                 rate: None,
                 group: None,
                 reference,
                 coding_type,
-                without_stuffing: None,
+                zeros_to_prove: false,
+                repeats: false,
                 end_code: false,
                 rests_on_closed_gop: false,
             };
@@ -3835,24 +3960,207 @@ mod tests {
     }
 
     #[test]
-    fn zero_bytes_after_the_last_slice_are_stuffing_from_three_on() {
-        // The first packet is 59 bytes long: a sequence header of 12, a sequence extension of
-        // 10, a group header of 8, a picture header of 8, a picture coding extension of 9 and
-        // two slices of 6. Its last byte is A5, whose last bit is set, so the byte after it
-        // stays.
-        let stuffed = |zeros: usize| [first(), vec![0; zeros]].concat();
-        let without = |packet: Vec<u8>| inside(&[packet])[0].without_stuffing;
-        assert_eq!(first().len(), 59);
-        assert_eq!(without(first()), None);
-        assert_eq!(without(stuffed(1)), None);
-        assert_eq!(without(stuffed(2)), None);
-        assert_eq!(without(stuffed(3)), Some(60));
-        assert_eq!(without(stuffed(1000)), Some(60));
-        // A last byte that ends in a zero bit.
-        let mut even = first();
-        *even.last_mut().expect("a packet") = 0xA4;
-        assert_eq!(without([even.clone(), vec![0; 3]].concat()), Some(59));
-        assert_eq!(without([even, vec![0; 2]].concat()), None);
+    fn zero_bytes_after_the_last_slice_need_the_stream_to_show_them_from_four_on() {
+        let to_prove =
+            |zeros: usize| inside(&[[first(), vec![0; zeros]].concat()])[0].zeros_to_prove;
+        assert!(!to_prove(0));
+        assert!(!to_prove(1));
+        assert!(!to_prove(3));
+        assert!(to_prove(4));
+        assert!(to_prove(1000));
+    }
+
+    #[test]
+    fn zero_bytes_after_a_header_are_stuffing_up_to_three() {
+        let zeros_after_the_coding_extension =
+            |zeros: usize| read(&[first_with_after_coding(&vec![0; zeros])])[0];
+        assert!(zeros_after_the_coding_extension(3).is_ok());
+        assert_eq!(
+            zeros_after_the_coding_extension(4).map(|_| ()),
+            Err(Outside::ZerosAfter(Element::PictureCodingExtension))
+        );
+        // As many as a quant matrix extension has, which they may stand for.
+        assert_eq!(
+            zeros_after_the_coding_extension(69).map(|_| ()),
+            Err(Outside::ZerosAfter(Element::PictureCodingExtension))
+        );
+        let zeros_after_the_group_header = |zeros: usize| {
+            read(&[[
+                mpeg2_headers(),
+                Group::default().bytes(),
+                vec![0; zeros],
+                mpeg2_picture(0, I),
+            ]
+            .concat()])[0]
+                .map(|_| ())
+        };
+        assert_eq!(zeros_after_the_group_header(3), Ok(()));
+        assert_eq!(
+            zeros_after_the_group_header(4),
+            Err(Outside::ZerosAfter(Element::GroupHeader))
+        );
+    }
+
+    /// A first packet of an MPEG-2 or an MPEG-1 stream with `between` after the first of the two
+    /// slices of its I picture.
+    fn first_with_between_slices(mpeg2: bool, between: &[u8]) -> Vec<u8> {
+        let headers = if mpeg2 {
+            [
+                mpeg2_headers(),
+                Group::default().bytes(),
+                picture_header(0, I, 7),
+                Coding::of(I).bytes(),
+            ]
+            .concat()
+        } else {
+            [
+                mpeg1_headers(testing::RATE_25, Group::default()),
+                picture_header(0, I, 1),
+            ]
+            .concat()
+        };
+        [headers, slice(1, 0), between.to_vec(), slice(2, 0)].concat()
+    }
+
+    #[test]
+    fn zero_bytes_between_two_slices_are_stuffing_while_too_few_for_the_headers_of_a_picture() {
+        let with_zeros = |mpeg2: bool, zeros: usize| {
+            read(&[first_with_between_slices(mpeg2, &vec![0; zeros])])[0]
+        };
+        // The headers of an MPEG-2 picture take 17 bytes and those of an MPEG-1 picture 8.
+        for (mpeg2, most) in [(true, 16), (false, 7)] {
+            for zeros in [0, 4, most] {
+                let facts = with_zeros(mpeg2, zeros).unwrap_or_else(|outside| {
+                    panic!("{zeros} zero bytes, MPEG-2 {mpeg2}: {outside:?}")
+                });
+                // The pictures' numbers have nothing to show for them.
+                assert!(!facts.zeros_to_prove, "{zeros} zero bytes, MPEG-2 {mpeg2}");
+            }
+            for zeros in [most + 1, 1000] {
+                assert_eq!(
+                    with_zeros(mpeg2, zeros).map(|_| ()),
+                    Err(Outside::ZerosBetweenSlices),
+                    "{zeros} zero bytes, MPEG-2 {mpeg2}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn bits_after_23_zero_bits_in_a_slice_are_outside_the_set() {
+        // 22 zero bits and a set bit are fewer than a start code prefix has. 23 are a run
+        // FFmpeg takes for the end of the slice: here the last bit of 0xFE, 16 more and the
+        // first 6 of 0x02.
+        let refusal = Err(Outside::BitsAfterZeros(Element::Slice));
+        let with_after_the_last_slice =
+            |after: &[u8]| read(&[[first(), after.to_vec()].concat()])[0].map(|_| ());
+        let with_after_the_first_slice =
+            |after: &[u8]| read(&[first_with_between_slices(true, after)])[0].map(|_| ());
+        for with_after in [
+            &with_after_the_last_slice as &dyn Fn(&[u8]) -> Result<(), Outside>,
+            &with_after_the_first_slice,
+        ] {
+            assert_eq!(with_after(&[0xFF, 0, 0, 0x02]), Ok(()));
+            assert_eq!(with_after(&[0xFE, 0, 0, 0x02]), refusal);
+            assert_eq!(with_after(&[0, 0, 0, 0x80]), refusal);
+            // The run can start inside a byte: 7 zero bits of 0x80 and 16 more.
+            assert_eq!(with_after(&[0x80, 0, 0, 0xFF]), refusal);
+            assert_eq!(with_after(&[0xC0, 0, 0, 0xFF]), Ok(()));
+        }
+    }
+
+    #[test]
+    fn zero_bits_are_counted_up_to_the_run_that_ends_a_slice() {
+        let mut zero_bits = 0;
+        assert!(!a_set_bit_follows_a_run_of_zeros(&[0; 100], &mut zero_bits));
+        assert_eq!(zero_bits, 23);
+        assert!(a_set_bit_follows_a_run_of_zeros(&[0x01], &mut zero_bits));
+    }
+
+    #[test]
+    fn a_run_of_zero_bits_is_found_wherever_it_stands_in_a_slice() {
+        // The run is looked for 16 bytes at a time. 23 zero bits and 22, after 0 to 40 bytes
+        // with every bit set, and with one more after them.
+        for before in 0..=40 {
+            let with = |run: &[u8]| {
+                let between = [vec![0xFF; before], run.to_vec(), vec![0xFF; before + 1]].concat();
+                read(&[first_with_between_slices(true, &between)])[0].map(|_| ())
+            };
+            let refusal = Err(Outside::BitsAfterZeros(Element::Slice));
+            assert_eq!(with(&[0xFE, 0, 0, 0x02]), refusal, "{before} bytes");
+            assert_eq!(with(&[0, 0, 0, 0x80]), refusal, "{before} bytes");
+            assert_eq!(with(&[0; 20]), refusal, "{before} bytes");
+            assert_eq!(with(&[0xFF, 0, 0, 0x02]), Ok(()), "{before} bytes");
+            assert_eq!(with(&[0xFE, 0, 0x01, 0x7F]), Ok(()), "{before} bytes");
+        }
+    }
+
+    #[test]
+    fn zero_bytes_after_user_data_are_stuffing_up_to_three() {
+        // After a picture coding extension, where a quant matrix extension may follow.
+        let in_a_picture = |after: &[u8]| {
+            read(&[first_with_after_coding(
+                &[user_data(), after.to_vec()].concat(),
+            )])[0]
+                .map(|_| ())
+        };
+        // After a sequence extension and after a group header.
+        let in_the_headers = |after: &[u8]| {
+            read(&[[
+                mpeg2_headers(),
+                user_data(),
+                after.to_vec(),
+                Group::default().bytes(),
+                user_data(),
+                after.to_vec(),
+                mpeg2_picture(0, I),
+            ]
+            .concat()])[0]
+                .map(|_| ())
+        };
+        // After the picture header of an MPEG-1 stream.
+        let in_an_mpeg1_picture = |after: &[u8]| {
+            read(&[[
+                mpeg1_headers(testing::RATE_25, Group::default()),
+                picture_header(0, I, 1),
+                user_data(),
+                after.to_vec(),
+                slice(1, 0),
+                slice(2, 0),
+            ]
+            .concat()])[0]
+                .map(|_| ())
+        };
+        for with_after in [
+            &in_a_picture as &dyn Fn(&[u8]) -> Result<(), Outside>,
+            &in_the_headers,
+            &in_an_mpeg1_picture,
+        ] {
+            assert_eq!(with_after(&[0; 3]), Ok(()));
+            assert_eq!(
+                with_after(&[0; 4]),
+                Err(Outside::ZerosAfter(Element::UserData))
+            );
+            // 22 zero bits and a set bit, and 23, which the standards have only before a start
+            // code.
+            assert_eq!(with_after(&[0xFF, 0, 0, 0x02]), Ok(()));
+            assert_eq!(
+                with_after(&[0xFE, 0, 0, 0x02]),
+                Err(Outside::BitsAfterZeros(Element::UserData))
+            );
+        }
+    }
+
+    #[test]
+    fn a_picture_that_repeats_a_field_says_so() {
+        let repeating = Coding {
+            repeat_first_field: true,
+            ..Coding::of(I)
+        };
+        let facts = |coding| inside(&[first_coded(SequenceExtension::default(), coding)])[0];
+        assert!(facts(repeating).repeats);
+        assert!(!facts(Coding::of(I)).repeats);
+        assert!(!inside(&[first_mpeg1()])[0].repeats);
     }
 
     #[test]
@@ -3860,11 +4168,11 @@ mod tests {
         let end = SEQUENCE_END_CODE.to_vec();
         let facts = inside(&[[first(), end.clone()].concat()])[0];
         assert!(facts.end_code);
-        assert_eq!(facts.without_stuffing, None);
+        assert!(!facts.zeros_to_prove);
         // Stuffing before the code.
         let facts = inside(&[[first(), vec![0; 5], end.clone()].concat()])[0];
         assert!(facts.end_code);
-        assert_eq!(facts.without_stuffing, Some(60));
+        assert!(facts.zeros_to_prove);
         for packet in [
             [first(), end.clone(), vec![0]].concat(),
             [first(), end.clone(), end.clone()].concat(),
@@ -4011,7 +4319,6 @@ mod tests {
         // The stream's packets need no sequence header of their own.
         let facts =
             configured(&mpeg2_headers(), std::slice::from_ref(&group_and_picture)).expect("inside");
-        assert!(facts.mpeg2);
         assert_eq!(facts.rate, None);
         assert_eq!(configured(&mpeg2_headers(), &[first()]).map(|_| ()), Ok(()));
         // Zero bytes before its first start code are stuffing.
@@ -4025,8 +4332,8 @@ mod tests {
                 &mpeg1,
                 &[[Group::default().bytes(), mpeg1_picture(0, I)].concat()]
             )
-            .map(|facts| facts.mpeg2),
-            Ok(false)
+            .map(|_| ()),
+            Ok(())
         );
         // An MPEG-2 configuration for an MPEG-1 stream, and another frame rate.
         assert_eq!(

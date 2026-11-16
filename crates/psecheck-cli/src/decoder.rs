@@ -44,7 +44,7 @@ pub fn interpretations(
             "docs/adr/0170-animated-png-delays-reach-the-analysis-at-their-stored-fraction.md",
         ));
     }
-    found.extend(left_out_stuffing(notes));
+    found.extend(zero_stuffing(notes));
     found.extend(decoded_on_the_word_of_a_closed_group(notes));
     if notes.transparent_frames > 0 {
         found.push(interpretation(
@@ -212,29 +212,28 @@ fn several_streams(info: &VideoInfo) -> String {
     )
 }
 
-/// The zero bytes the decoder left out as stuffing, with how many pictures had them and where
-/// the first is.
-fn left_out_stuffing(notes: &Notes) -> Option<Interpretation> {
-    let left_out = notes.left_out_stuffing?;
-    let which = if left_out.pictures == 1 {
+/// The zero bytes the decoder read as stuffing, with how many pictures had them and where the
+/// first is.
+fn zero_stuffing(notes: &Notes) -> Option<Interpretation> {
+    let stuffing = notes.zero_stuffing?;
+    let which = if stuffing.pictures == 1 {
         "in"
     } else {
         "the first in"
     };
-    let place = left_out
+    let place = stuffing
         .first_byte
         .map(|byte| format!(", {which} the packet that starts at byte {byte}"))
         .unwrap_or_default();
     Some(interpretation(
-        "zero-stuffing-left-out",
-        "zero bytes after the last slice of an MPEG-1 picture left out as stuffing",
+        "zero-bytes-read-as-stuffing",
+        "zero bytes after the last slice of an MPEG picture read as stuffing",
         format!(
-            "The zero bytes after the last slice of {} of the MPEG-1 stream were read as \
-             stuffing and left out{place}, because the groups of pictures around them count \
-             every picture.",
-            count(left_out.pictures, "picture", "pictures"),
+            "The zero bytes after the last slice of {} of the MPEG video were read as \
+             stuffing{place}, because the pictures around them are numbered without a gap.",
+            count(stuffing.pictures, "picture", "pictures"),
         ),
-        "docs/adr/0172-zero-stuffing-after-the-last-slice-of-an-mpeg-1-picture-is-left-out.md",
+        "docs/adr/0183-zero-stuffing-is-judged-by-the-order-the-pictures-are-shown-in.md",
     ))
 }
 
@@ -319,7 +318,7 @@ mod tests {
     use std::time::Duration;
 
     use psecheck_core::frame::{FieldOrder, TimeBase, Timestamp};
-    use psecheck_decode::{LeftOutStuffing, Notes, Options, PlacedFrames, VideoFile, VideoInfo};
+    use psecheck_decode::{Notes, Options, PlacedFrames, VideoFile, VideoInfo, ZeroStuffing};
     use psecheck_report::Interpretation;
 
     use super::{closed_gop_title, has_interlaced_frames, interpretations};
@@ -371,7 +370,7 @@ mod tests {
                 last: at(2_304_000),
             }),
             rounded_frame_delays: 6,
-            left_out_stuffing: Some(LeftOutStuffing {
+            zero_stuffing: Some(ZeroStuffing {
                 pictures: 7,
                 first_byte: Some(8),
             }),
@@ -390,7 +389,7 @@ mod tests {
                 "frames-without-a-stored-time",
                 "frame-times-from-the-decoding-times",
                 "frame-delays-rounded",
-                "zero-stuffing-left-out",
+                "zero-bytes-read-as-stuffing",
                 "closed-gop-flag-taken-at-its-word",
                 "transparent-pixels-on-a-white-backdrop",
                 "animated-image-repeated-as-a-loop",
@@ -516,44 +515,43 @@ mod tests {
     }
 
     #[test]
-    fn the_left_out_stuffing_is_counted_and_located() {
-        let title = |left_out| {
+    fn the_zero_stuffing_is_counted_and_located() {
+        let title = |stuffing| {
             let notes = Notes {
-                left_out_stuffing: Some(left_out),
+                zero_stuffing: Some(stuffing),
                 ..Notes::default()
             };
             found(&notes, &Options::default())
                 .into_iter()
-                .find(|interpretation| interpretation.id == "zero-stuffing-left-out")
-                .expect("the left-out stuffing is an interpretation")
+                .find(|interpretation| interpretation.id == "zero-bytes-read-as-stuffing")
+                .expect("the zero stuffing is an interpretation")
                 .title
         };
         assert_eq!(
-            title(LeftOutStuffing {
+            title(ZeroStuffing {
                 pictures: 1,
                 first_byte: Some(452),
             }),
-            "The zero bytes after the last slice of 1 picture of the MPEG-1 stream were read as \
-             stuffing and left out, in the packet that starts at byte 452, because the groups of \
-             pictures around them count every picture."
+            "The zero bytes after the last slice of 1 picture of the MPEG video were read as \
+             stuffing, in the packet that starts at byte 452, because the pictures around them \
+             are numbered without a gap."
         );
         assert_eq!(
-            title(LeftOutStuffing {
+            title(ZeroStuffing {
                 pictures: 3,
                 first_byte: Some(452),
             }),
-            "The zero bytes after the last slice of 3 pictures of the MPEG-1 stream were read as \
-             stuffing and left out, the first in the packet that starts at byte 452, because the \
-             groups of pictures around them count every picture."
+            "The zero bytes after the last slice of 3 pictures of the MPEG video were read as \
+             stuffing, the first in the packet that starts at byte 452, because the pictures \
+             around them are numbered without a gap."
         );
         assert_eq!(
-            title(LeftOutStuffing {
+            title(ZeroStuffing {
                 pictures: 3,
                 first_byte: None,
             }),
-            "The zero bytes after the last slice of 3 pictures of the MPEG-1 stream were read as \
-             stuffing and left out, because the groups of pictures around them count every \
-             picture."
+            "The zero bytes after the last slice of 3 pictures of the MPEG video were read as \
+             stuffing, because the pictures around them are numbered without a gap."
         );
     }
 }

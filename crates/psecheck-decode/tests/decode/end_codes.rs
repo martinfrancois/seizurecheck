@@ -76,7 +76,7 @@ fn a_sequence_end_code_left_out_is_no_stuffing() {
         for frame in &mut video {
             frame.expect("the fixture decodes");
         }
-        assert_eq!(video.notes().left_out_stuffing, None, "{name}");
+        assert_eq!(video.notes().zero_stuffing, None, "{name}");
     }
 }
 

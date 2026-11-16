@@ -21,8 +21,10 @@ refused  damaged-audio-and-video.ts
 refused  damaged-bit-before-a-sequence-end-code.m1v
 refused  damaged-bit-before-a-sequence-end-code.m2v
 refused  damaged-bit-in-the-stuffing-after-the-last-slice.m1v
+refused  damaged-bit-late-in-the-stuffing-after-the-last-slice.m1v
 refused  damaged-bits-after-the-last-slice.m1v
 refused  damaged-block-header.mkv
+refused  damaged-constant-bit-rate-cut-in-the-last-picture.m2v
 refused  damaged-cut-in-the-last-picture.m2v
 refused  damaged-cut-in-the-last-slice-before-a-sequence-end-code.m1v
 refused  damaged-cut-in-the-last-slice-before-a-sequence-end-code.m2v
@@ -51,6 +53,7 @@ refused  damaged-truncated-in-last-frame.mp4
 refused  damaged-truncated.mkv
 refused  damaged-zeros-and-a-matching-time-code-before-a-b-picture.m1v
 refused  damaged-zeros-for-a-picture-in-the-middle-of-a-group.m1v
+refused  damaged-zeros-for-a-picture-in-the-middle-of-a-group.m2v
 refused  damaged-zeros-for-a-sequence-header.m1v
 refused  damaged-zeros-for-a-whole-group.m1v
 refused  damaged-zeros-for-the-first-picture-of-a-group.m1v
@@ -59,6 +62,7 @@ refused  damaged-zeros-for-the-last-picture-of-a-group.m1v
 refused  damaged-zeros-for-the-last-picture.m1v
 refused  damaged-zeros-for-the-last-slice-of-a-picture.m1v
 refused  damaged-zeros-for-two-pictures.m1v
+refused  damaged-zeros-from-the-middle-of-a-picture-to-the-middle-of-the-next.m2v
 2eff36d4a107ff038234839be6ff38c0931fd7bc9d25e0aafa797151c1fc14e6  ffv1-420-16.mkv
 d0d95c9971afd3353c5f5b48fc356eb69aaa6920453d3628d032d2dc32c35824  ffv1-420-8-bt601-525.mkv
 c0d275957f3616751fd3dc766add3f9964679ff5946f3a473fa86f0272be7154  ffv1-420-8-bt601-625.mkv
@@ -93,10 +97,13 @@ d0d95c9971afd3353c5f5b48fc356eb69aaa6920453d3628d032d2dc32c35824  h264.flv
 97482dbd9899b3822397575e4b3f1f868c6c7a0b4be745d974f20c71e2297f59  mpeg1-ending-with-a-sequence-end-code.m1v
 88012cfec184251928ad01b3b3a11745d638128c8ddf577602958b16199e1b61  mpeg1-joined-with-a-sequence-end-code.m1v
 88012cfec184251928ad01b3b3a11745d638128c8ddf577602958b16199e1b61  mpeg1-joined.m1v
+97482dbd9899b3822397575e4b3f1f868c6c7a0b4be745d974f20c71e2297f59  mpeg1-zero-stuffing-after-the-last-picture.m1v
 97482dbd9899b3822397575e4b3f1f868c6c7a0b4be745d974f20c71e2297f59  mpeg1-zero-stuffing-after-the-last-slice.m1v
+97482dbd9899b3822397575e4b3f1f868c6c7a0b4be745d974f20c71e2297f59  mpeg1-zero-stuffing-in-the-last-group.m1v
 97482dbd9899b3822397575e4b3f1f868c6c7a0b4be745d974f20c71e2297f59  mpeg1-zero-stuffing-in-the-middle-of-a-group.m1v
 97482dbd9899b3822397575e4b3f1f868c6c7a0b4be745d974f20c71e2297f59  mpeg1.m1v
 b24adfd13548e8bbf8d8fee18e84ebd286f6636eadc2f5a311d50b0e23eef418  mpeg2-b-picture-first-in-a-group-marked-closed.m2v
+d469717d9689858cbf75fa1c5ead4f8c5425347b236b6dda1ecfb40f5a39e988  mpeg2-constant-bit-rate.m2v
 5ce3f09f92242af36ed87e675bdbc67dca233fcd0f4738f548cc51ac0d2a9da7  mpeg2-ending-with-a-sequence-end-code.m2v
 edf170a54ac55ee16920bdf1016b817b0d4ef58ec7fd6de53665ceb0e301ce88  mpeg2-interlaced-bff.ts
 96aabf9941dadea72124c65549eb90726bcf8ea01fbd32e24b93570af545c018  mpeg2-interlaced-tff.ts
@@ -108,6 +115,9 @@ eb613f79ff91f4defb229fc8c868d81bc9103f732a456e85b4ca30bc4eb4ca55  mpeg2-program-
 79c72a775cef4bdfafa98edf60dcb1b165bfc70f4fdfb2a9be5cb8c24ca708aa  mpeg2-starting-with-an-open-group.m2v
 5ce3f09f92242af36ed87e675bdbc67dca233fcd0f4738f548cc51ac0d2a9da7  mpeg2-zero-bytes-before-the-first-group-header.m2v
 5ce3f09f92242af36ed87e675bdbc67dca233fcd0f4738f548cc51ac0d2a9da7  mpeg2-zero-bytes-before-the-first-start-code.m2v
+5ce3f09f92242af36ed87e675bdbc67dca233fcd0f4738f548cc51ac0d2a9da7  mpeg2-zero-stuffing-after-the-last-slice.m2v
+5ce3f09f92242af36ed87e675bdbc67dca233fcd0f4738f548cc51ac0d2a9da7  mpeg2-zero-stuffing-between-two-slices.m2v
+5ce3f09f92242af36ed87e675bdbc67dca233fcd0f4738f548cc51ac0d2a9da7  mpeg2-zero-stuffing-in-the-middle-of-a-group.m2v
 5ce3f09f92242af36ed87e675bdbc67dca233fcd0f4738f548cc51ac0d2a9da7  mpeg2.m2v
 a1b85fbe810b4f3f7f2fbac2f1f3a37873457d1d083f0c9b466d38cc7f0a878b  mpeg2.mxf
 3b83470b5510a2c54de0b731d39cfc5b2f2afea39785ce616411d6875a1fa2c4  mpeg4-bare.m4v
@@ -215,8 +225,6 @@ refused  unproven-start-code-in-the-data-of-a-slice.m2v
 refused  unproven-stream-starting-inside-a-sequence.m2v
 refused  unproven-two-frames-in-one-packet.mkv
 refused  unproven-user-data-and-a-sequence-end-code-at-the-end.m2v
-refused  unproven-zero-stuffing-after-the-last-picture.m1v
-refused  unproven-zero-stuffing-in-the-last-group.m1v
 refused  unsupported-gbrpf32le.nut
 refused  unsupported-monob.nut
 refused  unsupported-rgb565le.nut

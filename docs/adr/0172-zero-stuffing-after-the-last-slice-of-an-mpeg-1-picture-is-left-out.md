@@ -1,5 +1,5 @@
 ---
-status: accepted
+status: superseded by [ADR 0183](0183-zero-stuffing-is-judged-by-the-order-the-pictures-are-shown-in.md)
 date: 2026-11-15
 decision-makers: ["implementing coding agent, under the owner's autonomy rule of 2026-11-13; the owner has yet to confirm it"]
 consulted: []
@@ -7,6 +7,11 @@ informed: [martinfrancois, Future maintainers and coding agents working on this 
 ---
 
 # Zero stuffing after the last slice of an MPEG-1 picture is left out
+
+[ADR 0183](0183-zero-stuffing-is-judged-by-the-order-the-pictures-are-shown-in.md) replaces this
+decision: it leaves the zero bytes in the packet and takes them for stuffing, in MPEG-2 too,
+where the pictures shown around them are numbered without a gap, and keeps this record's count
+of the time code for the end of a group.
 
 Narrowed by
 [ADR 0186](0186-mpeg-video-gets-a-verdict-only-inside-a-set-psecheck-reads-itself.md),

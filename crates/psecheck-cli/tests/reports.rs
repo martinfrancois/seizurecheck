@@ -522,7 +522,7 @@ fn animated_png_delays_no_time_base_holds_are_listed_as_rounded() {
 }
 
 #[test]
-fn every_verdict_lists_zero_stuffing_that_was_left_out() {
+fn every_verdict_lists_the_zero_bytes_read_as_stuffing() {
     let output = psecheck([
         "--json".as_ref(),
         "-".as_ref(),
@@ -535,20 +535,20 @@ fn every_verdict_lists_zero_stuffing_that_was_left_out() {
         stderr(&output)
     );
     for entry in json(&output)["rule_sets"].as_array().expect("a list") {
-        let left_out = entry["interpretations"]
+        let stuffing = entry["interpretations"]
             .as_array()
             .expect("a list of interpretations")
             .iter()
-            .find(|interpretation| interpretation["id"] == "zero-stuffing-left-out")
-            .unwrap_or_else(|| panic!("{} lacks zero-stuffing-left-out", entry["id"]));
+            .find(|interpretation| interpretation["id"] == "zero-bytes-read-as-stuffing")
+            .unwrap_or_else(|| panic!("{} lacks zero-bytes-read-as-stuffing", entry["id"]));
         // The other reading refuses the file, which psecheck does not evaluate.
-        assert_eq!(left_out["lenient_reading"], "not_evaluated");
+        assert_eq!(stuffing["lenient_reading"], "not_evaluated");
         assert!(
-            left_out["title"].as_str().expect("a title").starts_with(
-                "The zero bytes after the last slice of 1 picture of the MPEG-1 stream were read \
-                 as stuffing and left out, in the packet that starts at byte 452"
+            stuffing["title"].as_str().expect("a title").starts_with(
+                "The zero bytes after the last slice of 1 picture of the MPEG video were read \
+                 as stuffing, in the packet that starts at byte 452"
             ),
-            "{left_out}"
+            "{stuffing}"
         );
     }
 }

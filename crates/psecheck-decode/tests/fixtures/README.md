@@ -45,12 +45,17 @@ names the image by its digest and the version of the FFmpeg package. It works in
    `times-flash-before-a-repeat.mp4` and `times-flash-before-a-near-repeat.mp4` have the faults of
    `times-repeat-at-a-key-frame.mp4` and `times-near-repeat-before-a-key-frame.mp4` in pictures
    that FFmpeg's `geq` filter turns black or white by frame number.
-   The two `mpeg1-zero-stuffing-` files are undamaged: they are `mpeg1.m1v` with 324 zero bytes
-   after its first group of pictures or after a picture in the middle of its second, which
-   MPEG-1 allows, and all three pin one digest. The two `unproven-` files hold the same bytes in
-   the last group, where nothing counts its pictures. The two `damaged-` files with
-   `after-the-last-slice` in their names hold 324 other bytes there, and the `damaged-zeros-for-`
-   files have zeros in place of pictures, a group, a sequence header or a slice.
+   The four `mpeg1-zero-stuffing-` files are undamaged: they are `mpeg1.m1v` with 324 zero bytes
+   after its first group of pictures, after a picture in the middle of its second, before the
+   last packet of its last group or at its end, which MPEG-1 allows, and all five pin one
+   digest. The two `mpeg2-zero-stuffing-` files are the first two of them made of `mpeg2.m2v`,
+   and pin its digest. `mpeg2-constant-bit-rate.m2v` is what FFmpeg's encoder writes at a
+   constant bit rate: 8 of its 9 pictures end in some hundred zero bytes.
+   `damaged-constant-bit-rate-cut-in-the-last-picture.m2v` is that file cut in the first slice
+   of its last picture. The three `damaged-` files with `after-the-last-slice` in their names
+   hold 324 other bytes there. FFmpeg decodes the one with `bit-late` without an error: its one
+   set bit comes after 100 zero bytes. The `damaged-zeros-for-` files have zeros in place of
+   pictures, a group, a sequence header or a slice.
    `damaged-zeros-and-a-matching-time-code-before-a-b-picture.m1v` also has the next group's
    time code set to count without the picture, which the order of the pictures left still shows.
    `mpeg1-joined.m1v` joins two encodings whose time codes count on. The two `accepted-zeros-for-`
@@ -120,8 +125,8 @@ names the image by its digest and the version of the FFmpeg package. It works in
    files of the section decode.
    `mpeg2-zero-bytes-before-the-first-start-code.m2v` and
    `mpeg2-zero-bytes-before-the-first-group-header.m2v` pin the digest of `mpeg2.m2v`. The
-   second has four zero bytes at the end of the decoder configuration FFmpeg hands on, which
-   FFmpeg logs as a start code with the number 0.
+   second has two zero bytes more at the end of the decoder configuration FFmpeg hands on, which
+   then ends in four, and FFmpeg logs those as a start code with the number 0.
    `mpeg2-starting-with-an-open-group.m2v` starts at the second group of `mpeg2.m2v`, and FFmpeg
    leaves out the B picture that predicts from the group before.
    `mpeg2-b-picture-first-in-a-group-marked-closed.m2v` is that file with `closed_gop` set by

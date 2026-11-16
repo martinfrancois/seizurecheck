@@ -14,7 +14,10 @@ which refuses a file where the stream goes on after a code this record leaves to
 a sequence header changes its values without a code, and by
 [ADR 0186](0186-mpeg-video-gets-a-verdict-only-inside-a-set-psecheck-reads-itself.md),
 which refuses every field picture and says of a layout this record refuses that psecheck does
-not read it, not that the file is damaged.
+not read it, not that the file is damaged, and by
+[ADR 0183](0183-zero-stuffing-is-judged-by-the-order-the-pictures-are-shown-in.md),
+which keeps zero bytes before a code in the packet and judges them, in MPEG-2 too, by the order
+the pictures are shown in.
 
 ## Context and Problem Statement
 
