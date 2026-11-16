@@ -43,7 +43,7 @@ so a new rate or kind of content is added in one place.
 | WCAG and Trace windows | 30 and 25: one frame's pixels | not timed | every kind at 25 |
 | Red flash count | every rate | yes | every kind |
 | Ofcom's 9 frames read leniently as frames of the video: 9 frames apart and 8 | every rate | yes | sRGB: frames, which the content can't move |
-| Red share of 0.8 and chromaticity distance of 0.2 | 30 and 25: two frames' colour | not timed | sRGB at both; PQ and HLG at 25 |
+| Red share of 0.8 and chromaticity distance of 0.2 | 30 and 25: two frames' colour | not timed | sRGB at both; BT.709, PQ and HLG at 25. On BT.709 the distance sits at the nearest values on both sides of 0.2 for each display, and a distance just over 0.2 that rounds under it is [issue 173](https://github.com/martinfrancois/psecheck/issues/173) |
 | Red flash area | 30 and 25 | not timed | every kind at 25 |
 | Fast flashes merged at 1/65 s (ISO) and 15 ms (Trace) | 120, 129, 130, 144, 240; at 60 and below transitions in one direction are 33 ms apart or more | yes | sRGB |
 | Trace synchrony gate of 20 ms | every rate, 49 and 240 | yes | sRGB: a time between two areas |

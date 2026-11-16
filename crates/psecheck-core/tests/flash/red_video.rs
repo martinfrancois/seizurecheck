@@ -15,7 +15,7 @@ use psecheck_core::viewing_condition::ViewingCondition;
 use psecheck_testgen::ColourEncoding;
 
 use crate::support::{
-    ALL_FAIL, BROADCAST, BroadcastVerdicts, Fail, Pass, Verdicts, Video, all_fail_for,
+    ALL_FAIL, ALL_PASS, BROADCAST, BroadcastVerdicts, Fail, Pass, Verdicts, Video, all_fail_for,
     interpretation_ids, toggling,
 };
 
@@ -75,6 +75,64 @@ fn a_brighter_red_against_video_black_fails_under_every_rule_set() {
     assert_eq!(video.kinds(), all_fail_for(&[Red]));
     assert!(interpretation_ids(&video, &ITU_R_BT1702_3).contains(&"red-against-black-counts"));
     assert!(!interpretation_ids(&video, &ISO_9241_391).contains(&"red-against-black-counts"));
+}
+
+// The distance of 0.2. psecheck rounds u' and v' to 1/65,536 and compares the squared distance
+// in square units, where 0.2 lies between 171,798,691 and 171,798,692. 171,798,688 is the
+// largest square distance under it that two points can have, because 689, 690 and 691 are no
+// sum of two squares. On each display one pair below sits at 688 and one at 692, and their
+// distances without any rounding lie on the same side of 0.2. Every colour of the pairs is a
+// saturated red, or a colour with a red share under 0.6, on both displays, and the two states
+// differ by less than 14 cd/m2.
+
+/// ITU-R BT.1702-3, WCAG 2.3.1 and the Trace Center 2024 proposal pass on a BT.1886 display, and
+/// Ofcom and ISO 9241-391 fail on Ofcom's table.
+const ONLY_OFCOMS_TABLE: Verdicts = [Pass, Fail, Pass, Fail, Pass];
+
+#[test]
+fn on_a_bt1886_display_the_nearest_distances_to_0_2_pass_and_fail() {
+    // (231, 22, 20) and (166, 83, 144) are 0.1999984 apart, 171,798,688 square units after
+    // rounding. On Ofcom's table they are 0.2045 apart.
+    let under = flashing([231, 22, 20], [166, 83, 144]);
+    assert_eq!(under.verdicts(), ONLY_OFCOMS_TABLE);
+    // (94, 39, 35) and (56, 32, 57) are 0.2000014 apart, 171,798,692 square units. On Ofcom's
+    // table they are 0.1674 apart.
+    let over = flashing([94, 39, 35], [56, 32, 57]);
+    assert_eq!(over.verdicts(), ONLY_BT1886);
+    assert_eq!(
+        over.kinds(),
+        [vec![Red], vec![], vec![Red], vec![], vec![Red]]
+    );
+}
+
+#[test]
+fn on_ofcoms_table_the_nearest_distances_to_0_2_pass_and_fail() {
+    // (221, 27, 27) and (231, 21, 200) are 0.1999938 apart, 171,798,688 square units. On a
+    // BT.1886 display they are 0.1985 apart.
+    assert_eq!(flashing([221, 27, 27], [231, 21, 200]).verdicts(), ALL_PASS);
+    // (162, 33, 37) and (182, 44, 168) are 0.2000030 apart, 171,798,692 square units. On a
+    // BT.1886 display they are 0.2090 apart.
+    let over = flashing([162, 33, 37], [182, 44, 168]);
+    assert_eq!(over.kinds(), all_fail_for(&[Red]));
+}
+
+#[test]
+#[ignore = "issue 173: a distance just over 0.2 can round to one under it"]
+fn a_distance_just_over_0_2_fails_after_the_rounding() {
+    // On a BT.1886 display (210, 25, 29) and (173, 105, 144) are 0.2000196 apart, and the
+    // rounding makes them 0.1999990 apart, 171,796,986 square units. On Ofcom's table they are
+    // 0.2034 apart.
+    assert_eq!(
+        flashing([210, 25, 29], [173, 105, 144]).verdicts(),
+        ALL_FAIL
+    );
+    // On Ofcom's table (129, 16, 16) and (111, 63, 92) are 0.2000220 apart, and the rounding
+    // makes them 0.1999999, 171,798,548 square units. On a BT.1886 display they are 0.1916
+    // apart.
+    assert_eq!(
+        flashing([129, 16, 16], [111, 63, 92]).verdicts(),
+        ONLY_OFCOMS_TABLE
+    );
 }
 
 // 4:2:0 video. A chroma sample belongs to all four pixels of its two by two
