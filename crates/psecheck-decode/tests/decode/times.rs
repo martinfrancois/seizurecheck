@@ -296,27 +296,39 @@ fn mpeg_1_video_in_avi_whose_decoding_times_step_otherwise_is_not_read() {
 #[test]
 fn mpeg_1_video_in_avi_whose_index_lists_other_chunks_than_ffmpeg_reads_is_not_read() {
     // FFmpeg reads the stored chunks, and a reader that goes by the index reads the listed ones.
-    let left_out = "MPEG-1 video in an AVI file whose index, as FFmpeg reads it, does not list a \
-                    chunk at the decoding time FFmpeg reads it at, which psecheck cannot place";
-    let more = "MPEG-1 video in an AVI file whose index lists more chunks than FFmpeg reads, \
-                which psecheck cannot place";
+    let stored_order = "an AVI file that stores other chunks of the video than its index lists, \
+                        or in another order, so a reader that reads the chunks in the order they \
+                        are stored, as from a pipe, and one that goes by the index show different \
+                        pictures";
+    let lengths = "an AVI file whose index gives a chunk of the video another length than the \
+                   chunk stores, so a reader that goes by the index shows other pictures";
+    let stored_after = "an AVI file that stores chunks of the video after the last one its index \
+                        lists, so a reader that stops where the index ends and one that reads on \
+                        show different pictures";
     for (name, expected, frames) in [
+        // The fifth chunk is stored but not listed, and psecheck refuses the file when it opens
+        // it.
         (
             "mpeg1-in-avi-leaving-a-chunk-out-of-its-index.avi",
-            left_out,
-            3,
+            stored_order,
+            0,
         ),
+        // The last chunk is stored after the last one the index lists, and psecheck refuses the
+        // file when it opens it.
         (
             "mpeg1-in-avi-leaving-its-last-chunk-out-of-its-index.avi",
-            left_out,
-            7,
+            stored_after,
+            0,
         ),
-        // FFmpeg moves the last entry to the last chunk when it reads it.
-        ("mpeg1-in-avi-indexing-a-chunk-twice.avi", left_out, 7),
+        // The last entry gives the seventh chunk the length of the last one, and psecheck
+        // refuses the file when it opens it.
+        ("mpeg1-in-avi-indexing-a-chunk-twice.avi", lengths, 0),
+        // The last chunk the index lists is stored as a chunk JUNK, and psecheck refuses the file
+        // when it opens it.
         (
             "mpeg1-in-avi-indexing-a-chunk-it-does-not-store.avi",
-            more,
-            7,
+            stored_order,
+            0,
         ),
     ] {
         let (decoded, error) = error_of(name);

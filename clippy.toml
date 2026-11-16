@@ -1,4 +1,5 @@
 # `CbCr` is half of the term Y'CbCr. Without this entry clippy::doc_markdown
-# asks for backticks in the middle of the word. FFmpeg is the name of a library,
-# not of an item. `..` keeps Clippy's own list.
-doc-valid-idents = ["CbCr", "FFmpeg", ".."]
+# asks for backticks in the middle of the word. FFmpeg is the name of a library
+# and OpenDML that of an extension of AVI, not of an item. `..` keeps Clippy's
+# own list.
+doc-valid-idents = ["CbCr", "FFmpeg", "OpenDML", ".."]

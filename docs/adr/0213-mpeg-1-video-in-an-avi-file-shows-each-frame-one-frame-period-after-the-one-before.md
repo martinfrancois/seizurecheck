@@ -8,6 +8,12 @@ informed: [martinfrancois, Future maintainers and coding agents working on this 
 
 # MPEG-1 video in an AVI file shows each frame one frame period after the one before
 
+Narrowed by
+[ADR 0221](0221-an-avi-file-gets-a-verdict-only-where-its-indexes-agree-with-ffmpeg.md): the
+check of each packet against the index holds for every codec in an AVI file, and a file whose
+two indexes list different chunks of the video, or whose index VLC reads at other chunks than
+FFmpeg, gets no verdict.
+
 ## Context and Problem Statement
 
 An AVI file stores the order of the frames and no presentation times. FFmpeg's reader gives each

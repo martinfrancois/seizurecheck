@@ -1782,44 +1782,78 @@ log mpeg1-in-avi-at-another-rate-than-its-sequence-header.avi
 ff -i "$media/mpeg1-without-b-pictures.m1v" -c copy -bsf:v setts=ts=N:time_base=1/30 -r 30 \
   -map_metadata -1 -fflags +bitexact -f avi \
   "$media/mpeg1-in-avi-at-another-rate-than-its-sequence-header.avi"
-# Prints where an AVI tag of mpeg1-in-avi.avi starts, in bytes: the first one in the file, or
-# with "last" the last one before the index. Arguments: the tag in hex digits, "first" or "last".
+# Prints where an AVI tag of a fixture starts, in bytes: the first one in the file, or with
+# "last" the last one before the index. Arguments: the fixture, the tag in hex digits, "first"
+# or "last".
 avi_tag_at() {
   local hex stored before
-  hex=$(hex_of "$media/mpeg1-in-avi.avi")
-  if [ "$2" = last ]; then
+  hex=$(hex_of "$media/$1")
+  if [ "$3" = last ]; then
     stored=${hex%%69647831*}
     if [ "$stored" = "$hex" ]; then
-      log "mpeg1-in-avi.avi holds no index"
+      log "$1 holds no index"
       exit 1
     fi
-    before=${stored%"$1"*}
+    before=${stored%"$2"*}
   else
     stored=$hex
-    before=${hex%%"$1"*}
+    before=${hex%%"$2"*}
   fi
   if [ "$before" = "$stored" ] || [ $((${#before} % 2)) -ne 0 ]; then
-    log "mpeg1-in-avi.avi holds no tag $1"
+    log "$1 holds no tag $2"
     exit 1
   fi
   printf '%s' $((${#before} / 2))
 }
-# Copies mpeg1-in-avi.avi and writes 4 bytes over it. Arguments: the name of the copy, the offset
-# and the bytes.
-avi_overwritten() {
-  log "$1"
-  cp "$media/mpeg1-in-avi.avi" "$media/$1"
-  printf '%s' "$3" | dd of="$media/$1" bs=1 seek="$2" conv=notrunc status=none
+# Prints a number as escapes of its bytes for printf's %b, the least significant byte first.
+# Arguments: the number and how many bytes it takes.
+little_endian() {
+  local escapes='' byte
+  for ((byte = 0; byte < $2; byte++)); do
+    escapes+=$(printf '\\0%03o' $(($1 >> 8 * byte & 255)))
+  done
+  printf '%s' "$escapes"
 }
-index=$(avi_tag_at 69647831 first)
+# Prints the number a fixture stores at an offset, the least significant byte first.
+# Arguments: the fixture, the offset and how many bytes the number takes.
+number_at() {
+  local bytes number=0 byte
+  read -ra bytes < <(od -An -v -tu1 -j "$2" -N "$3" "$media/$1")
+  if [ "${#bytes[@]}" -ne "$3" ]; then
+    log "$1 ends before byte $(($2 + $3))"
+    exit 1
+  fi
+  for ((byte = $3 - 1; byte >= 0; byte--)); do
+    number=$((number << 8 | bytes[byte]))
+  done
+  printf '%s' "$number"
+}
+# Writes bytes over a fixture. Arguments: the fixture, the offset and the bytes, with escapes
+# for printf's %b.
+written_over() {
+  printf '%b' "$3" | dd of="$media/$1" bs=1 seek="$2" conv=notrunc status=none
+}
+# Copies a fixture. Arguments: the fixture and the name of the copy.
+avi_copied() {
+  log "$2"
+  cp "$media/$1" "$media/$2"
+}
+# Copies a fixture and writes bytes over the copy. Arguments: the fixture, the name of the copy,
+# the offset and the bytes, with escapes for printf's %b.
+avi_overwritten() {
+  avi_copied "$1" "$2"
+  written_over "$2" "$3" "$4"
+}
+index=$(avi_tag_at mpeg1-in-avi.avi 69647831 first)
 # The tag "idx1" is overwritten with "JUNK", so the file has no index.
-avi_overwritten mpeg1-in-avi-without-an-index.avi "$index" JUNK
+avi_overwritten mpeg1-in-avi.avi mpeg1-in-avi-without-an-index.avi "$index" JUNK
 # Entries of 16 bytes follow the tag "idx1" and the length of the chunk: a tag, flags, where the
 # chunk starts and its length. The fifth and the last are marked as entries of stream 99, which
 # the file does not have, so FFmpeg's index leaves those chunks out, while its reader reads them
 # from the stored chunks.
-avi_overwritten mpeg1-in-avi-leaving-a-chunk-out-of-its-index.avi $((index + 8 + 4 * 16)) 99dc
-avi_overwritten mpeg1-in-avi-leaving-its-last-chunk-out-of-its-index.avi \
+avi_overwritten mpeg1-in-avi.avi mpeg1-in-avi-leaving-a-chunk-out-of-its-index.avi \
+  $((index + 8 + 4 * 16)) 99dc
+avi_overwritten mpeg1-in-avi.avi mpeg1-in-avi-leaving-its-last-chunk-out-of-its-index.avi \
   $((index + 8 + 8 * 16)) 99dc
 # The last entry is given the start of the seventh chunk, so the index lists that chunk twice and
 # leaves the last one out. Given the start of the chunk of the entry just before it, FFmpeg would
@@ -1831,11 +1865,159 @@ dd if="$media/mpeg1-in-avi.avi" of="$media/mpeg1-in-avi-indexing-a-chunk-twice.a
   status=none
 # The tag of the last stored chunk, "00dc", is overwritten with "JUNK", so FFmpeg's reader skips
 # the chunk the index lists.
-last_chunk=$(avi_tag_at 30306463 last)
-avi_overwritten mpeg1-in-avi-indexing-a-chunk-it-does-not-store.avi "$last_chunk" JUNK
+last_chunk=$(avi_tag_at mpeg1-in-avi.avi 30306463 last)
+avi_overwritten mpeg1-in-avi.avi mpeg1-in-avi-indexing-a-chunk-it-does-not-store.avi \
+  "$last_chunk" JUNK
 # The seventh chunk is empty: the file leaves a frame out, and FFmpeg's reader skips it.
 encode mpeg1-in-avi-leaving-out-a-frame.avi yuv420p 64x32 9 "${mpeg1_untimed[@]}" -bf 0 \
   -vf 'setpts=N+gte(N\,5)' -fps_mode passthrough -f avi
+
+# --- The two indexes of an AVI file -----------------------------------------------------------
+# An AVI file can have two indexes: idx1, whose offsets count from the tag "movi" or, in some
+# files, from the start of the file, and the OpenDML index, whose part "indx" in the header of a
+# stream points at parts "ix00" that list its chunks. Readers go by one or the other, and guess
+# where the offsets of idx1 count from. Every chunk of raw video has the same length, so an entry
+# that lists another chunk still lists a whole frame.
+encode raw-in-avi.avi yuv420p 64x32 9 -c:v rawvideo -f avi
+raw_avi=raw-in-avi.avi
+raw_avi_length=$(stat -c %s "$media/$raw_avi")
+movi=$(avi_tag_at "$raw_avi" 6d6f7669 first)
+movi_length=$(number_at "$raw_avi" $((movi - 4)) 4)
+# idx1 follows the list that starts with the tag "movi", and the file ends with it.
+idx1=$((movi + movi_length))
+idx1_tag=$(dd if="$media/$raw_avi" bs=1 skip="$idx1" count=4 status=none)
+idx1_length=$(number_at "$raw_avi" $((idx1 + 4)) 4)
+if [ "$idx1_tag" != idx1 ] || [ $((idx1 + 8 + idx1_length)) -ne "$raw_avi_length" ]; then
+  log "$raw_avi does not end with idx1 after its chunks"
+  exit 1
+fi
+# An entry of idx1 has 16 bytes: a tag, flags, where the chunk starts and its length.
+entries=$((idx1_length / 16))
+first_entry=$((idx1 + 8))
+fifth_entry=$((first_entry + 16 * 4))
+# The fifth entry of idx1 is marked as one of stream 99, which the file does not have, so a reader
+# that goes by the index leaves the fifth chunk out, while FFmpeg reads it from the stored chunks.
+avi_overwritten "$raw_avi" raw-in-avi-leaving-a-chunk-out-of-its-index.avi "$fifth_entry" 99dc
+# The fifth entry of idx1 gives its chunk the length of two chunks and a header, so a reader that
+# goes by the index reads the sixth chunk with it.
+fifth_length=$(number_at "$raw_avi" $((fifth_entry + 12)) 4)
+avi_overwritten "$raw_avi" raw-in-avi-whose-index-gives-a-chunk-another-length.avi \
+  $((fifth_entry + 12)) "$(little_endian $((2 * fifth_length + 8)) 4)"
+# The fifth entry of idx1 is given the start of the fourth chunk, so a reader that goes by the
+# index shows the fourth chunk twice, while FFmpeg leaves the entry out.
+fourth_chunk=$(number_at "$raw_avi" $((first_entry + 16 * 3 + 8)) 4)
+avi_overwritten "$raw_avi" raw-in-avi-whose-index-lists-a-chunk-twice-in-a-row.avi \
+  $((fifth_entry + 8)) "$(little_endian "$fourth_chunk" 4)"
+# The file gets an OpenDML index that lists the chunks idx1 lists: a part "ix00" appended to the
+# file, whose offsets count from the tag "movi" and point at the data after a chunk's tag and
+# length, and a part "indx" written over the space FFmpeg keeps for it in the stream's header.
+two_indexes=raw-in-avi-with-two-indexes.avi
+ix00_length=$((24 + 8 * entries))
+ix00_entries=''
+for ((entry = 0; entry < entries; entry++)); do
+  chunk=$(number_at "$raw_avi" $((first_entry + 16 * entry + 8)) 4)
+  chunk_length=$(number_at "$raw_avi" $((first_entry + 16 * entry + 12)) 4)
+  ix00_entries+="$(little_endian $((chunk + 8)) 4)$(little_endian "$chunk_length" 4)"
+done
+avi_overwritten "$raw_avi" "$two_indexes" "$raw_avi_length" "ix00$(little_endian "$ix00_length" 4)\
+$(little_endian 2 2)$(little_endian 0 1)$(little_endian 1 1)$(little_endian "$entries" 4)00dc\
+$(little_endian "$movi" 8)$(little_endian 0 4)$ix00_entries"
+written_over "$two_indexes" 4 "$(little_endian $((raw_avi_length + ix00_length)) 4)"
+strl=$(avi_tag_at "$raw_avi" 7374726c first)
+kept=$(avi_tag_at "$raw_avi" 4a554e4b first)
+kept_length=$(number_at "$raw_avi" $((kept + 4)) 4)
+if [ "$kept" -lt "$strl" ] || [ "$kept" -gt "$movi" ] || [ "$kept_length" -lt 40 ]; then
+  log "$raw_avi keeps no space for indx in the header of its stream"
+  exit 1
+fi
+written_over "$two_indexes" "$kept" indx
+written_over "$two_indexes" $((kept + 8)) "$(little_endian 4 2)$(little_endian 0 1)\
+$(little_endian 0 1)$(little_endian 1 4)00dc$(little_endian 0 12)\
+$(little_endian "$raw_avi_length" 8)$(little_endian $((ix00_length + 8)) 4)\
+$(little_endian "$entries" 4)"
+# The fifth entry of idx1 is given the start of the seventh chunk.
+seventh_chunk=$(number_at "$raw_avi" $((first_entry + 16 * 6 + 8)) 4)
+avi_overwritten "$two_indexes" \
+  raw-in-avi-whose-idx1-lists-another-chunk-than-its-opendml-index.avi $((fifth_entry + 8)) \
+  "$(little_endian "$seventh_chunk" 4)"
+# The fifth entry of idx1 is marked as one of stream 99, which the file does not have.
+avi_overwritten "$two_indexes" \
+  raw-in-avi-whose-idx1-leaves-out-a-chunk-its-opendml-index-lists.avi "$fifth_entry" 99dc
+# The flag AVIF_MUSTUSEINDEX, 0x20 among the flags of the main header "avih", makes FFmpeg read
+# the chunks in the order of the index.
+read_by_its_index=raw-in-avi-read-by-its-index.avi
+avih=$(avi_tag_at "$raw_avi" 61766968 first)
+avih_flags=$(number_at "$raw_avi" $((avih + 20)) 4)
+avi_overwritten "$raw_avi" "$read_by_its_index" $((avih + 20)) \
+  "$(little_endian $((avih_flags | 0x20)) 4)"
+# A copy of the first chunk is stored after idx1, where no index lists it, so FFmpeg, which reads
+# the file by its index, stops before it, and a reader that reads on past the index shows it.
+stored_after_the_index=raw-in-avi-read-by-its-index-storing-a-chunk-after-it.avi
+first_chunk=$((movi + $(number_at "$raw_avi" $((first_entry + 8)) 4)))
+first_chunk_length=$((8 + $(number_at "$raw_avi" $((first_entry + 12)) 4)))
+avi_copied "$read_by_its_index" "$stored_after_the_index"
+dd if="$media/$raw_avi" bs=1 skip="$first_chunk" count="$first_chunk_length" status=none \
+  >>"$media/$stored_after_the_index"
+written_over "$stored_after_the_index" 4 \
+  "$(little_endian $((raw_avi_length - 8 + first_chunk_length)) 4)"
+# The fourth and the fifth entry of idx1 swap their chunks, so FFmpeg, which reads the file by
+# its index, shows the fifth chunk before the fourth, and a reader that reads the chunks in the
+# order they are stored, as from a pipe, shows them in that order.
+fifth_chunk=$(number_at "$raw_avi" $((fifth_entry + 8)) 4)
+in_another_order=raw-in-avi-read-by-its-index-listing-two-chunks-in-another-order.avi
+avi_overwritten "$read_by_its_index" "$in_another_order" $((first_entry + 16 * 3 + 8)) \
+  "$(little_endian "$fifth_chunk" 4)"
+written_over "$in_another_order" $((fifth_entry + 8)) "$(little_endian "$fourth_chunk" 4)"
+# The tag of the last stored chunk is overwritten with "ABCD", a name no reader knows, which a
+# reader that reads the chunks in the order they are stored searches byte by byte.
+last_raw_chunk=$(avi_tag_at "$raw_avi" 30306463 last)
+avi_overwritten "$read_by_its_index" \
+  raw-in-avi-read-by-its-index-storing-a-chunk-of-an-unknown-name.avi "$last_raw_chunk" ABCD
+# The same chunk is named as one of stream 99, which the file does not have, and FFmpeg searches
+# such a chunk byte by byte too.
+avi_overwritten "$read_by_its_index" \
+  raw-in-avi-read-by-its-index-storing-a-chunk-of-a-stream-it-does-not-have.avi \
+  "$last_raw_chunk" 99dc
+# idx1 leaves out its first entry, and lists the chunks from the second on.
+from_the_second=raw-in-avi-whose-idx1-starts-at-its-second-chunk.avi
+without "$media/$read_by_its_index" "$first_entry" 16 "$from_the_second"
+written_over "$from_the_second" $((idx1 + 4)) "$(little_endian $((idx1_length - 16)) 4)"
+written_over "$from_the_second" 4 "$(little_endian $((raw_avi_length - 8 - 16)) 4)"
+# Every offset of idx1 counts from the start of the file.
+from_the_start=raw-in-avi-whose-idx1-offsets-count-from-the-start-of-the-file.avi
+avi_copied "$raw_avi" "$from_the_start"
+for ((entry = 0; entry < entries; entry++)); do
+  chunk=$(number_at "$raw_avi" $((first_entry + 16 * entry + 8)) 4)
+  written_over "$from_the_start" $((first_entry + 16 * entry + 8)) \
+    "$(little_endian $((chunk + movi)) 4)"
+done
+# The same frames after a stream of PCM audio, so that the video is the second stream, its chunks
+# are named 01dc, and idx1 lists the chunks of both streams. Audio of 8,000 samples a second has
+# a scale of 1 and a rate of 8,000 in its header.
+after_audio=raw-in-avi-after-audio.avi
+log "$after_audio"
+mapfile -t raw_input < <(raw yuv420p 64x32)
+ff "${raw_input[@]}" -f lavfi -i anullsrc=sample_rate=8000:channel_layout=mono:duration=0.36 \
+  -map 1:a -map 0:v -frames:v 9 -threads 1 -map_metadata -1 -fflags +bitexact \
+  -flags:v +bitexact -flags:a +bitexact -c:v rawvideo -c:a pcm_u8 -f avi "$media/$after_audio"
+# The scale of the audio is written over with 9,000, more than its rate, and VLC leaves out a
+# stream whose scale is greater than its rate, so it numbers the video as its first stream.
+audio_strh=$(avi_tag_at "$after_audio" 73747268 first)
+avi_overwritten "$after_audio" raw-in-avi-after-audio-that-vlc-leaves-out.avi \
+  $((audio_strh + 8 + 20)) "$(little_endian 9000 4)"
+# Every entry of idx1 for the video is marked as one of stream 99, which the file does not have,
+# so idx1 lists the audio alone.
+listing_audio_alone=raw-in-avi-after-audio-whose-idx1-lists-the-audio-alone.avi
+avi_copied "$after_audio" "$listing_audio_alone"
+audio_movi=$(avi_tag_at "$after_audio" 6d6f7669 first)
+audio_idx1=$((audio_movi + $(number_at "$after_audio" $((audio_movi - 4)) 4)))
+audio_entries=$(($(number_at "$after_audio" $((audio_idx1 + 4)) 4) / 16))
+for ((entry = 0; entry < audio_entries; entry++)); do
+  at=$((audio_idx1 + 8 + 16 * entry))
+  if [ "$(dd if="$media/$after_audio" bs=1 skip="$at" count=4 status=none)" = 01dc ]; then
+    written_over "$listing_audio_alone" "$at" 99dc
+  fi
+done
 
 rm -r "$scratch"
 ls -l "$media" >&2

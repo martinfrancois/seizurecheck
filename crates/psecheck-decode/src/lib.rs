@@ -23,6 +23,7 @@
 mod alternative_transfer;
 mod apng;
 mod av1;
+mod avi_indexes;
 mod colour;
 mod colour_descriptions;
 mod display_order;

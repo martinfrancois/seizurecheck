@@ -358,10 +358,17 @@ Platform, language and decoding:
 - [ADR 0213](adr/0213-mpeg-1-video-in-an-avi-file-shows-each-frame-one-frame-period-after-the-one-before.md):
   each frame of MPEG-1 video in an AVI file starts one frame period after the one before, at the
   rate of its sequence header, and a file whose decoding times step by another length, or whose
-  index lists other chunks than it stores, gets no verdict
+  index lists other chunks than it stores, gets no verdict; narrowed by ADR 0221
 - [ADR 0217](adr/0217-a-cut-at-a-frame-boundary-of-a-stream-that-states-no-length-is-named.md): the
   report of a file whose format states no length says that a cut at a frame boundary looks
   complete, and names the frames a hole in display order near the end leaves out
+- [ADR 0221](adr/0221-an-avi-file-gets-a-verdict-only-where-its-indexes-agree-with-ffmpeg.md):
+  an AVI file gets no verdict where VLC leaves out a stream before the video, where its two
+  indexes list different chunks of the video, where the index VLC goes by lists other chunks than
+  FFmpeg's, gives a chunk another length than it stores or lists none of the video, where VLC
+  reading on past that index finds a chunk of the video, where the chunks of the video in the
+  order they are stored are not those of that index, or where FFmpeg reads a chunk its index does
+  not list, whatever the codec
 
 Evidence and publication:
 

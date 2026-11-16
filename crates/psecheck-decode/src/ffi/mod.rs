@@ -38,7 +38,7 @@ use crate::mpeg_video::{Outside, tag_decoded_another_way};
 use crate::png::ColourChunks;
 use crate::stated_rates::Unstated;
 use crate::stuffing::{HeldPackets, LeftOut};
-use crate::{av1, hevc, mpeg4};
+use crate::{av1, avi_indexes, hevc, mpeg4};
 use log::Sink;
 
 // FFmpeg's libraries take random numbers from this Windows library, and the bindings crate does
@@ -578,6 +578,16 @@ impl Source {
             return Err(OpenFault::Stopped(source.outside(outside)));
         }
         if source.facts.container == AVI {
+            // A reader that goes by an index of the file takes the chunks it lists for the
+            // video, which can be other chunks than FFmpeg takes. Why:
+            // `docs/adr/0221-an-avi-file-gets-a-verdict-only-where-its-indexes-agree-with-ffmpeg.md`.
+            let chunks: Vec<i64> = indexed.iter().map(|listed| listed.chunk).collect();
+            avi_indexes::read(path, source.stream)
+                .map_err(|error| OpenFault::Unreadable(error.to_string()))?
+                .check(&chunks)
+                .map_err(|disagreement| {
+                    OpenFault::Stopped(source.not_read(disagreement.to_string()))
+                })?;
             source.index = Index::of(indexed);
         }
         // FFmpeg's reader of elementary streams states 25 frames per second for every stream
@@ -822,23 +832,25 @@ impl Source {
                                 .to_owned(),
                         ));
                     }
-                    // Where the index lists other chunks, a reader that goes by it shows other
-                    // pictures than FFmpeg, or the same ones at other times.
-                    let listed = match (&mut self.index, held.packet.dts()) {
-                        (None, _) => true,
-                        (Some(index), Some(time)) => {
-                            index.lists_next(time, chunk_of(held.packet.position()))
-                        }
-                        (Some(_), None) => false,
-                    };
-                    if !listed {
-                        return Err(self.not_read(
-                            "MPEG-1 video in an AVI file whose index, as FFmpeg reads it, does not \
-                             list a chunk at the decoding time FFmpeg reads it at, which psecheck \
-                             cannot place"
-                                .to_owned(),
-                        ));
+                }
+                // Where the index lists other chunks, a reader that goes by it shows other
+                // pictures than FFmpeg, or the same ones at other times. Why:
+                // `docs/adr/0221-an-avi-file-gets-a-verdict-only-where-its-indexes-agree-with-ffmpeg.md`.
+                let listed = match (&mut self.index, held.packet.dts()) {
+                    (None, _) => true,
+                    (Some(index), Some(time)) => {
+                        index.lists_next(time, chunk_of(held.packet.position()))
                     }
+                    (Some(_), None) => false,
+                };
+                if !listed {
+                    return Err(self.not_read(
+                        "an AVI file whose index, as FFmpeg reads it, does not list each chunk of \
+                         the video FFmpeg reads at the decoding time FFmpeg gives it, so a reader \
+                         that goes by the index shows other pictures or the same ones at other \
+                         times"
+                            .to_owned(),
+                    ));
                 }
                 let sent = self.decoder.send_packet(&held.packet);
                 return sent
@@ -861,12 +873,10 @@ impl Source {
             if self.end_sent {
                 return Ok(());
             }
-            if self.timed_by_the_decoding_order()
-                && self.index.as_ref().is_some_and(|index| !index.all_read())
-            {
+            if self.index.as_ref().is_some_and(|index| !index.all_read()) {
                 return Err(self.not_read(
-                    "MPEG-1 video in an AVI file whose index lists more chunks than FFmpeg reads, \
-                     which psecheck cannot place"
+                    "an AVI file whose index lists more chunks of the video than FFmpeg reads, so \
+                     a reader that goes by the index shows other pictures"
                         .to_owned(),
                 ));
             }

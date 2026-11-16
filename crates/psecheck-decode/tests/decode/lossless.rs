@@ -164,6 +164,25 @@ fn lossless_h264_hevc_vp9_and_av1_decode_to_the_source() {
 }
 
 #[test]
+fn raw_video_in_avi_whose_indexes_list_the_chunks_ffmpeg_reads_decodes_to_the_source() {
+    // Two indexes that list the same chunks, a file FFmpeg reads in the order of its index,
+    // offsets of idx1 that count from the start of the file, as both FFmpeg and VLC take them,
+    // and the video as the second stream, after audio.
+    for file in [
+        "raw-in-avi.avi",
+        "raw-in-avi-with-two-indexes.avi",
+        "raw-in-avi-read-by-its-index.avi",
+        "raw-in-avi-whose-idx1-offsets-count-from-the-start-of-the-file.avi",
+        "raw-in-avi-after-audio.avi",
+    ] {
+        check(&Fixture {
+            frames: 9,
+            ..sized(file, "yuv420p", 64, 32)
+        });
+    }
+}
+
+#[test]
 fn both_halves_of_a_stream_whose_parameter_sets_change_decode_to_the_source() {
     // Five frames of the source, encoded twice. The second half has frame numbers of four
     // bits where the first has five, and only a second configuration record says so.

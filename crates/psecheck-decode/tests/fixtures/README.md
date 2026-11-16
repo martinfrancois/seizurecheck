@@ -215,6 +215,35 @@ names the image by its digest and the version of the FFmpeg package. It works in
    `mpeg1-in-avi-indexing-a-chunk-twice.avi` is `mpeg1-in-avi.avi` with the last entry of its
    index at the seventh chunk, and `mpeg1-in-avi-indexing-a-chunk-it-does-not-store.avi` is
    `mpeg1-in-avi.avi` with its last stored chunk tagged as junk.
+   The files of the section "The two indexes of an AVI file" hold the nine frames of the source
+   as raw video, whose chunks all have the same length. `raw-in-avi.avi` has only `idx1`, with
+   offsets from the tag `movi`. `raw-in-avi-with-two-indexes.avi` adds an OpenDML index that
+   lists the same chunks: a part `indx` over the space FFmpeg keeps in the stream's header, and
+   a part `ix00` appended to the file. `raw-in-avi-read-by-its-index.avi` sets the flag
+   `AVIF_MUSTUSEINDEX`, and `raw-in-avi-whose-idx1-offsets-count-from-the-start-of-the-file.avi`
+   counts the offsets of `idx1` from the start of the file, and `raw-in-avi-after-audio.avi`
+   holds the video as the second stream, after PCM audio. The decoder decodes these five to the
+   source and refuses the other twelve. `raw-in-avi-leaving-a-chunk-out-of-its-index.avi` marks
+   the fifth entry of `idx1` as one of stream 99,
+   `raw-in-avi-whose-index-gives-a-chunk-another-length.avi` gives it the length of two chunks
+   and a header, and `raw-in-avi-whose-index-lists-a-chunk-twice-in-a-row.avi` gives it the
+   start of the fourth chunk.
+   `raw-in-avi-whose-idx1-lists-another-chunk-than-its-opendml-index.avi` and
+   `raw-in-avi-whose-idx1-leaves-out-a-chunk-its-opendml-index-lists.avi` are the file with two
+   indexes with the fifth entry of `idx1` given the seventh chunk or marked as one of stream 99.
+   `raw-in-avi-whose-idx1-starts-at-its-second-chunk.avi` is
+   `raw-in-avi-read-by-its-index.avi` without the first entry of `idx1`, and
+   `raw-in-avi-read-by-its-index-storing-a-chunk-after-it.avi` is that file with a copy of its
+   first chunk stored after `idx1`, where no index lists it.
+   `raw-in-avi-read-by-its-index-listing-two-chunks-in-another-order.avi` is that file with the
+   fourth entry of `idx1` given the fifth chunk and the fifth entry the fourth, and
+   `raw-in-avi-read-by-its-index-storing-a-chunk-of-an-unknown-name.avi` and
+   `raw-in-avi-read-by-its-index-storing-a-chunk-of-a-stream-it-does-not-have.avi` are that file
+   with the name of its last stored chunk written over with `ABCD` or with `99dc`.
+   `raw-in-avi-after-audio-that-vlc-leaves-out.avi` is the file with audio whose audio header
+   gives a scale of 9,000 to its rate of 8,000, and
+   `raw-in-avi-after-audio-whose-idx1-lists-the-audio-alone.avi` marks every entry of `idx1` for
+   the video as one of stream 99.
    The two `audio-starts-inside-a-frame` files hold MPEG-2 video and MPEG audio, in a transport
    and a program stream, with 0x55 bytes in place of the data of the first audio packet, as in a
    recording whose audio starts inside an audio frame. The tone comes from FFmpeg's `sine`

@@ -10,6 +10,7 @@
 mod support;
 
 mod alternative_transfer;
+mod avi_indexes;
 mod colour_descriptions;
 mod cut_recordings;
 mod digests;
