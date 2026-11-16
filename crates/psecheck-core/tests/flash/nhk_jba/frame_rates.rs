@@ -252,28 +252,29 @@ fn at_variable_frame_times_flashing_for_two_seconds_stays_within_the_relaxed_tie
     }
 }
 
-// The lookback. 8-bit sRGB greys 0, 60, 100 and 127 are 0, 9.04, 25.49 and
-// 42.45 cd/m2. Grey 100 is 16.96 cd/m2 below grey 127, and grey 60 is 9.04
-// above black: neither step is a transition on its own. So a rise from black
-// over grey 100 to grey 127 is 42.45 cd/m2 strong when grey 127 comes within
-// the 66 ms of the black, and 25.49 when it comes later. At 24 to 30 frames
-// per second only the next frame is within 66 ms, so there the rise within
-// the lookback is a single step. At 30,000/1,001, 30, 60,000/1,001, 60 and
-// 120 frames per second the rise one frame longer than the lookback takes
-// 66.67 or 66.73 ms, less than a millisecond over the 66 ms of ADR 0043.
+// The 66 ms of a transition. 8-bit sRGB greys 0, 60, 100 and 127 are 0, 9.04,
+// 25.49 and 42.45 cd/m2. Grey 100 is 16.96 cd/m2 below grey 127, and grey 60
+// is 9.04 above black: neither step is a transition on its own. So a rise
+// from black over grey 100 to grey 127 is 42.45 cd/m2 strong when grey 127
+// comes at most 66 ms after the first frame of the rise, and 25.49 when it
+// comes later. The 66 ms start at the first frame that shows the change (ADR
+// 0194), so a change can take one frame more than there are frames within
+// 66 ms: two frames at 24 to 30 frames per second, four at 50 to 60 and
+// eight at 120. At 30,000/1,001, 30, 60,000/1,001, 60 and 120 frames per
+// second the rise one frame longer reaches its top 66.67 or 66.73 ms after
+// its first frame, less than a millisecond over the 66 ms.
 
 /// Up from black to grey 127 in `rise` frames, over grey 100 when `rise` is
-/// 2 or more, and down over grey 60 to black in one frame more than the
-/// lookback holds, so the fall is 33.41 cd/m2 strong. A run starts about ten
-/// times a second: every 3 frames at 24 to 30, 5 at 50, 6 at 60 and 12 at 120
-/// frames per second. Four times over.
+/// 2 or more, and down over grey 60 to black in one frame more than a change
+/// can take, so the fall is 33.41 cd/m2 strong. A cycle is 6 frames at 24 to
+/// 30, 10 at 50 to 60 and 18 at 120 frames per second, and each holds two
+/// runs. Four times over: eight runs within a second.
 fn two_step_cycles(frame_rate: FrameRate, rise: usize) -> Vec<[u16; 3]> {
-    let run_every = frame_rate.one_second.div_ceil(10);
+    let most = frame_rate.most_frames_of_a_change();
     let mut cycle = vec![grey(0)];
     cycle.resize(rise, grey(100));
-    cycle.resize(run_every, grey(127));
-    cycle.resize(run_every + frame_rate.within_66_ms, grey(60));
-    cycle.resize(2 * run_every, grey(0));
+    cycle.resize(most + 2, grey(127));
+    cycle.resize(2 * most + 2, grey(60));
     repeated(&cycle, 4)
 }
 
@@ -288,16 +289,13 @@ fn a_run_is_measured_from_where_it_began_within_66_ms_and_not_from_further_back(
                 two_step_cycles(frame_rate, rise),
             )
         };
+        let most = frame_rate.most_frames_of_a_change();
         assert_eq!(
-            rising_in(frame_rate.within_66_ms),
+            rising_in(most),
             Found::Broke(vec![Broken::RelaxedStrength]),
             "{frame_rate:?}"
         );
-        assert_eq!(
-            rising_in(frame_rate.within_66_ms + 1),
-            Found::RelaxedTier,
-            "{frame_rate:?}"
-        );
+        assert_eq!(rising_in(most + 1), Found::RelaxedTier, "{frame_rate:?}");
     }
 }
 
@@ -319,19 +317,20 @@ fn rising_at_milliseconds(period: i64, top: i64, tail: &[(u16, i64)]) -> (Vec<[u
 
 #[test]
 fn at_variable_frame_times_a_run_over_66_ms_is_measured_from_where_it_began() {
-    // Every 200 ms the greys rise to grey 127 at 66 or 67 ms, and fall over
-    // grey 60 at 100 ms to black at 67 ms after grey 127, so the fall is
-    // 33.41 cd/m2 strong. At 66 ms grey 127 is within the lookback of the
-    // black and the rise is 42.45 cd/m2 strong; at 67 ms it is 25.49.
+    // Every 250 ms the greys rise over grey 100 at 33 ms to grey 127 at 99
+    // or 100 ms, and fall over grey 60 at 133 ms to black at 200 ms, 67 ms
+    // after the first frame of the fall, so the fall is 33.41 cd/m2 strong.
+    // At 99 ms grey 127 comes 66 ms after the first frame of the rise and
+    // the rise is 42.45 cd/m2 strong; at 100 ms it is 25.49.
     let rising_over = |top: i64| {
-        let (colours, times) = rising_at_milliseconds(200, top, &[(60, 100), (0, top + 67)]);
+        let (colours, times) = rising_at_milliseconds(250, top, &[(60, 133), (0, 200)]);
         found_in(&result_at_milliseconds(
             &video(AT_MILLISECONDS, EIGHT_BY_EIGHT, 32, colours).definition(),
             &times,
         ))
     };
-    assert_eq!(rising_over(66), Found::Broke(vec![Broken::RelaxedStrength]));
-    assert_eq!(rising_over(67), Found::RelaxedTier);
+    assert_eq!(rising_over(99), Found::Broke(vec![Broken::RelaxedStrength]));
+    assert_eq!(rising_over(100), Found::RelaxedTier);
 }
 
 /// A rise of the whole frame from black to grey 127 in `rise` frames, over
@@ -349,13 +348,13 @@ fn two_step_cuts(frame_rate: FrameRate, rise: usize) -> Vec<[u16; 3]> {
 }
 
 #[test]
-fn a_scene_change_can_take_frames_within_66_ms_and_no_more() {
+fn a_scene_change_can_take_66_ms_from_its_first_frame_and_no_more() {
     // Each pixel has at most six transitions in a second, which rule 1
-    // allows. When grey 127 comes within 66 ms of the black, the rise is
-    // 42.45 cd/m2: a scene change, and six of them alternate within a
-    // second. One frame later, the first step is 25.49 cd/m2 and the second
-    // no transition, so only the falls are scene changes, all in one
-    // direction, which is one run.
+    // allows. When grey 127 comes at most 66 ms after the first frame of the
+    // rise, the rise is 42.45 cd/m2: a scene change, and six of them
+    // alternate within a second. One frame later, the first step is 25.49
+    // cd/m2 and the second no transition, so only the falls are scene
+    // changes, all in one direction, which is one run.
     for frame_rate in FRAME_RATES {
         let rising_in = |rise| {
             found_on(
@@ -365,22 +364,20 @@ fn a_scene_change_can_take_frames_within_66_ms_and_no_more() {
                 two_step_cuts(frame_rate, rise),
             )
         };
+        let most = frame_rate.most_frames_of_a_change();
         assert_eq!(
-            rising_in(frame_rate.within_66_ms),
+            rising_in(most),
             Found::Broke(vec![Broken::SceneChanges]),
             "{frame_rate:?}"
         );
-        assert_eq!(
-            rising_in(frame_rate.within_66_ms + 1),
-            Found::Nothing,
-            "{frame_rate:?}"
-        );
+        assert_eq!(rising_in(most + 1), Found::Nothing, "{frame_rate:?}");
     }
 }
 
 #[test]
 fn at_variable_frame_times_a_scene_change_can_take_66_ms_and_no_more() {
-    // Every 334 ms the whole frame rises to grey 127 at 66 or 67 ms and
+    // Every 334 ms the whole frame rises over grey 100 at 33 ms to grey 127
+    // at 99 or 100 ms, 66 or 67 ms after the first frame of the rise, and
     // falls to black in one step at 150 ms. Any seven transitions span
     // 1,002 ms, so no second holds more than six, which rule 1 allows.
     let rising_over = |top: i64| {
@@ -390,6 +387,6 @@ fn at_variable_frame_times_a_scene_change_can_take_66_ms_and_no_more() {
             &times,
         ))
     };
-    assert_eq!(rising_over(66), Found::Broke(vec![Broken::SceneChanges]));
-    assert_eq!(rising_over(67), Found::Nothing);
+    assert_eq!(rising_over(99), Found::Broke(vec![Broken::SceneChanges]));
+    assert_eq!(rising_over(100), Found::Nothing);
 }

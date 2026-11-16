@@ -108,16 +108,18 @@ const RISE_IN_THREE_STEPS: [u16; 4] = [108, 120, 130, 140];
 /// 47.68.
 const RISE_IN_FOUR_STEPS: [u16; 5] = [108, 118, 126, 134, 142];
 /// Five, six and seven steps to grey 141, 53.27 cd/m2 and 23.28 above the
-/// first. Only 120 frames per second holds them within 66 ms.
+/// first. No four of the five steps add up to more than 18.98 cd/m2.
 const RISE_IN_FIVE_STEPS: [u16; 6] = [108, 115, 122, 129, 135, 141];
 const RISE_IN_SIX_STEPS: [u16; 7] = [108, 114, 120, 125, 131, 136, 141];
 const RISE_IN_SEVEN_STEPS: [u16; 8] = [108, 113, 118, 123, 128, 133, 137, 141];
-/// Eight steps, 20.84 cd/m2 in all, and no seven of them add up to more than
-/// 18.46.
+/// Eight steps, 20.84 cd/m2 in all.
 const RISE_IN_EIGHT_STEPS: [u16; 9] = [108, 112, 117, 121, 124, 128, 132, 135, 138];
+/// Nine steps to the same grey, and no eight of them add up to more than
+/// 19.05 cd/m2: the first step is 1.79 cd/m2 and the last 2.37.
+const RISE_IN_NINE_STEPS: [u16; 10] = [108, 111, 114, 118, 121, 125, 129, 132, 135, 138];
 
-/// The rises of one to eight steps, in that order.
-const RISES: [&[u16]; 8] = [
+/// The rises of one to nine steps, in that order.
+const RISES: [&[u16]; 9] = [
     &RISE_IN_ONE_STEP,
     &RISE_IN_TWO_STEPS,
     &RISE_IN_THREE_STEPS,
@@ -126,6 +128,7 @@ const RISES: [&[u16]; 8] = [
     &RISE_IN_SIX_STEPS,
     &RISE_IN_SEVEN_STEPS,
     &RISE_IN_EIGHT_STEPS,
+    &RISE_IN_NINE_STEPS,
 ];
 
 // The lookback runs on 8-bit sRGB only. It is a time, and the content
@@ -134,20 +137,23 @@ const RISES: [&[u16]; 8] = [
 // has its own tests of the critical difference.
 
 #[test]
-fn a_rise_within_66_ms_is_a_transition_and_one_over_more_frames_is_not() {
-    // Two frames are 83.3 ms at 24, 83.4 ms at 24,000/1,001, 80 ms at 25,
-    // 66.73 ms at 30,000/1,001 and 66.67 ms at 30 frames per second. Three
-    // frames are 60 ms at 50, 50.05 ms at 60,000/1,001 and 50 ms at 60 frames
-    // per second, four are 80, 66.73 and 66.67 ms. At 120 frames per second
-    // seven frames are 58.33 ms and eight 66.67 ms.
+fn a_rise_counts_up_to_66_ms_after_its_first_frame_and_one_frame_later_does_not() {
+    // The 66 ms start at the first frame of the rise, so a rise can take one
+    // frame more than there are frames within 66 ms: two frames at 24 to 30
+    // frames per second, where the second comes 33.3 to 41.7 ms after the
+    // first and a third 66.67 to 83.4 ms after it. Four at 50 to 60, where
+    // the fourth comes 50 to 60 ms after the first and a fifth 66.67 to
+    // 80 ms. Eight at 120, where the eighth comes 58.33 ms after the first
+    // and a ninth 66.67 ms.
     //
     // At 30,000/1,001, 30, 60,000/1,001, 60 and 120 frames per second the
-    // passing rise takes 66.67 or 66.73 ms, less than a millisecond over the
-    // 66 ms of ADR 0043. These pairs test where that limit falls on whole
-    // frames; the other limits are tested on changes between neighbouring
-    // frames, so they do not depend on it.
+    // passing rise reaches its top 66.67 or 66.73 ms after its first frame,
+    // less than a millisecond over the 66 ms of ADR 0194. These pairs test
+    // where that limit falls on whole frames; the other limits are tested on
+    // changes between neighbouring frames, so they do not depend on it.
     for frame_rate in FRAME_RATES {
-        for steps in 1..=frame_rate.within_66_ms {
+        let most = frame_rate.most_frames_of_a_change();
+        for steps in 1..=most {
             assert_eq!(
                 sawtooth(frame_rate.pair(), RISES[steps - 1]),
                 ALL_FAIL,
@@ -155,42 +161,74 @@ fn a_rise_within_66_ms_is_a_transition_and_one_over_more_frames_is_not() {
             );
         }
         assert_eq!(
-            sawtooth(frame_rate.pair(), RISES[frame_rate.within_66_ms]),
+            sawtooth(frame_rate.pair(), RISES[most]),
             ALL_PASS,
             "{frame_rate:?}"
         );
     }
 }
 
+/// Eight rises 200 ms apart, each with the greys of `rise` at the
+/// milliseconds of `after` from its start, and a fall back in one step at
+/// the start of the next.
+fn rises_at_milliseconds(rise: &[u16], after: &[i64]) -> Verdicts {
+    let (colours, times): (Vec<[u16; 3]>, Vec<i64>) = (0..8)
+        .flat_map(|cycle| {
+            rise.iter()
+                .zip(after)
+                .map(move |(&level, &after)| (grey(level), 200 * cycle + after))
+        })
+        .chain([(grey(rise[0]), 1_600)])
+        .unzip();
+    verdicts_at_milliseconds(
+        &Video::full_frame(AT_MILLISECONDS, colours).definition(),
+        &times,
+    )
+}
+
 #[test]
-fn at_variable_frame_times_a_rise_over_66_ms_is_a_transition_and_over_67_ms_is_not() {
-    // Every 100 ms the greys rise in two steps, the first 33 ms and the
-    // second `second` ms after the start, and fall back in one step at the
-    // start of the next 100 ms. At 66 ms the frame at the start is within
-    // the lookback of the top of the rise; at 67 ms only the frame before is.
-    let rising_over = |second: i64| {
-        let (colours, times): (Vec<[u16; 3]>, Vec<i64>) = (0..8)
-            .flat_map(|cycle| {
-                RISE_IN_TWO_STEPS
-                    .iter()
-                    .zip([0, 33, second])
-                    .map(move |(&level, after)| (grey(level), 100 * cycle + after))
-            })
-            .chain([(grey(RISE_IN_TWO_STEPS[0]), 800)])
-            .unzip();
-        verdicts_at_milliseconds(
-            &Video::full_frame(AT_MILLISECONDS, colours).definition(),
-            &times,
-        )
-    };
-    assert_eq!(rising_over(66), ALL_FAIL);
-    assert_eq!(rising_over(67), ALL_PASS);
+fn at_variable_frame_times_a_rise_counts_66_ms_after_its_first_frame_and_not_67() {
+    // The first step of the rise is shown 33 ms after the start, and the
+    // second 66 or 67 ms after the first step.
+    assert_eq!(
+        rises_at_milliseconds(&RISE_IN_TWO_STEPS, &[0, 33, 99]),
+        ALL_FAIL
+    );
+    assert_eq!(
+        rises_at_milliseconds(&RISE_IN_TWO_STEPS, &[0, 33, 100]),
+        ALL_PASS
+    );
+}
+
+#[test]
+fn the_66_ms_start_at_the_first_frame_of_the_rise_however_long_the_frame_before_was_shown() {
+    // The grey before the rise stays on screen for 100 ms. The rise takes
+    // 66 ms from its first frame, so it counts, and with 67 ms it does not.
+    assert_eq!(
+        rises_at_milliseconds(&RISE_IN_TWO_STEPS, &[0, 100, 166]),
+        ALL_FAIL
+    );
+    assert_eq!(
+        rises_at_milliseconds(&RISE_IN_TWO_STEPS, &[0, 100, 167]),
+        ALL_PASS
+    );
+    // It is a time and no number of frames: three steps within the 66 ms
+    // count too.
+    assert_eq!(
+        rises_at_milliseconds(&RISE_IN_THREE_STEPS, &[0, 100, 133, 166]),
+        ALL_FAIL
+    );
+    assert_eq!(
+        rises_at_milliseconds(&RISE_IN_THREE_STEPS, &[0, 100, 133, 167]),
+        ALL_PASS
+    );
 }
 
 #[test]
 fn below_15_frames_per_second_a_change_between_two_frames_still_counts() {
-    // At 10 frames per second the frame before is 100 ms old, outside the
-    // 66 ms. It is compared all the same: seven transitions in 0.6 s.
+    // At 10 frames per second the frame before is 100 ms old. A change
+    // between two frames takes no time on a screen, so it counts at any
+    // frame rate: seven transitions in 0.6 s.
     let colours = toggling(BLACK, WHITE, &[1, 2, 3, 4, 5, 6, 7], 30);
     assert_eq!(Video::full_frame((10, 1), colours).verdicts(), ALL_FAIL);
     // Six transitions in a second and a seventh exactly one second after the
@@ -201,6 +239,7 @@ fn below_15_frames_per_second_a_change_between_two_frames_still_counts() {
 
 #[test]
 fn below_15_frames_per_second_a_rise_over_two_frames_does_not_count() {
+    // The second frame of the rise comes 100 ms after the first.
     assert_eq!(sawtooth((10, 1), &RISE_IN_TWO_STEPS), ALL_PASS);
     assert_eq!(sawtooth((10, 1), &RISE_IN_ONE_STEP), ALL_FAIL);
 }

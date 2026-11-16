@@ -103,6 +103,7 @@ time_ranges = [
   { from = "1:00", to = "1:10", what = "a stretch where no rule set fails on the whole file" },
   { from = "2:21", to = "2:36", what = "the muzzle flash at 145 s, and the three at 151.3 to 151.7 s that fail WCAG and the Trace proposal" },
   { from = "3:04", to = "3:11", what = "flashes at 187.1 s that fail the Trace proposal" },
+  { from = "3:29", to = "3:36", what = "two lights in the night-vision picture that flicker at 212.1 s and fail WCAG and the Trace proposal" },
 ]
 
 [[flashing]]
@@ -141,23 +142,25 @@ ranges = [
   { start = 491.6, end = 493.3, what = "rifle fire in the church: muzzle flashes light the whole frame" },
 ]
 time_ranges = [
-  { from = "0:08", to = "0:17", what = "a flash at 11.1 s that fails WCAG" },
-  { from = "0:44", to = "0:57", what = "flashes from 47.5 to 53.4 s; the one at 48.3 s fails every rule set" },
+  { from = "0:08", to = "0:17", what = "a flash at 11.1 s that fails WCAG, and the Trace proposal from 12.4 s" },
+  { from = "0:44", to = "0:58", what = "flashes from 47.2 to 54.8 s; the one at 48.3 s fails every rule set" },
   { from = "1:23", to = "1:33", what = "flashes at 86.7 and 88.6 s that fail WCAG" },
-  { from = "2:37", to = "2:47", what = "flashes at 160.2 and 162.2 s that fail WCAG" },
+  { from = "2:37", to = "2:47", what = "flashes at 160.2 and 162.2 s that fail WCAG, the second the Trace proposal too" },
   { from = "2:51", to = "3:01", what = "a flash at 175.0 s that fails WCAG" },
-  { from = "3:27", to = "3:35", what = "a flash at 210.3 s that fails WCAG" },
-  { from = "4:28", to = "4:49", what = "the tracking shot from 271.6 to 283.5 s, which fails every rule set" },
+  { from = "3:25", to = "3:35", what = "a grid of laser beams that crosses the frame from 210.0 s and fails every rule set but NHK/JBA; the cut before it at 208.7 s fails WCAG" },
+  { from = "3:43", to = "4:07", what = "three people talk and gesture close to the camera; 226.0, 232.2 and 243.6 s fail WCAG" },
+  { from = "4:18", to = "5:00", what = "the tracking shot from 271.6 to 283.5 s, which fails every rule set; a walker in front of a building at 261.3 and 269.8 s fails WCAG, and a hand on a console at 295.8 and 296.5 s fails WCAG and the Trace proposal" },
   { from = "5:05", to = "5:13", what = "the blue hologram at 308.4 s, which fails every rule set" },
-  { from = "5:28", to = "5:40", what = "flashes at 331.0 and 332.0 s that fail WCAG" },
-  { from = "6:53", to = "7:01", what = "a flash at 416.6 s that fails WCAG and the Trace proposal" },
+  { from = "5:28", to = "5:40", what = "flashes at 331.0 and 332.0 s that fail WCAG, the second the Trace proposal too" },
+  { from = "6:24", to = "6:41", what = "faces close to the camera beside a robot arm; 387.3 and 391.8 s fail the Trace proposal, 394.1 to 398.0 s WCAG" },
+  { from = "6:53", to = "7:03", what = "a hologram that turns into a robot at 416.6 s, which fails every rule set; 419.7 s fails WCAG" },
   { from = "7:11", to = "8:28", what = "the fight from 434.8 to 503.0 s, with the rifle fire in the church at 491.6 s; every rule set fails" },
-  { from = "8:38", to = "8:51", what = "flashes from 521.6 to 526.4 s that fail WCAG and the Trace proposal" },
-  { from = "8:59", to = "9:07", what = "flashes from 542.1 to 542.9 s that fail WCAG and the Trace proposal" },
-  { from = "9:27", to = "9:35", what = "flashes at 570.3 and 571.6 s that fail WCAG" },
-  { from = "9:51", to = "10:15", what = "flashes from 594.4 to 610.8 s that fail WCAG and the Trace proposal" },
-  { from = "10:49", to = "11:40", what = "flashes from 652.5 to 685.9 s in the credits that fail ITU-R, Ofcom, ISO and WCAG" },
-  { from = "11:50", to = "11:57", what = "a flash at 713.3 s that fails WCAG" },
+  { from = "8:38", to = "8:51", what = "flashes from 521.6 to 526.4 s that fail WCAG and the Trace proposal; a blurred object passes close to the camera, and 521.8 s fails every rule set" },
+  { from = "8:58", to = "9:07", what = "flashes from 541.1 to 543.9 s that fail WCAG, the last the Trace proposal too" },
+  { from = "9:27", to = "9:37", what = "flashes from 570.2 to 573.1 s that fail WCAG or the Trace proposal" },
+  { from = "9:51", to = "10:24", what = "flashes from 594.4 to 610.8 s that fail WCAG and the Trace proposal; the animated credits at 618.9 and 619.9 s fail WCAG" },
+  { from = "10:39", to = "11:41", what = "the credits: 642.5 to 647.5 s fails WCAG, and flashes from 652.2 to 697.3 s fail every rule set but the Trace proposal" },
+  { from = "11:49", to = "12:01", what = "a flash at 713.3 s that fails WCAG, while the camera moves over a heap of robot parts; Ofcom and ISO warn of extended flashing from 710.2 to 717.3 s" },
 ]
 
 # Motion counts as flashing (issue #37). None of these clips flashes; the failing pixels see edges,
@@ -252,6 +255,11 @@ note = "The same bow and arrow: 143 and 276 pixels. Issue #37."
 clip = "car-park-portrait-25fps.mpg"
 rule_set = "wcag-2-3-1"
 note = "A handheld pan past a white car: up to 65.4% of the window from 0.76 s. No flash on screen. Issue #37."
+
+[[finding]]
+clip = "car-park-portrait-25fps.mpg"
+rule_set = "trace-2024"
+note = "The same pan: 355 pixels from 4.32 s and 655 from 4.8 s, of 921,600, since a change over two frames counts. No flash on screen. Issue #37."
 
 [[finding]]
 clip = "sea-waves-pier.webm"

@@ -77,7 +77,10 @@ How flashes are measured, summed up in the [analysis model](architecture/analysi
 - [ADR 0042](adr/0042-photometric-model-per-standard-and-content-type.md): from stored colour values to cd/m2, per rule set and kind of content
 - [ADR 0090](adr/0090-hdr-signals-end-at-their-nominal-peak-and-ignore-their-metadata.md): HDR
   signals end at their nominal peak, and their metadata is ignored
-- [ADR 0043](adr/0043-a-transition-reaches-the-critical-difference-within-66-ms.md): a transition reaches the critical difference within 66 ms
+- [ADR 0043](adr/0043-a-transition-reaches-the-critical-difference-within-66-ms.md): a transition reaches the critical difference within 66 ms, superseded by ADR 0194
+- [ADR 0194](adr/0194-the-66-ms-of-a-transition-start-at-the-first-frame-that-shows-the-change.md): the 66 ms of a
+  transition start at the first frame that shows the change, for luminance and red, with the
+  measurements on Trace's lists, on real footage and of the cost
 - [ADR 0071](adr/0071-a-transition-is-dated-at-the-frames-in-which-the-pixel-changes.md): a
   transition is dated at the frames in which the pixel changes
 - [ADR 0044](adr/0044-count-runs-of-transitions-in-a-half-open-second.md): runs of transitions counted in a half-open second, superseded by ADR 0157
@@ -116,7 +119,7 @@ How flashes are measured, summed up in the [analysis model](architecture/analysi
 - [ADR 0058](adr/0058-convert-ycbcr-to-rgb-code-values-of-the-same-depth-and-range.md): Y'CbCr becomes R'G'B' code values of the same depth and range
 - [ADR 0056](adr/0056-repeat-subsampled-chroma-samples.md): subsampled chroma samples are repeated, not interpolated
 - [ADR 0057](adr/0057-luminance-weights-as-the-standards-print-them-and-the-chromaticity-matrix-of-wcag.md): luminance weights as the standards print them, chromaticity from the matrix WCAG prints
-- [ADR 0064](adr/0064-the-frame-before-is-always-inside-the-lookback.md): the frame before is compared also when it is more than 66 ms old
+- [ADR 0064](adr/0064-the-frame-before-is-always-inside-the-lookback.md): the frame before is compared also when it is more than 66 ms old, superseded by ADR 0194
 - [ADR 0065](adr/0065-run-rings-hold-frame-numbers-in-one-plane-per-ring-place.md): how the counting stage stores its runs, with the measured memory and speed, narrowed by ADR 0165
 - [ADR 0066](adr/0066-a-failure-is-an-unbroken-span-of-frames-over-the-area-limit.md): what one failure is and which numbers it holds
 - [ADR 0086](adr/0086-a-relaxed-tier-measures-strength-and-duration-from-the-run-rings.md): how the NHK/JBA relaxed tier measures strength and duration, with the measured memory and speed, narrowed

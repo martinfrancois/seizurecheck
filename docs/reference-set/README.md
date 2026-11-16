@@ -37,11 +37,12 @@ so a new rate or kind of content is added in one place.
 | Limit | Frame rates | Variable frame times | Content |
 | --- | --- | --- | --- |
 | Flash count: six transitions in a row and seven; seven that span one second and one frame less | every rate | yes, and in two decoded Matroska files whose seventh transition comes 1,000 and 999 ms after the first | every kind |
-| The 66 ms lookback: a rise in steps within it and over one more frame | every rate and 10 | yes | sRGB: a time, and the content changes only how bright each step is |
+| The 66 ms of a transition: a rise over the most frames that count and over one more, the last frame 66 ms after the first and 67 | every rate and 10 | yes | sRGB: a time, and the content changes only how bright each step is |
 | Critical difference: 20 cd/m2, NHK/JBA's included, the darker state at 160 cd/m2, Michelson contrast 1/17 | 30 and 25: two frames' light | not timed | sRGB at both; BT.709, PQ and HLG at 25 |
 | Flash area: a quarter of the frame and one pixel more | 30 and 25: one frame's pixels | not timed | every kind at 25 |
 | WCAG and Trace windows | 30 and 25: one frame's pixels | not timed | every kind at 25 |
 | Red flash count | every rate | yes | every kind |
+| The 66 ms of a red transition: a change over the most frames that count and over one more | every rate | yes | sRGB: a time |
 | Ofcom's 9 frames read leniently as frames of the video: 9 frames apart and 8 | every rate | yes | sRGB: frames, which the content can't move |
 | Red share of 0.8 and chromaticity distance of 0.2 | 30 and 25: two frames' colour | not timed | sRGB at both; BT.709, PQ and HLG at 25. On BT.709 the distance sits at the nearest values on both sides of 0.2 for each display, and a distance just over 0.2 that rounds under it is [issue 173](https://github.com/martinfrancois/psecheck/issues/173) |
 | Red flash area | 30 and 25 | not timed | every kind at 25 |
@@ -49,7 +50,7 @@ so a new rate or kind of content is added in one place.
 | Trace synchrony gate of 20 ms | every rate, 49 and 240 | yes | sRGB: a time between two areas |
 | NHK/JBA: more than 3 flashes, more than 5 in the relaxed tier, more than 3 red flashes, more than 3 scene changes | every rate | yes | every kind |
 | NHK/JBA: the relaxed tier's 2 s | every rate | yes | every kind |
-| NHK/JBA: a run's strength and a scene change over two frames, within the 66 ms lookback and outside it | every rate | yes | sRGB: a time |
+| NHK/JBA: a run's strength and a scene change over the most frames a change can take and over one more | every rate | yes | sRGB: a time |
 | NHK/JBA: 40 cd/m2 of the relaxed tier and of a scene change | 30 and 25 | not timed | sRGB |
 | NHK/JBA: the relaxed tier's quarter of the frame, a scene change's 80% | 30 and 25 | not timed | every kind at 25 |
 | Extended flashing: 4 s near the limit, a video of 5 s, four runs a second | every rate | yes | every kind |

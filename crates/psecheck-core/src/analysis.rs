@@ -27,7 +27,7 @@ use crate::colour::Transfer;
 use crate::conversion::rgb_row_into;
 use crate::flash::admission::{FinePatternFilter, FrameSize, Scratch, SynchronyGate};
 use crate::flash::balance::Boxes;
-use crate::flash::clock::{Clock, ClockError, Edge, FrameNumber};
+use crate::flash::clock::{Clock, ClockError, Edge, FIRST_FRAME_NUMBER, FrameNumber};
 use crate::flash::counting::{Counter, FlashArea, RunReadings};
 use crate::flash::detection::{Direction, detect, detect_with_origins};
 use crate::flash::extended::{ExtendedFlashingState, Near};
@@ -589,8 +589,6 @@ struct DetectionStage {
     origins: Vec<u32>,
     /// Whether any pixel has a transition at the newest frame.
     any_transition: bool,
-    /// Whether two consecutive frames were further apart than the lookback.
-    gap_above_lookback: bool,
 }
 
 /// The red transitions of the newest frame for one chromaticity distance.
@@ -2140,7 +2138,6 @@ impl Analyzer {
             measures_origins: false,
             origins: Vec::new(),
             any_transition: false,
-            gap_above_lookback: false,
         });
         self.detections.len() - 1
     }
@@ -2454,7 +2451,7 @@ impl Analyzer {
         let red_lookbacks = self.red_detections.iter().map(|stage| stage.lookback);
         lookbacks
             .chain(red_lookbacks)
-            .map(|lookback| Reach::of(&self.clock, lookback).from)
+            .map(|lookback| oldest_frame_compared(&self.clock, lookback))
             .min()
             .unwrap_or(FrameNumber::MAX)
     }
@@ -2485,11 +2482,10 @@ impl Analyzer {
     /// Finds the luminance and the red transitions of the newest frame.
     fn detect_transitions(&mut self) {
         for stage in &mut self.detections {
-            let reach = Reach::of(&self.clock, stage.lookback);
-            stage.gap_above_lookback |= reach.from < reach.within;
+            let from = oldest_frame_compared(&self.clock, stage.lookback);
             let luminance = &self.photometries[stage.photometry].luminance;
             let now = luminance.now();
-            let earlier: Vec<&[u32]> = luminance.since(reach.from).collect();
+            let earlier: Vec<&[u32]> = luminance.since(from).collect();
             let earlier_band = |first: usize, pixels: usize| -> Vec<&[u32]> {
                 earlier
                     .iter()
@@ -2529,12 +2525,12 @@ impl Analyzer {
             stage.any_transition = any_of_band.contains(&true);
         }
         for stage in &mut self.red_detections {
-            let reach = Reach::of(&self.clock, stage.lookback);
+            let from = oldest_frame_compared(&self.clock, stage.lookback);
             let photometry = &self.photometries[stage.photometry];
             let earlier: Vec<RedPlanes<'_>> = photometry
                 .saturated_red
-                .since(reach.from)
-                .zip(self.code_values.since(reach.from))
+                .since(from)
+                .zip(self.code_values.since(from))
                 .map(|(saturated_red, code_values)| RedPlanes {
                     saturated_red,
                     code_values,
@@ -2857,7 +2853,6 @@ impl Analyzer {
         }
         let patterns = &self.patterns;
         let countings = &self.countings;
-        let detections = &self.detections;
         let red_detections = &self.red_detections;
         let transfer = self.format.colour.transfer;
         let viewing_condition = self.viewing_condition;
@@ -2873,7 +2868,6 @@ impl Analyzer {
                 };
                 let mut seen = Seen {
                     transfer,
-                    gap_above_lookback: detections[rule.detection].gap_above_lookback,
                     merged: stages().any(|stage| stage.counter.has_merged()),
                     red_against_black: red_detections[rule.red_detection].against_black,
                     viewing_condition,
@@ -3050,26 +3044,24 @@ fn longest_interval(rule_sets: &[RuleSet]) -> Interval {
         })
 }
 
-/// The frames a lookback reaches from the newest frame.
-struct Reach {
-    /// The oldest frame inside the lookback.
-    within: FrameNumber,
-    /// The oldest frame the newest one is compared with.
-    from: FrameNumber,
-}
-
-impl Reach {
-    /// The frame before is compared even when it is older than the lookback:
-    /// on a screen, one frame replaces the other in one step. Without it a
-    /// video below 15 frames per second would have no transition at all, see
-    /// `docs/adr/0064-the-frame-before-is-always-inside-the-lookback.md`.
-    fn of(clock: &Clock, lookback: Interval) -> Self {
-        let within = clock.oldest_within(lookback, Edge::Inside);
-        let from = clock
-            .previous()
-            .map_or(within, |previous| within.min(previous));
-        Self { within, from }
-    }
+/// The oldest frame the newest frame is compared with under `lookback`: the
+/// frame before the oldest frame at most `lookback` old.
+///
+/// A screen shows a frame until the next one replaces it. So the frame
+/// before the oldest one inside the lookback was on screen when the lookback
+/// began, and a change away from it first shows inside the lookback. Reading
+/// it makes the lookback run from the first frame that shows a change, which
+/// is how the source of the 66 ms measures them. Without it a change over two
+/// frames would count at 60 frames per second and not at 30, and a video
+/// below 15 frames per second would have no transition at all, see
+/// `docs/adr/0194-the-66-ms-of-a-transition-start-at-the-first-frame-that-shows-the-change.md`.
+/// The first frames of a video have no frame before the oldest one, and
+/// are compared from the first frame.
+fn oldest_frame_compared(clock: &Clock, lookback: Interval) -> FrameNumber {
+    clock
+        .oldest_within(lookback, Edge::Inside)
+        .saturating_sub(1)
+        .max(FIRST_FRAME_NUMBER)
 }
 
 /// What an analysis saw of the things an interpretation can depend on.
@@ -3079,8 +3071,6 @@ impl Reach {
 )]
 struct Seen {
     transfer: Transfer,
-    /// Whether two consecutive frames were further apart than the lookback.
-    gap_above_lookback: bool,
     /// Whether fast flashes merged at some pixel.
     merged: bool,
     /// Whether some pixel changed between a saturated red and black.
@@ -3124,7 +3114,6 @@ impl ReliedOn {
             Self::PqContent => seen.transfer == Transfer::Pq,
             Self::HlgContent => seen.transfer == Transfer::Hlg,
             Self::HdrContent => matches!(seen.transfer, Transfer::Pq | Transfer::Hlg),
-            Self::FrameGapAboveLookback => seen.gap_above_lookback,
             Self::FastFlashesMerged => seen.merged,
             Self::RedAgainstBlack => seen.red_against_black,
             Self::DefaultViewingCondition => !seen.viewing_condition.is_stated(),

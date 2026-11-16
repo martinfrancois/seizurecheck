@@ -35,8 +35,8 @@ pub struct FrameRate {
     /// The fewest frames that span five seconds or more: the shortest video that has a
     /// five-second span for the extended-flashing warning.
     pub five_seconds: usize,
-    /// The most frames that span 66 ms or less: how many frames a change can take and still be
-    /// a transition.
+    /// The most frames that span 66 ms or less: how many earlier frames are at most 66 ms old.
+    /// [`FrameRate::most_frames_of_a_change`] is one more.
     pub within_66_ms: usize,
     /// The most frames that span 20 ms or less: how many frames late a change can be and still
     /// be in step under the synchrony gate of the Trace Center 2024 proposal.
@@ -193,6 +193,13 @@ impl FrameRate {
     #[must_use]
     pub fn array(self) -> [u32; 2] {
         [self.rate.numerator, self.rate.denominator]
+    }
+
+    /// The most frames a change can take and still be a transition: one more than span 66 ms
+    /// or less, because the 66 ms start at the first frame that shows the change.
+    #[must_use]
+    pub const fn most_frames_of_a_change(self) -> usize {
+        self.within_66_ms + 1
     }
 }
 

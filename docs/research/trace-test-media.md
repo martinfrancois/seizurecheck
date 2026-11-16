@@ -51,7 +51,7 @@ The renderer in `psecheck-testgen` reproduces steps 1 to 5 and gives frames in m
 must also reach psecheck as sRGB content: as RGB, or in a file tagged with the sRGB transfer
 function. A file tagged as BT.709 video is decoded with BT.1886 under ITU-R and with Ofcom's table
 under Ofcom, and Trace's lists no longer hold. With a 2.4 power, which is BT.1886 with a black
-level of 0, 105 of the 138 broadcast expectations agree instead of 137.
+level of 0, the prototype agreed with 105 of the 138 broadcast expectations instead of 137.
 
 ### Names
 
@@ -178,6 +178,48 @@ Other defects in the objects: the key `itu_r1702_4` matches no published edition
   commit; `a011_on_341x256_fhd.png` there, which the lists mark as passing, has the same 21,282
   pixels as `f011`, spread over a box of 383 x 257.
 
+### Lists that pass a change over two frames
+
+Twelve videos are listed as passing and hold changes over two frames at 30 frames per second
+that reach the critical difference only with both steps, and four more are listed as passing for
+red with such a change. The Trace Center 2024 proposal counts a
+transition that takes "66 ms or less", and its source, section 6.4.1 and Figure 8 of
+[Jordan and Vanderheiden 2024](https://pmc.ncbi.nlm.nih.gov/articles/PMC11872230/), says that at
+24, 25 and 30 frames per second a transition "may take place over one or two frames" and that
+with PEAT "two-frame transitions fail and three-frame transitions do not". So the lists and the
+paper disagree, and psecheck follows the paper
+([ADR 0194](../adr/0194-the-66-ms-of-a-transition-start-at-the-first-frame-that-shows-the-change.md)).
+
+- **Eight videos with a luminance change over two frames.** `broadcast_30fps_01/f001y033`,
+  `f005y036` and `f006l034`, `broadcast_30fps_inf01/f003y038_f005cs035`, and
+  `trace24_30fps_01/f003l032`, `f005y031`, `f011l038` and `f012y035`. Their patterns are failing
+  three-level patterns with every step scaled to just under 0.1 of relative luminance: `l034`
+  shows the greys 158, 177 and 194, which are 0.342, 0.440 and 0.539, where the failing `f034`
+  shows 158, 178 and 196. A rise or a fall over two frames is 0.197, in steps of 0.098 and 0.099.
+  With those changes counted, `l034` has seven runs within 30 frames. The README of the patterns,
+  `lum_flash_patterns/rel_lum/README.md`, describes the scheme as "various multi-step flashes
+  where each step does/doesn't exceed luminance threshold (checks if alternating transitions are
+  being counted properly)", so it was not made to test how long a transition may take.
+- **Four videos with a red change over two frames.** `broadcast_30fps_combo01/f001_001p` and
+  `f007_001p`, and `trace24_30fps_combo01/f003_001p` and `f010_001p`, listed as passing for both
+  kinds. Pattern `001p` has six red transitions between neighbouring frames within a second.
+  Frame 7 shows (60, 132, 132), which is 0.195 from the saturated red (139, 50, 50) of frame 6
+  and 0.217 from the saturated red (149, 34, 68) of frame 5. Frame 9 shows the saturated red
+  (158, 5, 81), 0.237 from frame 7, after the (139, 50, 50) of frame 8. The proposal words its
+  qualifying duration for "a slow change in luminance or color", so those two changes are red
+  transitions, and the pattern has eight runs of them within a second.
+- **Four videos that also fail for red.** `broadcast_30fps_combo01/f006_001fl` and `f008_002fl`,
+  and `trace24_30fps_combo01/f005_001fl` and `f012_002fl`, are listed as failing for luminance and
+  passing for red. They fail for luminance, so the listed verdict holds, and for red too. Each
+  pattern has six red transitions between neighbouring frames within a second and a seventh run
+  from a change over two frames. In `001fl`, frame 31 shows (129, 107, 193), 0.194 from the
+  saturated red (149, 34, 68) of frame 30 and 0.201 from the saturated red (158, 5, 81) of frame
+  29. In `002fl`, frame 12 shows (60, 132, 132), 0.195 from the (139, 50, 50) of frame 11 and 0.237
+  from the (158, 5, 81) of frame 10, and frame 14 shows (149, 34, 68), 0.217 from frame 12. The
+  combined patterns put their near misses of 0.193 to 0.195 next to saturated reds that differ
+  from frame to frame by 0.03 to 0.07, so the colour two frames back can be over 0.2 away where
+  the colour one frame back is not.
+
 ### Names that don't match their content
 
 | Definition | Name says | Definition uses |
@@ -221,8 +263,9 @@ exists, so the tables below can't be run again. psecheck itself holds the first 
 `agreement_per_set` in `crates/psecheck-core/tests/flash/trace.rs` asserts the same agreement
 per set, apart from the scene set, on every listed video run through `psecheck-core`, and
 `every_trace_expectation_is_met_or_listed_as_not_met` there fails when a video disagrees with its
-list other than the 11 expectations of nine videos in `NOT_MET`, or when one of those starts to
-agree. The candidate rules were measured on the prototype alone. The nearest values to each limit
+list other than the 35 expectations of 21 videos in `NOT_MET`, or when one of those starts to
+agree. The table shows the agreement of the code of today. The candidate rules were measured on
+the prototype alone, before twelve videos with a change over two frames were listed as not met. The nearest values to each limit
 come from Trace's definitions, which are in the repository.
 
 ### Agreement of the chosen model
@@ -236,34 +279,37 @@ its cause.
 | `30fps_alternating_01` | ITU-R, Ofcom, ISO | 16 | 16 | |
 | `30fps_alternating_01` | WCAG | 16 | 16 | |
 | `30fps_alternating_01` | Trace 2024 | 16 | 16 | |
-| `broadcast_30fps_01` | ITU-R, Ofcom, ISO | 40 | 40 | |
-| `broadcast_30fps_combo01` | ITU-R, Ofcom, ISO | 14 | 14 | |
-| `broadcast_30fps_inf01` | ITU-R, Ofcom, ISO | 10 | 10 | |
+| `broadcast_30fps_01` | ITU-R, Ofcom, ISO | 40 | 37 | `f001y033`, `f005y036`, `f006l034`: a change over two frames |
+| `broadcast_30fps_combo01` | ITU-R, Ofcom, ISO | 14 | 12 | `f001_001p`, `f007_001p`: a red change over two frames |
+| `broadcast_30fps_inf01` | ITU-R, Ofcom, ISO | 10 | 9 | `f003y038_f005cs035`: a change over two frames |
 | `broadcast_30fps_inf02` | ITU-R, Ofcom, ISO | 10 | 9 | `f003tf01_f005ico01`: wrong background in the definition |
 | `broadcast_30fps_red01` | ITU-R, Ofcom, ISO | 18 | 18 | |
 | `broadcast_30fps_red02` | ITU-R, Ofcom, ISO | 30 | 30 | |
 | `wcagc_30fps_area01` | WCAG | 12 | 11 | `f011f014`: mask below 25% |
 | `wcagc_30fps_area02` | WCAG | 12 | 11 | `f012fr014`: mask below 25% |
 | `wcagc_30fps_area03` | WCAG | 12 | 10 | `f011f005`, `f012fr013`: masks below 25% |
-| `trace24_30fps_01` | Trace 2024 | 54 | 54 | |
+| `trace24_30fps_01` | Trace 2024 | 54 | 50 | `f003l032`, `f005y031`, `f011l038`, `f012y035`: a change over two frames |
 | `trace24_30fps_area_combo01` | Trace 2024 | 20 | 20 | |
-| `trace24_30fps_combo01` | Trace 2024 | 14 | 14 | |
+| `trace24_30fps_combo01` | Trace 2024 | 14 | 12 | `f003_001p`, `f010_001p`: a red change over two frames |
 | `trace24_30fps_inf01` | Trace 2024 | 16 | 14 | `f003cr013a_a004fr013`, `f011cr013a_f007cr013`: pattern `cr013alt` |
 | `trace24_30fps_red01` | Trace 2024 | 18 | 18 | |
 | `trace24_30fps_red02` | Trace 2024 | 30 | 30 | |
 | `trace24_30fps_sync01` | Trace 2024 | 8 | 6 | `05m70f007_05n30ff007`, `05m90f033_05n10f033`: rows swapped in the list |
 | `scene_30fps_0p1rl` | scene-change logic of NHK/JBA rule 2 with Trace's 0.1 threshold | 12 | 12 | |
 
-Totals: ITU-R 137 of 138, Ofcom 137 of 138, ISO 137 of 138, WCAG 48 of 52, Trace 2024 172 of 176.
+Totals: ITU-R 131 of 138, Ofcom 131 of 138, ISO 131 of 138, WCAG 48 of 52, Trace 2024 166 of 176.
 ITU-R, Ofcom and ISO give the same result on every definition, because for 8-bit sRGB content at
-30 frames per second their rule sets differ in nothing that can show. All nine disagreements are
-the errors in the media described above. With those nine corrected the model agrees with every
-listed result.
+30 frames per second their rule sets differ in nothing that can show. Nine of the 21 disagreements
+are the errors in definitions, masks and lists described above; with those nine corrected the
+prototype agreed with every listed result. The other twelve are the changes over two frames,
+which the prototype did not count: it measured the 66 ms from the last frame at the old level and
+agreed with 137, 48 and 172.
 
 ### Candidate rules
 
-Each row changes one thing in the chosen model and counts agreement again: 138 broadcast
-expectations, 52 for WCAG, 176 for the Trace proposal.
+Each row changes one thing in the model the prototype had chosen and counts agreement again: 138
+broadcast expectations, 52 for WCAG, 176 for the Trace proposal. That model measured the 66 ms of
+a transition from the last frame at the old level, so its first row reads 137, 48 and 172.
 
 | Candidate | Broadcast | WCAG | Trace 2024 |
 | --- | --- | --- | --- |

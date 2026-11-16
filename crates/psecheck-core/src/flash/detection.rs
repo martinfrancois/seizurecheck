@@ -35,11 +35,12 @@ struct Measured {
 /// The transition of one pixel at the newest frame, if it has one.
 ///
 /// `now` is the pixel's luminance at the newest frame and `earlier` its
-/// luminance at the frames inside the lookback, newest first. A rising
-/// transition needs an earlier sample that is darker by the critical
+/// luminance at the earlier frames it is compared with, newest first: the
+/// frames inside the lookback and the frame before the oldest of them. A
+/// rising transition needs an earlier sample that is darker by the critical
 /// difference, with no sample between the two brighter than `now`. Falling is
 /// the mirror image. The form is decided in
-/// `docs/adr/0043-a-transition-reaches-the-critical-difference-within-66-ms.md`.
+/// `docs/adr/0194-the-66-ms-of-a-transition-start-at-the-first-frame-that-shows-the-change.md`.
 ///
 /// A pixel that did not change at the newest frame has no transition at it,
 /// although the level it holds is still a high or a low against an older
@@ -98,8 +99,8 @@ fn measured(
 /// The transition of every pixel of a band of the newest frame.
 ///
 /// `now` holds the luminance of the band at the newest frame and `earlier`
-/// the luminance of the same band at the frames inside the lookback, newest
-/// first. `transitions` gets one transition or `None` per pixel of the band.
+/// the luminance of the same band at the earlier frames it is compared with,
+/// newest first. `transitions` gets one transition or `None` per pixel of the band.
 /// Returns whether any pixel has a transition.
 pub(crate) fn detect(
     now: &[u32],

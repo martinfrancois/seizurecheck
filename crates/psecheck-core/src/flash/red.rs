@@ -39,15 +39,16 @@ struct RedTransition {
 
 /// The red transition of `pixel` at the newest frame, if it has one.
 ///
-/// A red transition needs an earlier frame inside the lookback at which the
-/// pixel was on the other side of the saturated-red test and far from its
-/// colour now. The newest such frame decides. Chromaticity is measured only
-/// once the saturated-red flags differ, which is rare, so a frame without red
-/// costs one comparison per pixel and earlier frame.
+/// A red transition needs an earlier frame, among those a luminance
+/// transition is compared with, at which the pixel was on the other side of
+/// the saturated-red test and far from its colour now. The newest such frame
+/// decides. Chromaticity is measured only once the saturated-red flags
+/// differ, which is rare, so a frame without red costs one comparison per
+/// pixel and earlier frame.
 ///
 /// A pixel whose code values are the same as in the frame before has no
-/// transition at this frame, although the earlier frame is still inside the
-/// lookback. The transition is dated at the frames in which the pixel
+/// transition at this frame, although the earlier frame is still among
+/// those. The transition is dated at the frames in which the pixel
 /// changes, which is what the admission rules compare between pixels:
 /// without this, the synchrony gate adds a pixel that turned red up to 66 ms
 /// ago to an area that changes now. See
@@ -98,7 +99,7 @@ pub(crate) struct Detected {
 /// The red transition of every pixel of a band of the newest frame.
 ///
 /// `now` holds the band at the newest frame and `earlier` the same band at
-/// the frames inside the lookback, newest first. `transitions` gets one
+/// the earlier frames it is compared with, newest first. `transitions` gets one
 /// transition or `None` per pixel of the band.
 pub(crate) fn detect(
     now: RedPlanes<'_>,

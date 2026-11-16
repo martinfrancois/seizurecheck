@@ -40,8 +40,6 @@ pub enum ReliedOn {
     HlgContent,
     /// When the content has the PQ or the HLG transfer function.
     HdrContent,
-    /// When two consecutive frames were further apart than the lookback.
-    FrameGapAboveLookback,
     /// When fast flashes merged at some pixel.
     FastFlashesMerged,
     /// When some pixel changed between a saturated red and black.
@@ -342,20 +340,10 @@ pub(super) const HDR_LIMITS_OF_THE_UNDERSTANDING_PAGE: Interpretation = Interpre
 
 pub(super) const TRANSITION_WITHIN_66_MS: Interpretation = Interpretation {
     id: "transition-within-66-ms",
-    summary: "A transition is a new high or low of a pixel that reaches the critical difference within 66 ms.",
-    applied_reading: "a new high or low that reaches the critical difference within 66 ms",
-    record: "docs/adr/0043-a-transition-reaches-the-critical-difference-within-66-ms.md",
+    summary: "A transition is a new high or low of a pixel that reaches the critical difference at most 66 ms after the first frame that shows the change.",
+    applied_reading: "a new high or low that reaches the critical difference within 66 ms of the first frame that shows the change",
+    record: "docs/adr/0194-the-66-ms-of-a-transition-start-at-the-first-frame-that-shows-the-change.md",
     relied_on: ReliedOn::Always,
-    lenient: Lenient::NeedsASecondStage(Stage::TransitionDetection),
-    applies_to: Findings::FLASHES.union(Findings::SCENE_CHANGES),
-};
-
-pub(super) const CONSECUTIVE_FRAMES_ARE_ALWAYS_COMPARED: Interpretation = Interpretation {
-    id: "consecutive-frames-are-always-compared",
-    summary: "A frame is compared with the frame before it however far apart the two are, so a change between two consecutive frames counts at any frame rate.",
-    applied_reading: "two consecutive frames are compared however far apart they are",
-    record: "docs/adr/0064-the-frame-before-is-always-inside-the-lookback.md",
-    relied_on: ReliedOn::FrameGapAboveLookback,
     lenient: Lenient::NeedsASecondStage(Stage::TransitionDetection),
     applies_to: Findings::FLASHES.union(Findings::SCENE_CHANGES),
 };

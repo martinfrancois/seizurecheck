@@ -48,10 +48,11 @@ pub const RULE_SETS: [RuleSet; 6] = [
     NHK_JBA_2020,
 ];
 
-/// A transition must reach the critical difference within 66 ms, under every
-/// rule set. The number is the qualifying transition duration of the Trace
-/// Center 2024 proposal, the only published one, see
-/// `docs/adr/0043-a-transition-reaches-the-critical-difference-within-66-ms.md`.
+/// A transition must reach the critical difference within 66 ms of the first
+/// frame that shows the change, under every rule set. The number is the
+/// qualifying transition duration of the Trace Center 2024 proposal, the only
+/// published one, see
+/// `docs/adr/0194-the-66-ms-of-a-transition-start-at-the-first-frame-that-shows-the-change.md`.
 pub const TRANSITION_LOOKBACK: Interval = Interval::milliseconds(66);
 
 /// The span in which flashes are counted: "any one second" in ITU-R BT.1702-3
@@ -539,7 +540,8 @@ pub struct FlashRule {
     pub critical_difference: CriticalDifference,
     /// The least change that counts as a transition on PQ and HLG content.
     pub hdr_critical_difference: CriticalDifference,
-    /// How long a change may take to reach the critical difference.
+    /// How long a change may take to reach the critical difference, from the
+    /// first frame that shows it.
     pub lookback: Interval,
     /// More flashes than this within [`COUNTING_WINDOW`] break the rule.
     pub flash_limit: u32,

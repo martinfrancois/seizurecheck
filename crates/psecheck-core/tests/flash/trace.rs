@@ -90,6 +90,35 @@ const PATTERN_WITH_A_LATE_FIRST_PULSE: &str = "the pattern has seven transitions
 /// definitions all say the opposite of the list, and so does the analysis.
 const ROWS_SWAPPED_IN_THE_LIST: &str = "the list swaps the results of two videos";
 
+/// The list passes this video. Its pattern is a failing one with every step
+/// scaled to just under the critical difference: `l034` shows the greys 158,
+/// 177 and 194 in turn, which are 0.342, 0.440 and 0.539 of the peak
+/// luminance, where the failing `f034` shows 158, 178 and 196. So its rises
+/// and falls over two frames are 0.197 in steps of 0.098 and 0.099. The Trace
+/// Center 2024 proposal counts "a single transition" that takes "66 ms or
+/// less", and its source, section 6.4.1 and Figure 8 of Jordan and
+/// Vanderheiden 2024, says that at 24, 25 and 30 frames per second such a
+/// transition "may take place over one or two frames". The changes over two
+/// frames count, the video has seven runs within a second, and it fails.
+/// `docs/research/trace-test-media.md` and
+/// `docs/adr/0194-the-66-ms-of-a-transition-start-at-the-first-frame-that-shows-the-change.md`
+/// have the details.
+const CHANGE_OVER_TWO_FRAMES: &str =
+    "a change over two frames is within the proposal's qualifying duration of 66 ms";
+
+/// The list passes this video for red flashes. Its pattern `001p` has six
+/// red transitions between neighbouring frames within a second, and two
+/// changes over two frames: frame 7 shows (60, 132, 132), which is 0.195 on
+/// the CIE 1976 u'v' diagram from the saturated red (139, 50, 50) of frame 6
+/// and 0.217 from the saturated red (149, 34, 68) of frame 5, and frame 9
+/// shows the saturated red (158, 5, 81), 0.237 from frame 7 across the
+/// (139, 50, 50) of frame 8. The proposal words its qualifying duration for
+/// "a slow change in luminance or color", so a red transition has the 66 ms
+/// of a luminance transition. The two changes count, the video has eight
+/// runs of red transitions within a second, and it fails for red.
+const RED_CHANGE_OVER_TWO_FRAMES: &str =
+    "a red change over two frames is within the proposal's qualifying duration of 66 ms";
+
 const fn not_met(
     set: &'static str,
     test: &'static str,
@@ -108,10 +137,34 @@ const fn not_met(
 /// below fail when an entry starts to agree and when a verdict that is not
 /// listed here disagrees.
 #[rustfmt::skip]
-const NOT_MET: [NotMet; 11] = [
+const NOT_MET: [NotMet; 35] = [
+    not_met("broadcast_30fps_01", "f001y033", TraceRuleSet::ItuR, CHANGE_OVER_TWO_FRAMES),
+    not_met("broadcast_30fps_01", "f001y033", TraceRuleSet::Ofcom, CHANGE_OVER_TWO_FRAMES),
+    not_met("broadcast_30fps_01", "f001y033", TraceRuleSet::Iso, CHANGE_OVER_TWO_FRAMES),
+    not_met("broadcast_30fps_01", "f005y036", TraceRuleSet::ItuR, CHANGE_OVER_TWO_FRAMES),
+    not_met("broadcast_30fps_01", "f005y036", TraceRuleSet::Ofcom, CHANGE_OVER_TWO_FRAMES),
+    not_met("broadcast_30fps_01", "f005y036", TraceRuleSet::Iso, CHANGE_OVER_TWO_FRAMES),
+    not_met("broadcast_30fps_01", "f006l034", TraceRuleSet::ItuR, CHANGE_OVER_TWO_FRAMES),
+    not_met("broadcast_30fps_01", "f006l034", TraceRuleSet::Ofcom, CHANGE_OVER_TWO_FRAMES),
+    not_met("broadcast_30fps_01", "f006l034", TraceRuleSet::Iso, CHANGE_OVER_TWO_FRAMES),
+    not_met("broadcast_30fps_combo01", "f001_001p", TraceRuleSet::ItuR, RED_CHANGE_OVER_TWO_FRAMES),
+    not_met("broadcast_30fps_combo01", "f001_001p", TraceRuleSet::Ofcom, RED_CHANGE_OVER_TWO_FRAMES),
+    not_met("broadcast_30fps_combo01", "f001_001p", TraceRuleSet::Iso, RED_CHANGE_OVER_TWO_FRAMES),
+    not_met("broadcast_30fps_combo01", "f007_001p", TraceRuleSet::ItuR, RED_CHANGE_OVER_TWO_FRAMES),
+    not_met("broadcast_30fps_combo01", "f007_001p", TraceRuleSet::Ofcom, RED_CHANGE_OVER_TWO_FRAMES),
+    not_met("broadcast_30fps_combo01", "f007_001p", TraceRuleSet::Iso, RED_CHANGE_OVER_TWO_FRAMES),
+    not_met("broadcast_30fps_inf01", "f003y038_f005cs035", TraceRuleSet::ItuR, CHANGE_OVER_TWO_FRAMES),
+    not_met("broadcast_30fps_inf01", "f003y038_f005cs035", TraceRuleSet::Ofcom, CHANGE_OVER_TWO_FRAMES),
+    not_met("broadcast_30fps_inf01", "f003y038_f005cs035", TraceRuleSet::Iso, CHANGE_OVER_TWO_FRAMES),
     not_met("broadcast_30fps_inf02", "f003tf01_f005ico01", TraceRuleSet::ItuR, WRONG_BACKGROUND),
     not_met("broadcast_30fps_inf02", "f003tf01_f005ico01", TraceRuleSet::Ofcom, WRONG_BACKGROUND),
     not_met("broadcast_30fps_inf02", "f003tf01_f005ico01", TraceRuleSet::Iso, WRONG_BACKGROUND),
+    not_met("trace24_30fps_01", "f003l032", TraceRuleSet::Trace2024, CHANGE_OVER_TWO_FRAMES),
+    not_met("trace24_30fps_01", "f005y031", TraceRuleSet::Trace2024, CHANGE_OVER_TWO_FRAMES),
+    not_met("trace24_30fps_01", "f011l038", TraceRuleSet::Trace2024, CHANGE_OVER_TWO_FRAMES),
+    not_met("trace24_30fps_01", "f012y035", TraceRuleSet::Trace2024, CHANGE_OVER_TWO_FRAMES),
+    not_met("trace24_30fps_combo01", "f003_001p", TraceRuleSet::Trace2024, RED_CHANGE_OVER_TWO_FRAMES),
+    not_met("trace24_30fps_combo01", "f010_001p", TraceRuleSet::Trace2024, RED_CHANGE_OVER_TWO_FRAMES),
     not_met("trace24_30fps_inf01", "f003cr013a_a004fr013", TraceRuleSet::Trace2024, PATTERN_WITH_A_LATE_FIRST_PULSE),
     not_met("trace24_30fps_inf01", "f011cr013a_f007cr013", TraceRuleSet::Trace2024, PATTERN_WITH_A_LATE_FIRST_PULSE),
     not_met("trace24_30fps_sync01", "05m70f007_05n30ff007", TraceRuleSet::Trace2024, ROWS_SWAPPED_IN_THE_LIST),
@@ -268,9 +321,9 @@ fn agreeing(set: &str, rule_set: TraceRuleSet) -> (usize, usize) {
 fn agreement_per_set() {
     for broadcast in [TraceRuleSet::ItuR, TraceRuleSet::Ofcom, TraceRuleSet::Iso] {
         assert_eq!(agreeing("30fps_alternating_01", broadcast), (16, 16));
-        assert_eq!(agreeing("broadcast_30fps_01", broadcast), (40, 40));
-        assert_eq!(agreeing("broadcast_30fps_combo01", broadcast), (14, 14));
-        assert_eq!(agreeing("broadcast_30fps_inf01", broadcast), (10, 10));
+        assert_eq!(agreeing("broadcast_30fps_01", broadcast), (37, 40));
+        assert_eq!(agreeing("broadcast_30fps_combo01", broadcast), (12, 14));
+        assert_eq!(agreeing("broadcast_30fps_inf01", broadcast), (9, 10));
         assert_eq!(agreeing("broadcast_30fps_inf02", broadcast), (9, 10));
         assert_eq!(agreeing("broadcast_30fps_red01", broadcast), (18, 18));
         assert_eq!(agreeing("broadcast_30fps_red02", broadcast), (30, 30));
@@ -282,17 +335,45 @@ fn agreement_per_set() {
     assert_eq!(agreeing("wcagc_30fps_area03", wcag), (10, 12));
     let trace = TraceRuleSet::Trace2024;
     assert_eq!(agreeing("30fps_alternating_01", trace), (16, 16));
-    assert_eq!(agreeing("trace24_30fps_01", trace), (54, 54));
+    assert_eq!(agreeing("trace24_30fps_01", trace), (50, 54));
     assert_eq!(agreeing("trace24_30fps_area_combo01", trace), (20, 20));
-    assert_eq!(agreeing("trace24_30fps_combo01", trace), (14, 14));
+    assert_eq!(agreeing("trace24_30fps_combo01", trace), (12, 14));
     assert_eq!(agreeing("trace24_30fps_inf01", trace), (14, 16));
     assert_eq!(agreeing("trace24_30fps_red01", trace), (18, 18));
     assert_eq!(agreeing("trace24_30fps_red02", trace), (30, 30));
     assert_eq!(agreeing("trace24_30fps_sync01", trace), (6, 8));
 }
 
+/// The videos of the combined sets that their lists pass for red flashes and
+/// that fail for red, each for a red change over two frames, see
+/// `RED_CHANGE_OVER_TWO_FRAMES`. The four of pattern `001p` are listed as
+/// passing altogether and are in `NOT_MET` too. The other four fail for
+/// luminance as listed, so their verdict agrees and only the kind differs.
+///
+/// Pattern `001fl` has six red transitions between neighbouring frames
+/// within a second. Frame 31 shows (129, 107, 193), which is 0.194 from the
+/// saturated red (149, 34, 68) of frame 30 and 0.201 from the saturated red
+/// (158, 5, 81) of frame 29: a seventh run, 24 frames after the first.
+///
+/// Pattern `002fl` has six too. Frame 12 shows (60, 132, 132), which is 0.195
+/// from the saturated red (139, 50, 50) of frame 11 and 0.237 from the
+/// saturated red (158, 5, 81) of frame 10, and frame 14 shows the saturated
+/// red (149, 34, 68), 0.217 from frame 12 after the (139, 50, 50) of frame
+/// 13. That makes seven runs within 29 frames.
+const RED_NOT_AS_LISTED: [(&str, &str); 8] = [
+    ("broadcast_30fps_combo01", "f001_001p"),
+    ("broadcast_30fps_combo01", "f006_001fl"),
+    ("broadcast_30fps_combo01", "f007_001p"),
+    ("broadcast_30fps_combo01", "f008_002fl"),
+    ("trace24_30fps_combo01", "f003_001p"),
+    ("trace24_30fps_combo01", "f005_001fl"),
+    ("trace24_30fps_combo01", "f010_001p"),
+    ("trace24_30fps_combo01", "f012_002fl"),
+];
+
 /// The combined sets list a verdict per kind of flash. A video fails for a
-/// kind exactly when a failure of that kind exists.
+/// kind exactly when a failure of that kind exists, apart from the red
+/// flashes of the videos in `RED_NOT_AS_LISTED`.
 #[test]
 fn the_combined_sets_fail_for_the_kinds_their_lists_name() {
     let combined: Vec<_> = results()
@@ -316,9 +397,11 @@ fn the_combined_sets_fail_for_the_kinds_their_lists_name() {
                 result.test,
                 rule_set.rule_set.standard
             );
+            let red_not_as_listed =
+                RED_NOT_AS_LISTED.contains(&(result.set.as_str(), result.test.as_str()));
             assert_eq!(
                 fails_for(FlashKind::Red),
-                expected.red == TraceVerdict::Fail,
+                (expected.red == TraceVerdict::Fail) != red_not_as_listed,
                 "red flashes of {}/{} under {}",
                 result.set,
                 result.test,

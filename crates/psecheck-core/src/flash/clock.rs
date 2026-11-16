@@ -16,6 +16,9 @@ use crate::rule_set::Interval;
 /// keeps 0 for "no run".
 pub(crate) type FrameNumber = u32;
 
+/// The number of the first frame.
+pub(crate) const FIRST_FRAME_NUMBER: FrameNumber = 1;
+
 /// The highest frame number a run can store next to its direction and the
 /// mark of a run that started after a pause, 2^30 - 1: more than 99 days at
 /// 120 frames per second. A later frame ends the analysis with
@@ -71,7 +74,7 @@ impl Clock {
             return Err(ClockError::TimeBaseChanged);
         }
         let number = match self.recent.back() {
-            None => 1,
+            None => FIRST_FRAME_NUMBER,
             Some(&(_, pts)) if timestamp.pts <= pts => return Err(ClockError::NotIncreasing),
             Some(&(LAST_FRAME_NUMBER, _)) => return Err(ClockError::TooManyFrames),
             Some(&(number, _)) => number + 1,
@@ -86,12 +89,6 @@ impl Clock {
             self.recent.pop_front();
         }
         Ok(number)
-    }
-
-    /// The number of the frame before the newest one.
-    pub(crate) fn previous(&self) -> Option<FrameNumber> {
-        let before_newest = self.recent.len().checked_sub(2)?;
-        self.recent.get(before_newest).map(|&(number, _)| number)
     }
 
     /// The number of the oldest frame within `span` before the newest frame.

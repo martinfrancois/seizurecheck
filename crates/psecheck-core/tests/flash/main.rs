@@ -30,6 +30,7 @@ mod red_video;
 mod red_windows;
 mod result_digest;
 mod sdr_video;
+mod slow_changes;
 mod stated_viewing;
 mod support;
 mod synchrony;

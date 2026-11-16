@@ -283,11 +283,12 @@ fn a_pixel_that_starts_red_counts_like_one_that_starts_grey() {
 
 #[test]
 fn transitions_into_red_that_are_never_left_by_a_transition_are_one_run() {
-    // Cyan, red, nearly red, twelve times. Every change into the red is a
-    // transition. The red is left through a colour 0.1115 away, which is
-    // none, and nearly red to cyan has no saturated red on either side. So
-    // the twelve transitions have one direction and count once.
-    let colours = repeated(&[CYAN, RED, NEARLY_RED], 12);
+    // Cyan, red and two frames of nearly red, twelve times. Every change
+    // into the red is a transition. The red is left through a colour 0.1115
+    // away, which is none, and the cyan comes 66.7 ms after the first frame
+    // of nearly red, too late to count as a change away from the red. So the
+    // twelve transitions have one direction and count once.
+    let colours = repeated(&[CYAN, RED, NEARLY_RED, NEARLY_RED], 12);
     assert_eq!(Video::full_frame(THIRTY, colours).verdicts(), ALL_PASS);
 }
 
@@ -421,24 +422,73 @@ fn a_fourth_luminance_flash_next_to_three_red_flashes_fails_for_luminance_alone(
     );
 }
 
-// The lookback.
+// The 66 ms of a red transition. Red, then frames of nearly red, then cyan,
+// then as many frames of nearly red. Nearly red is too close to the red for a
+// transition and is no saturated red itself, and the cyan is far enough. So
+// the cyan frame has a red transition when it comes at most 66 ms after the
+// first frame of nearly red, which is where the change away from red starts.
 
-#[test]
-fn at_60_frames_per_second_a_red_transition_is_found_two_frames_back() {
-    // Red, nearly red, cyan, nearly red. Nearly red is too close to the red
-    // for a transition, and the cyan is far enough. At the cyan frame the
-    // red is two frames back, 33.3 ms.
-    let colours = repeated(&[RED, NEARLY_RED, CYAN, NEARLY_RED], 15);
-    let video = Video::full_frame((60, 1), colours);
-    assert_eq!(video.verdicts(), ALL_FAIL);
-    assert_eq!(video.kinds(), all_fail_for(&[Red]));
+/// Red, `between` frames of nearly red, cyan and `between` frames of nearly
+/// red, fifteen times over.
+fn red_over_nearly_red_to_cyan(frame_rate: (u32, u32), between: usize) -> Video {
+    let mut cycle = vec![RED];
+    cycle.resize(1 + between, NEARLY_RED);
+    cycle.push(CYAN);
+    cycle.resize(2 + 2 * between, NEARLY_RED);
+    Video::full_frame(frame_rate, repeated(&cycle, 15))
 }
 
 #[test]
-fn at_30_frames_per_second_the_same_frames_have_no_red_transition() {
-    // Two frames back is 66.7 ms, outside the lookback of 66 ms.
-    let colours = repeated(&[RED, NEARLY_RED, CYAN, NEARLY_RED], 15);
-    assert_eq!(Video::full_frame(THIRTY, colours).verdicts(), ALL_PASS);
+fn a_red_transition_counts_up_to_66_ms_after_its_first_frame_and_one_frame_later_does_not() {
+    for frame_rate in FRAME_RATES {
+        // The cyan is the last frame of the change away from red: it comes
+        // 33.3 ms after the first frame of nearly red at 30 frames per
+        // second, 50 ms at 60, 58.3 ms at 120. Each cycle has two red
+        // transitions, 12 to 15 of them a second.
+        let between = frame_rate.most_frames_of_a_change() - 1;
+        let video = red_over_nearly_red_to_cyan(frame_rate.pair(), between);
+        assert_eq!(video.verdicts(), ALL_FAIL, "{frame_rate:?}");
+        assert_eq!(video.kinds(), all_fail_for(&[Red]), "{frame_rate:?}");
+        // One frame more of nearly red: 66.7 ms at 30, 60 and 120, 83.3 ms
+        // at 24.
+        assert_eq!(
+            red_over_nearly_red_to_cyan(frame_rate.pair(), between + 1).verdicts(),
+            ALL_PASS,
+            "{frame_rate:?}"
+        );
+    }
+}
+
+#[test]
+fn at_variable_frame_times_a_red_transition_counts_66_ms_after_its_first_frame_and_not_67() {
+    // Red, then eight times over, 250 ms apart: nearly red, the cyan 66 or
+    // 67 ms after it, nearly red 33 ms later and the red 66 or 67 ms after
+    // that. Each change away from a colour takes 66 or 67 ms from its first
+    // frame, and with 66 ms there are eight red transitions a second.
+    let each_change_takes = |milliseconds: i64| {
+        let (colours, times): (Vec<[u16; 3]>, Vec<i64>) = core::iter::once((RED, 0))
+            .chain((0..8).flat_map(|cycle| {
+                [
+                    (NEARLY_RED, 33),
+                    (CYAN, 33 + milliseconds),
+                    (NEARLY_RED, 66 + milliseconds),
+                    (RED, 66 + 2 * milliseconds),
+                ]
+                .map(|(colour, after)| (colour, 250 * cycle + after))
+            }))
+            .unzip();
+        (
+            Video::full_frame(AT_MILLISECONDS, colours).definition(),
+            times,
+        )
+    };
+    let (failing, times) = each_change_takes(66);
+    assert_eq!(
+        kinds_at_milliseconds(&failing, &times),
+        all_fail_for(&[Red])
+    );
+    let (passing, times) = each_change_takes(67);
+    assert_eq!(verdicts_at_milliseconds(&passing, &times), ALL_PASS);
 }
 
 #[test]

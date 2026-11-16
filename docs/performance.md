@@ -700,3 +700,27 @@ review at a load of 30 took 106.0 s, and 15.03 s on the analysis thread. Peak me
 cuts clip is 1,124 to 1,130 MiB on both. The user CPU time on the forest clip was 1,066.6 s on
 `main`, and 1,022.6 s with both commits (1,069.7 s before the review). Every report is the same as
 on `main`.
+
+### One more frame for the 66 ms of a transition
+
+[ADR 0194](adr/0194-the-66-ms-of-a-transition-start-at-the-first-frame-that-shows-the-change.md)
+compares a frame with one frame more than before: the frame before the oldest frame at most 66 ms
+old. The analysis keeps that frame's code values and, per photometric model, its luminance and
+saturated-red flag, 6 and 5 bytes per pixel, and every detection stage reads one sample more per
+pixel.
+
+Measured with `analysis_speed "all six"` at 1920 by 1080 and 30 frames per second on one thread,
+on the commit before the change and with the change patched in. The machine was under other load,
+so the table counts instructions in user mode with `perf stat` in place of time: a run of 40
+frames minus a run of 10, divided by 30. The peak memory is that of the run of 40 frames.
+
+| Content | Picture | Million instructions per frame before | After | Peak memory before | After |
+| --- | --- | --- | --- | --- | --- |
+| sRGB | still | 1,757.3 | +0.0% | | |
+| sRGB | flashing | 4,701.7 | +2.5% | 624.4 MiB | 646.4 MiB |
+| sRGB | noise | 8,059.6 | +6.0% | | |
+| SDR video | pan | 5,939.1 | +0.5% | 791.6 MiB | 822.7 MiB |
+
+SDR video has two photometric models where sRGB content has one, so it keeps 16 bytes per pixel
+more against 11, which is the 31 MiB against 22. The figures of the sections above come from
+builds before this change.

@@ -35,33 +35,33 @@ use crate::trace::results;
 const PINNED: [(RuleSetId, u32, &str); 6] = [
     (
         RuleSetId::ItuRBt1702,
-        9,
-        "34526a230d98a0f7aa100088836ca21be9472e04667fcf09f54cc21914887104",
+        10,
+        "b4a6490637a33f9c69fbb80fa0a112f1b2756b59eb0d136e1f450298bd1db519",
     ),
     (
         RuleSetId::OfcomAnnex1,
-        9,
-        "1f173c6753560a60c9666be8e3a9325be2bc99bf1b7b5b0322cbf5e0fe2b8502",
+        10,
+        "d2e5ffa37121ffcc51865a50a78c33b53f09a9ff90cb9cda0e6f86e108ef2cfb",
     ),
     (
         RuleSetId::Wcag2_3_1,
-        4,
+        5,
         "9feda3210fa362c965b5995da5b6a6ed482fe8e3efcfc0f9bf23ffe977ba9f31",
     ),
     (
         RuleSetId::Iso9241_391,
-        9,
-        "99528d553bf8d023111528f5d6aac99160c11c3af0f5cdb1a222fb0c6bd4ce5b",
+        10,
+        "5feef28f0675d4b9d80b3a17c46d9956a4bc9c55a46110eb98160853239ed8ce",
     ),
     (
         RuleSetId::Trace2024,
-        4,
-        "6eee32b46fee116a11b168e4b136b675119fd66f94a8cb164d76d09cef1b89df",
+        5,
+        "64bca9264cc2d658a68faeaa315dffaca0b19d269f36b3c7f206e70106ec6949",
     ),
     (
         RuleSetId::NhkJba,
-        7,
-        "eca7b38ef80d4cade17e13646944bf03b02cd6b2189f9abaf623ec3fc002fe07",
+        8,
+        "6e543566220568ed3e67cf8bd671939acac29b13f63049d991ff2875546e0637",
     ),
 ];
 
@@ -89,11 +89,11 @@ fn limit_text(limit: Limit) -> String {
 const FLASH_PART: [(RuleSetId, &str); 6] = [
     (
         RuleSetId::ItuRBt1702,
-        "8729c25ea62bfdf9cbe09af65c41951b6050f242f4b2c08c285aae141ddc797e",
+        "c7774fb2895f64a8894ff24be12dabb0ff9ba7cc85bd2638b5a3efd106b80270",
     ),
     (
         RuleSetId::OfcomAnnex1,
-        "3ba51322f2ecd36c7c72d998131ab03f73101b71a09090a7b97e76152397bbe1",
+        "cc5237b97cab02f4f324e25d82d1264aa6ed990d87a0515ae36666bd7c49714a",
     ),
     (
         RuleSetId::Wcag2_3_1,
@@ -101,15 +101,15 @@ const FLASH_PART: [(RuleSetId, &str); 6] = [
     ),
     (
         RuleSetId::Iso9241_391,
-        "1492d1e8f1e4e34ff19d80a6ba76bf31ad36eaa1238c4d396c5b17320643678f",
+        "57b84cb1a100abe7cca65073146b0fed808c26d1e24a4058fa5d894cba9b1f4c",
     ),
     (
         RuleSetId::Trace2024,
-        "6eee32b46fee116a11b168e4b136b675119fd66f94a8cb164d76d09cef1b89df",
+        "64bca9264cc2d658a68faeaa315dffaca0b19d269f36b3c7f206e70106ec6949",
     ),
     (
         RuleSetId::NhkJba,
-        "bd35645bd70903c54052de52b687996a15745138b8332c3d90416480c5e85160",
+        "8af7ec31419f4219b0547741796ca86d391295d13415650466d12d41421d385c",
     ),
 ];
 

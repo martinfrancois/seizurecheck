@@ -460,13 +460,16 @@ fn hdr_content_lists_its_display_and_the_hdr_rule_of_each_rule_set() {
 }
 
 #[test]
-fn frames_further_apart_than_the_lookback_are_named_in_the_interpretations() {
+fn frames_further_apart_than_66_ms_rest_on_no_reading_of_their_own() {
+    // The 66 ms start at the first frame that shows a change, so a change
+    // between two frames takes no time at any frame rate, and one reading
+    // covers a video at 10 frames per second and one at 30.
     let slow = Video::full_frame((10, 1), vec![BLACK; 3]);
+    let usual = Video::full_frame((30, 1), vec![BLACK; 3]);
     for rule_set in RULE_SETS {
-        assert!(
-            interpretation_ids(&slow, &rule_set)
-                .contains(&"consecutive-frames-are-always-compared")
-        );
+        let ids = interpretation_ids(&slow, &rule_set);
+        assert!(ids.contains(&"transition-within-66-ms"));
+        assert_eq!(ids, interpretation_ids(&usual, &rule_set));
     }
 }
 
@@ -748,46 +751,40 @@ fn verdicts_of_frames_at(frames: &[(u16, i64)]) -> Vec<Verdict> {
 
 /// Four rises from grey 108 over grey 126 to grey 142, with a fall back in
 /// one frame between them. The greys are 30.0, 41.7 and 54.1 cd/m2: each
-/// step is below 20 cd/m2 and the two together are above it. A rise reaches
-/// grey 142 `rise_ms` after its start.
-fn rises_over_two_frames(rise_ms: i64) -> Vec<(u16, i64)> {
-    // The middle grey of a rise, and the start of the next rise after grey
-    // 142, each come this many ms after the frame before.
-    const FRAME_MS: i64 = 33;
+/// step is below 20 cd/m2 and the two together are above it. Grey 126 is
+/// shown `first_ms` after the start of a rise and grey 142 `top_ms` after
+/// grey 126.
+fn rises_over_two_frames(first_ms: i64, top_ms: i64) -> Vec<(u16, i64)> {
+    // The start of the next rise comes this many ms after grey 142.
+    const FALL_MS: i64 = 33;
     (0..4)
         .flat_map(|rise| {
-            let start = rise * (rise_ms + FRAME_MS);
+            let start = rise * (first_ms + top_ms + FALL_MS);
             [
                 (108, start),
-                (126, start + FRAME_MS),
-                (142, start + rise_ms),
+                (126, start + first_ms),
+                (142, start + first_ms + top_ms),
             ]
         })
         .collect()
 }
 
 #[test]
-fn a_rise_that_takes_exactly_66_ms_is_a_transition() {
-    // Four rises and the three falls between them, within 363 ms.
-    assert_eq!(verdicts_of_frames_at(&rises_over_two_frames(66)), ALL_FAIL);
+fn a_rise_that_takes_exactly_66_ms_from_its_first_frame_is_a_transition() {
+    // Four rises and the three falls between them, within 495 ms.
+    assert_eq!(
+        verdicts_of_frames_at(&rises_over_two_frames(33, 66)),
+        ALL_FAIL
+    );
 }
 
 #[test]
-fn a_rise_that_takes_67_ms_is_no_transition() {
+fn a_rise_that_takes_67_ms_from_its_first_frame_is_no_transition() {
     // Only the falls are left, and falls alone are one run.
-    assert_eq!(verdicts_of_frames_at(&rises_over_two_frames(67)), ALL_PASS);
-}
-
-#[test]
-fn frames_exactly_66_ms_apart_are_inside_the_lookback() {
-    let relied_on_the_frame_before = |gap: i64| {
-        analysis_of_frames_at(&[(0, 0), (255, gap)]).results[0]
-            .interpretations
-            .iter()
-            .any(|interpretation| interpretation.id == "consecutive-frames-are-always-compared")
-    };
-    assert!(!relied_on_the_frame_before(66));
-    assert!(relied_on_the_frame_before(67));
+    assert_eq!(
+        verdicts_of_frames_at(&rises_over_two_frames(33, 67)),
+        ALL_PASS
+    );
 }
 
 #[test]

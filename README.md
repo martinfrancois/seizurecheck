@@ -31,8 +31,10 @@ pattern failure and pattern warning. WCAG and the Trace Center proposal have no 
 
 The analysis lives in the `psecheck-core` library. The `psecheck-testgen` crate renders the Trace
 Center's 346 test videos to frames in memory, with the expected verdict of each. Of the 334
-videos for the five rule sets they list, the analysis gives the listed verdict on 325. The
-tests name the other nine and why: their definitions or lists can't produce their listed verdict.
+videos for the five rule sets they list, the analysis gives the listed verdict on 313. The
+tests name the other 21 and why: nine have definitions or lists that can't produce their listed
+verdict, and twelve are listed as passing with a change over two frames, which the paper behind
+the Trace Center proposal's limit of 66 ms counts as a transition.
 No published test videos exist for the NHK/JBA guideline, so its limits are held by tests the
 project generates.
 The `psecheck-report` crate writes the JSON report, with a published schema in

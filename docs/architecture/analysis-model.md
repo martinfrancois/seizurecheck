@@ -13,7 +13,11 @@ with its warning and the scene changes, and under ITU-R, Ofcom and ISO the warni
 flashing. A throwaway prototype, which is not in the repository, tested every choice on this page
 that Trace's test media can test. [Trace test media](../research/trace-test-media.md) holds its
 results. The Trace tests in `crates/psecheck-core/tests/flash/trace.rs` check the same choices on
-the code of today. Regular patterns are out of scope here and have their own page, the
+the code of today. Where a bullet below compares a choice with an alternative by its agreement
+with Trace's lists, the counts are the prototype's, out of 137 of 138 broadcast expectations and
+172 of 176 of the proposal's. The code of today agrees with 131 and 166, because
+[ADR 0194](../adr/0194-the-66-ms-of-a-transition-start-at-the-first-frame-that-shows-the-change.md)
+lists twelve more as not met. Regular patterns are out of scope here and have their own page, the
 [pattern model](pattern-model.md); the section on the shape of the core says what this design
 leaves ready for them.
 
@@ -215,25 +219,33 @@ Worked example, sRGB content, 8 bit:
 
 ## Transition detection
 
-Decision record: [ADR
-0043](../adr/0043-a-transition-reaches-the-critical-difference-within-66-ms.md).
+Decision record:
+[ADR 0194](../adr/0194-the-66-ms-of-a-transition-start-at-the-first-frame-that-shows-the-change.md).
 
 A luminance transition exists at frame `k` of a pixel when the luminance reaches a new high or low
-that differs from an earlier sample by at least the critical difference, and that earlier sample
-is at most 66 ms old. "New high" means no sample between the two is brighter than the current
-one. "Reaches" means the pixel changes at frame `k`: a level that was reached at an earlier frame
-and only holds has no transition
+that differs from an earlier sample by at least the critical difference. The earlier samples are
+the frames at most 66 ms old and the frame before the oldest of them. A screen shows a frame until
+the next one replaces it, so that frame is the picture that was on screen when the 66 ms began: a
+change counts when it reaches the critical difference at most 66 ms after the first frame that
+shows it. "New high" means no sample between the two is brighter than the current one. "Reaches"
+means the pixel changes at frame `k`: a level that was reached at an earlier frame and only holds
+has no transition
 ([ADR 0071](../adr/0071-a-transition-is-dated-at-the-frames-in-which-the-pixel-changes.md)). The
 rule is the same for every rule set. Only the critical difference differs.
 
 ```text
 lookback = 66 ms
 
+function oldest_sample(k):
+    # the frame before the oldest frame at most 66 ms old: the frame on screen when the 66 ms began
+    first = the oldest j with t[k] - t[j] <= lookback    # k itself when frame k-1 is older
+    return max(first - 1, the first frame)
+
 function luminance_transition(samples, k):
     # samples: this pixel's luminance per frame, with exact timestamps t[]
     if L[k-1] == L[k]: return none      # the pixel did not change at this frame
     lo = none; hi = none
-    for j = k-1 down to the oldest sample with t[k] - t[j] <= lookback:
+    for j = k-1 down to oldest_sample(k):
         if L[j] > L[k]:
             if lo is set: stop          # a darker sample was found first, then a brighter one
             hi = max(hi, L[j])
@@ -255,40 +267,48 @@ Why this form, and what decided it:
 
 - A transition is found per pixel between a low and a high (WCAG 2.2 note on general flash and
   red flash thresholds; Harding FPA's published description).
-- The 66 ms limit applies under every rule set (step 1a and 1b). Only the Trace proposal
-  states a time limit: a change that takes more than 66 ms to reach the critical difference is
-  not a transition. No other standard says how slow a change may be. Trace's test lists for
-  ITU-R, Ofcom, ISO and WCAG expect the same: `broadcast_30fps_01/f006l034` steps 0.342, 0.440,
-  0.539 of relative luminance over two frames (66.7 ms). Each step is below 0.1, the total is
-  0.197, and the expected result is a pass for too little luminance change. A detector that adds
-  up changes between a low and a high without a time limit fails that video. It agrees with 133 of
-  138 broadcast expectations, the time-limited detector with 137.
+- The 66 ms limit applies under every rule set (step 1a). Only the Trace proposal states a
+  time limit: a change that takes more than 66 ms to reach the critical difference is not a
+  transition. No other standard says how slow a change may be.
+- The 66 ms run from the first frame that shows the change. The proposal takes the number from
+  section 6.4.1 and Figure 8 of
+  [Jordan and Vanderheiden 2024](https://pmc.ncbi.nlm.nih.gov/articles/PMC11872230/), where a
+  transition "may take place over one or two frames" at 24, 25 and 30 frames per second, over up
+  to four at 50 and 60 and up to eight at 120. Measured between the time stamps of two frames, 66
+  ms hold one frame less at each of those rates, and a flicker with one blended frame on each
+  side passes whatever its swing.
+- Trace's lists disagree with the paper in eight videos: `broadcast_30fps_01/f006l034` steps
+  0.342, 0.440, 0.539 of relative luminance over two frames. Each step is below 0.1, the total is
+  0.197, and the list expects a pass. psecheck fails it and lists the eight as not met, see
+  [the page on Trace's media](../research/trace-test-media.md). No longer time agrees with more
+  of the lists: a detector that adds up changes between a low and a high without a time limit
+  fails the same eight.
 - The limit is on reaching the critical difference, not on finishing the change. Trace's
   three-level patterns step 0.051, 0.153, 0.258: the first step alone meets the critical
   difference within one frame, and Trace expects these to count.
-- Reaching a new extreme instead of comparing neighbouring frames only matters above
-  30 frames per second and is the stricter reading that still avoids false alternation. At 30
-  frames per second the lookback holds one earlier frame (33.3 ms; two frames are 66.7 ms) and the
-  rule reduces to a frame difference, so Trace's media can't tell the readings apart. This needs
-  exact frame times, see [Numbers and determinism](#numbers-and-determinism).
+- Reaching a new extreme instead of adding up the steps is the stricter reading that still
+  avoids false alternation: a small dip inside a rise does not hide the rise, and a small rise
+  after a fall does not count. This needs exact frame times, see
+  [Numbers and determinism](#numbers-and-determinism).
 
-Worked examples with a critical difference of 0.1 below 0.8 (relative luminance):
+Worked examples with a critical difference of 0.1 below 0.8 (relative luminance), frames numbered
+from 0:
 
 | Frame rate | Samples | Transitions |
 | --- | --- | --- |
 | 30 | 0.051, 0.153, 0.258, 0.051 | rising at 1 and 2, falling at 3 |
-| 30 | 0.342, 0.440, 0.539, 0.342 | falling at 3 only |
-| 60 | 0.30, 0.34, 0.37, 0.40 | rising at 3 (0.10 in 50 ms) |
-| 60 | 0.30, 0.325, 0.35, 0.375, 0.40 | none (0.10 takes 66.7 ms) |
+| 30 | 0.342, 0.440, 0.539, 0.342 | rising at 2 (0.197 over two frames, 33.3 ms after the first), falling at 3 |
+| 30 | 0.30, 0.34, 0.37, 0.40 | none (no two steps reach 0.10, and frame 3 comes 66.7 ms after frame 1) |
+| 60 | 0.30, 0.34, 0.37, 0.40 | rising at 3 (0.10, 33.3 ms after the first frame of the rise) |
+| 60 | 0.30, 0.325, 0.35, 0.375, 0.40 | rising at 4 (0.10, 50 ms after the first frame of the rise) |
+| 60 | 0.30, 0.32, 0.34, 0.36, 0.38, 0.40 | none (frame 5 comes 66.7 ms after frame 1) |
 | 60 | 0.30, 0.36, 0.35, 0.41 | rising at 3 (0.11 above the low of 0.30, no brighter sample between) |
 | 60 | 0.0, 0.70, 0.58, 0.63 | rising at 1, falling at 2, none at 3 (0.05 above the low of 0.58) |
 
-Below 15.15 frames per second the frame before is more than 66 ms old, and the rule above would
-find nothing. The frame before is therefore always inside the lookback, however old it is, and no
-frame before that one is added
-([ADR 0064](../adr/0064-the-frame-before-is-always-inside-the-lookback.md), stricter reading). At
-10 frames per second a change between two consecutive frames is a transition, and a rise that
-takes two frames, 200 ms, is not.
+The frame before is always among the earlier samples, however old it is. So below 15.15 frames
+per second, where it is more than 66 ms old, a change between two consecutive frames is a
+transition all the same: the screen changes in one step. A rise that takes two frames at 10
+frames per second is none, because its second frame comes 100 ms after its first.
 
 A red transition exists at frame `k` when exactly one of the two states is a saturated red and the
 two states differ by the rule set's chromaticity distance, or the other state is black. Details
@@ -535,7 +555,7 @@ diagram, is the owner's decision for ITU-R, Ofcom and NHK/JBA, whose texts give 
 function red_transition(samples, k):
     if code values[k] == code values[k-1]:
         return none                                  # the pixel did not change at k, ADR 0071
-    for j = k-1 down to the oldest sample with t[k] - t[j] <= lookback:
+    for j = k-1 down to oldest_sample(k):            # as for a luminance transition
         if red[j] != red[k] and far(j, k):
             return INTO_RED if red[k] else OUT_OF_RED
     return none
@@ -566,8 +586,10 @@ far(j, k), with du = u[k] - u[j] and dv = v[k] - v[j]:
   every rule set as a full-frame flash against black. A dark grey such as (1, 1, 1) does have
   the white point's chromaticity, so the rule has a step at black. That step belongs to the open
   point on very dark pixels.
-- Red transitions use the same 66 ms lookback, the same runs, the same window and the same area
-  models as luminance transitions: under WCAG the fine pattern test drops red transitions like
+- Red transitions use the same earlier samples, the same runs, the same window and the same
+  area models as luminance transitions. The proposal words its qualifying duration for "a slow
+  change in luminance or color", so a red change over two frames at 30 frames per second counts
+  ([ADR 0194](../adr/0194-the-66-ms-of-a-transition-start-at-the-first-frame-that-shows-the-change.md)): under WCAG the fine pattern test drops red transitions like
   luminance transitions, and under the Trace proposal a red transition goes through the
   synchrony gate with the red transitions of its direction. The two kinds never add up to one
   area.
@@ -575,7 +597,7 @@ far(j, k), with du = u[k] - u[j] and dv = v[k] - v[j]:
   luminance transition is dated at the frames in which the luminance changes
   ([ADR 0071](../adr/0071-a-transition-is-dated-at-the-frames-in-which-the-pixel-changes.md)).
   Without that, a pixel that turned red would still count as changing for as long as the far
-  colour is inside the 66 ms, and the gate would add it to an area that changes later.
+  colour is among the earlier samples, and the gate would add it to an area that changes later.
 
 Worked example: (139, 50, 50) is a saturated red (share 0.8019). Against (60, 132, 132) the
 distance is 0.1955, no red transition. (101, 34, 34), share 0.8027, against (9, 63, 63) is 0.2058
@@ -701,8 +723,8 @@ limit.
   ```
 
   A run's strength is the largest difference between the luminance before its first member and
-  any member of the run. The luminance before the first member is the earlier sample inside the
-  lookback that the member is measured against. A strong run counts while its first member is
+  any member of the run. The luminance before the first member is the earlier sample that the
+  member is measured against. A strong run counts while its first member is
   inside the second. The first transition of the first second is the oldest run inside it that
   the rings of the flash area hold, and the first frame of that second where a ring is full of
   its runs. The latest transition is the latest frame at which a pixel of the flash area started
@@ -716,7 +738,7 @@ limit.
   counting without alternation with 9 of 12. A test runs the set with that threshold in place of
   the guideline's. With the guideline's 40 cd/m2 no video of the set has more than two scene
   changes, so the set says nothing about that number. The strength of a pixel's transition is
-  its change from the earlier sample inside the lookback that it is measured against.
+  its change from the earlier sample that it is measured against.
 
 ### Boundaries as encoded
 
@@ -862,7 +884,7 @@ A verdict must be identical on x86-64 and ARM64 and on Linux, macOS and Windows.
   `t[k] - t[j] < 1 s` is `(pts[k] - pts[j]) * tb_num < tb_den`.
   A container with a coarse time base rounds frame times: Matroska's usual 1 ms makes two frames
   at 30 frames per second 66 ms apart in some places and 67 ms in others, which would move
-  frames in and out of the lookback. The decoder must hand over exact frame times for a stream
+  frames in and out of the 66 ms. The decoder must hand over exact frame times for a stream
   with a constant frame rate. The test list holds such a file.
 - Areas are pixel counts. Integral images hold 32-bit counts, enough for 8K frames. A frame of
   2^32 pixels or more is refused when a selected rule set measures windows.
@@ -934,7 +956,7 @@ What the code has of this today, and where it differs:
   Both are measured on the whole frame from every transition, so the analysis refuses a rule set
   that combines either with a window or an admission rule.
 - Photometry gives luminance and the saturated-red flag. The chromaticity is no plane: the
-  analysis keeps the R'G'B' code values of the frames inside the lookback and computes the
+  analysis keeps the R'G'B' code values of the frames it compares with and computes the
   chromaticity of a pixel only when its flag differs from an earlier sample. A pixel without
   chromaticity is the black of this page
   ([ADR 0067](../adr/0067-red-detection-keeps-code-values-and-measures-chromaticity-on-demand.md)).
@@ -956,8 +978,7 @@ What the code has of this today, and where it differs:
   ([ADR 0087](../adr/0087-a-failure-names-the-limit-it-breaks-and-a-pass-through-a-tier-is-a-warning.md))
   and [extended flashing](#extended-flashing).
 - A result lists the interpretations it relied on: those of the content's kind, the merge of fast
-  flashes only when a run merged, the rule for the frame before only when two frames were
-  more than 66 ms apart, the rule for red against black only when a red transition against
+  flashes only when a run merged, the rule for red against black only when a red transition against
   black was found
   ([ADR 0069](../adr/0069-a-result-names-what-the-red-rule-rests-on.md)), the scaled window or
   the square of a stated screen, whichever sized the window, the fine pattern test only when
@@ -980,20 +1001,22 @@ What the code has of this today, and where it differs:
 
 - `psecheck-core` takes frames and knows nothing about files or FFmpeg. The decoder crate turns a
   file into frames with exact timestamps and the colour description.
-- Per-pixel state per detector: the luminance samples inside the lookback (one at 30 frames per
-  second, three at 60, seven at 120), the same for the red and black flags and the chromaticity, and
-  per kind the last transition and the run ring. The code keeps one frame more than the lookback
-  reached, because the time of the next frame is not known, keeps the R'G'B' code values in place
+- Per-pixel state per detector: the earlier luminance samples (two at 30 frames per second, four
+  at 60, eight at 120), the same for the red and black flags and the chromaticity, and per kind
+  the last transition and the run ring. The code keeps one frame more than the newest frame was
+  compared with, because the time of the next frame is not known, keeps the R'G'B' code values in place
   of the chromaticity, and stores a run as its frame number shifted left by two, with a bit for
-  its direction and one for whether it started after a pause. At 30 frames per second that is 18
-  bytes per pixel for the code values, 15 per photometric model for luminance and the
+  its direction and one for whether it started after a pause. At 30 frames per second that is 24
+  bytes per pixel for the code values, 20 per photometric model for luminance and the
   saturated-red flag, 1 per detection stage and 32 per counting stage: seven ring places of 4
   bytes and 4 for the last transition
   ([ADR 0065](../adr/0065-run-rings-hold-frame-numbers-in-one-plane-per-ring-place.md),
   [ADR 0067](../adr/0067-red-detection-keeps-code-values-and-measures-chromaticity-on-demand.md)).
   A counting stage that Ofcom's rule set uses keeps 8 bytes per pixel more for its close pairs
   of leading edges ([ADR 0165](../adr/0165-a-failure-says-which-interpretations-it-rests-on.md)).
-  The totals and the measured figures below come from builds before that change.
+  The totals and the measured figures below come from builds before that change and before
+  [ADR 0194](../adr/0194-the-66-ms-of-a-transition-start-at-the-first-frame-that-shows-the-change.md),
+  which keeps one frame more: 6 bytes per pixel for the code values and 5 per photometric model.
 - Admission and windows add to that: 1 byte per pixel and counting stage for the admitted
   transitions of a frame, 1 byte per pixel for each frame a synchrony gate holds, two at 30
   frames per second for each of the two kinds, and 12 bytes per pixel for three integral images
@@ -1112,8 +1135,8 @@ The test generator needs definitions for each, on both sides of the limit:
 | --- | --- | --- |
 | sRGB content is decoded with sRGB at 200 cd/m2 under every rule set | step 1b, Trace lists | [ADR 0042](../adr/0042-photometric-model-per-standard-and-content-type.md) |
 | SDR video: BT.1886 under ITU-R, the table model under Ofcom and ISO | the standards' own tables; step 1a for ISO | [ADR 0042](../adr/0042-photometric-model-per-standard-and-content-type.md) |
-| A transition must reach the critical difference within 66 ms, under every rule set | step 1a (the Trace proposal's number), step 1b | [ADR 0043](../adr/0043-a-transition-reaches-the-critical-difference-within-66-ms.md) |
-| A transition is a new extreme inside the lookback | stricter reading; not testable at 30 frames per second | [ADR 0043](../adr/0043-a-transition-reaches-the-critical-difference-within-66-ms.md) |
+| A transition must reach the critical difference within 66 ms of the first frame that shows the change, under every rule set, for luminance and red | step 1a (the Trace proposal's number, as its source measures it) | [ADR 0194](../adr/0194-the-66-ms-of-a-transition-start-at-the-first-frame-that-shows-the-change.md) |
+| A transition is a new extreme among the earlier samples | stricter reading | [ADR 0194](../adr/0194-the-66-ms-of-a-transition-start-at-the-first-frame-that-shows-the-change.md) |
 | A transition is dated at the frames in which the pixel changes | step 1b (Trace's synchrony set), kept at every frame rate | [ADR 0071](../adr/0071-a-transition-is-dated-at-the-frames-in-which-the-pixel-changes.md) |
 | Runs count once, dated by their first member, in a half-open second | step 1b | [ADR 0157](../adr/0157-a-pixels-last-direction-expires-after-the-counting-window.md) |
 | A run ends when the pixel's last transition has left the counting window | step 2 | [ADR 0157](../adr/0157-a-pixels-last-direction-expires-after-the-counting-window.md) |

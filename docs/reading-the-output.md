@@ -231,7 +231,7 @@ file warns once it has lasted 0.5 s. The margin before is the widest any rule se
 so psecheck reads more when you check other rule sets with it, and a pattern warning at the start
 of the range can change with that.
 
-On the real footage, each of 23 ranges reports the failures and warnings the whole file has on
+On the real footage, each of 26 ranges reports the failures and warnings the whole file has on
 its frames, see `docs/reference-set/real-footage.md`. To know the file's verdict, check the whole
 file.
 

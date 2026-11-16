@@ -57,10 +57,10 @@ frame rate give none:
   ([issue 33](https://github.com/martinfrancois/psecheck/issues/33)). A margin of one transition or
   one percentage point is a number of psecheck's own, and the extended-flashing warning already
   covers flashing near the limit that lasts.
-* Frames further apart than the lookback are compared all the same, and a verdict that depends on
-  it names the interpretation `consecutive-frames-are-always-compared`
-  ([ADR 0064](0064-the-frame-before-is-always-inside-the-lookback.md)), so the report already says
-  so.
+* Frames further apart than 66 ms are compared all the same. That is part of the interpretation
+  `transition-within-66-ms`, which every verdict names
+  ([ADR 0194](0194-the-66-ms-of-a-transition-start-at-the-first-frame-that-shows-the-change.md)),
+  so the report already says so.
 
 ### Consequences
 
