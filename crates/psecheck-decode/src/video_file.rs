@@ -392,9 +392,22 @@ impl VideoFile {
         Ok(())
     }
 
-    /// The time FFmpeg read for a picture, or the exact time the file states for it when FFmpeg
-    /// rounds the delays.
+    /// The time FFmpeg read for a picture, the exact time the file states for it when FFmpeg
+    /// rounds the delays, or none when FFmpeg made the time up.
     fn stored_time(&self, facts: &FrameFacts) -> Result<StoredTime, TimestampProblem> {
+        if let Some(duration) = self
+            .source
+            .as_ref()
+            .and_then(Source::frame_duration_in_place_of_made_up_times)
+        {
+            // Each frame starts where the frame before ended, one frame period later. Why:
+            // `docs/adr/0203-an-mpeg-1-elementary-stream-shows-each-frame-one-frame-period-after-the-one-before.md`.
+            return Ok(StoredTime {
+                pts: None,
+                best_effort: None,
+                duration,
+            });
+        }
         let Some(delays) = &self.delays else {
             return Ok(StoredTime {
                 pts: facts.pts,

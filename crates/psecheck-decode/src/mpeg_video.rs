@@ -17,6 +17,8 @@
 use std::fmt;
 use std::ops::RangeInclusive;
 
+use crate::info::Rational;
+
 /// The prefix every start code begins with, M2 6.2.1.
 pub(crate) const START_CODE_PREFIX: [u8; 3] = [0, 0, 1];
 
@@ -63,6 +65,29 @@ const MACROBLOCK: u32 = 16;
 
 /// The `frame_rate_code` values that M2 table 6-4 and M1 2.4.3.2 give a rate.
 pub(crate) const FRAME_RATE_CODES: RangeInclusive<u8> = 1..=8;
+
+/// The pictures per second of each code of [`FRAME_RATE_CODES`], from code 1 on, as frames over
+/// seconds: M2 table 6-4 and M1 2.4.3.2.
+const FRAME_RATES: [(u32, u32); *FRAME_RATE_CODES.end() as usize] = [
+    (24_000, 1001),
+    (24, 1),
+    (25, 1),
+    (30_000, 1001),
+    (30, 1),
+    (50, 1),
+    (60_000, 1001),
+    (60, 1),
+];
+
+/// The pictures per second of a `frame_rate_code`, when the code is one of [`FRAME_RATE_CODES`].
+pub(crate) fn frame_rate(code: u8) -> Option<Rational> {
+    let index = usize::from(code.checked_sub(*FRAME_RATE_CODES.start())?);
+    let &(numerator, denominator) = FRAME_RATES.get(index)?;
+    Some(Rational {
+        numerator,
+        denominator,
+    })
+}
 
 /// The fewest bytes an element of a video stream has: its start code alone, as a sequence end
 /// code is. Fewer zero bytes in a row cannot stand where an element was, so they are stuffing
@@ -1262,6 +1287,18 @@ impl Syntax {
     /// picture ends in such a packet.
     pub(crate) fn without_its_last_row(&self) -> Option<PacketFacts> {
         self.without_its_last_row
+    }
+
+    /// The pictures per second the stream's first sequence header states, once psecheck has read
+    /// one.
+    pub(crate) fn frame_rate(&self) -> Option<Rational> {
+        self.first.as_ref().and_then(|block| frame_rate(block.rate))
+    }
+
+    /// Whether the stream is MPEG-1 video, whose first sequence header has no sequence
+    /// extension, once psecheck has read that header.
+    pub(crate) fn is_mpeg1(&self) -> bool {
+        self.first.as_ref().is_some_and(|block| !block.mpeg2())
     }
 
     /// Where the first start code of a packet begins. Zero bytes may stand before it in the
@@ -2934,6 +2971,58 @@ mod tests {
                 ..default
             })]),
             Outside::Marker(Element::SequenceHeader)
+        );
+    }
+
+    #[test]
+    fn each_frame_rate_code_has_the_rate_of_the_tables() {
+        let rates: Vec<Option<(u32, u32)>> = (0..=9)
+            .map(|code| frame_rate(code).map(|rate| (rate.numerator, rate.denominator)))
+            .collect();
+        assert_eq!(
+            rates,
+            [
+                None,
+                Some((24_000, 1001)),
+                Some((24, 1)),
+                Some((25, 1)),
+                Some((30_000, 1001)),
+                Some((30, 1)),
+                Some((50, 1)),
+                Some((60_000, 1001)),
+                Some((60, 1)),
+                None,
+            ]
+        );
+    }
+
+    #[test]
+    fn a_stream_states_the_frame_rate_of_its_first_sequence_header_and_whether_it_is_mpeg_1() {
+        let at = |rate| Sequence {
+            rate,
+            ..Sequence::default()
+        };
+        let mut syntax = Syntax::default();
+        assert_eq!((syntax.frame_rate(), syntax.is_mpeg1()), (None, false));
+        syntax.packet(&first_sized(at(1), None, 1)).unwrap();
+        let rate_24 = Rational {
+            numerator: 24_000,
+            denominator: 1001,
+        };
+        assert_eq!(
+            (syntax.frame_rate(), syntax.is_mpeg1()),
+            (Some(rate_24), true)
+        );
+        // A decoder configuration of an MPEG-2 stream: its sequence header and extension.
+        let configuration = [at(8).bytes(), SequenceExtension::default().bytes()].concat();
+        let syntax = Syntax::opened_with(&configuration);
+        let rate_60 = Rational {
+            numerator: 60,
+            denominator: 1,
+        };
+        assert_eq!(
+            (syntax.frame_rate(), syntax.is_mpeg1()),
+            (Some(rate_60), false)
         );
     }
 

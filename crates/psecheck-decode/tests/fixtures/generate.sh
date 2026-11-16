@@ -1663,5 +1663,37 @@ log container-crop-around-a-flash.mp4
 ff -i "$media/container-crop-around-a-flash.mkv" -c copy -map_metadata -1 -fflags +bitexact \
   "$media/container-crop-around-a-flash.mp4"
 
+# --- MPEG-1 video in elementary streams --------------------------------------------------------
+# An elementary stream stores no frame times. The times FFmpeg makes up for MPEG-1 video hold one
+# frame for two frame periods near the start; psecheck shows each frame one frame period after
+# the one before.
+# mpeg1.m1v has B pictures, and this copy of its pictures has none.
+mpeg1_untimed=(-c:v mpeg1video -q:v 2 -g 4 -sc_threshold 1000000000 -slices 2)
+encode mpeg1-without-b-pictures.m1v yuv420p 64x32 9 "${mpeg1_untimed[@]}" -bf 0 -f mpeg1video
+# mpeg1.m1v from its second group on, which is open: FFmpeg leaves out the B picture shown before
+# that group's I picture.
+packet "$mpeg1" 3
+without "$mpeg1" 0 "$offset" mpeg1-starting-with-an-open-group.m1v
+# At 24,000/1,001 frames per second. FFmpeg's reader of elementary streams states 25 frames per
+# second for every stream, and the sequence header states the stream's own rate.
+RATE=24000/1001 encode mpeg1-at-24000-over-1001.m1v yuv420p 64x32 9 "${mpeg1_untimed[@]}" \
+  -bf 1 -f mpeg1video
+RATE=24000/1001 encode mpeg2-at-24000-over-1001.m2v yuv420p 64x32 9 -c:v mpeg2video -q:v 2 \
+  -g 4 -bf 1 -sc_threshold 1000000000 -f mpeg2video
+# The pictures of mpeg1.m1v in a program stream, which stores their times.
+encode mpeg1-program-stream.mpg yuv420p 64x32 9 "${mpeg1_untimed[@]}" -bf 1 -f mpeg
+# MPEG-2 without B pictures, which FFmpeg times right.
+encode mpeg2-without-b-pictures.m2v yuv420p 64x32 9 -c:v mpeg2video -q:v 2 -g 4 -bf 0 \
+  -sc_threshold 1000000000 -f mpeg2video
+# 180 black pictures at 30 frames per second, a group of 150 each, without the first packet: a
+# recording cut out of a longer stream. FFmpeg reads no sequence header when it opens the stream,
+# so it states 25 frames per second, and psecheck reads the rate when the first header comes.
+log "$scratch/long-groups.m1v"
+ff -f lavfi -i color=black:size=64x32:rate=30 -frames:v 180 -an -threads 1 -map_metadata -1 \
+  -fflags +bitexact -flags:v +bitexact -c:v mpeg1video -q:v 2 -g 150 -bf 2 \
+  -sc_threshold 1000000000 -f mpeg1video "$scratch/long-groups.m1v"
+packet "$scratch/long-groups.m1v" 1
+without "$scratch/long-groups.m1v" 0 "$offset" mpeg1-at-30-cut-before-a-long-group.m1v
+
 rm -r "$scratch"
 ls -l "$media" >&2

@@ -1,7 +1,7 @@
 //! The timestamps of the yielded frames.
 
 use psecheck_core::frame::TimeBase;
-use psecheck_decode::{DecodeError, TimestampProblem, VideoFile};
+use psecheck_decode::{DecodeError, Rational, TimestampProblem, VideoFile};
 
 use crate::{fixture, frames, once, open};
 
@@ -131,6 +131,139 @@ fn a_frame_the_container_gives_no_time_follows_the_frame_before() {
     assert_eq!(video.info().time_base, time_base(1, 25));
     assert_eq!(times, [1, 2, 3, 4, 5, 6, 7, 8, 9]);
     assert_eq!(video.notes().estimated_timestamps, 1);
+}
+
+/// The times of every frame of a fixture that must decode to its end, its time base, the end of
+/// its last frame and how many frames got no stored time.
+fn every_time(name: &str) -> (Vec<i64>, TimeBase, Option<i64>, u64) {
+    let mut video = open(name, &once());
+    let time_base = video.info().time_base;
+    let times = video
+        .by_ref()
+        .map(|frame| frame.unwrap().timestamp().pts)
+        .collect();
+    let end = video.end().map(|end| end.pts);
+    (times, time_base, end, video.notes().estimated_timestamps)
+}
+
+#[test]
+fn an_mpeg_1_elementary_stream_shows_each_frame_one_frame_period_after_the_one_before() {
+    // The times FFmpeg makes up for these files hold one frame for two frame periods: the first
+    // frame of a stream with B pictures, the fourth of the stream without, and the first, for
+    // three periods, of the stream that starts with an open group. At 24,000/1,001 frames per
+    // second FFmpeg's times step back at the third frame. One period is 48,000 ticks of
+    // 1/1,200,000 s at 25 frames per second and 50,050 at 24,000/1,001.
+    let at_25 = vec![
+        0, 48_000, 96_000, 144_000, 192_000, 240_000, 288_000, 336_000, 384_000,
+    ];
+    for (name, times, end) in [
+        ("mpeg1.m1v", at_25.clone(), 432_000),
+        ("mpeg1-without-b-pictures.m1v", at_25, 432_000),
+        (
+            "mpeg1-starting-with-an-open-group.m1v",
+            vec![0, 48_000, 96_000, 144_000, 192_000],
+            240_000,
+        ),
+        (
+            "mpeg1-at-24000-over-1001.m1v",
+            vec![
+                0, 50_050, 100_100, 150_150, 200_200, 250_250, 300_300, 350_350, 400_400,
+            ],
+            450_450,
+        ),
+    ] {
+        let frames = u64::try_from(times.len()).unwrap();
+        assert_eq!(
+            every_time(name),
+            (times, time_base(1, 1_200_000), Some(end), frames),
+            "{name}"
+        );
+    }
+}
+
+#[test]
+fn a_cut_mpeg_1_elementary_stream_takes_the_rate_of_its_first_sequence_header() {
+    // This stream is at 30 frames per second, but FFmpeg finds no sequence header when it opens
+    // it, so it states 25. The frames start at the second group, one period of 40,000 ticks apart.
+    assert_eq!(
+        every_time("mpeg1-at-30-cut-before-a-long-group.m1v"),
+        (
+            vec![
+                0, 40_000, 80_000, 120_000, 160_000, 200_000, 240_000, 280_000, 320_000, 360_000,
+                400_000, 440_000, 480_000, 520_000, 560_000, 600_000, 640_000, 680_000, 720_000,
+                760_000, 800_000, 840_000, 880_000, 920_000, 960_000, 1_000_000, 1_040_000,
+                1_080_000, 1_120_000, 1_160_000,
+            ],
+            time_base(1, 1_200_000),
+            Some(1_200_000),
+            30
+        )
+    );
+}
+
+#[test]
+fn mpeg_video_with_stored_times_or_of_mpeg_2_keeps_ffmpegs_times() {
+    // A program stream stores the times, and FFmpeg's times for MPEG-2 video, with B pictures
+    // or without, hold no frame longer than one frame period.
+    assert_eq!(
+        every_time("mpeg1-program-stream.mpg"),
+        (
+            every_frame_from(48_600, 9),
+            time_base(1, 90_000),
+            Some(81_000),
+            1
+        )
+    );
+    assert_eq!(
+        every_time("mpeg2-program-stream.mpg"),
+        (
+            every_frame_from(48_600, 9),
+            time_base(1, 90_000),
+            Some(81_000),
+            1
+        )
+    );
+    assert_eq!(
+        every_time("mpeg2-at-24000-over-1001.m2v"),
+        (
+            vec![
+                50_050, 100_100, 150_150, 200_200, 250_250, 300_300, 350_350, 400_400, 450_450
+            ],
+            time_base(1, 1_200_000),
+            Some(500_500),
+            1
+        )
+    );
+    let at_25 = vec![
+        48_000, 96_000, 144_000, 192_000, 240_000, 288_000, 336_000, 384_000, 432_000,
+    ];
+    for name in ["mpeg2.m2v", "mpeg2-without-b-pictures.m2v"] {
+        assert_eq!(
+            every_time(name),
+            (at_25.clone(), time_base(1, 1_200_000), Some(480_000), 1),
+            "{name}"
+        );
+    }
+}
+
+#[test]
+fn an_mpeg_elementary_stream_states_the_frame_rate_of_its_sequence_header() {
+    // FFmpeg's reader of elementary streams states 25 frames per second for every stream.
+    for (name, numerator, denominator) in [
+        ("mpeg1.m1v", 25, 1),
+        ("mpeg1-at-24000-over-1001.m1v", 24_000, 1001),
+        ("mpeg2.m2v", 25, 1),
+        ("mpeg2-at-24000-over-1001.m2v", 24_000, 1001),
+    ] {
+        assert_eq!(
+            open(name, &once()).info().frame_rate,
+            Some(Rational {
+                numerator,
+                denominator
+            }),
+            "{name}"
+        );
+    }
 }
 
 #[test]

@@ -32,31 +32,16 @@
 
 use std::collections::{BTreeMap, VecDeque};
 
+use crate::info::Rational;
 use crate::mpeg_video::{
-    CodingType, FRAME_RATE_CODES, ForwardReference, GroupHeader, Outside, PacketFacts,
-    SEQUENCE_END_CODE, Syntax, holds_a_sequence_end_code, holds_a_sequence_header,
+    CodingType, ForwardReference, GroupHeader, Outside, PacketFacts, SEQUENCE_END_CODE, Syntax,
+    frame_rate, holds_a_sequence_end_code, holds_a_sequence_header,
     holds_an_extension_of_a_sequence_header,
 };
 
 /// How many values `temporal_reference` has: it is a field of 10 bits and counts modulo 1,024,
 /// M1 2.4.3.4 and M2 6.3.9.
 const TEMPORAL_REFERENCES: u16 = 1 << 10;
-
-/// The pictures per second a time code counts for each `frame_rate_code` of the sequence header,
-/// M1 2.4.3.2 and M2 table 6-4, rounded to whole pictures as the semantics of `time_code` say,
-/// M1 2.4.3.3 and M2 6.3.8. The index is the code; 0 is forbidden, and a stream with a code past
-/// the table is refused before.
-const TIME_CODE_RATES: [Option<u64>; *FRAME_RATE_CODES.end() as usize + 1] = [
-    None,
-    Some(24),
-    Some(24),
-    Some(25),
-    Some(30),
-    Some(30),
-    Some(50),
-    Some(60),
-    Some(60),
-];
 
 /// `frame_rate_code` of 30,000/1,001 pictures per second, the one rate a drop-frame time code
 /// is for, M2 6.3.8.
@@ -109,10 +94,11 @@ struct Start {
 /// drop-frame flag at another rate than the one it is for.
 fn group_start(header: GroupHeader, rate_code: Option<u8>) -> Option<Start> {
     let rate_code = rate_code?;
-    let rate = TIME_CODE_RATES
-        .get(usize::from(rate_code))
-        .copied()
-        .flatten()?;
+    // A time code counts whole pictures, at the next whole rate above the stream's when that
+    // is a fraction: 24, 30 or 60 pictures a second for 24,000/1,001, 30,000/1,001 and
+    // 60,000/1,001, M1 2.4.3.3 and M2 6.3.8.
+    let rate = frame_rate(rate_code)?;
+    let rate = u64::from(rate.numerator.div_ceil(rate.denominator));
     let (hours, minutes, seconds, pictures) = (
         u64::from(header.hours),
         u64::from(header.minutes),
@@ -500,6 +486,21 @@ impl<P: AsRef<[u8]>> HeldPackets<P> {
             stored_configuration: false,
             ..Self::mpeg(configuration)
         }
+    }
+
+    /// The pictures per second the first sequence header of an MPEG-1 or MPEG-2 video stream
+    /// states, once psecheck has read that header.
+    pub(crate) fn frame_rate(&self) -> Option<Rational> {
+        self.stream
+            .as_ref()
+            .and_then(|(syntax, _)| syntax.frame_rate())
+    }
+
+    /// Whether the stream is MPEG-1 video, once psecheck has read its first sequence header.
+    pub(crate) fn is_mpeg1(&self) -> bool {
+        self.stream
+            .as_ref()
+            .is_some_and(|(syntax, _)| syntax.is_mpeg1())
     }
 
     /// Packets of any other video stream, which pass straight through.

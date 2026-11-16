@@ -89,8 +89,9 @@ times FFmpeg made up.
   states no rate: `VideoInfo::frame_rate` is `None`, and the grid stays FFmpeg's `r_frame_rate`.
   Each picture states its time, so the stream is analysed.
 * Other containers and FFmpeg's other readers of elementary streams keep the rates FFmpeg gives.
-  The MPEG-1 and MPEG-2 reader is the subject of
-  [issue 189](https://github.com/martinfrancois/psecheck/issues/189), and AV1 in the low overhead
+  The MPEG-1 and MPEG-2 reader takes the rate of the stream's first sequence header
+  ([ADR 0203](0203-an-mpeg-1-elementary-stream-shows-each-frame-one-frame-period-after-the-one-before.md)),
+  and AV1 in the low overhead
   bitstream format, whose frame times FFmpeg makes up at 25 frames per second, of
   [issue 204](https://github.com/martinfrancois/psecheck/issues/204).
 

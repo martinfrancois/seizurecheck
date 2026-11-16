@@ -244,7 +244,7 @@ Platform, language and decoding:
 - [ADR 0076](adr/0076-transparent-pictures-are-put-on-a-white-backdrop.md): transparent pixels on
   a white or black backdrop
 - [ADR 0077](adr/0077-frame-times-are-exact-also-when-the-container-rounds-them.md): exact frame
-  times from containers with a coarse time base, narrowed by ADR 0169 and ADR 0170
+  times from containers with a coarse time base, narrowed by ADR 0169, ADR 0170 and ADR 0203
 - [ADR 0078](adr/0078-animated-images-are-analysed-as-loops.md): animated images repeat for a
   loop tail of 5 seconds; narrowed by ADR 0205
 - [ADR 0079](adr/0079-only-listed-containers-are-opened.md): only containers that hold their own
@@ -322,6 +322,9 @@ Platform, language and decoding:
   decoded in strict mode, so dav1d finds damage in a tile by the bits after its last symbol, and
   for the other codecs it tried the record says what finds damage in their coded data and how
   often
+- [ADR 0203](adr/0203-an-mpeg-1-elementary-stream-shows-each-frame-one-frame-period-after-the-one-before.md):
+  each frame of an MPEG-1 elementary stream starts one frame period after the one before, at the
+  rate of its sequence header, in place of the times FFmpeg makes up
 - [ADR 0204](adr/0204-a-file-whose-container-states-a-crop-gets-no-verdict.md): a file whose
   container states a crop gets no verdict, because players differ on whether they apply it, and
   `VideoInfo` reports the crop

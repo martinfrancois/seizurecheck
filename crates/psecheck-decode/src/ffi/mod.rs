@@ -59,7 +59,7 @@ pub(crate) const CONTAINERS: [&str; 23] = [
     "avi",
     "mpegts",
     "mpeg",
-    "mpegvideo",
+    MPEG_ELEMENTARY_STREAM,
     "m4v",
     "h264",
     "hevc",
@@ -86,6 +86,10 @@ const TIMED_BY_THE_FRAME_RATE: [&str; 2] = ["h264", "hevc"];
 /// FFmpeg's name for the reader of MPEG-4 Part 2 elementary streams, whose pictures state their
 /// own times.
 const MPEG4_ELEMENTARY_STREAM: &str = "m4v";
+
+/// FFmpeg's name for the reader of MPEG-1 and MPEG-2 elementary streams, which store no frame
+/// times.
+const MPEG_ELEMENTARY_STREAM: &str = "mpegvideo";
 
 /// Decoder options that make every platform produce the same samples from the same file. Why:
 /// `docs/adr/0083-decoders-run-bit-exact-with-frame-threads.md`, as narrowed by
@@ -540,6 +544,15 @@ impl Source {
         if mpeg_video && let Some(outside) = tag_decoded_another_way(tag) {
             return Err(OpenFault::Stopped(source.outside(outside)));
         }
+        // FFmpeg's reader of elementary streams states 25 frames per second for every stream
+        // (`ff_raw_video_read_header` in `libavformat/rawdec.c`), and the first sequence header
+        // states the stream's own rate. Why:
+        // `docs/adr/0203-an-mpeg-1-elementary-stream-shows-each-frame-one-frame-period-after-the-one-before.md`.
+        if source.facts.container == MPEG_ELEMENTARY_STREAM
+            && let Some(rate) = source.held.frame_rate()
+        {
+            source.facts.frame_rate = Some(rate);
+        }
         source.check_the_opening().map_err(OpenFault::Stopped)?;
         Ok(source)
     }
@@ -597,6 +610,32 @@ impl Source {
     /// What was left out so far at the two ends of an MPEG recording cut out of a longer stream.
     pub(crate) fn left_out(&self) -> LeftOut {
         self.held.left_out()
+    }
+
+    /// The frame duration, in ticks of the stream, to give each frame in place of the time
+    /// FFmpeg made up for it: one period of the rate of the stream's first sequence header, for
+    /// MPEG-1 video in an elementary stream. FFmpeg learns that MPEG-1 video shows its I and P
+    /// pictures one picture late only after it has worked out the times of the first packets
+    /// (`compute_pkt_fields` in `libavformat/demux.c`), so those times hold one frame for two
+    /// frame periods. Known once psecheck has read that header, which in a recording cut out of
+    /// a longer stream comes after FFmpeg opened the stream at its rate of 25. `None` for other
+    /// streams, and for a period that is not a whole number of ticks, which none of the rates of
+    /// the sequence header is in FFmpeg's ticks of 1/1,200,000 s. Why:
+    /// `docs/adr/0203-an-mpeg-1-elementary-stream-shows-each-frame-one-frame-period-after-the-one-before.md`.
+    pub(crate) fn frame_duration_in_place_of_made_up_times(&self) -> Option<i64> {
+        if self.facts.container != MPEG_ELEMENTARY_STREAM || !self.held.is_mpeg1() {
+            return None;
+        }
+        let rate = self.held.frame_rate()?;
+        let base = self.facts.time_base?;
+        // A period is rate.denominator / rate.numerator s, and a tick base.numerator /
+        // base.denominator s.
+        let span = u64::from(rate.denominator) * u64::from(base.denominator);
+        let tick = u64::from(rate.numerator) * u64::from(base.numerator);
+        if tick == 0 || !span.is_multiple_of(tick) {
+            return None;
+        }
+        i64::try_from(span / tick).ok()
     }
 
     fn fault(&self, message: String) -> Fault {

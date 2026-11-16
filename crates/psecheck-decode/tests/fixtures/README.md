@@ -185,6 +185,17 @@ names the image by its digest and the version of the FFmpeg package. It works in
    `mpeg2-b-picture-first-in-a-group-marked-closed.m2v` is that file with `closed_gop` set by
    hand, so FFmpeg decodes the B picture. The flag is not true there, and the file pins that the
    decoder counts such a picture, not what the picture shows.
+   The files of the section "MPEG-1 video in elementary streams" pin frame times: FFmpeg's own
+   times for the MPEG-1 elementary streams hold one frame for two frame periods.
+   `mpeg1-without-b-pictures.m1v` has the pictures of `mpeg1.m1v` without B pictures, and
+   `mpeg1-starting-with-an-open-group.m1v` starts at the second group of `mpeg1.m1v`.
+   `mpeg1-at-24000-over-1001.m1v` and `mpeg2-at-24000-over-1001.m2v` state 24,000/1,001 frames
+   per second in their sequence header, where FFmpeg states 25 for every elementary stream.
+   `mpeg1-at-30-cut-before-a-long-group.m1v` is 180 black pictures at 30 frames per second in
+   groups of 150, without its first packet, so FFmpeg finds no sequence header when it opens the
+   stream. `mpeg1-program-stream.mpg` stores the times of its pictures, and
+   `mpeg2-without-b-pictures.m2v` is MPEG-2 that FFmpeg times right; the decoder keeps their
+   times.
    The two `audio-starts-inside-a-frame` files hold MPEG-2 video and MPEG audio, in a transport
    and a program stream, with 0x55 bytes in place of the data of the first audio packet, as in a
    recording whose audio starts inside an audio frame. The tone comes from FFmpeg's `sine`

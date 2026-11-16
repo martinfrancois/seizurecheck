@@ -13,7 +13,10 @@ it keeps the stored times and the grid described here, and gives a frame whose t
 its decoding time when that is one frame after the frame before. Narrowed by
 [ADR 0170](0170-animated-png-delays-reach-the-analysis-at-their-stored-fraction.md): an animated
 PNG whose delays FFmpeg rounds gets a time base that holds every delay, each frame starts at the
-sum of the delays before it, and no frame grid moves its times.
+sum of the delays before it, and no frame grid moves its times. Narrowed by
+[ADR 0203](0203-an-mpeg-1-elementary-stream-shows-each-frame-one-frame-period-after-the-one-before.md):
+the frames of an MPEG-1 elementary stream take no time from FFmpeg, and each starts one frame
+period of the sequence header's rate after the one before.
 
 ## Context and Problem Statement
 
