@@ -7,6 +7,19 @@ use psecheck_core::frame::{FieldOrder, FrameFormat, TimeBase, Timestamp};
 
 use crate::colour::ColourTags;
 
+/// A crop of the stored picture, in pixels off each edge.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Crop {
+    /// Rows off the top.
+    pub top: u32,
+    /// Rows off the bottom.
+    pub bottom: u32,
+    /// Columns off the left.
+    pub left: u32,
+    /// Columns off the right.
+    pub right: u32,
+}
+
 /// A fraction of two whole numbers above zero.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Rational {
@@ -70,6 +83,9 @@ pub struct VideoInfo {
     /// The angle in whole degrees, counter-clockwise, by which the file asks a player to turn
     /// the picture. The frames are not turned.
     pub rotation: Option<i32>,
+    /// The crop the container asks a player to make, when it states one: a Matroska file's
+    /// `PixelCrop` elements or an MP4 file's clean aperture. The frames are not cropped.
+    pub container_crop: Option<Crop>,
     /// Whether the file is an animated image, which a viewer sees in a loop.
     pub animated_image: bool,
     /// How often a file that FFmpeg opens as a GIF, an APNG or an animated WebP states that it

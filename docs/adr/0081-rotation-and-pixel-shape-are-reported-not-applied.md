@@ -8,6 +8,9 @@ informed: [martinfrancois, Future maintainers and coding agents working on this 
 
 # Rotation and pixel shape are reported, not applied
 
+Narrowed by [ADR 0204](0204-a-file-whose-container-states-a-crop-gets-no-verdict.md): the crop
+a container states is reported, and a file that states one gets no verdict.
+
 ## Context and Problem Statement
 
 A file can ask a player to change the stored picture before showing it: turn it by a multiple of

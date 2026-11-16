@@ -6,7 +6,7 @@ use std::time::Duration;
 use psecheck_core::colour::{ColourDescription, Matrix, Primaries, Range, Transfer};
 use psecheck_core::frame::{BitDepth, FieldOrder, FrameFormat, TimeBase};
 use psecheck_decode::{
-    ColourTags, DecodeError, Options, PlayCount, Rational, VideoFile, VideoInfo,
+    ColourTags, Crop, DecodeError, Options, PlayCount, Rational, VideoFile, VideoInfo,
 };
 
 use crate::{fixture, frames, once, open};
@@ -75,6 +75,7 @@ fn an_mp4_file_reports_its_container_stream_and_frame_format() {
             stated_field_order: Some(FieldOrder::Progressive),
             sample_aspect_ratio: None,
             rotation: None,
+            container_crop: None,
             animated_image: false,
             play_count: None,
         }
@@ -314,6 +315,32 @@ fn rotation_and_pixel_shape_are_reported_and_the_frames_keep_their_size() {
         })
     );
     assert_eq!((info.format.width, info.format.height), (16, 8));
+}
+
+#[test]
+fn the_crop_a_container_states_is_reported_and_the_frames_keep_their_size() {
+    // Matroska's PixelCrop elements, and the clean aperture the ffmpeg program writes for them in
+    // MP4: 16 columns off at the left and at the right of 64.
+    for name in [
+        "container-crop-over-a-flashing-border.mkv",
+        "container-crop-around-a-flash.mkv",
+        "container-crop-around-a-flash.mp4",
+    ] {
+        let info = info(name);
+        assert_eq!(
+            info.container_crop,
+            Some(Crop {
+                top: 0,
+                bottom: 0,
+                left: 16,
+                right: 16,
+            }),
+            "{name}"
+        );
+        assert_eq!((info.format.width, info.format.height), (64, 32), "{name}");
+    }
+    // The same packets without the crop.
+    assert_eq!(info("flashing-border.mkv").container_crop, None);
 }
 
 #[test]

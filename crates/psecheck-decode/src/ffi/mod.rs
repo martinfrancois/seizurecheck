@@ -31,7 +31,7 @@ use psecheck_core::frame::FieldOrder;
 
 use crate::colour::{Tag, Tags};
 use crate::h264::FrameNumbers;
-use crate::info::{Rational, ZeroStuffing};
+use crate::info::{Crop, Rational, ZeroStuffing};
 use crate::mjpeg::RangeComments;
 use crate::mpeg_start_codes::{self, NotFound, Sent};
 use crate::mpeg_video::{Outside, tag_decoded_another_way};
@@ -202,6 +202,8 @@ pub(crate) struct StreamFacts {
     /// The angle in whole degrees, counter-clockwise, by which the stream's display matrix turns
     /// the picture.
     pub(crate) rotation: Option<i32>,
+    /// The crop the container asks a player to make.
+    pub(crate) container_crop: Option<Crop>,
     /// The brand of an ISO base media file, for example `avis` for an AVIF image sequence.
     pub(crate) major_brand: Option<String>,
 }
@@ -1058,6 +1060,7 @@ fn stream_facts(input: &format::context::Input, stream: &format::stream::Stream)
         duration: Some(input.duration()).filter(|&duration| duration != sys::AV_NOPTS_VALUE),
         field_order: stated_field_order(&parameters),
         rotation: rotation(&parameters),
+        container_crop: container_crop(&parameters),
         major_brand: input.metadata().get("major_brand").map(str::to_owned),
     }
 }
@@ -1206,27 +1209,38 @@ fn stated_field_order(parameters: &codec::Parameters) -> Option<FieldOrder> {
     }
 }
 
+/// The bytes of one kind of side data the container states for the whole stream, when it states
+/// that kind with `size` bytes.
+fn stream_side_data(
+    parameters: &codec::Parameters,
+    kind: sys::AVPacketSideDataType,
+    size: usize,
+) -> Option<Vec<u8>> {
+    // SAFETY: the parameters are valid while `parameters` lives, and `coded_side_data` holds
+    // `nb_coded_side_data` entries. An entry points to `size` readable bytes, which are copied
+    // before the next call into FFmpeg.
+    unsafe {
+        let raw = parameters.as_ptr();
+        let entry =
+            sys::av_packet_side_data_get((*raw).coded_side_data, (*raw).nb_coded_side_data, kind)
+                .as_ref()?;
+        if entry.data.is_null() || entry.size != size {
+            return None;
+        }
+        Some(slice::from_raw_parts(entry.data, entry.size).to_vec())
+    }
+}
+
 /// The angle of the stream's display matrix, when it has one that is a rotation.
 fn rotation(parameters: &codec::Parameters) -> Option<i32> {
     /// A display matrix is nine 32-bit numbers.
     const NUMBERS: usize = 9;
     const NUMBER_BYTES: usize = size_of::<i32>();
-    // SAFETY: the parameters are valid while `parameters` lives, and `coded_side_data` holds
-    // `nb_coded_side_data` entries. An entry points to `size` readable bytes, which are copied
-    // before the next call into FFmpeg.
-    let bytes = unsafe {
-        let raw = parameters.as_ptr();
-        let entry = sys::av_packet_side_data_get(
-            (*raw).coded_side_data,
-            (*raw).nb_coded_side_data,
-            sys::AVPacketSideDataType::AV_PKT_DATA_DISPLAYMATRIX,
-        )
-        .as_ref()?;
-        if entry.data.is_null() || entry.size != NUMBERS * NUMBER_BYTES {
-            return None;
-        }
-        slice::from_raw_parts(entry.data, entry.size).to_vec()
-    };
+    let bytes = stream_side_data(
+        parameters,
+        sys::AVPacketSideDataType::AV_PKT_DATA_DISPLAYMATRIX,
+        NUMBERS * NUMBER_BYTES,
+    )?;
     let mut matrix = [0_i32; NUMBERS];
     for (number, bytes) in matrix.iter_mut().zip(bytes.as_chunks::<NUMBER_BYTES>().0) {
         *number = i32::from_ne_bytes(*bytes);
@@ -1241,6 +1255,32 @@ fn rotation(parameters: &codec::Parameters) -> Option<i32> {
         reason = "FFmpeg returns an angle from -180 to 180"
     )]
     Some(angle.round() as i32)
+}
+
+/// The crop the container states for the stream: Matroska's `PixelCrop` elements or an MP4
+/// clean aperture (`clap`), which FFmpeg's demuxers hand on as `AV_PKT_DATA_FRAME_CROPPING`, four
+/// little-endian 32-bit numbers for the top, the bottom, the left and the right
+/// (`libavcodec/packet.h`). FFmpeg states no crop when all four are 0.
+fn container_crop(parameters: &codec::Parameters) -> Option<Crop> {
+    /// The top, the bottom, the left and the right.
+    const EDGES: usize = 4;
+    const EDGE_BYTES: usize = size_of::<u32>();
+    let bytes = stream_side_data(
+        parameters,
+        sys::AVPacketSideDataType::AV_PKT_DATA_FRAME_CROPPING,
+        EDGES * EDGE_BYTES,
+    )?;
+    let mut edges = [0_u32; EDGES];
+    for (edge, bytes) in edges.iter_mut().zip(bytes.as_chunks::<EDGE_BYTES>().0) {
+        *edge = u32::from_le_bytes(*bytes);
+    }
+    let [top, bottom, left, right] = edges;
+    Some(Crop {
+        top,
+        bottom,
+        left,
+        right,
+    })
 }
 
 /// The first entry of the stream's index that reaches past the end of the file, as its offset

@@ -1019,7 +1019,18 @@ matroska() {
     if [ -n "$private" ]; then
       ebml 63a2 <"$private"
     fi
-    { unsigned b0 "$width"; unsigned ba "$height"; } | hex_bytes | ebml e0
+    {
+      unsigned b0 "$width"
+      unsigned ba "$height"
+      # PixelCropLeft, PixelCropTop, PixelCropRight and PixelCropBottom, when CROP names them.
+      if [ -n "${CROP:-}" ]; then
+        read -r left top right bottom <<<"$CROP"
+        unsigned 54cc "$left"
+        unsigned 54bb "$top"
+        unsigned 54dd "$right"
+        unsigned 54aa "$bottom"
+      fi
+    } | hex_bytes | ebml e0
   } | hex_bytes | ebml ae | hex_bytes | ebml 1654ae6b)
   {
     printf '%s' "$header"
@@ -1608,6 +1619,33 @@ encode "$scratch/unspecified.hevc" yuv420p10le 64x32 3 -vf "$hlg_sets" -c:v libx
 log unproven-unspecified-transfer-message-after-hlg.hevc
 cat "$scratch/hlg.hevc" "$scratch/unspecified.hevc" \
   >"$media/unproven-unspecified-transfer-message-after-hlg.hevc"
+
+# --- Container crops ----------------------------------------------------------------------------
+# Matroska's PixelCrop elements and MP4's clean aperture ask a player to show part of the stored
+# picture. Grey MPEG-2 pictures, 25 a second, 64 by 32: in one the left and right 16 columns turn
+# black and white each frame, and the crop takes them off; in the other 14 columns in the middle
+# do, 22% of the stored picture and 44% of the 32 columns the same crop leaves.
+crop_source() {
+  # The file and the luma of a sample from X and N.
+  ff -f lavfi -i color=gray:size=64x32:rate=25 -frames:v 25 -an -threads 1 -map_metadata -1 \
+    -fflags +bitexact -flags:v +bitexact -vf "format=yuv420p,geq=lum='$2':cb=128:cr=128" \
+    -c:v mpeg2video -q:v 2 -g 25 -bf 0 -f mpeg2video "$1"
+}
+crop_source "$scratch/flashing-border.m2v" \
+  'if(lt(X\,16)+gte(X\,48)\,if(mod(N\,2)\,235\,16)\,128)'
+crop_source "$scratch/flash-in-the-middle.m2v" \
+  'if(gte(X\,25)*lt(X\,39)\,if(mod(N\,2)\,235\,16)\,128)'
+split_packets "$scratch/flashing-border.m2v" "$scratch/flashing-border-packets"
+split_packets "$scratch/flash-in-the-middle.m2v" "$scratch/flash-in-the-middle-packets"
+matroska flashing-border.mkv V_MPEG2 64 32 "" "$scratch"/flashing-border-packets/*
+CROP="16 0 16 0" matroska container-crop-over-a-flashing-border.mkv V_MPEG2 64 32 "" \
+  "$scratch"/flashing-border-packets/*
+CROP="16 0 16 0" matroska container-crop-around-a-flash.mkv V_MPEG2 64 32 "" \
+  "$scratch"/flash-in-the-middle-packets/*
+# The ffmpeg program writes the crop of a Matroska file it copies as a clean aperture.
+log container-crop-around-a-flash.mp4
+ff -i "$media/container-crop-around-a-flash.mkv" -c copy -map_metadata -1 -fflags +bitexact \
+  "$media/container-crop-around-a-flash.mp4"
 
 rm -r "$scratch"
 ls -l "$media" >&2

@@ -43,7 +43,7 @@ mod video_file;
 
 pub use colour::ColourTags;
 pub use error::{ColourProperty, DecodeError, Position, TimestampProblem};
-pub use info::{Notes, PlacedFrames, PlayCount, Rational, VideoInfo, ZeroStuffing};
+pub use info::{Crop, Notes, PlacedFrames, PlayCount, Rational, VideoInfo, ZeroStuffing};
 pub use picture::Backdrop;
 pub use video_file::{DEFAULT_LOOP_TAIL, Options, VideoFile};
 

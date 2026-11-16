@@ -617,6 +617,38 @@ fn a_layout_psecheck_does_not_read_is_not_called_damage() {
 }
 
 #[test]
+fn a_file_whose_container_states_a_crop_gets_no_verdict() {
+    for name in [
+        "container-crop-over-a-flashing-border.mkv",
+        "container-crop-around-a-flash.mkv",
+        "container-crop-around-a-flash.mp4",
+    ] {
+        let file = fixture(name);
+
+        let output = psecheck([file.as_os_str()]);
+
+        assert_no_verdict(&output);
+        assert_eq!(
+            stderr(&output),
+            format!(
+                "psecheck: {}: the container asks a player to crop the picture, by 0 rows at the \
+                 top, 0 at the bottom, 16 columns at the left and 16 at the right. Players differ \
+                 on whether they crop it, so psecheck cannot tell which picture is shown. There \
+                 is no verdict.\n",
+                file.display()
+            )
+        );
+    }
+}
+
+#[test]
+fn the_same_flashing_border_without_a_crop_fails() {
+    let output = psecheck([fixture("flashing-border.mkv").as_os_str()]);
+
+    assert_eq!(output.status.code(), Some(1), "{}", stderr(&output));
+}
+
+#[test]
 fn a_colour_without_a_reading_gets_no_verdict() {
     assert_no_verdict(&psecheck([
         fixture("ffv1-unsupported-transfer.mkv").as_os_str()

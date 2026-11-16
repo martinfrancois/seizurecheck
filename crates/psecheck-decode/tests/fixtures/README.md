@@ -195,6 +195,12 @@ names the image by its digest and the version of the FFmpeg package. It works in
    `unproven-theora-header-in-the-packets.ogv` is `theora.ogv` with a second Theora stream,
    tagged BT.601 625-line, chained after it in the same Ogg file, so that FFmpeg hands the
    second stream's headers to the decoder among the packets.
+   `flashing-border.mkv` holds 25 grey MPEG-2 pictures of 64 by 32 whose 16 columns at each side
+   turn black and white every frame. `container-crop-over-a-flashing-border.mkv` is the same
+   packets with Matroska `PixelCrop` elements that crop those columns. In
+   `container-crop-around-a-flash.mkv` 14 columns in the middle flash under the same crop, and
+   `container-crop-around-a-flash.mp4` is that file copied to MP4 by the ffmpeg program, which
+   writes the crop as a clean aperture box.
 
 ## What the tests do with them
 

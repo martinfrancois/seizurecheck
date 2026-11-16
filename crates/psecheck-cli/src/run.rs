@@ -87,6 +87,10 @@ fn check(check: &Check) -> Result<u8, NoVerdict> {
     let video =
         VideoFile::open_with(path, &options).map_err(|error| NoVerdict::file(path, error))?;
     let info = video.info().clone();
+    // Without this, a verdict could rest on a picture that a player crops before showing it.
+    if let Some(refusal) = decoder::container_crop_refusal(&info) {
+        return Err(NoVerdict::file(path, refusal));
+    }
     // An animated image is read as a loop, so its frame count is not the count analysed.
     let mut progress = Progress::new(
         &input.name,

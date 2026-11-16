@@ -230,6 +230,21 @@ pub fn has_interlaced_frames(info: &VideoInfo, notes: &Notes) -> bool {
         || info.stated_field_order.is_some_and(interlaced)
 }
 
+/// Why a file whose container asks a player to crop the picture gets no verdict, or `None` for a
+/// file without such a crop. Players differ on whether they apply it, so psecheck cannot tell
+/// which picture a viewer sees. Why:
+/// `docs/adr/0204-a-file-whose-container-states-a-crop-gets-no-verdict.md`.
+pub fn container_crop_refusal(info: &VideoInfo) -> Option<String> {
+    info.container_crop.map(|crop| {
+        format!(
+            "the container asks a player to crop the picture, by {} rows at the top, {} at the \
+             bottom, {} columns at the left and {} at the right. Players differ on whether they \
+             crop it, so psecheck cannot tell which picture is shown",
+            crop.top, crop.bottom, crop.left, crop.right
+        )
+    })
+}
+
 /// What the summary says about a file with more than one video stream, or `None`.
 pub fn several_streams_notice(info: &VideoInfo) -> Option<String> {
     (info.video_streams > 1).then(|| several_streams(info))

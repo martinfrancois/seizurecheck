@@ -253,6 +253,7 @@ impl VideoFile {
             stated_field_order: facts.field_order,
             sample_aspect_ratio: first.sample_aspect_ratio,
             rotation: facts.rotation,
+            container_crop: facts.container_crop,
             play_count: plays,
         };
         let packets_without_data = source.packets_without_data();
