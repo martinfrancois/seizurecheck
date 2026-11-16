@@ -169,12 +169,16 @@ How regular patterns are measured, summed up in the [pattern model](architecture
 - [ADR 0167](adr/0167-a-tile-is-changing-when-the-edges-of-its-neighbourhood-turn.md): a tile
   is changing when the edges of its neighbourhood turn, and flows only with edges that agree,
   so slow oscillations, zooms and stripes that change width are changing, narrowed by ADR 0207
+  and ADR 0218
 - [ADR 0207](adr/0207-an-edge-lies-at-the-middle-between-its-two-stripes.md): an edge lies at
   the first sample past the middle between its two stripes, so a still pattern whose edges
   compression makes sharper and softer stays stationary
 - [ADR 0209](adr/0209-a-pixel-takes-the-diagonal-chain-of-the-pixel-beside-it-in-the-checkerboard-test.md):
   a pixel takes the diagonal chain of the pixel beside it in the checkerboard test, so a
   checkerboard of squares of 2 pixels is not counted
+- [ADR 0218](adr/0218-an-edge-counts-where-it-arrives-when-the-pixel-it-left-turns-across-the-line.md):
+  an edge counts where it arrives when the pixel it left turns across the line, so coarse
+  stripes in bands that jump opposite ways are changing
 
 The program:
 

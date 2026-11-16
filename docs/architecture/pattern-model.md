@@ -517,15 +517,31 @@ its start, so its move counts as back, with the sense of a flip.
 `back` and `forward` are counted per tile and primary direction, `flip`, `deep` and `returned`
 per tile, and the same for `moved back`, `moved forward`, `both` and `resized`.
 
-A pixel at an end of its stripe tells when the edge there moves away from it:
+A pixel at an end of its stripe tells when the edge there moves away from it. Where the pixel
+the edge left cannot tell, the pixel the edge arrived at does:
 
 ```text
 edge back    = same and dl of the frame before == 0 and dl of this frame != 0
+             or same and dr of the frame before = k, in reach, k != 0, and dr of this frame == 0,
+                and the pixel L, k + 1 samples on along the line, is left behind
 edge forward = same and dr of the frame before == 0 and dr of this frame != 0
+             or same and dl of the frame before = k, in reach, k != 0, and dl of this frame == 0,
+                and the pixel L, k + 1 samples back along the line, is left behind
+left behind  = L is a pattern pixel in both frames, with this pixel's primary direction in the
+               frame before and the direction at right angles to it in this frame: columns
+               across rows, the one diagonal across the other
 rising       = the edge leads from a dark to a light stripe along the line: the edge before a
                light stripe, the edge after a dark one
 endless      = pattern pixel with neither dl nor dr in reach      # both more than 254 samples
 ```
+
+The pixel an edge left is the last of the stripe that grew, and it stays in that stripe. Where
+parts of a pattern jump opposite ways, the pixels between their edges form short stripes at
+right angles to the line while the parts are apart, so the pixel the edge left is found along
+that direction after one of the two moves and cannot tell it. The pixel the edge arrived at
+counts the move then, and each move still counts once. A pixel left behind that leaves the
+pattern or turns to any other direction is what compression does at a still edge, and no move
+counts.
 
 Per tile and frame: the rising and the falling edges that moved back and forward, per primary
 direction, and the number of `endless` pixels.
@@ -985,7 +1001,6 @@ Analysis         failures of kind stationary pattern and changing pattern, and t
 | Moves too slow for ten edges to cross a sample in one frame | A turn is read from the edges that moved in one frame along one scan direction, so the floor of the sign test is a speed, and where the pixels of slanted stripes split between two directions each holds about half of the edges. Stripes of 120 pixels at 30 degrees over half of a 1920 x 1080 frame that move 5 pixels each way once in 15 seconds are stationary, and with 1 pixel each way once in 3 seconds 54% of them are changing ([issue 137](https://github.com/martinfrancois/psecheck/issues/137)) | none |
 | Stripes that get lighter and darker in place | No edge moves and no pixel flips while the light and the dark stripes stay critically different, so the pattern is stationary, or flowing when it drifts. Light stripes that go between code values 255 and 195 three times a second over 30.6% of the frame pass. Reading the level of the stripes was measured and not adopted: it failed still patterns that fade in and out, cuts between two patterns in one place and slow drifts of unequal stripes ([issue 149](https://github.com/martinfrancois/psecheck/issues/149), [ADR 0167](../adr/0167-a-tile-is-changing-when-the-edges-of-its-neighbourhood-turn.md)) | none |
 | Still patterns in compressed video | The scan puts the end of a stripe at the first sample past the middle between its two stripes. Where a sample of the edge lies close to that middle, compression that steps the samples at each I-frame moves it across, on many lines at once, and the pattern reads as one that moves to and fro. Of 250 encoded still patterns over 30.6% of the frame, 4 that passed before ADR 0207 fail by it, upright black and white stripes with a period of 20 pixels as MPEG-2 at 3 Mb/s at noise strengths 2 to 16 ([issue 205](https://github.com/martinfrancois/psecheck/issues/205), [ADR 0207](../adr/0207-an-edge-lies-at-the-middle-between-its-two-stripes.md)) | none |
-| Parts of a pattern that jump opposite ways | Where as many edges move each way inside a neighbourhood and inside each tile, nothing agrees. Stripes of 120 pixels in level bands of 24 or 48 rows that jump a pixel opposite ways once a second are not changing or only in a third of their area ([issue 158](https://github.com/martinfrancois/psecheck/issues/158)) | `a_pattern_whose_halves_move_opposite_ways_over_a_quarter_fails` holds two halves |
 | A cut stripe at the least width a chain takes | A stripe that the side of a pattern cuts to a quarter of the next one is part of the pattern, and one pixel narrower it is not. Stripes that move it narrower for 0.5 s take it out of the pattern for good ([issue 159](https://github.com/martinfrancois/psecheck/issues/159)) | none |
 | Stripes with fine texture or grain on them | Texture that crosses the critical difference inside a stripe makes extra edges and breaks the chain, so a noisy pattern can pass where a clean one fails | none |
 | Interlaced video | Frames are analysed as decoded. Combing on moving edges is a pattern with a period of 2 lines. At the default viewing condition that is inside the band for frames of fewer than about 660 lines, such as standard definition, and outside it for larger ones. The interlaced clip of the reference media passes | the reference clip |

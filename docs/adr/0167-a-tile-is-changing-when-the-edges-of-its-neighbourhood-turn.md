@@ -12,6 +12,10 @@ Narrowed by [ADR 0207](0207-an-edge-lies-at-the-middle-between-its-two-stripes.m
 puts an edge at the middle between its two stripes, so the edges this record reads stay in place
 when compression only makes them sharper or softer.
 
+Narrowed by [ADR 0218](0218-an-edge-counts-where-it-arrives-when-the-pixel-it-left-turns-across-the-line.md):
+an edge also counts where it arrives when the pixel it left turns across the line, so parts of
+a pattern that jump opposite ways in bands turn.
+
 ## Context and Problem Statement
 
 Six issues were open against the motion stage, all on the lenient side: a pattern that changes

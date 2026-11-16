@@ -205,6 +205,17 @@ fn comparable(before: MapPixel, now: MapPixel) -> bool {
     before.pairs > 0 && now.pairs > 0 && before.primary() == now.primary()
 }
 
+/// Whether a pixel that an edge left was a pattern pixel found along `direction` in the frame
+/// before and is one found at right angles to it now: one that turned from the line's stripes to
+/// those that parts moving opposite ways leave between their edges, and counts no move. See
+/// `docs/adr/0218-an-edge-counts-where-it-arrives-when-the-pixel-it-left-turns-across-the-line.md`.
+fn turned_across(before: MapPixel, now: MapPixel, direction: usize) -> bool {
+    before.pairs > 0
+        && now.pairs > 0
+        && before.primary() == direction
+        && now.primary() == DIRECTIONS[direction].across().index()
+}
+
 /// How a pixel moved between the frame before and this one.
 fn flip(before: MapPixel, now: MapPixel) -> Option<(usize, bool, bool, bool)> {
     if !comparable(before, now) || before.light() == now.light() {
@@ -332,7 +343,12 @@ fn count_band(
             let beside = |steps: isize| step(column, row, along, steps, width, height);
             let at = |steps: isize| beside(steps).map(|(column, row)| row * width + column);
             let tile_at = |steps: isize| beside(steps).map(|(column, row)| tile_of.of(column, row));
-            see(map, marks, kept, tile_at, seen.of_tile(own));
+            let left_behind = |steps: isize| {
+                at(steps).is_some_and(|other| {
+                    before.is_some_and(|before| turned_across(before[other], now[other], direction))
+                })
+            };
+            see(map, marks, kept, tile_at, left_behind, seen.of_tile(own));
             let tile = counters.of_tile(own);
             if returned[pixel] {
                 tile[RETURNED] += 1;
@@ -368,27 +384,39 @@ fn count_band(
 /// Adds what a pattern pixel saw and reads to `seen`, the counts of its tile. `map` is the
 /// pixel's entry of the frame map in this frame, `kept` the entry in the frame before when it
 /// kept its polarity and direction, and `tile_at(steps)` the tile of the pixel `steps` samples
-/// along its line, if inside the frame.
+/// along its line, if inside the frame. `left_behind(steps)` tells whether the pixel `steps`
+/// samples along the line turned across it, as [`turned_across`] reads it.
 ///
 /// A pixel that was the first or the last of its stripe and no longer is saw the edge there
-/// move away from it.
+/// move away from it. A pixel that became the first or the last of its stripe saw the edge
+/// arrive, and counts the move only when the pixel the edge left was left behind, which then
+/// counts nothing, so a move counts once.
 ///
 /// The pixel reads the tiles that hold the two ends of its stripe and the sample past each,
-/// because an edge is counted in the tile of the stripe that grew.
+/// because an edge is counted in the tile of the stripe that grew, or of the one that shrank
+/// when it counts where it arrived.
 fn see(
     map: MapPixel,
     marks: Marks<'_>,
     kept: Option<MapPixel>,
     tile_at: impl Fn(isize) -> Option<usize>,
+    left_behind: impl Fn(isize) -> bool,
     seen: &mut Seen,
 ) {
     if let Some(before) = kept {
         let direction = map.primary();
         if before.to_start == 0 && map.to_start != 0 {
             seen.moves[edge_move(direction, map.light(), false)] += 1;
+        } else if arrived(before.to_start, map.to_start)
+            && left_behind(-isize::from(before.to_start) - 1)
+        {
+            seen.moves[edge_move(direction, map.light(), true)] += 1;
         }
         if before.to_end == 0 && map.to_end != 0 {
             seen.moves[edge_move(direction, !map.light(), true)] += 1;
+        } else if arrived(before.to_end, map.to_end) && left_behind(isize::from(before.to_end) + 1)
+        {
+            seen.moves[edge_move(direction, !map.light(), false)] += 1;
         }
     }
     let start = (map.to_start != OUT_OF_REACH).then(|| -isize::from(map.to_start));
@@ -409,6 +437,12 @@ fn see(
         seen.read[AGREED] += u32::from(read & bit(AGREED) != 0);
     }
     seen.read[ENDLESS] += u32::from(start.is_none() && end.is_none());
+}
+
+/// Whether an end of a stripe moved onto a pixel that kept its polarity: it was `before` samples
+/// away, in reach, and is `now` 0.
+fn arrived(before: u8, now: u8) -> bool {
+    before != 0 && before != OUT_OF_REACH && now == 0
 }
 
 /// The edges of `moves` as a [`Flow`]. A flow counts both kinds together, so the window keeps
@@ -1148,12 +1182,17 @@ mod tests {
     /// The window after `frames`, one tile of 16 pixels a side at a time, with every frame in
     /// the window that started at most `reach` frames before the newest.
     fn shown(frames: &[Stripes], reach: u32) -> MotionWindow {
+        let maps: Vec<_> = frames.iter().map(|frame| frame.map()).collect();
+        shown_maps(&maps, reach)
+    }
+
+    /// The window of [`shown`] after the frame maps `maps`.
+    fn shown_maps(maps: &[Vec<MapPixel>], reach: u32) -> MotionWindow {
         let bands = Bands::new(SIDE);
         let mut window = MotionWindow::new(Tiles::new(16, SIDE, SIDE), SIDE, SIDE * SIDE);
-        let maps: Vec<_> = frames.iter().map(|frame| frame.map()).collect();
         let returned = vec![false; SIDE * SIDE];
         let mut before = None;
-        for (number, now) in (1..).zip(&maps) {
+        for (number, now) in (1..).zip(maps) {
             let planes = Planes {
                 before,
                 now,
@@ -1199,6 +1238,35 @@ mod tests {
         assert_eq!(back.marked, vec![[3, 2]; 9]);
         assert_eq!(back.seen[4].read[TURNED], 256);
         assert_eq!(classes(&back), vec![Class::Changing; 9]);
+    }
+
+    #[test]
+    fn an_edge_counts_where_it_arrives_when_the_pixel_it_left_is_found_across_the_line() {
+        // Every edge moves forward by a pixel, and the last pixel of each stripe before the move
+        // is found along the columns after it, as where parts of a pattern that jump opposite
+        // ways meet. The first pixel of each stripe after the move sees the edge arrive.
+        let left = |replace: MapPixel| {
+            let mut after = moved(1).map();
+            for (column, pixel) in (0..SIDE).cycle().zip(after.iter_mut()) {
+                if column % 8 == 7 {
+                    *pixel = replace;
+                }
+            }
+            shown_maps(&[STILL.map(), after], 14)
+        };
+        let across = MapPixel::on_stripe(true, 0, 40).along(Direction::Columns);
+        let window = left(across);
+        assert_eq!(window.seen[4].moves[edge_move(ROWS, true, true)], 16);
+        assert_eq!(window.seen[4].moves[edge_move(ROWS, false, true)], 16);
+        assert_eq!(window.seen[4].moves[edge_move(ROWS, true, false)], 0);
+        assert_eq!(window.seen[4].moves[edge_move(ROWS, false, false)], 0);
+        assert_eq!(along_rows(&window), vec![[1, 1]; 9]);
+        // A pixel that left the pattern, or is found along a diagonal, may be noise, and the
+        // move counts nowhere.
+        for replace in [MapPixel::with_pairs(0), across.along(Direction::DownRight)] {
+            let window = left(replace);
+            assert_eq!(window.seen[4].moves, [0; EDGE_MOVES]);
+        }
     }
 
     #[test]

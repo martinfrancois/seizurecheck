@@ -524,6 +524,30 @@ fn a_pattern_whose_halves_move_opposite_ways_over_a_quarter_fails() {
 }
 
 #[test]
+fn coarse_stripes_in_bands_that_jump_opposite_ways_over_a_quarter_fail() {
+    // The stripes of the test above in level bands of 24 or 48 rows: every other band jumps a
+    // pixel forward while the bands between jump a pixel back. Where two bands meet, the two
+    // pixels between their edges form level stripes while the bands are apart, so the pixel
+    // an edge leaves is found along the columns after one of the two moves, and the pixel the
+    // edge arrives at counts that move (issue 158).
+    for rows in [24, 48] {
+        let found = drawn(1_920, 1_080, 45, |frame, x, y| {
+            if !(100..688).contains(&x) {
+                return 128;
+            }
+            let jump = i64::from(frame % 30 < 15);
+            let from = i64::from(x) + if (y / rows) % 2 == 0 { -jump } else { jump };
+            if from.rem_euclid(COARSE) < COARSE / 2 {
+                255
+            } else {
+                0
+            }
+        });
+        assert_eq!(found.verdicts, ALL_FAIL, "bands of {rows} rows");
+    }
+}
+
+#[test]
 fn two_moves_of_a_pixel_more_than_a_window_apart_are_a_change_of_direction() {
     // 640 x 360, upright stripes over columns 33 to 228, 30.6% of the frame: one pixel forward
     // at frame 30 and back at frame 75, 1.5 s later. The way of the edges has no time limit.

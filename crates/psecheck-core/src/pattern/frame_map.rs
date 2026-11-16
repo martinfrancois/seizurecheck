@@ -87,6 +87,16 @@ impl MapPixel {
         }
     }
 
+    /// The same pixel with `direction` as its primary direction.
+    #[cfg(test)]
+    pub(crate) fn along(self, direction: Direction) -> Self {
+        let direction = u8::try_from(direction.index()).expect("one of four directions");
+        Self {
+            flags: (self.flags & !DIRECTION_BITS) | direction,
+            ..self
+        }
+    }
+
     /// The width of the pixel's stripe in the primary direction, less one.
     pub(crate) fn stripe_width(self) -> u32 {
         u32::from(self.to_start) + u32::from(self.to_end)

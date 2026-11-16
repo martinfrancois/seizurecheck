@@ -45,6 +45,17 @@ impl Direction {
         self as usize
     }
 
+    /// The direction at right angles to this one: columns across rows, and the one diagonal
+    /// across the other.
+    pub(crate) const fn across(self) -> Self {
+        match self {
+            Self::Rows => Self::Columns,
+            Self::Columns => Self::Rows,
+            Self::DownRight => Self::DownLeft,
+            Self::DownLeft => Self::DownRight,
+        }
+    }
+
     /// How far apart two neighbouring samples of a line lie in a frame `width` pixels wide, as a
     /// difference of their indices in the frame: [`Self::along`] with its rows `width` long.
     fn stride(self, width: usize) -> usize {

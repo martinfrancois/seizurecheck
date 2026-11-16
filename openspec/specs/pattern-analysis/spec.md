@@ -286,6 +286,13 @@ and the section "Motion" of the pattern model specifies them.
   later
 - **THEN** the video fails under the four rule sets
 
+#### Scenario: Bands that move opposite ways
+
+- **WHEN** upright stripes with a period of 120 pixels over 30.6% of the frame are cut into level
+  bands of 24 or 48 rows, every other band jumps a pixel forward while the bands between jump a
+  pixel back, and all return 15 frames later
+- **THEN** the video fails under the four rule sets
+
 #### Scenario: A turn is read for half a second
 
 - **WHEN** the left and the right half of upright stripes with a period of 10 pixels over
