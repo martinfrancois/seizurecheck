@@ -1695,5 +1695,17 @@ ff -f lavfi -i color=black:size=64x32:rate=30 -frames:v 180 -an -threads 1 -map_
 packet "$scratch/long-groups.m1v" 1
 without "$scratch/long-groups.m1v" 0 "$offset" mpeg1-at-30-cut-before-a-long-group.m1v
 
+# --- Stream crops -------------------------------------------------------------------------------
+# An H.264 stream states its crop in the sequence parameter set. Lossless pictures, 64 by 32: the
+# left 2 columns turn black and white each frame, and all other luma samples are 16 plus 3 times
+# their column. The crop takes 2 columns off the left, 2 rows off the top, 4 columns off the right
+# and 4 rows off the bottom, which leaves 58 by 26 pixels from column 2 on.
+log stream-crop-over-a-flashing-left-edge.mkv
+ff -f lavfi -i color=gray:size=64x32:rate=25 -frames:v 4 -an -threads 1 -map_metadata -1 \
+  -fflags +bitexact -flags:v +bitexact \
+  -vf "format=yuv420p,geq=lum='if(lt(X\,2)\,if(mod(N\,2)\,235\,16)\,16+3*X)':cb=128:cr=128" \
+  "${x264[@]}" -bsf:v h264_metadata=crop_left=2:crop_top=2:crop_right=4:crop_bottom=4 \
+  "$media/stream-crop-over-a-flashing-left-edge.mkv"
+
 rm -r "$scratch"
 ls -l "$media" >&2

@@ -217,6 +217,7 @@ refused  size-changes.m2v
 200252ec10055fc2837f98123cd30edaf769885016fd1b7233b35fcbeb2a7750  still.jpg
 b366a53e591e358d2849362f6a3408a7a41159ab58316f2f8788954d7fb468a5  still.png
 09dcf787d8322bfc6821a6d07d0eaf626e1cb622996d12be105c2cd34013c157  still.webp
+aa2036a691987aca82379d1af5c142c13d88261de2192f73058732215efed7ef  stream-crop-over-a-flashing-left-edge.mkv
 f6238d235ae57e14f261ee9d16f754f0052769c7179b0c9c2fe834a99bfc079d  theora-repeated-frames.ogv
 dbf4d5df166fcc5ca4d89f40aebe29822d40622c666b531eab49edb6446a5f34  theora.ogv
 refused  time-repeats.mkv

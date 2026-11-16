@@ -252,7 +252,7 @@ Platform, language and decoding:
 - [ADR 0080](adr/0080-an-error-in-ffmpegs-log-ends-the-decoding.md): what counts as damage in a
   file; narrowed by ADR 0191, ADR 0198 and ADR 0202
 - [ADR 0081](adr/0081-rotation-and-pixel-shape-are-reported-not-applied.md): rotation,
-  pixel shape and container cropping are not applied; narrowed by ADR 0204
+  pixel shape and container cropping are not applied; narrowed by ADR 0204 and ADR 0212
 - [ADR 0082](adr/0082-the-video-stream-is-the-one-ffmpeg-picks.md): which video stream is decoded
 - [ADR 0083](adr/0083-decoders-run-bit-exact-with-frame-threads.md): bit-exact decoding with frame
   threads, and the measured speed; narrowed by ADR 0200
@@ -327,7 +327,7 @@ Platform, language and decoding:
   rate of its sequence header, in place of the times FFmpeg makes up
 - [ADR 0204](adr/0204-a-file-whose-container-states-a-crop-gets-no-verdict.md): a file whose
   container states a crop gets no verdict, because players differ on whether they apply it, and
-  `VideoInfo` reports the crop
+  `VideoInfo` reports the crop; narrowed by ADR 0212
 - [ADR 0205](adr/0205-the-play-count-an-animated-image-states-is-reported-and-the-analysis-still-loops.md):
   the play count a GIF, an APNG or an animated WebP states is read the way browsers read it and
   named in the report, and the image is still analysed as a loop
@@ -337,6 +337,8 @@ Platform, language and decoding:
 - [ADR 0208](adr/0208-an-elementary-stream-has-the-frame-rate-its-headers-state.md): an H.264,
   HEVC or MPEG-4 Part 2 elementary stream has the frame rate its headers state instead of
   FFmpeg's 25, and an H.264 or HEVC elementary stream that states none gets no verdict
+- [ADR 0212](adr/0212-the-crop-a-stream-states-is-applied-exactly.md): FFmpeg applies the crop
+  a video stream states exactly, also a left crop that does not keep the planes aligned
 
 Evidence and publication:
 

@@ -4,7 +4,7 @@ use std::num::NonZeroU32;
 use std::time::Duration;
 
 use psecheck_core::colour::{ColourDescription, Matrix, Primaries, Range, Transfer};
-use psecheck_core::frame::{BitDepth, FieldOrder, FrameFormat, TimeBase};
+use psecheck_core::frame::{BitDepth, FieldOrder, FrameFormat, Pixels, TimeBase};
 use psecheck_decode::{
     ColourTags, Crop, DecodeError, Options, PlayCount, Rational, VideoFile, VideoInfo,
 };
@@ -341,6 +341,27 @@ fn the_crop_a_container_states_is_reported_and_the_frames_keep_their_size() {
     }
     // The same packets without the crop.
     assert_eq!(info("flashing-border.mkv").container_crop, None);
+}
+
+#[test]
+fn the_crop_a_stream_states_is_applied_exactly_also_at_the_left_edge() {
+    // The sequence parameter set crops 2 columns off the left, 2 rows off the top and 4 off the
+    // right and the bottom of 64 by 32. The left 2 columns flash; all other luma samples are 16
+    // plus 3 times their column.
+    let name = "stream-crop-over-a-flashing-left-edge.mkv";
+    assert_eq!(info(name).container_crop, None);
+    let frames = frames(name, &once());
+    assert_eq!(frames.len(), 4);
+    let expected_row: Vec<u16> = (2..60).map(|column| 16 + 3 * column).collect();
+    for frame in &frames {
+        assert_eq!((frame.format().width, frame.format().height), (58, 26));
+        let Pixels::PlanarYCbCr { y, .. } = frame.pixels() else {
+            panic!("expected a Y'CbCr frame");
+        };
+        for row in y.chunks(58) {
+            assert_eq!(row, expected_row);
+        }
+    }
 }
 
 #[test]

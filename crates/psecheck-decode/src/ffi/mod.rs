@@ -1166,13 +1166,20 @@ unsafe fn open_decoder(
         kind: codec::threading::Type::None,
         count: 1,
     });
+    // FFmpeg applies the crop a stream states after it decodes each frame. Without this flag it
+    // moves the left edge of the crop left until every plane starts on 32 bytes, and keeps up to
+    // 63 columns of 8-bit 4:2:0 video that the stream crops off (`av_frame_apply_cropping` in
+    // `libavutil/frame.c`). The flag changes nothing else in decoding. Why:
+    // `docs/adr/0212-the-crop-a-stream-states-is-applied-exactly.md`.
+    let mut flags = codec::Flags::UNALIGNED;
     // FFmpeg's VVC decoder keeps one frame in decoding per processor, up to 16, whatever the
     // thread count (`vvc_decode_init` in `libavcodec/vvc/dec.c`). Without low delay, which keeps
     // one, the frame a refusal names, and whether a time range gets a verdict, depend on the number
     // of processors. Why: `docs/adr/0200-the-decoder-runs-on-one-thread.md`.
     if codec_id == codec::Id::VVC {
-        context.set_flags(codec::Flags::LOW_DELAY);
+        flags |= codec::Flags::LOW_DELAY;
     }
+    context.set_flags(flags);
     // SAFETY: the context is valid and not open yet. `opaque` is the caller's field, which
     // FFmpeg only copies to the contexts of its worker threads. The caller keeps the sink where
     // it is for as long as the decoder lives.

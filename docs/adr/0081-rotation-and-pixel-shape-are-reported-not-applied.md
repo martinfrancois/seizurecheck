@@ -11,6 +11,9 @@ informed: [martinfrancois, Future maintainers and coding agents working on this 
 Narrowed by [ADR 0204](0204-a-file-whose-container-states-a-crop-gets-no-verdict.md): the crop
 a container states is reported, and a file that states one gets no verdict.
 
+Narrowed by [ADR 0212](0212-the-crop-a-stream-states-is-applied-exactly.md): FFmpeg applies the
+crop a stream states exactly also at the left edge, where it kept up to 63 columns before.
+
 ## Context and Problem Statement
 
 A file can ask a player to change the stored picture before showing it: turn it by a multiple of

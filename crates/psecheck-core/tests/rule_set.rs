@@ -138,15 +138,16 @@ fn only_iso_9241_391_is_provisional() {
 /// again when a pixel began to take the diagonal chain of the pixel beside
 /// it in the checkerboard test, and every rule set once more when each frame
 /// of an MPEG-1 elementary stream began one frame period after the one
-/// before.
+/// before. Every rule set raised it once more when the crop a stream states
+/// at its left edge began to be applied exactly.
 #[test]
-fn the_broadcast_rule_sets_are_at_analysis_version_13_nhk_jba_at_11_and_the_others_at_6() {
+fn the_broadcast_rule_sets_are_at_analysis_version_14_nhk_jba_at_12_and_the_others_at_7() {
     for rule_set in BROADCAST {
-        assert_eq!(rule_set.analysis_version, 13, "{}", rule_set.standard);
+        assert_eq!(rule_set.analysis_version, 14, "{}", rule_set.standard);
     }
-    assert_eq!(WCAG_2_3_1.analysis_version, 6);
-    assert_eq!(TRACE_2024.analysis_version, 6);
-    assert_eq!(NHK_JBA_2020.analysis_version, 11);
+    assert_eq!(WCAG_2_3_1.analysis_version, 7);
+    assert_eq!(TRACE_2024.analysis_version, 7);
+    assert_eq!(NHK_JBA_2020.analysis_version, 12);
 }
 
 #[test]

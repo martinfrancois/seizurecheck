@@ -8,6 +8,10 @@ informed: [martinfrancois, Future maintainers and coding agents working on this 
 
 # A file whose container states a crop gets no verdict
 
+Narrowed by [ADR 0212](0212-the-crop-a-stream-states-is-applied-exactly.md): FFmpeg applies the
+crop a stream states exactly also at the left edge, so the left crop of fewer than 64 pixels
+below is applied.
+
 ## Context and Problem Statement
 
 A container can ask a player to show only part of the stored picture: Matroska with its
