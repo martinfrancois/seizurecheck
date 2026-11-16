@@ -336,6 +336,16 @@ packet() {
   )
 }
 
+# Prints bytes of a file. Arguments: the file, the offset of the first byte and how many bytes.
+# `head` ends by itself and `tail` reads all it writes. In `tail -c +N | head -c M`, `head`
+# leaves first, and under load BusyBox's `tail` is then killed in about 1 of 200 runs for
+# writing to a closed pipe, which stops the script.
+bytes_of() {
+  if [ "$3" -gt 0 ]; then
+    head -c "$(($2 + $3))" "$1" | tail -c "$3"
+  fi
+}
+
 # Copies a file up to a byte offset. Arguments: source, offset, name of the copy.
 truncated() {
   log "$3"
@@ -1022,7 +1032,7 @@ split_packets() {
   mkdir -p "$2"
   local number=0 pos size
   while IFS='|' read -r size pos; do
-    tail -c "+$((${pos#pos=} + 1))" "$1" | head -c "${size#size=}" \
+    bytes_of "$1" "${pos#pos=}" "${size#size=}" \
       >"$2/$(printf '%03d' "$number")"
     number=$((number + 1))
   done < <(ffprobe -v error -f mpegvideo -show_entries packet=size,pos -of compact=p=0 "$1")
@@ -1100,7 +1110,7 @@ spliced() {
   log "$6"
   {
     head -c "$2" "$1"
-    tail -c "+$(($4 + 1))" "$3" | head -c "$5"
+    bytes_of "$3" "$4" "$5"
     tail -c "+$(($2 + 1))" "$1"
   } >"$media/$6"
 }
@@ -1123,7 +1133,7 @@ ending_with() {
   log "$6"
   {
     head -c "$2" "$1"
-    tail -c "+$(($4 + 1))" "$3" | head -c "$5"
+    bytes_of "$3" "$4" "$5"
     head -c 2 /dev/zero
   } >"$media/$6"
 }
