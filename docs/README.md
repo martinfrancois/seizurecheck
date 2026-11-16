@@ -10,6 +10,8 @@ the specifications are under [openspec/](../openspec/).
   2026-11-13, with his answers copyedited for typos, and links each to its decision record.
 - To check a rule against its source, read the digest of that standard under [Standards
   digests](#standards-digests).
+- To know what a pass does not cover, read
+  [what a pass does not cover](what-a-pass-does-not-cover.md).
 - To learn how psecheck measures a flash and turns the measurement into a verdict, read the
   [analysis model](architecture/analysis-model.md).
 - To learn how psecheck finds a regular pattern and judges it, read the
@@ -106,6 +108,8 @@ How flashes are measured, summed up in the [analysis model](architecture/analysi
 - [ADR 0159](adr/0159-the-report-names-moving-flashes-and-interlaced-fields-as-not-checked.md):
   the report names flashes on a moving object, and on interlaced files flashes between the two
   fields, as not checked
+- [ADR 0193](adr/0193-a-pass-names-its-limits-on-one-page-that-a-test-ties-to-the-code.md): every
+  report links one page of what a pass does not cover, and a test ties the page to the code
 - [ADR 0053](adr/0053-integer-photometry-and-pixel-counts-for-identical-verdicts.md): integer photometry and pixel counts
 - [ADR 0054](adr/0054-one-pass-core-with-rule-sets-as-data.md): a one-pass core with rule sets as data
 - [ADR 0059](adr/0059-frames-own-their-samples-as-16-bit-values-and-are-checked-once.md): a frame owns 16-bit samples and is checked when it is built

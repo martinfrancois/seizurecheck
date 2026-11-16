@@ -1,5 +1,5 @@
 {
-  "schema_version": "2.4",
+  "schema_version": "2.5",
   "tool_version": "0.1.0",
   "input": {
     "name": "clip.mp4",
@@ -31,6 +31,7 @@
   "not_checked": [
     "regular patterns"
   ],
+  "what_a_pass_does_not_cover": "docs/what-a-pass-does-not-cover.md",
   "rule_sets": [
     {
       "id": "itu-r-bt1702-3",

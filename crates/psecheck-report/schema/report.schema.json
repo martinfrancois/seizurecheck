@@ -8,7 +8,7 @@
       "$ref": "#/$defs/InputFile"
     },
     "not_checked": {
-      "description": "What psecheck does not check yet, for example flashes on a moving object. A pass says\nnothing about these. Added in schema version 1.2.",
+      "description": "What psecheck does not check yet, for example flashes on a moving object. A pass says\nnothing about these. They are some of the cases a pass does not cover, and\n`what_a_pass_does_not_cover` names the page that lists all of them. Added in schema\nversion 1.2.",
       "type": "array",
       "items": {
         "type": "string"
@@ -24,7 +24,7 @@
     "schema_version": {
       "description": "The version of this schema, MAJOR.MINOR. The major number goes up with a breaking change, the minor number with an addition.",
       "type": "string",
-      "const": "2.4"
+      "const": "2.5"
     },
     "time_range": {
       "description": "The part of the file the verdicts cover, or null when they cover the whole file. Added in\nschema version 2.0.",
@@ -46,6 +46,10 @@
     },
     "viewing_condition": {
       "$ref": "#/$defs/ViewingCondition"
+    },
+    "what_a_pass_does_not_cover": {
+      "description": "The page that lists every known case a pass does not cover, as a path in the psecheck\nrepository at the release of `tool_version`, for example\n`docs/what-a-pass-does-not-cover.md`. Added in schema version 2.5.",
+      "type": "string"
     }
   },
   "required": [
@@ -55,6 +59,7 @@
     "video",
     "viewing_condition",
     "not_checked",
+    "what_a_pass_does_not_cover",
     "rule_sets"
   ],
   "$defs": {

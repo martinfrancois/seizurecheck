@@ -6,6 +6,9 @@ with a reusable library inside, written in Rust.
 
 It gives one verdict per standard and no overall verdict. It never says a video is "safe". A pass
 means the video meets that standard's limits as psecheck measures them, and nothing more.
+[What a pass does not cover](docs/what-a-pass-does-not-cover.md) lists every known case where
+psecheck can pass what a stricter reading of a standard would fail, or judges other pictures than a
+player shows.
 
 ## Status
 

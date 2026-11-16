@@ -33,8 +33,10 @@ the video, stand in for the guidelines. Clause 5.2.5 of the 2014 draft of ISO 92
 provisional rule set is built from, asks for one before images that can't be changed to meet its
 limits. psecheck can't see a viewer warning, and one changes no verdict.
 
-A verdict covers only what psecheck checks today. Where some kind of hazard is not checked yet,
-the summary and both reports name it:
+A verdict covers only what psecheck checks today, under the readings it applies, on the pictures
+FFmpeg decodes. [What a pass does not cover](what-a-pass-does-not-cover.md) lists every known case
+where that falls short of a standard's text or of what a player shows, and every report links it.
+Where some kind of hazard is not checked yet, the summary and both reports name it as well:
 
 - Flashes on a moving object, in every report. psecheck compares each pixel with itself from one
   frame to the next and follows no object. A patch that flashes while it moves is found where

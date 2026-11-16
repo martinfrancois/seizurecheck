@@ -107,7 +107,7 @@ dl.about dd { margin: 0; }
 <h1>{{ title }}</h1>
 <p class="counts">{{ counts }}</p>
 {% if let Some(time_range) = time_range %}<p class="time-range"><strong>{{ time_range }}</strong></p>{% endif %}
-{% if let Some(not_checked) = not_checked %}<p>{{ not_checked }}</p>{% endif %}
+<p class="not-covered">{% if let Some(not_checked) = not_covered.not_checked %}{{ not_checked }} The page <a href="{{ not_covered.url }}">what a pass does not cover</a> lists every known one.{% else %}The page <a href="{{ not_covered.url }}">what a pass does not cover</a> lists every known case a pass does not cover.{% endif %}</p>
 </header>
 <main>
 {% if viewing.warning %}

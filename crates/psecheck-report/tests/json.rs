@@ -78,7 +78,8 @@ fn has_no_overall_verdict() {
             "time_range",
             "tool_version",
             "video",
-            "viewing_condition"
+            "viewing_condition",
+            "what_a_pass_does_not_cover"
         ]
     );
 }
@@ -760,6 +761,18 @@ fn lists_what_psecheck_does_not_check_yet() {
 }
 
 #[test]
+fn names_the_page_of_what_a_pass_does_not_cover() {
+    assert_eq!(
+        json_value(&example())["what_a_pass_does_not_cover"],
+        "docs/what-a-pass-does-not-cover.md"
+    );
+    let page = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../..")
+        .join(psecheck_report::WHAT_A_PASS_DOES_NOT_COVER);
+    assert!(page.is_file(), "{} is no file", page.display());
+}
+
+#[test]
 fn lists_the_evidence_notes_of_each_rule_set() {
     assert_eq!(
         json_value(&example())["rule_sets"][0]["evidence_notes"],
@@ -860,7 +873,7 @@ fn a_window_past_the_edge_of_the_frame_keeps_the_whole_window_as_its_region() {
 fn a_report_of_the_whole_file_has_no_time_range() {
     let value = json_value(&example());
 
-    assert_eq!(value["schema_version"], "2.4");
+    assert_eq!(value["schema_version"], "2.5");
     assert!(value["time_range"].is_null());
     assert_eq!(value["video"]["duration"]["seconds"], 10);
 }

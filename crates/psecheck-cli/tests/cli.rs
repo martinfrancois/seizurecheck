@@ -337,21 +337,35 @@ fn the_summary_says_how_each_verdict_measured_the_light() {
     );
 }
 
+/// Where the summary of a test build points for what a pass does not cover. A release build
+/// points at its tag instead, see
+/// `docs/adr/0161-a-release-links-the-decision-records-at-its-tag.md`.
+const WHAT_A_PASS_DOES_NOT_COVER: &str =
+    "https://github.com/martinfrancois/psecheck/blob/main/docs/what-a-pass-does-not-cover.md";
+
 #[test]
-fn the_summary_names_flashes_on_a_moving_object_as_not_checked() {
-    let directory = scratch("the_summary_names_flashes_on_a_moving_object_as_not_checked");
-    let video = still_video(&directory);
+fn the_summary_names_what_is_not_checked_and_links_what_a_pass_does_not_cover() {
+    let directory =
+        scratch("the_summary_names_what_is_not_checked_and_links_what_a_pass_does_not_cover");
+    // A pass and a fail: the page matters most to a reader of a pass, and a video that fails one
+    // rule set can pass another.
+    for (video, exit_code) in [
+        (still_video(&directory), 0),
+        (flashing_video(&directory), 1),
+    ] {
+        let output = psecheck([video.as_os_str()]);
 
-    let output = psecheck([video.as_os_str()]);
-
-    assert!(
-        stdout(&output).contains(
-            "\npsecheck does not check flashes on a moving object yet, so a pass says nothing \
-             about them.\n"
-        ),
-        "{}",
-        stdout(&output)
-    );
+        assert_eq!(output.status.code(), Some(exit_code), "{}", stderr(&output));
+        assert!(
+            stdout(&output).ends_with(&format!(
+                "\npsecheck does not check flashes on a moving object yet, so a pass says nothing \
+                 about them. These are not the only cases a pass does not cover. The page at \
+                 {WHAT_A_PASS_DOES_NOT_COVER} lists every known one.\n"
+            )),
+            "{}",
+            stdout(&output)
+        );
+    }
 }
 
 #[test]

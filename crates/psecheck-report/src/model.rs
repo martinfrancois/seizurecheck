@@ -13,7 +13,12 @@ use crate::ReportError;
 /// The version of the JSON report's schema, `MAJOR.MINOR`. A breaking change raises the major
 /// number and an addition the minor number; the rule is in
 /// `docs/adr/0060-json-report-is-a-versioned-contract-with-a-generated-schema.md`.
-pub const SCHEMA_VERSION: &str = "2.4";
+pub const SCHEMA_VERSION: &str = "2.5";
+
+/// The page that lists every known case a pass does not cover, as a path from the repository
+/// root. Every report points to it next to what psecheck does not check. Why:
+/// `docs/adr/0193-a-pass-names-its-limits-on-one-page-that-a-test-ties-to-the-code.md`.
+pub const WHAT_A_PASS_DOES_NOT_COVER: &str = "docs/what-a-pass-does-not-cover.md";
 
 /// The report of one analysis of one video file: one entry per analysed rule set, and no verdict
 /// across rule sets.
@@ -30,8 +35,14 @@ pub struct Report {
     pub(crate) time_range: Option<TimeRange>,
     pub(crate) viewing_condition: ViewingCondition,
     /// What psecheck does not check yet, for example flashes on a moving object. A pass says
-    /// nothing about these. Added in schema version 1.2.
+    /// nothing about these. They are some of the cases a pass does not cover, and
+    /// `what_a_pass_does_not_cover` names the page that lists all of them. Added in schema
+    /// version 1.2.
     pub(crate) not_checked: Vec<String>,
+    /// The page that lists every known case a pass does not cover, as a path in the psecheck
+    /// repository at the release of `tool_version`, for example
+    /// `docs/what-a-pass-does-not-cover.md`. Added in schema version 2.5.
+    pub(crate) what_a_pass_does_not_cover: String,
     /// One entry per analysed rule set, in the order they were analysed.
     pub(crate) rule_sets: Vec<RuleSetResult>,
 }
@@ -78,6 +89,7 @@ impl Report {
             video,
             viewing_condition,
             not_checked,
+            what_a_pass_does_not_cover: WHAT_A_PASS_DOES_NOT_COVER.to_owned(),
             rule_sets,
             time_range: None,
         })

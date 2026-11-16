@@ -35,6 +35,10 @@ machine without a C compiler", never as "here" or "this host".
   either.
 - When you fix a wording pattern, search the docs for its other occurrences and fix them in the
   same change.
+- An issue that finds a case where psecheck can pass what a standard's text may fail, or judges
+  other pictures than a player shows, gets its row in `docs/what-a-pass-does-not-cover.md` in the
+  pull request that files or finds it. If you file it outside a pull request, add the row in a
+  pull request of its own. The pull request that closes the issue removes the row.
 - Detailed agent guidance goes into the page under `docs/agents/` that owns the topic. `AGENTS.md`
   stays a short router with the rules every task needs.
 

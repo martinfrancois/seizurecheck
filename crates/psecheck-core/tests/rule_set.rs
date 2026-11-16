@@ -1003,3 +1003,131 @@ fn the_record_gives_every_interpretation_the_applied_reading_the_code_gives_it()
         "the table of {LENIENT_READINGS_RECORD} and the applied readings in the code differ"
     );
 }
+
+/// The page that lists every known case a pass does not cover. Every report links it.
+const PASS_LIMITS_PAGE: &str = "docs/what-a-pass-does-not-cover.md";
+
+/// The heading of the page's group of readings that can pass what another reading fails, which holds every
+/// interpretation whose applied reading is the lenient one.
+const LENIENT_GROUP: &str = "## Readings that can pass what another reading fails";
+
+/// The heading of the page's group of what psecheck does not look for.
+const NOT_LOOKED_FOR_GROUP: &str = "## What psecheck does not look for";
+
+/// One row of a table on the page: its first cell, which names the case, and its cell of rule
+/// sets.
+struct PageRow {
+    group: String,
+    case: String,
+    rule_sets: Vec<String>,
+}
+
+/// The rows of every table on the page, with the heading of the group each one is under.
+fn page_rows() -> Vec<PageRow> {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../..")
+        .join(PASS_LIMITS_PAGE);
+    let page = std::fs::read_to_string(path).expect("the page is readable");
+    let mut group = String::new();
+    let mut rows = Vec::new();
+    for line in page.lines() {
+        if line.starts_with("## ") {
+            line.clone_into(&mut group);
+        } else if line.starts_with("| ")
+            && !line.starts_with("| Case |")
+            && !line.starts_with("| --- |")
+        {
+            let cells: Vec<&str> = line.trim_matches('|').split(" | ").map(str::trim).collect();
+            let [case, _, _, sets, _] = cells[..] else {
+                panic!("a row of five cells: {line}");
+            };
+            rows.push(PageRow {
+                group: group.clone(),
+                case: case.to_owned(),
+                rule_sets: sets.split(", ").map(str::to_owned).collect(),
+            });
+        }
+    }
+    rows
+}
+
+/// The identifiers a cell names in backticks.
+fn identifiers_in(cell: &str) -> Vec<&str> {
+    cell.split('`').skip(1).step_by(2).collect()
+}
+
+#[test]
+fn the_page_of_what_a_pass_does_not_cover_has_a_row_for_every_applied_reading_that_is_the_lenient_one()
+ {
+    // The class lives in the code alone: `RuleSet::lenient_of`. A reading that a change makes
+    // the lenient one gets its row in that change, with the rule sets it has that class under.
+    let mut from_code: Vec<(String, Vec<String>)> = Vec::new();
+    for rule_set in RULE_SETS {
+        for interpretation in rule_set.all_interpretations() {
+            if rule_set.lenient_of(interpretation) != Lenient::AppliedIsLenient {
+                continue;
+            }
+            let name = short_name(rule_set.id).to_owned();
+            match from_code
+                .iter_mut()
+                .find(|(id, _)| *id == interpretation.id)
+            {
+                Some((_, sets)) => sets.push(name),
+                None => from_code.push((interpretation.id.to_owned(), vec![name])),
+            }
+        }
+    }
+    assert!(
+        !from_code.is_empty(),
+        "the code classes no applied reading as the lenient one"
+    );
+    let rows = page_rows();
+    for (id, sets) in from_code {
+        let row = rows
+            .iter()
+            .find(|row| {
+                row.group == LENIENT_GROUP && identifiers_in(&row.case).contains(&id.as_str())
+            })
+            .unwrap_or_else(|| {
+                panic!(
+                    "{PASS_LIMITS_PAGE} has no row for `{id}` under \"{LENIENT_GROUP}\", though \
+                     the code says its applied reading is the lenient one"
+                )
+            });
+        assert_eq!(
+            row.rule_sets, sets,
+            "the row for `{id}` on {PASS_LIMITS_PAGE} names other rule sets than the code"
+        );
+    }
+}
+
+#[test]
+fn the_page_of_what_a_pass_does_not_cover_has_a_row_for_everything_a_report_names_as_not_checked() {
+    let rows = page_rows();
+    for item in psecheck_core::analysis::not_checked(true) {
+        assert!(
+            rows.iter()
+                .any(|row| row.group == NOT_LOOKED_FOR_GROUP
+                    && row.case.to_lowercase().contains(item)),
+            "{PASS_LIMITS_PAGE} has no row for \"{item}\" under \"{NOT_LOOKED_FOR_GROUP}\", \
+             though a report names it as not checked"
+        );
+    }
+}
+
+#[test]
+fn the_page_of_what_a_pass_does_not_cover_names_only_interpretations_the_code_has() {
+    let known: Vec<&str> = RULE_SETS
+        .iter()
+        .flat_map(RuleSet::all_interpretations)
+        .map(|interpretation| interpretation.id)
+        .collect();
+    for row in page_rows() {
+        for id in identifiers_in(&row.case) {
+            assert!(
+                known.contains(&id),
+                "{PASS_LIMITS_PAGE} names `{id}`, which is no interpretation of any rule set"
+            );
+        }
+    }
+}

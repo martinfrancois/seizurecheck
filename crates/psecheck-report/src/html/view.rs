@@ -18,8 +18,8 @@ use crate::model::{
     TimeRange, UncountedPixels, Verdict, ViewingCondition, Warning, WarningKind,
 };
 
-/// The Git reference the links to decision records point at, so the report can link each
-/// interpretation to its record. `cargo xtask dist` sets `PSECHECK_RECORDS_AT` to the release tag
+/// The Git reference the links into the repository point at, so the report can link each
+/// interpretation to its record and every report to the page of what a pass does not cover. `cargo xtask dist` sets `PSECHECK_RECORDS_AT` to the release tag
 /// of the version it builds, so a release links the records as that version had them. Any other
 /// build has no tag of its own and links `main`. Why:
 /// `docs/adr/0161-a-release-links-the-decision-records-at-its-tag.md`.
@@ -28,12 +28,9 @@ const RECORDS_AT: &str = match option_env!("PSECHECK_RECORDS_AT") {
     None => "main",
 };
 
-/// The address of `record`, a path from the repository root, at [`RECORDS_AT`].
-fn record_url(record: &str) -> String {
-    format!(
-        "{}/blob/{RECORDS_AT}/{record}",
-        env!("CARGO_PKG_REPOSITORY")
-    )
+/// The address of `file`, a path from the repository root, at [`RECORDS_AT`].
+pub(crate) fn repository_url(file: &str) -> String {
+    format!("{}/blob/{RECORDS_AT}/{file}", env!("CARGO_PKG_REPOSITORY"))
 }
 
 /// Width of the drawing area of the timeline and the chart, in SVG units.
@@ -58,7 +55,7 @@ pub(crate) struct Page {
     title: String,
     counts: String,
     time_range: Option<String>,
-    not_checked: Option<String>,
+    not_covered: NotCovered,
     summary: Vec<SummaryRow>,
     viewing: Viewing,
     rule_sets: Vec<RuleSetView>,
@@ -70,6 +67,15 @@ pub(crate) struct Page {
     drawing_width: String,
     chart_height: String,
     start_label: String,
+}
+
+/// What a pass does not cover: what psecheck does not check yet, and the page that lists every
+/// known case.
+struct NotCovered {
+    /// What psecheck does not check yet, as one sentence, or nothing when it checks everything.
+    not_checked: Option<String>,
+    /// The address of the page.
+    url: String,
 }
 
 struct SummaryRow {
@@ -195,7 +201,10 @@ impl Page {
             title: format!("psecheck report: {}", report.input.name),
             counts: counts(&report.rule_sets),
             time_range: report.time_range.map(time_range_note),
-            not_checked: not_checked(&report.not_checked),
+            not_covered: NotCovered {
+                not_checked: not_checked(&report.not_checked),
+                url: repository_url(&report.what_a_pass_does_not_cover),
+            },
             summary: report.rule_sets.iter().map(summary_row).collect(),
             viewing: viewing(&report.viewing_condition),
             rule_sets: report
@@ -267,7 +276,8 @@ fn not_checked(items: &[String]) -> Option<String> {
         format!("{} and {last}", rest.join(", "))
     };
     Some(format!(
-        "psecheck does not check {named} yet, so a pass says nothing about them."
+        "psecheck does not check {named} yet, so a pass says nothing about them. These are not \
+         the only cases a pass does not cover."
     ))
 }
 
@@ -596,7 +606,7 @@ fn rule_set_view(
             .interpretations
             .iter()
             .map(|interpretation| InterpretationView {
-                url: record_url(&interpretation.record),
+                url: repository_url(&interpretation.record),
                 title: in_this_report(&interpretation.title),
                 id: interpretation.id.clone(),
             })
@@ -605,7 +615,7 @@ fn rule_set_view(
             .evidence_notes
             .iter()
             .map(|note| InterpretationView {
-                url: record_url(&note.record),
+                url: repository_url(&note.record),
                 title: note.summary.clone(),
                 id: note.id.clone(),
             })

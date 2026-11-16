@@ -46,13 +46,17 @@ fn json_to_standard_output_replaces_the_summary() {
     assert_eq!(output.status.code(), Some(1), "{}", stderr(&output));
     assert_eq!(stderr(&output), "");
     let report = json(&output);
-    assert_eq!(report["schema_version"], "2.4");
+    assert_eq!(report["schema_version"], "2.5");
     assert_eq!(schema_errors(&report), Vec::<String>::new());
     assert_eq!(report["video"]["width"], 64);
     assert_eq!(report["video"]["height"], 36);
     assert_eq!(
         report["not_checked"],
         serde_json::json!(["flashes on a moving object"])
+    );
+    assert_eq!(
+        report["what_a_pass_does_not_cover"],
+        "docs/what-a-pass-does-not-cover.md"
     );
     let pattern_rules: Vec<&serde_json::Value> = report["rule_sets"]
         .as_array()
@@ -81,6 +85,10 @@ fn an_interlaced_file_names_flashes_between_its_fields_as_not_checked() {
             "flashes on a moving object",
             "flashes between the two fields of an interlaced frame"
         ])
+    );
+    assert_eq!(
+        report["what_a_pass_does_not_cover"],
+        "docs/what-a-pass-does-not-cover.md"
     );
 
     let summary = stdout(&psecheck([

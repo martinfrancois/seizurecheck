@@ -9,6 +9,8 @@ mod format;
 mod palette;
 mod view;
 
+pub(crate) use view::repository_url;
+
 use std::num::NonZeroU32;
 
 use askama::Template as _;

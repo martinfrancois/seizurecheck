@@ -28,6 +28,13 @@ asked, such as for a damaged file, a video whose layout is not read, a still ima
 that can't be written. The command exits with code 2 and leaves no report.
 _Avoid_: Unknown verdict, inconclusive, error verdict
 
+**Not checked**:
+Said of a kind of flashing that psecheck does not look for yet, such as flashes on a moving
+object. Every report names what is not checked in the video, and a pass says nothing about it.
+It is one group of the cases a pass does not cover, which `docs/what-a-pass-does-not-cover.md`
+lists in full.
+_Avoid_: Unsupported, out of scope, the whole list of what a pass leaves out
+
 **Not read**:
 Said of a video written in a layout psecheck does not read, such as an MPEG-2 stream with field
 pictures. The file may be well formed, but nothing shows that the decoder gives the pictures

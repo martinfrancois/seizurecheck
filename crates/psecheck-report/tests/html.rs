@@ -63,7 +63,8 @@ fn is_one_file_that_loads_nothing() {
             source.starts_with("data:image/png;base64,")
                 || source.starts_with('#')
                 || source
-                    .starts_with("https://github.com/martinfrancois/psecheck/blob/main/docs/adr/"),
+                    .starts_with("https://github.com/martinfrancois/psecheck/blob/main/docs/adr/")
+                || source == WHAT_A_PASS_DOES_NOT_COVER,
             "unexpected address {source}"
         );
     }
@@ -562,7 +563,7 @@ fn shows_the_versions_and_the_fingerprint() {
     let html = html();
 
     assert!(html.contains("psecheck 0.1.0"));
-    assert!(html.contains("JSON schema version 2.4"));
+    assert!(html.contains("JSON schema version 2.5"));
     assert!(html.contains("analysis version 3"));
     assert!(html.contains("000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f"));
     assert!(html.contains("1,048,576 bytes"));
@@ -611,11 +612,55 @@ fn says_how_each_verdict_measured_the_light() {
     ));
 }
 
+/// Where a test build links the page of what a pass does not cover.
+const WHAT_A_PASS_DOES_NOT_COVER: &str =
+    "https://github.com/martinfrancois/psecheck/blob/main/docs/what-a-pass-does-not-cover.md";
+
 #[test]
-fn says_what_psecheck_does_not_check_yet() {
-    assert!(html().contains(
-        "psecheck does not check regular patterns yet, so a pass says nothing about them."
-    ));
+fn says_what_psecheck_does_not_check_yet_and_links_what_a_pass_does_not_cover() {
+    let passing = Report::new(
+        "0.1.0",
+        input(),
+        video(),
+        default_viewing_condition(),
+        vec!["regular patterns".to_owned()],
+        vec![nhk()],
+    )
+    .expect("consistent")
+    .to_html(&[])
+    .expect("no stills");
+    // The example fails some rule sets, the other report passes its only one.
+    for html in [html(), passing] {
+        assert!(
+            html.contains(&format!(
+                "<p class=\"not-covered\">psecheck does not check regular patterns yet, so a pass \
+                 says nothing about them. These are not the only cases a pass does not cover. \
+                 The page <a href=\"{WHAT_A_PASS_DOES_NOT_COVER}\">what a pass does not cover</a> \
+                 lists every known one.</p>"
+            )),
+            "{html}"
+        );
+    }
+}
+
+#[test]
+fn links_what_a_pass_does_not_cover_when_psecheck_checks_everything() {
+    let html = Report::new(
+        "0.1.0",
+        input(),
+        video(),
+        default_viewing_condition(),
+        Vec::new(),
+        vec![nhk()],
+    )
+    .expect("consistent")
+    .to_html(&[])
+    .expect("no stills");
+
+    assert!(html.contains(&format!(
+        "<p class=\"not-covered\">The page <a href=\"{WHAT_A_PASS_DOES_NOT_COVER}\">what a pass \
+         does not cover</a> lists every known case a pass does not cover.</p>"
+    )));
 }
 
 #[test]

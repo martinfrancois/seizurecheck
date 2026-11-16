@@ -27,9 +27,16 @@ pub use model::{
     CountStretch, Curve, DarkerStateShare, EvidenceNote, Failure, FailureKind, InputFile,
     Interpretation, LenientReading, Limit, Measurement, Number, PatternFound, PhotometricModel,
     Quantity, Region, Report, RuleSetKind, RuleSetResult, SCHEMA_VERSION, Sha3Digest, StripePeriod,
-    Time, TimeRange, UncountedPixels, Verdict, Video, ViewingCondition, Warning, WarningKind,
-    Window, WindowSize,
+    Time, TimeRange, UncountedPixels, Verdict, Video, ViewingCondition, WHAT_A_PASS_DOES_NOT_COVER,
+    Warning, WarningKind, Window, WindowSize,
 };
+
+/// The address of the page that lists every known case a pass does not cover, at the release
+/// tag of a release build and on `main` for any other build, as the HTML report links it.
+#[must_use]
+pub fn what_a_pass_does_not_cover_url() -> String {
+    html::repository_url(WHAT_A_PASS_DOES_NOT_COVER)
+}
 
 /// The JSON Schema of the JSON report, as the repository publishes it in
 /// `crates/psecheck-report/schema/report.schema.json`.

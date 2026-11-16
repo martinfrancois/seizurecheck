@@ -105,10 +105,17 @@ pub fn text(entries: &[Entry], context: &Context<'_>, colour: bool) -> String {
     }
     interpretations(&mut text, entries);
     evidence(&mut text, entries);
-    if !context.not_checked.is_empty() {
+    let page = psecheck_report::what_a_pass_does_not_cover_url();
+    if context.not_checked.is_empty() {
         let _ = writeln!(
             text,
-            "\npsecheck does not check {} yet, so a pass says nothing about them.",
+            "\nThe page at {page} lists every known case a pass does not cover."
+        );
+    } else {
+        let _ = writeln!(
+            text,
+            "\npsecheck does not check {} yet, so a pass says nothing about them. These are not \
+             the only cases a pass does not cover. The page at {page} lists every known one.",
             context.not_checked.join(" or ")
         );
     }
