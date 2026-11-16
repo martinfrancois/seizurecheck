@@ -5,9 +5,10 @@ that restricts them. This page is the design of the pattern check in `psecheck-c
 maintainer can implement the check from it, or audit the code against it, with no other source
 than the standards themselves.
 
-Status: design, written before the code. The `pattern` module of `psecheck-core` implements it. A
-throwaway prototype tested every choice on this page that a generated video can test. It got
-118 of 118 generated tests right, and all 23 reference clips it could decode pass.
+Status: implemented. The page was written as the design before the code, and the `pattern`
+module of `psecheck-core` implements it. Before the code, a throwaway prototype tested every
+choice on this page that a generated video can test. It got 118 of 118 generated tests right, and
+all 23 reference clips it could decode passed.
 [Pattern prototype](../research/pattern-prototype.md) holds the measurements, the candidate
 values that lost, and the definition of every generated test. Flashes are on the
 [analysis model](analysis-model.md) page. The pattern check reads the luminance planes that page
@@ -183,8 +184,10 @@ tile       = max(8, (2 * width + 120) div 240, (4 * height + 135) div 270)
 | 1920 x 1080 on a screen of 480 x 270 mm seen from 432 mm | 30.16 | 417 | 18,831 | 20,376 | 1.63 to 73.6 | 16 |
 | 1920 x 1080 on the same screen seen from 1,728 mm | 120.64 | 1,669 | 75,325 | 81,505 | 6.52 to 294.2 | 16 |
 
-- These four numbers are the only floating-point results of the pattern check. They are
-  computed once per video in 64-bit floats with the `libm` crate, as the lookup tables are.
+- These four numbers are the only floating-point results of the pattern check that a verdict
+  depends on. They are computed once per video in 64-bit floats with the `libm` crate, as the
+  lookup tables are. A failure also reports its periods in cycles per degree, computed from
+  `ppd` in 64-bit floats. That figure decides nothing.
 - A scan line measures a stripe's period along the line. Among the four scan directions one is
   always within 22.5 degrees of the stripe's normal, and along it the period measures at most
   `1 / cos(22.5 degrees)` = 1.082 times its true length. `277 / 256` is that factor.
@@ -201,8 +204,9 @@ tile       = max(8, (2 * width + 120) div 240, (4 * height + 135) div 270)
   frame and rounded half up, at least 8. Tiles start at the top left corner. The tiles of the
   last row and column can be cut by the frame's edge. A tile depends on the frame's size only.
   It is not the window of the flash check, which stands for a 10 degree field.
-- A result without a stated viewing condition carries the warning of ADR 0022, which names the
-  assumed 3.2 picture heights.
+- A result without a stated viewing condition lists the interpretation
+  `pattern-default-viewing-distance` of ADR 0022, and the report names the assumed 3.2 picture
+  heights.
 
 ## Scan
 
@@ -415,8 +419,10 @@ Decision record:
 
 Per pixel the detector keeps `first` and `last`, the frame numbers at which the pixel became and
 last was a pattern pixel with 6 or more pairs. `t[f]` is the timestamp of frame `f`, and a frame
-ends at `t[f + 1]`. The last frame of a video ends after the duration the container gives it, or
-after the time between the last two frames.
+ends at `t[f + 1]`. The core reads no duration from the container. The last frame of a video
+ends one frame interval after it starts, the time between the last two frames, and the only frame
+of a video of one frame ends where it starts
+([issue 51](https://github.com/martinfrancois/psecheck/issues/51)).
 
 ```text
 at frame f, for a pattern pixel:
@@ -433,8 +439,9 @@ at frame f, for a pattern pixel:
   pixel for the motion test, so a pattern shown in bursts is a flashing pattern.
 - The verdict of frame `f` needs `t[f + 1]`, so the check of a frame runs when the next frame
   arrives, as the flash check does.
-- The detector keeps the timestamps of the frames of the last 0.5 s and of one frame before
-  them. An older `first` is on screen, and an older `last` is an absence of 0.5 s or more.
+- The analysis keeps the timestamp of every frame, 8 bytes a frame, in one timeline that every
+  detector reads, because a failure reports the frame at which its pattern first showed
+  (`onset`), however long ago.
 
 ## Motion
 
@@ -584,6 +591,8 @@ nothing.
   stripe. A drift and an oscillation look alike there. The tile ahead holds the rest of those
   stripes: it flips one way in a drift and both ways in an oscillation
   ([ADR 0177](../adr/0177-an-end-tile-of-a-pattern-is-judged-with-the-tile-its-stripes-continue-into.md)).
+  A tile at the frame's edge whose tile ahead would lie outside the frame skips this test:
+  `with'` and `against'` count as 0.
 - A pixel flips only when an edge passes it. Stripes that move to and fro by less than their
   width flip the pixels near their edges, and a tile that lies between the edges sees no flip
   at all: stripes 60 pixels wide moving by 5 pixels over half of a 1920 x 1080 frame had no
@@ -744,7 +753,9 @@ two kinds break different limits and make separate failures. A failure holds:
 - `bounds`, the smallest rectangle around the tiles of the failing patterns over the span;
 - the largest pair count, the shortest and the longest `period` among the pattern's pixels at
   the frame of the largest area, in pixels and in cycles per degree;
-- `even_pixels`, the number of those pixels with `even` set.
+- `even_pixels`, the number of those pixels with `even` set;
+- `lenient`, the lenient readings the rule set evaluates that each remove the failure alone, and
+  whether they remove it together ([lenient readings](#lenient-readings)).
 
 Warnings never change a verdict. Each one shows a case that an interpretation on this page
 decided (step 4):
@@ -756,19 +767,48 @@ decided (step 4):
 | Flowing pattern | a pattern has `4 * W > total` at a frame | all four |
 | Short pattern | pattern pixels with 6 or more pairs that are not yet on screen are more than 25% of the frame, no failure of the rule set starts within the next 0.5 s, and the pattern left: at the first frame after the span the pattern pixels on screen are 25% of the frame or less ([ADR 0116](../adr/0116-a-short-pattern-is-one-that-left-before-its-time-on-screen.md)) | ITU-R, Ofcom, NHK/JBA |
 
-The prototype computes the first warning and, per frame, the numbers behind the other three.
-The spans of 0.5 s in the second and fourth warning, `onset`, `even` and the period range are
-specified here and were not run.
+The prototype computed the first warning and, per frame, the numbers behind the other three. The
+spans of 0.5 s in the second and fourth warning, `onset`, `even` and the period range first ran
+in the implementation.
 
 A result lists every interpretation that the pattern verdict of a rule set relied on. These are
-the rows of the [table at the end of this page](#interpretations-and-what-decided-them). All of
-them apply to all four rule sets, with these exceptions:
+the rows of the [table at the end of this page](#interpretations-and-what-decided-them), except
+its last three, which no result lists: ADR 0180 records a reading that was not adopted, ADR 0117
+a known limit of the motion rule, and ADR 0116 when the warning for a short pattern is raised.
+All of them apply to all four rule sets, with these exceptions:
 
 - NHK/JBA's numbers taken from ITU-R: NHK/JBA only.
 - A pattern over a recommendation counted as a failure: ISO only.
 - The time on screen and the checkerboard rule are interpretations under ITU-R, Ofcom and
   NHK/JBA. Under ISO they are the text's own and are not listed.
 - The default viewing condition is listed only when the user stated none.
+
+### Lenient readings
+
+psecheck works out exactly, on the same frames, what four lenient readings of the pattern rule do
+to each failure ([ADR 0165](../adr/0165-a-failure-says-which-interpretations-it-rests-on.md)):
+
+| Lenient reading | Of the interpretation | Rule sets |
+| --- | --- | --- |
+| The rule set has no pattern rule | `four-rule-sets-judge-patterns` | ITU-R and NHK/JBA, whose texts give the rule without its numbers. Ofcom and ISO state the limits in the rule itself and have no such reading |
+| A pattern fails only over more than half of the frame, whether it changes or stands still | `nhk-jba-pattern-numbers-from-itu-r` | NHK/JBA |
+| A pattern over the limits of a recommendation is a warning, not a failure | `pattern-recommendation-is-a-failure` | ISO |
+| Changing tiles do not count toward the limit of a stationary pattern | `changing-tiles-count-toward-the-stationary-limit` | all four |
+
+- At each frame and for each kind of failure, psecheck counts every pattern over its limit once
+  with its changing tiles and once without them, and holds each count against the limit and
+  against more than half of the frame. A reading removes the frame when no pattern breaks the
+  limit under it. The readings combine: under NHK/JBA, a stationary failure of a pattern over 40%
+  of the frame without its changing tiles and over half of it only with them is removed by the
+  two readings together and by neither alone.
+- A failure rests on a reading when that reading alone removes every frame of its span. Whether
+  the readings together remove every frame is a separate answer, which gives the verdict under
+  the lenient readings.
+- Of the other pattern interpretations, `checkerboards-are-not-counted` and
+  `pattern-area-is-one-connected-pattern` already apply the lenient reading
+  ([what a pass does not cover](../what-a-pass-does-not-cover.md)),
+  `patterns-are-chains-of-edges` and `no-kind-of-picture-is-exempt` have none, and the rest
+  would need the pattern check run again, which psecheck does not do.
 
 ## Patterns and flashes
 
@@ -793,23 +833,27 @@ other. One piece of content can fail both.
 The rules of the [analysis model](analysis-model.md#numbers-and-determinism) hold
 ([ADR 0053](../adr/0053-integer-photometry-and-pixel-counts-for-identical-verdicts.md)).
 
-- The band limits are the only floating-point results. A unit test pins `pmin256`, `pmax256`,
-  `pmaxw256` and `tile` for the rows of the table above.
+- The band limits are the only floating-point results a verdict depends on. A unit test pins
+  `pmin256`, `pmax256`, `pmaxw256` and `tile` for the rows of the table above. The cycles per
+  degree that a failure reports are floating-point too and decide nothing.
 - Luminance fits 32 bits. Every product on this page fits 64 bits. The largest is
   `17 * (hi - lo)` in ITU-R's HDR difference: PQ reaches 10,000 cd/m2, which is 655,360,000
   units, so the product stays below 1.2 x 10^10.
 - Periods are steps, in whole samples. `per16` is in 1/16 pixel, rounded down.
 - Areas are pixel counts in 32 bits.
 - The lines of a direction are independent, and a pixel lies on one line per direction, so
-  lines can be scanned in any order or in parallel. Tile sums and pattern sums are integers and
-  are added in tile order.
+  lines can be scanned in any order or in parallel. Tile sums are integers, minima and maxima.
+  Each band of rows counts the tiles its rows reach, and the analysis thread adds the counts of
+  the bands in band order
+  ([ADR 0182](../adr/0182-the-pattern-detectors-per-pixel-steps-run-on-the-bands.md)). Pattern
+  sums are added in tile order. Tests compare the results on 1, 2, 3 and 16 threads.
 - Patterns are found by a search over tiles in row order. Their numbering does not reach a
   result. A failure reports sums, extremes and rectangles.
 
 ## Cost
 
 Measured on the prototype. Its scan is compiled integer code that does the same work per sample
-as the Rust code will. Its other stages are array code in NumPy. One thread of an Intel Core
+as the Rust code does. Its other stages are array code in NumPy. One thread of an Intel Core
 Ultra 9 285 that ran other work at the time, one 1920 x 1080 frame, one detector. The scan and
 the frame map are medians of 7 runs. The whole prototype is one frame through every stage, scan,
 frame map, time on screen, motion and area, as the median of 5 frames.
@@ -834,11 +878,11 @@ frame map, time on screen, motion and area, as the median of 5 frames.
 - For scale: the flash stages of all five rule sets, in Rust, take 27 ms for a still picture
   and 302 ms for new noise in every frame on one core of a shared machine
   ([analysis model](analysis-model.md#shape-of-the-core)).
-- What Rust must reach, on one thread of the machine named above, for the whole pattern check
-  of one 1920 x 1080 frame and one detector, every stage included: 30 ms for the flat frame,
-  100 ms for the stripes with a period of 20 pixels, and 165 ms for the noise frame. That is the
-  measured scan plus a third for the stages after it, which read each map once where the scan
-  reads the frame four times. The third is an estimate and was not measured.
+- What the design asked of Rust, on one thread of the machine named above, for the whole pattern
+  check of one 1920 x 1080 frame and one detector, every stage included: 30 ms for the flat
+  frame, 100 ms for the stripes with a period of 20 pixels, and 165 ms for the noise frame. That
+  is the measured scan plus a third for the stages after it, which read each map once where the
+  scan reads the frame four times. The third was an estimate and was not measured.
 - These numbers are the design's target and not a requirement in a spec
   ([ADR 0018](../adr/0018-cpu-only-and-a-benchmark-instead-of-a-speed-target.md)). The
   benchmark has the flat frame, the stripes with a period of 20 pixels and the noise frame of
@@ -849,13 +893,21 @@ frame map, time on screen, motion and area, as the median of 5 frames.
   rows of [ADR 0124](../adr/0124-work-on-a-frame-runs-in-bands-of-16-rows.md): rows in place, the
   other directions in groups of 16 lines through a staging plane
   ([ADR 0126](../adr/0126-the-pattern-scan-hands-out-16-lines-of-a-direction-at-a-time.md)), so
-  they scale with the cores, because lines are independent.
-- Memory per detector, in the plain layout: six bytes per pixel and direction for the maps of
-  the current frame, 12 bytes per pixel for `first`, `last` and the frame before, 2 bytes per
-  pixel for the moves of its stripe's ends, and 21 counters and 16 edge moves per tile and frame
-  of the window. The readings, ways and marks per tile are kept for the newest frame only. At
-  1920 x 1080 and 30 frames per second that is about 97 MB. The detectors share one staging
-  plane of six bytes per pixel, 12 MB at that size.
+  they scale with the cores, because lines are independent. The time on screen, the counts of
+  motion per pixel and the tile sums of the pattern area run on the bands too
+  ([ADR 0182](../adr/0182-the-pattern-detectors-per-pixel-steps-run-on-the-bands.md)), and so do
+  the sums over each tile's neighbourhood, on bands of rows of tiles. The sums over the window,
+  the sign tests and the class of each tile, joining tiles into patterns and measuring each
+  pattern run on the analysis thread alone.
+- Memory per detector, from the types of its fields: 24 bytes per pixel for the chains of the
+  four directions, six per direction; 6 for the frame map and 6 for the map of the frame before;
+  8 for `first` and `last`; 1 for `returned`; and 2 for the moves of its stripe's ends. That is
+  47 bytes per pixel. Per tile and frame of the window it keeps 21 counters and 16 edge moves of
+  4 bytes each, 148 bytes. The readings, ways and marks per tile are kept for the newest frame
+  only. At 1920 x 1080 and 30 frames per second, with 8,160 tiles and 15 frames in the window,
+  that is 97 MB for the pixels and 18 MB for the tiles. The detectors share one staging plane of
+  six bytes per pixel, 12 MB at that size. These figures come from the types and were not
+  measured.
 
 ## Shape of the core
 
@@ -864,16 +916,16 @@ The pattern check fits the core of the analysis model
 stages.
 
 ```text
-RuleSet          gains an optional pattern rule:
+RuleSet          has an optional pattern rule:
                  clause references, pairs when stationary, pairs when changing,
                  area limits as fractions (2/5 and 1/4), time on screen (1/2 s),
                  critical difference (the rule set's own for flashes),
                  flow exemption, checkerboard exemption, whether the text states the time,
-                 interpretations
+                 whether the text states the limits in the rule itself, interpretations
 PatternDetector  photometric model + critical difference + band limits + tile;
                  owns the maps of the frame before, first and last per pixel, the window of
                  tile counters; shared by rule sets with equal parameters
-Analyzer         new, push and finish as today; new already takes the viewing condition
+Analyzer         new, push and finish, as for flashes; new takes the viewing condition
 Analysis         failures of kind stationary pattern and changing pattern, and the four
                  warnings, next to the flash failures of each rule set
 ```
@@ -883,9 +935,9 @@ Analysis         failures of kind stationary pattern and changing pattern, and t
 - The constants of this page are data of the detector, not of a rule set: the tolerance 3/8,
   the coherence share 7/10, the checkerboard shares and period tolerance, the tile size, the
   motion shares and window. A rule set holds only what its text or its interpretation states.
-- The analysis version of each of the four rule sets rises with the change that adds the
-  pattern check, and with any later change to a constant of this page.
-- Tests come from the test generator. It gains the pattern layers the
+- The analysis version of each of the four rule sets rose with the change that added the
+  pattern check, and rises with any later change to a constant of this page.
+- Tests come from the test generator. Its `pattern` module has the pattern layers the
   [pattern prototype](../research/pattern-prototype.md#definition-format) defines.
 
 ## Known limits
@@ -949,7 +1001,8 @@ failed.
 
 The implementation's tests render the synthetic set of the
 [pattern prototype](../research/pattern-prototype.md#the-synthetic-set) with the test generator
-and must give the expected verdict of every test, per rule set. The set is data:
+and give the expected verdict of every test, per rule set
+(`crates/psecheck-core/tests/pattern/synthetic.rs`). The set is data:
 [`pattern-synthetic-set.json`](../research/data/pattern-synthetic-set.json). Its groups:
 
 1. Stripe pairs: 5, 6, 8 and 9 light stripes on black and dark stripes on white, stationary and
@@ -1003,7 +1056,8 @@ The prototype ran on sRGB content at 30 frames per second only. The implementati
     pattern over 25%, a pattern over 40% shown for 14 frames.
 20. The reference clips: every clip of the reference media that the implementation's decoder
     reads passes all four rule sets. The prototype's decoder could not read
-    `simple-animated-clock.webp`, so the result of that clip is not known yet.
+    `simple-animated-clock.webp`. psecheck reads it, and it passes every rule set
+    ([real-footage results](../reference-set/real-footage-results.toml)).
 
 ## Interpretations and what decided them
 
