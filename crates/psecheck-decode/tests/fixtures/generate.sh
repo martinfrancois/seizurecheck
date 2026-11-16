@@ -398,6 +398,11 @@ flipped "$scratch/ffv1-50-frames.mkv" $((offset + size / 2)) damaged-data-ffv1-a
 # The ffprobe of this FFmpeg version cannot list the packets of an animated WebP file. The
 # offset is inside the second of its three frames.
 flipped "$media/webp-rgba.webp" 200 damaged-data-webp.webp
+# AV1 has no checksum either. With this byte of its second frame changed, dav1d reads the tile to
+# its end and returns another picture, and only the bits after the tile's last symbol show the
+# damage.
+packet "$media/av1.ivf" 1
+flipped "$media/av1.ivf" $((offset + size * 3 / 4)) damaged-data-av1.ivf
 # A transport stream with one of its 188-byte packets lost from the middle: the decoder gets
 # a picture with a hole and fills it from its neighbours.
 encode "$scratch/long.ts" yuv420p 64x32 9 -c:v mpeg2video -flags:v +bitexact -q:v 2 -g 9

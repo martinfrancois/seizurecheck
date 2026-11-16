@@ -353,6 +353,18 @@ it.
 - **WHEN** the first frame of a file cannot be decoded
 - **THEN** the error names frame 1
 
+### Requirement: Damage inside an AV1 tile
+
+The decoder SHALL decode AV1 in strict mode, so that the decoding library checks the bits after
+the last symbol of each tile and ends the decoding with an error where they are wrong. Why:
+`docs/adr/0202-av1-is-decoded-in-strict-mode-and-other-codecs-can-hide-damage.md`.
+
+#### Scenario: A changed byte inside an AV1 tile
+
+- **WHEN** one byte inside the second frame of an AV1 file is changed, so that the tile decodes
+  to another picture
+- **THEN** decoding ends with an error after the first frame
+
 ### Requirement: A frame number an H.264 stream skips
 
 The decoder SHALL follow the frame numbers of an H.264 stream with the parameter sets the
@@ -403,9 +415,10 @@ new or changed parameter set.
 
 ### Requirement: Damage that leaves no sign
 
-A file that lost frames and is still well formed can give none of the signs above. The decoder
-SHALL decode such a file as it is, so a decoding without an error is no proof that the file is
-complete. `docs/adr/0080-an-error-in-ffmpegs-log-ends-the-decoding.md` names the cases.
+A file that lost frames and is still well formed can give none of the signs above, and so can a
+file with a changed byte in the coded pictures of most codecs. The decoder SHALL decode such a
+file as it is, so a decoding without an error is no proof that the file is complete or
+undamaged. ADR 0080 and ADR 0202 in `docs/adr/` name the cases.
 
 #### Scenario: A bare stream cut at a frame boundary
 

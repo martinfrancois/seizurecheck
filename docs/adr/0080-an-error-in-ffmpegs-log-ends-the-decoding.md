@@ -13,7 +13,9 @@ a message of one of FFmpeg's own decoders for an audio, a subtitle or an attache
 longer ends the decoding, and by
 [ADR 0198](0198-an-mpeg-recording-cut-out-of-a-longer-stream-is-analysed-between-its-cuts.md):
 neither do the messages of FFmpeg's own video decoders while a file opens, when its MPEG video
-starts inside a sequence and psecheck leaves out the packets they are about.
+starts inside a sequence and psecheck leaves out the packets they are about. Narrowed by
+[ADR 0202](0202-av1-is-decoded-in-strict-mode-and-other-codecs-can-hide-damage.md): AV1 is
+decoded in strict mode, and damage in the coded data of most other codecs leaves no sign.
 
 ## Context and Problem Statement
 

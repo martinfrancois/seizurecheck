@@ -42,6 +42,7 @@ refused  damaged-block-header.mkv
 refused  damaged-cut-in-the-last-slice-before-a-sequence-end-code.m1v
 refused  damaged-cut-in-the-last-slice-before-a-sequence-end-code.m2v
 refused  damaged-data-apng.apng
+refused  damaged-data-av1.ivf
 refused  damaged-data-ffv1-at-frame-21.mkv
 refused  damaged-data-ffv1.mkv
 refused  damaged-data-gif.gif

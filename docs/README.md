@@ -242,7 +242,7 @@ Platform, language and decoding:
 - [ADR 0079](adr/0079-only-listed-containers-are-opened.md): only containers that hold their own
   video are opened
 - [ADR 0080](adr/0080-an-error-in-ffmpegs-log-ends-the-decoding.md): what counts as damage in a
-  file; narrowed by ADR 0191 and ADR 0198
+  file; narrowed by ADR 0191, ADR 0198 and ADR 0202
 - [ADR 0081](adr/0081-rotation-and-pixel-shape-are-reported-not-applied.md): rotation,
   pixel shape and container cropping are not applied
 - [ADR 0082](adr/0082-the-video-stream-is-the-one-ffmpeg-picks.md): which video stream is decoded
@@ -310,6 +310,10 @@ Platform, language and decoding:
   an H.264 or HEVC stream with an alternative transfer characteristics message is read with its
   transfer function where every coded video sequence carries the same message, and a message of
   an unspecified or unknown transfer function counts as one of its own
+- [ADR 0202](adr/0202-av1-is-decoded-in-strict-mode-and-other-codecs-can-hide-damage.md): AV1 is
+  decoded in strict mode, so dav1d finds damage in a tile by the bits after its last symbol, and
+  for the other codecs it tried the record says what finds damage in their coded data and how
+  often
 
 Evidence and publication:
 

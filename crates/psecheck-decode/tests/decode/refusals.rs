@@ -70,6 +70,18 @@ fn damaged_frame_data_is_reported_also_when_ffmpeg_only_logs_it() {
 }
 
 #[test]
+fn damaged_av1_data_is_found_by_the_bits_after_the_last_symbol_of_a_tile() {
+    // dav1d decodes the damaged frame to another picture and finds the damage only in the
+    // trailing bits of the tile, which it checks in strict mode.
+    let (decoded, error) = error_of("damaged-data-av1.ivf");
+    assert_eq!(decoded, 1);
+    let DecodeError::Damaged { message, .. } = error else {
+        panic!("damaged-data-av1.ivf gives {error:?}");
+    };
+    assert!(message.contains("Invalid data found"), "{message}");
+}
+
+#[test]
 fn a_file_that_is_no_video_does_not_open() {
     for name in [
         "damaged-empty.mp4",

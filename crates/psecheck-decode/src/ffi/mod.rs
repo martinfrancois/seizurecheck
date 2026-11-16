@@ -113,6 +113,14 @@ const ERROR_DETECTION: &str = "+crccheck+bitstream+buffer";
 /// `docs/adr/0183-zero-stuffing-is-judged-by-the-order-the-pictures-are-shown-in.md`.
 const MPEG_VIDEO_ERROR_DETECTION: &str = "-bitstream+compliant+explode";
 
+/// The option that makes the AV1 decoder hold a file to the format's rules where FFmpeg's error
+/// detection does not reach. FFmpeg hands it on to dav1d, which then checks at the end of each
+/// tile that the bits after the last symbol are a 1 followed by zeros
+/// (`check_trailing_bits_after_symbol_coder` in dav1d's `src/decode.c`). Without the check a
+/// damaged tile can decode to another picture without any sign. Why:
+/// `docs/adr/0202-av1-is-decoded-in-strict-mode-and-other-codecs-can-hide-damage.md`.
+const AV1_STRICT_OPTION: (&str, &str) = ("strict", "strict");
+
 /// Bits of [`Layout::flags`], as FFmpeg defines them.
 pub(crate) mod flag {
     use ffmpeg_sys_next as sys;
@@ -1102,6 +1110,10 @@ unsafe fn open_decoder(
         error_detection.push_str(MPEG_VIDEO_ERROR_DETECTION);
         let (debug, start_codes) = mpeg_start_codes::DEBUG_OPTION;
         options.set(debug, start_codes);
+    }
+    if codec_id == codec::Id::AV1 {
+        let (strict, level) = AV1_STRICT_OPTION;
+        options.set(strict, level);
     }
     options.set(ERROR_DETECTION_OPTION, &error_detection);
     context
