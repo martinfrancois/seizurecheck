@@ -40,11 +40,11 @@ impl Integral {
         let stride = width + 1;
         self.width = width;
         self.height = height;
-        self.sums.clear();
-        self.sums.resize(stride * (height + 1), 0);
-        // One pass over all rows would put the fill back on the analysis thread, see
+        // Clearing all rows would put a pass back on the analysis thread, see
         // docs/adr/0181-sums-over-the-whole-frame-are-counted-on-the-bands-and-carried-down.md.
-        // The first row of sums stays 0, and each band below it starts from 0.
+        // So the bands overwrite every sum below the first row, and each band starts from 0.
+        self.sums.resize(stride * (height + 1), 0);
+        self.sums[..stride].fill(0);
         let jobs = Bands::of_grid_mut(&mut self.sums[stride..], stride)
             .enumerate()
             .collect();
@@ -52,6 +52,8 @@ impl Integral {
             let mut above: Option<&mut [u32]> = None;
             for (offset, sums) in of_band.chunks_exact_mut(stride).enumerate() {
                 let first_pixel = (Bands::first_row(band) + offset) * width;
+                // The first sum of a row counts no column.
+                sums[0] = 0;
                 let mut in_this_row = 0_u32;
                 for column in 0..width {
                     in_this_row += u32::from(is_member(first_pixel + column));
@@ -228,7 +230,11 @@ mod tests {
     #[test]
     fn every_rectangle_holds_the_members_counted_one_by_one_whatever_the_threads() {
         // Empty frames, frames lower than a band, one band high, and with a
-        // last band of fewer rows.
+        // last band of fewer rows. Before each fill every sum of the image is
+        // 7, as if left from a larger frame, so a sum the fill does not write
+        // would show. A frame with no row or no column holds no rectangle, so
+        // it only shows that the fill does not panic.
+        let mut set = Integral::default();
         for (width, height) in [
             (0, 0),
             (0, 4),
@@ -242,7 +248,7 @@ mod tests {
             for count in [1, 2, 3, 16] {
                 let threads = NonZeroUsize::new(count).expect("at least one thread");
                 let bands = Bands::with_threads(width, threads).expect("threads");
-                let mut set = Integral::default();
+                set.sums = vec![7; 11 * 52];
                 set.fill(width, height, &bands, member);
                 for top in 0..=height {
                     for bottom in top..=height {

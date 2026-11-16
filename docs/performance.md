@@ -618,3 +618,32 @@ the forest clip. Every report is the same as on `main`.
 Gathering a group's 16 lines a step at a time across the lines, so that one step reads pixels
 next to each other, took 5.7% more instructions than the copy and the stride gather. Its cycles
 were the same, 279.4 billion at a load of 21 against 278.9 at a load of 16, so it was dropped.
+
+### Integral images are overwritten, not cleared
+
+Every integral image was cleared to 0 on the analysis thread before the bands counted it, a pass
+over the whole image while the threads waited. In a profile of the `psecheck` command on 24
+threads, at a load of about 40, of a build that also runs the pattern detector's per-pixel steps
+on bands (f8a906b), 54% of the analysis thread's samples were in the C library's routine that
+fills memory. The profile does not name its callers. Clearing the integral images is one such fill
+on that thread. Now only the first row of sums is set to 0. The bands write every other sum, the
+first of each row included.
+
+The CPU time of the analysis thread, read from `/proc` while the command ran, on the fast cuts clip
+of Big Buck Bunny (242 frames of 1920 by 1080, all six rule sets, `--threads 24`): `main` at
+28eee44 and this change in turn, with the load at the start of each run.
+
+| Round | `main` | integral images overwritten |
+| --- | --- | --- |
+| 1 | 13.29 s (43) | 9.74 s (35) |
+| 2 | 10.95 s (33) | 9.85 s (27) |
+| 3 | 10.85 s (23) | 9.94 s (23) |
+
+The fastest run takes 10% less on the analysis thread, and round 3, at the same load, 8% less. The
+user CPU time of all threads was 127.8 to 137.8 s on `main` and 127.4 to 127.5 s with the change.
+Wall time at these loads was 57.5, 31.5 and 32.2 s on `main` and 30.5, 31.6 and 28.9 s with the
+change, within the spread between rounds. Peak memory is 1,127 to 1,130 MiB on `main` and 1,128 to
+1,131 MiB with the change. On the forest clip at 3840 by 2160 and 60 frames per second, one run of
+each, too few to show a gain, the analysis thread took 90.7 s on `main` (load 37) and 78.8 s with
+the change (load 22), and peak memory was 4,930 and 4,929 MiB. Every report is the same as on
+`main`.
