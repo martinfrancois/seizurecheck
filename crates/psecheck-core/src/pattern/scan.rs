@@ -144,6 +144,49 @@ fn within(a: usize, b: usize, (numerator, denominator): (usize, usize)) -> bool 
 struct Edge {
     at: usize,
     rising: bool,
+    /// The extreme of the stripe that starts at this edge: its lightest sample when it is
+    /// light, its darkest when it is dark. The edge one past the last sample starts no stripe
+    /// and holds 0, which nothing reads.
+    extreme: u32,
+}
+
+/// Moves every edge but the frame's two to the first sample of its new stripe's side of the
+/// middle between the extremes of the stripes on either side of it.
+///
+/// `find_edges` finds an edge at the first sample that differs from the stripe before by the
+/// critical difference, which on a soft edge is a sample on its far shoulder. When the edge only
+/// gets sharper or softer, as compression makes it at every I-frame, that sample changes and the
+/// motion stage reads an edge that moves. The middle stays where it is, see
+/// `docs/adr/0207-an-edge-lies-at-the-middle-between-its-two-stripes.md`.
+fn move_to_the_middle(samples: &[u32], edges: &mut [Edge]) {
+    let count = edges.len();
+    for index in 1..count - 1 {
+        let (before, after) = (edges[index - 1].extreme, edges[index].extreme);
+        let twice_the_middle = u64::from(before) + u64::from(after);
+        let rising = edges[index].rising;
+        // The extreme of the stripe before is not past the middle and lies before `at`, and the
+        // new stripe's extreme is past it and lies at or after `at`, so both walks stop between
+        // the two.
+        let past = |at: usize| {
+            let twice = 2 * u64::from(samples[at]);
+            if rising {
+                twice >= twice_the_middle
+            } else {
+                twice <= twice_the_middle
+            }
+        };
+        let mut at = edges[index].at;
+        if past(at) {
+            while past(at - 1) {
+                at -= 1;
+            }
+        } else {
+            while !past(at) {
+                at += 1;
+            }
+        }
+        edges[index].at = at;
+    }
 }
 
 /// Finds the edges of `samples` into `edges`, with the frame's edge as an edge at the first
@@ -158,21 +201,33 @@ fn find_edges(samples: &[u32], critical: CriticalDifference, edges: &mut Vec<Edg
     edges.push(Edge {
         at: 0,
         rising: false,
+        extreme: first,
     });
     let (mut lowest, mut highest) = (first, first);
     // None until the first edge, then whether the current stripe is light, with its extreme.
     let mut stripe: Option<(bool, u32)> = None;
     for (offset, &value) in rest.iter().enumerate() {
         let at = offset + 1;
+        let last = edges.len() - 1;
         match stripe {
             None => {
                 lowest = lowest.min(value);
                 highest = highest.max(value);
                 if critical.is_reached(lowest, value) {
-                    edges.push(Edge { at, rising: true });
+                    edges[last].extreme = lowest;
+                    edges.push(Edge {
+                        at,
+                        rising: true,
+                        extreme: value,
+                    });
                     stripe = Some((true, value));
                 } else if critical.is_reached(value, highest) {
-                    edges.push(Edge { at, rising: false });
+                    edges[last].extreme = highest;
+                    edges.push(Edge {
+                        at,
+                        rising: false,
+                        extreme: value,
+                    });
                     stripe = Some((false, value));
                 }
             }
@@ -180,7 +235,12 @@ fn find_edges(samples: &[u32], critical: CriticalDifference, edges: &mut Vec<Edg
                 if value > extreme {
                     stripe = Some((true, value));
                 } else if critical.is_reached(value, extreme) {
-                    edges.push(Edge { at, rising: false });
+                    edges[last].extreme = extreme;
+                    edges.push(Edge {
+                        at,
+                        rising: false,
+                        extreme: value,
+                    });
                     stripe = Some((false, value));
                 }
             }
@@ -188,7 +248,12 @@ fn find_edges(samples: &[u32], critical: CriticalDifference, edges: &mut Vec<Edg
                 if value < extreme {
                     stripe = Some((false, value));
                 } else if critical.is_reached(extreme, value) {
-                    edges.push(Edge { at, rising: true });
+                    edges[last].extreme = extreme;
+                    edges.push(Edge {
+                        at,
+                        rising: true,
+                        extreme: value,
+                    });
                     stripe = Some((true, value));
                 }
             }
@@ -198,12 +263,18 @@ fn find_edges(samples: &[u32], critical: CriticalDifference, edges: &mut Vec<Edg
         edges.clear();
         return;
     }
+    if let Some((_, extreme)) = stripe {
+        let last = edges.len() - 1;
+        edges[last].extreme = extreme;
+    }
     edges[0].rising = !edges[1].rising;
     let last = edges[edges.len() - 1].rising;
     edges.push(Edge {
         at: samples.len(),
         rising: !last,
+        extreme: 0,
     });
+    move_to_the_middle(samples, edges);
 }
 
 /// The parameters of one direction's scan.
@@ -682,18 +753,88 @@ mod tests {
         find_edges(&[cd(30), cd(50), cd(30)], CRITICAL, &mut edges);
         let senses: Vec<(usize, bool)> = edges.iter().map(|edge| (edge.at, edge.rising)).collect();
         assert_eq!(senses, [(0, false), (1, true), (2, false), (3, true)]);
-        // A soft rise makes its edge where it has left the dark extreme by 20 cd/m2.
-        find_edges(&[0, cd(10), cd(19), cd(25), cd(200)], CRITICAL, &mut edges);
-        assert_eq!(
-            edges[1],
-            Edge {
-                at: 3,
-                rising: true
-            }
+        // A soft rise from 5 to 30 cd/m2 has an edge, at 19 cd/m2, the first sample past the
+        // middle.
+        find_edges(
+            &[cd(5), cd(10), cd(19), cd(30), cd(30)],
+            CRITICAL,
+            &mut edges,
         );
+        assert_eq!((edges[1].at, edges[1].rising), (2, true));
         // A darker stripe at 160 cd/m2 makes no edge on SDR content under ITU-R.
         find_edges(&[cd(160), cd(255), cd(160)], CRITICAL, &mut edges);
         assert_eq!(edges, [] as [Edge; 0]);
+    }
+
+    /// Where the edges of `samples` lie and whether each rises, the frame's two included.
+    fn edges_of(samples: &[u32]) -> Vec<(usize, bool)> {
+        let mut edges = Vec::new();
+        find_edges(samples, CRITICAL, &mut edges);
+        edges.iter().map(|edge| (edge.at, edge.rising)).collect()
+    }
+
+    #[test]
+    fn an_edge_lies_at_the_first_sample_past_the_middle_between_its_stripes() {
+        // The rise from 0 to 200 cd/m2 differs critically at 30 cd/m2, and the middle is 100.
+        assert_eq!(
+            edges_of(&[0, cd(30), cd(60), cd(90), cd(100), cd(200)]),
+            [(0, false), (4, true), (6, false)]
+        );
+        // The rise from 5 to 30 cd/m2 differs critically at 25, which is past the middle of
+        // 17.5, and 15 is not, so the edge stays at 25.
+        assert_eq!(
+            edges_of(&[cd(5), cd(5), cd(15), cd(25), cd(30), cd(30)]),
+            [(0, false), (3, true), (6, false)]
+        );
+        // 17.5 is the middle itself, which belongs to the new stripe.
+        let middle = cd(35) / 2;
+        assert_eq!(
+            edges_of(&[cd(5), cd(5), middle, cd(25), cd(30), cd(30)]),
+            [(0, false), (2, true), (6, false)]
+        );
+        // A sample before the run past the middle that crosses it, at 13 cd/m2 against a middle of
+        // 12.5, does not pull the edge back: the edge lies at 25, where the scan found it.
+        assert_eq!(
+            edges_of(&[0, cd(13), cd(3), cd(25), cd(25)]),
+            [(0, false), (3, true), (5, false)]
+        );
+        // A fall is the mirror of a rise.
+        assert_eq!(
+            edges_of(&[cd(200), cd(170), cd(140), cd(110), cd(100), 0]),
+            [(0, true), (4, false), (6, true)]
+        );
+        assert_eq!(
+            edges_of(&[cd(30), cd(30), middle, cd(10), cd(5), cd(5)]),
+            [(0, true), (2, false), (6, true)]
+        );
+    }
+
+    #[test]
+    fn an_edge_that_gets_sharper_keeps_its_place() {
+        // The same rise from 0 to 200 cd/m2, soft and sharp. The first sample 20 cd/m2 above
+        // the dark stripe is sample 3 of the soft one and sample 2 of the sharp one; the first
+        // past the middle of 100 is sample 4 of both.
+        let soft = [0, 0, cd(15), cd(60), cd(140), cd(185), cd(200), cd(200)];
+        let sharp = [0, 0, cd(25), cd(40), cd(160), cd(175), cd(200), cd(200)];
+        assert_eq!(edges_of(&soft), [(0, false), (4, true), (8, false)]);
+        assert_eq!(edges_of(&sharp), edges_of(&soft));
+    }
+
+    #[test]
+    fn the_middle_is_taken_between_the_extremes_of_the_two_stripes() {
+        // Light stripes of 100 and 60 cd/m2 on a dark ground of 0: the middles are 50 and 30,
+        // so the samples of 40 cd/m2 belong to the second light stripe and not to the first.
+        assert_eq!(
+            edges_of(&[0, cd(40), cd(100), cd(40), 0, cd(40), cd(60), cd(40), 0]),
+            [
+                (0, false),
+                (2, true),
+                (3, false),
+                (5, true),
+                (8, false),
+                (9, true)
+            ]
+        );
     }
 
     #[test]

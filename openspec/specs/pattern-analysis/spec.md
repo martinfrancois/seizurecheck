@@ -319,4 +319,14 @@ and the section "Motion" of the pattern model specifies them.
 - **WHEN** still upright stripes with a period of 8 pixels between code values 120 and 60, each
   edge a ramp 2 pixels wide, cover half of the frame under noise with a standard deviation of
   2.8 code values
-- **THEN** the video fails under the four rule sets, and no part of the pattern flows
+- **THEN** the video fails under the four rule sets, under ITU-R BT.1702-3 as a stationary
+  pattern with no changing failure, and no part of the pattern flows
+
+#### Scenario: A still pattern whose edges get sharper and softer
+
+- **WHEN** still upright stripes with a period of 20 pixels between code values 120 and 60, or
+  255 and 0, cover 30.6% of the frame for 60 frames, and the pixels on either side of each edge
+  lie a quarter of the way to the other stripe's code value in the first 15 frames of every 30
+  and at their own stripe's value in the rest
+- **THEN** the video passes under the four rule sets, because the middle between the two stripes
+  stays where it is, as ADR 0207 records

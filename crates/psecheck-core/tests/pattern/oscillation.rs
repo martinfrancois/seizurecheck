@@ -16,7 +16,8 @@ use psecheck_core::viewing_condition::ViewingCondition;
 use psecheck_testgen::pattern::{Motion, Pattern, PatternLayer, Shape};
 
 use crate::support::{
-    ALL_FAIL, ALL_PASS, Layered, Verdicts, drawn, drawn_analysis, layer, rect, warning_kinds,
+    ALL_FAIL, ALL_PASS, Layered, Verdicts, WITH_A_PATTERN_RULE, drawn, drawn_analysis, found,
+    layer, rect, warning_kinds,
 };
 
 /// Stripes of `period` pixels, half light and half dark, whose normal is turned by `degrees`
@@ -292,9 +293,52 @@ fn noisy(period: i64, amp: i64) -> Verdicts {
 fn a_still_pattern_under_noise_stays_stationary() {
     // Noise moves the ends of a stripe by a pixel here and there, each end on its own, so it
     // changes the width of the stripes about as often as it moves them. The pattern stays
-    // stationary and under the limit of 40%.
-    for period in [20, 48, COARSE] {
+    // stationary and under the limit of 40%. With a period of 8 pixels the ramps of the edges
+    // are half of each stripe, so the light and the dark stripes have the same width only when
+    // each edge lies at the middle between them; with unequal widths the flips of the noise at
+    // the edges would have a side and the tiles would flow by them (issue 157).
+    for period in [8, 20, 48, COARSE] {
         assert_eq!(noisy(period, 0), ALL_PASS, "period {period}");
+    }
+}
+
+/// What the rule sets find in still upright stripes with a period of 20 pixels between code
+/// values `light` and `dark` over columns 100 to 687, 30.6% of the frame, on a grey of 128, for
+/// 60 frames. The pixels on either side of each edge lie a quarter of the way from their
+/// stripe's code value to the other's in the first 15 frames of every 30, and at their stripe's
+/// value in the rest: the edges get softer and sharper in place, twice a second, as MPEG-2
+/// makes them at its I-frames (issue 156).
+fn sharper_and_softer(light: i64, dark: i64) -> Verdicts {
+    drawn(1_920, 1_080, 60, move |frame, x, _| {
+        if !(100..688).contains(&x) {
+            return 128;
+        }
+        let along = (i64::from(x) - 100).rem_euclid(20);
+        let (own, other) = if along < 10 {
+            (light, dark)
+        } else {
+            (dark, light)
+        };
+        let beside_an_edge = matches!(along, 0 | 9 | 10 | 19);
+        let grey = if frame % 30 < 15 && beside_an_edge {
+            own + (other - own) / 4
+        } else {
+            own
+        };
+        u16::try_from(grey).expect("a code value")
+    })
+    .verdicts
+}
+
+#[test]
+fn a_still_pattern_whose_edges_get_sharper_and_softer_stays_stationary() {
+    // The middle between the two stripes stays where it is, and so does every edge.
+    for (light, dark) in [(120, 60), (255, 0)] {
+        assert_eq!(
+            sharper_and_softer(light, dark),
+            ALL_PASS,
+            "code values {light} and {dark}"
+        );
     }
 }
 
@@ -302,7 +346,7 @@ fn a_still_pattern_under_noise_stays_stationary() {
 fn an_oscillating_pattern_under_noise_is_changing() {
     // The same stripes and noise, jumping by 1 pixel to one side and back: a changing pattern
     // over the limit of 25%.
-    for period in [20, 48, COARSE] {
+    for period in [8, 20, 48, COARSE] {
         assert_eq!(noisy(period, PIXEL), ALL_FAIL, "period {period}");
     }
 }
@@ -550,8 +594,9 @@ fn still_fine_stripes_with_soft_edges_never_flow_under_noise() {
     // with a standard deviation of 2.8 code values. The flips of the noise at the soft edges
     // have one side more often than the other, and no edge moves with them. A pattern over half
     // of the frame fails unless it flows, because a flowing pattern counts toward no limit.
+    // Issue 157: it fails as a stationary pattern with no changing failure.
     const RAMP: i64 = 2 * PIXEL;
-    let found = drawn(1_920, 1_080, 45, |frame, x, y| {
+    let grey = |frame, x, y| {
         let grey = if (240..1_680).contains(&x) && (180..900).contains(&y) {
             let along = (i64::from(x) * PIXEL + PIXEL / 2).rem_euclid(8 * PIXEL);
             let half = 4 * PIXEL;
@@ -566,6 +611,9 @@ fn still_fine_stripes_with_soft_edges_never_flow_under_noise() {
         };
         let noise: i64 = (0..4u64).map(|salt| uniform(frame, x, y, salt)).sum();
         u16::try_from((grey + noise).clamp(0, 255)).expect("a code value")
-    });
-    assert_eq!(found.verdicts, ALL_FAIL);
+    };
+    let analysis = drawn_analysis(1_920, 1_080, 45, grey, &WITH_A_PATTERN_RULE);
+    assert_eq!(found(&analysis).verdicts, ALL_FAIL);
+    assert!(largest(&analysis, PatternKind::Stationary) > 0);
+    assert_eq!(largest(&analysis, PatternKind::Changing), 0);
 }

@@ -143,7 +143,7 @@ How regular patterns are measured, summed up in the [pattern model](architecture
 - [ADR 0093](adr/0093-four-rule-sets-judge-regular-patterns-with-itu-r-numbers-for-nhk-jba.md): which rule sets judge patterns, and the limits of each
 - [ADR 0094](adr/0094-stripes-count-when-they-differ-by-the-flash-critical-difference.md): stripes count when they differ by the flash critical difference
 - [ADR 0095](adr/0095-pattern-band-of-0-41-to-18-5-cycles-per-degree.md): stripe pairs count between 0.41 and 18.5 cycles per degree
-- [ADR 0096](adr/0096-find-patterns-by-chains-of-edges-along-scan-lines.md): patterns are chains of edges along scan lines, with the regularity tolerance, narrowed by ADR 0175
+- [ADR 0096](adr/0096-find-patterns-by-chains-of-edges-along-scan-lines.md): patterns are chains of edges along scan lines, with the regularity tolerance, narrowed by ADR 0175 and ADR 0207
 - [ADR 0097](adr/0097-checkerboards-are-not-counted.md): checkerboards are not counted, narrowed by ADR 0209
 - [ADR 0098](adr/0098-a-pattern-counts-once-it-has-been-on-screen-for-half-a-second.md): a pattern counts after half a second on screen
 - [ADR 0099](adr/0099-pattern-area-is-the-pixels-of-one-connected-pattern.md): pattern area is the pixels of one connected pattern, narrowed by ADR 0175
@@ -166,7 +166,10 @@ How regular patterns are measured, summed up in the [pattern model](architecture
   unless it is shown still is not adopted, with the counts of still patterns it fails
 - [ADR 0167](adr/0167-a-tile-is-changing-when-the-edges-of-its-neighbourhood-turn.md): a tile
   is changing when the edges of its neighbourhood turn, and flows only with edges that agree,
-  so slow oscillations, zooms and stripes that change width are changing
+  so slow oscillations, zooms and stripes that change width are changing, narrowed by ADR 0207
+- [ADR 0207](adr/0207-an-edge-lies-at-the-middle-between-its-two-stripes.md): an edge lies at
+  the first sample past the middle between its two stripes, so a still pattern whose edges
+  compression makes sharper and softer stays stationary
 - [ADR 0209](adr/0209-a-pixel-takes-the-diagonal-chain-of-the-pixel-beside-it-in-the-checkerboard-test.md):
   a pixel takes the diagonal chain of the pixel beside it in the checkerboard test, so a
   checkerboard of squares of 2 pixels is not counted

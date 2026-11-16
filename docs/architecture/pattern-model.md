@@ -239,8 +239,27 @@ for i in 1..n:
 ```
 
 An edge at `i` means that sample `i` is the first of a new stripe. Edges alternate between
-rising and falling. A stripe's luminance is its extreme, so a soft edge or a sine profile makes
-an edge where the luminance has left the peak by the critical difference.
+rising and falling. A stripe's luminance is its extreme, so a soft edge or a sine profile has an
+edge once the luminance has left the peak by the critical difference.
+
+Then every edge but the two the frame's edges add (see Chains) moves to the middle between the
+extremes `a` of the stripe before and `b` of the stripe after
+([ADR 0207](../adr/0207-an-edge-lies-at-the-middle-between-its-two-stripes.md)):
+
+```text
+past(i) = 2 * v[i] >= a + b   for a rising edge
+          2 * v[i] <= a + b   for a falling edge
+from the sample the scan found: while past(i - 1), i = i - 1; or else, until past(i), i = i + 1
+```
+
+The edge lands on the first sample of the run of samples past the middle that holds the sample
+the scan found, or else on the first sample past the middle after it. A sample before that run
+that noise lifts past the middle does not pull the edge back to it.
+
+The sample that differs critically lies on the far shoulder of a soft edge. When compression
+makes the edge sharper or softer, the shoulder moves and the middle stays, so an edge whose
+steepness alone changes stays in place, and the light and dark stripes of an even pattern have
+the same width.
 
 ### Chains
 
@@ -650,10 +669,9 @@ nothing.
   quarter as many may move against the way as with it, the share of a flowing tile's flips.
 - Stripes that get lighter and darker in place move no edge and flip no pixel while both kinds
   stay critically different, and stay stationary (known limits).
-- The scan puts an end at the first sample that differs critically from its stripe, on the
-  shoulder of a soft edge. Compression that makes the edges of a still picture sharper and
-  softer in turn moves those ends together, and the pattern reads as one that moves to and fro
-  (known limits).
+- The scan puts an end at the middle between its two stripes, so compression that makes the
+  edges of a still picture sharper and softer in turn moves no end. Where a sample of the edge
+  lies at the middle itself, it can still cross it (known limits).
 
 - A tile is flowing when at least half of its pattern pixels flipped within 0.5 s, at least a
   quarter of those flips have a side in the main direction, the flips against that direction
@@ -966,8 +984,7 @@ Analysis         failures of kind stationary pattern and changing pattern, and t
 | Slow moves of slanted stripes by half a pixel | A tile turns when the edges of its neighbourhood agree on a way and later on the other, more than three standard deviations of chance each time. Half a pixel across slanted stripes moves the edge on some scan lines only, and on different lines in different frames. Stripes of 20 pixels at 30 degrees that move by 0.5 pixels each way once a second are changing in 58% of their area, and stripes of 120 pixels at 45 degrees with a cycle of 2 and of 3 seconds in 86% and 64%. Upright and level stripes are changing in whole at every cycle measured, up to 3 seconds ([issue 137](https://github.com/martinfrancois/psecheck/issues/137), [ADR 0167](../adr/0167-a-tile-is-changing-when-the-edges-of-its-neighbourhood-turn.md)) | `a_pattern_that_oscillates_once_a_second_over_a_quarter_fails` holds upright and level stripes |
 | Moves too slow for ten edges to cross a sample in one frame | A turn is read from the edges that moved in one frame along one scan direction, so the floor of the sign test is a speed, and where the pixels of slanted stripes split between two directions each holds about half of the edges. Stripes of 120 pixels at 30 degrees over half of a 1920 x 1080 frame that move 5 pixels each way once in 15 seconds are stationary, and with 1 pixel each way once in 3 seconds 54% of them are changing ([issue 137](https://github.com/martinfrancois/psecheck/issues/137)) | none |
 | Stripes that get lighter and darker in place | No edge moves and no pixel flips while the light and the dark stripes stay critically different, so the pattern is stationary, or flowing when it drifts. Light stripes that go between code values 255 and 195 three times a second over 30.6% of the frame pass. Reading the level of the stripes was measured and not adopted: it failed still patterns that fade in and out, cuts between two patterns in one place and slow drifts of unequal stripes ([issue 149](https://github.com/martinfrancois/psecheck/issues/149), [ADR 0167](../adr/0167-a-tile-is-changing-when-the-edges-of-its-neighbourhood-turn.md)) | none |
-| Still patterns in compressed video | The scan puts the end of a stripe on the shoulder of a soft edge. Compression that makes the edges of a still picture sharper at each I-frame and softer after it moves those ends together, and the pattern reads as one that moves to and fro. Of 150 encoded still patterns over 30.6% of the frame, 17 fail the 25% limit by it, 16 of them MPEG-2 at 3 or 15 Mb/s, and 10 of them stripes that differ by 26.6 cd/m2 ([issue 156](https://github.com/martinfrancois/psecheck/issues/156), [ADR 0167](../adr/0167-a-tile-is-changing-when-the-edges-of-its-neighbourhood-turn.md)) | none |
-| Still fine stripes just over the critical difference under noise | Noise at their soft edges flips pixels with one side more often than the other. The tile would flow by those flips, no edge moves with them, and it is changing where stationary would be right: 3 more of the 150 encoded stills fail ([issue 157](https://github.com/martinfrancois/psecheck/issues/157)) | `still_fine_stripes_with_soft_edges_never_flow_under_noise` holds that they do not flow |
+| Still patterns in compressed video | The scan puts the end of a stripe at the first sample past the middle between its two stripes. Where a sample of the edge lies close to that middle, compression that steps the samples at each I-frame moves it across, on many lines at once, and the pattern reads as one that moves to and fro. Of 250 encoded still patterns over 30.6% of the frame, 4 that passed before ADR 0207 fail by it, upright black and white stripes with a period of 20 pixels as MPEG-2 at 3 Mb/s at noise strengths 2 to 16 ([issue 205](https://github.com/martinfrancois/psecheck/issues/205), [ADR 0207](../adr/0207-an-edge-lies-at-the-middle-between-its-two-stripes.md)) | none |
 | Parts of a pattern that jump opposite ways | Where as many edges move each way inside a neighbourhood and inside each tile, nothing agrees. Stripes of 120 pixels in level bands of 24 or 48 rows that jump a pixel opposite ways once a second are not changing or only in a third of their area ([issue 158](https://github.com/martinfrancois/psecheck/issues/158)) | `a_pattern_whose_halves_move_opposite_ways_over_a_quarter_fails` holds two halves |
 | A cut stripe at the least width a chain takes | A stripe that the side of a pattern cuts to a quarter of the next one is part of the pattern, and one pixel narrower it is not. Stripes that move it narrower for 0.5 s take it out of the pattern for good ([issue 159](https://github.com/martinfrancois/psecheck/issues/159)) | none |
 | Stripes with fine texture or grain on them | Texture that crosses the critical difference inside a stripe makes extra edges and breaks the chain, so a noisy pattern can pass where a clean one fails | none |
