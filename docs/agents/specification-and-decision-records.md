@@ -132,8 +132,12 @@ starts "Narrowed by" and names the later record and what it changed. Its entry i
 `cargo xtask check-adr` checks every record: file name and number, front matter, status values,
 the required sections in order and not empty, a chosen option that is one of the considered
 options, an opening sentence for each option, no leftover placeholder, link style and no em dash.
-It also checks that `docs/README.md` links every record and links no record that does not exist.
-`ci/check.sh` runs it. The checker and its tests are in `xtask/src/adr.rs`.
+It also checks that `docs/README.md` links every record and links no record that does not exist,
+that every note under the title of an accepted record starts "Narrowed by", that a superseded
+record's note links the record that replaces it, and that each record's entry in `docs/README.md`
+says "superseded by ADR NNNN" exactly when its status says so and names after "narrowed by"
+exactly the records its "Narrowed by" notes link. A record that a note only mentions, without a
+link, does not count. `ci/check.sh` runs it. The checker and its tests are in `xtask/src/adr.rs`.
 
 ## The glossary
 

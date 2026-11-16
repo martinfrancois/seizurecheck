@@ -69,6 +69,17 @@ static INDEX_LINK: LazyLock<Regex> =
     LazyLock::new(|| pattern(r"\]\((?:\./)?adr/([^)\s#]+\.md)(?:#[^)\s]*)?\)"));
 static BARE_GITHUB_URL: LazyLock<Regex> =
     LazyLock::new(|| pattern(r"https?://github\.com/\S+/(?:issues|pull)/\d+"));
+/// A link from a record to another record in the same directory, with the number it names.
+static RECORD_LINK: LazyLock<Regex> =
+    LazyLock::new(|| pattern(r"^(?:\./)?(\d{4})-[a-z0-9]+(?:-[a-z0-9]+)*\.md(?:#\S*)?$"));
+static INDEX_SUPERSEDED: LazyLock<Regex> =
+    LazyLock::new(|| pattern(r"(?i)\bsuperseded by ADR (\d{4})"));
+static INDEX_NARROWED: LazyLock<Regex> = LazyLock::new(|| pattern(r"(?i)\bnarrowed by (.*)$"));
+static ADR_NUMBER: LazyLock<Regex> = LazyLock::new(|| pattern(r"\bADR (\d{4})\b"));
+
+/// How a note under a record's title starts when a later record narrows the decision
+/// (`docs/agents/specification-and-decision-records.md`).
+const NARROWED_BY: &str = "Narrowed by";
 
 /// One Markdown file of the records directory.
 pub struct RecordFile {
@@ -94,12 +105,15 @@ pub fn violations_in(directory: &Path) -> io::Result<Vec<String>> {
 /// Reads the records directory and [`INDEX`] under `repository` and returns the problems
 /// [`index_violations`] finds.
 pub fn index_violations_in(repository: &Path) -> io::Result<Vec<String>> {
-    let files = markdown_files(&repository.join(DIRECTORY))?;
-    let records: Vec<&str> = files
-        .iter()
-        .map(|(name, _)| name.as_str())
-        .filter(|name| *name != TEMPLATE)
-        .collect();
+    let mut records = Vec::new();
+    for (name, path) in markdown_files(&repository.join(DIRECTORY))? {
+        if name != TEMPLATE {
+            records.push(RecordFile {
+                text: fs::read_to_string(path)?,
+                name,
+            });
+        }
+    }
     let index = fs::read_to_string(repository.join(INDEX))?;
     Ok(index_violations(&records, &index))
 }
@@ -144,23 +158,152 @@ pub fn violations(files: &[RecordFile]) -> Vec<String> {
     problems
 }
 
-/// Returns one line per record of `records`, the file names of the records directory without the
-/// template, that `index`, the text of [`INDEX`], does not link, and one per link of `index` to a
-/// record that is not among them.
-pub fn index_violations(records: &[&str], index: &str) -> Vec<String> {
+/// Returns one line per record of `records`, the records directory without the template, that
+/// `index`, the text of [`INDEX`], does not link, one per link of `index` to a record that is not
+/// among them, and one per record whose entry in `index` does not say what its status and its
+/// notes say: "superseded by ADR NNNN" for a superseded record, and "narrowed by" with every
+/// record its "Narrowed by" notes link.
+pub fn index_violations(records: &[RecordFile], index: &str) -> Vec<String> {
+    let names: Vec<&str> = records.iter().map(|record| record.name.as_str()).collect();
     let linked: Vec<&str> = INDEX_LINK
         .captures_iter(index)
         .map(|captures| captures.extract::<1>().1[0])
         .collect();
-    let unlinked = records
+    let unlinked = names
         .iter()
         .filter(|record| !linked.contains(record))
         .map(|record| format!("{record}: {INDEX} does not link this record"));
     let dangling = linked
         .iter()
-        .filter(|link| !records.contains(link))
+        .filter(|link| !names.contains(link))
         .map(|link| format!("{INDEX} links adr/{link}, which does not exist"));
-    unlinked.chain(dangling).collect()
+    let entries = index_entries(index);
+    let disagreeing = records.iter().flat_map(|record| {
+        entries
+            .iter()
+            .find(|(name, _)| *name == record.name)
+            .map(|(_, entry)| entry_disagreements(record, entry))
+            .unwrap_or_default()
+    });
+    unlinked.chain(dangling).chain(disagreeing).collect()
+}
+
+/// Each list item of `index` that starts with a link to a record, as the record's file name and
+/// the item's text on one line.
+fn index_entries(index: &str) -> Vec<(&str, String)> {
+    let mut items: Vec<Vec<&str>> = Vec::new();
+    for line in index.lines() {
+        if line.starts_with("- ") {
+            items.push(vec![line]);
+        } else if line.starts_with(' ') && !line.trim().is_empty() {
+            if let Some(item) = items.last_mut() {
+                item.push(line);
+            }
+        } else {
+            // A line that continues no list item ends the one before.
+            items.push(Vec::new());
+        }
+    }
+    items
+        .into_iter()
+        .filter_map(|lines| {
+            let first = lines.first()?;
+            let name = INDEX_LINK.captures(first)?.extract::<1>().1[0];
+            Some((name, joined(lines)))
+        })
+        .collect()
+}
+
+/// The problems of `record` whose entry in the index reads `entry`.
+fn entry_disagreements(record: &RecordFile, entry: &str) -> Vec<String> {
+    let name = &record.name;
+    let mut problems = Vec::new();
+    let document = Document::parse(&record.text);
+    let superseded_by = superseding_number(&document);
+    let in_index = INDEX_SUPERSEDED
+        .captures(entry)
+        .map(|captures| captures[1].to_owned());
+    match (&superseded_by, &in_index) {
+        (Some(number), Some(listed)) if number == listed => {}
+        (Some(number), _) => problems.push(format!(
+            "{name}: superseded by ADR {number}, but its entry in {INDEX} does not say \
+             \"superseded by ADR {number}\""
+        )),
+        (None, Some(_)) => problems.push(format!(
+            "{name}: its entry in {INDEX} says superseded, but the record is accepted"
+        )),
+        (None, None) => {}
+    }
+    let narrowed_by = narrowing_numbers(&document);
+    let listed: Vec<String> = INDEX_NARROWED
+        .captures(entry)
+        .map(|captures| {
+            ADR_NUMBER
+                .captures_iter(&captures[1])
+                .map(|number| number[1].to_owned())
+                .collect()
+        })
+        .unwrap_or_default();
+    for number in narrowed_by.iter().filter(|number| !listed.contains(number)) {
+        problems.push(format!(
+            "{name}: a note under the title says ADR {number} narrows it, but its entry in \
+             {INDEX} does not name ADR {number} after \"narrowed by\""
+        ));
+    }
+    for number in listed.iter().filter(|number| !narrowed_by.contains(number)) {
+        problems.push(format!(
+            "{name}: its entry in {INDEX} says narrowed by ADR {number}, but no note under the \
+             title starting \"{NARROWED_BY}\" links that record"
+        ));
+    }
+    problems
+}
+
+/// The blocks between the title of `document` and its first section: the notes that point at
+/// later records.
+fn notes(document: &Document) -> &[Block] {
+    let after_title = document
+        .blocks
+        .iter()
+        .position(|block| block.heading_level == Some(TITLE_LEVEL))
+        .map_or(document.blocks.len(), |title| title + 1);
+    let rest = &document.blocks[after_title..];
+    let end = rest
+        .iter()
+        .position(|block| block.heading_level.is_some())
+        .unwrap_or(rest.len());
+    &rest[..end]
+}
+
+/// The numbers of the records that the notes of `document` starting [`NARROWED_BY`] link, in
+/// order and without repeats.
+fn narrowing_numbers(document: &Document) -> Vec<String> {
+    let mut numbers: Vec<String> = Vec::new();
+    let links = notes(document)
+        .iter()
+        .filter(|note| note.text.starts_with(NARROWED_BY))
+        .flat_map(|note| &note.links);
+    for link in links {
+        if let Some(captures) = RECORD_LINK.captures(link)
+            && !numbers.iter().any(|number| *number == captures[1])
+        {
+            numbers.push(captures[1].to_owned());
+        }
+    }
+    numbers
+}
+
+/// The number in a status of `document` that says it is superseded.
+fn superseding_number(document: &Document) -> Option<String> {
+    let front_matter = document.front_matter.as_deref()?;
+    let metadata = YamlLoader::load_from_str(front_matter)
+        .ok()?
+        .into_iter()
+        .next()?;
+    let status = metadata["status"].as_str()?.to_owned();
+    SUPERSEDED
+        .captures(&status)
+        .map(|captures| captures[1].to_owned())
 }
 
 fn check_file_names(names: &[&str], problems: &mut Vec<String>) {
@@ -210,6 +353,7 @@ fn check_record(text: &str, names: &[&str], findings: &mut Findings) {
         return;
     };
     check_front_matter(front_matter, names, findings);
+    check_notes(&document, findings);
     check_headings(&document, findings);
     check_sections(&document, findings);
     check_decision_outcome(&document, findings);
@@ -290,6 +434,38 @@ fn check_status(status: &str, names: &[&str], findings: &mut Findings) {
         findings.add(format!("superseding record does not exist: {target}"));
     } else if !target.starts_with(number) {
         findings.add(format!("status names ADR {number} but links to {target}"));
+    }
+}
+
+/// A superseded record's note names the record that replaces it. Every note of an accepted
+/// record starts [`NARROWED_BY`], so the index can say which records narrow it.
+fn check_notes(document: &Document, findings: &mut Findings) {
+    let notes = notes(document);
+    match superseding_number(document) {
+        Some(number) => {
+            let named = notes.iter().flat_map(|note| &note.links).any(|link| {
+                RECORD_LINK
+                    .captures(link)
+                    .is_some_and(|captures| captures[1] == number)
+            });
+            if !named {
+                findings.add(format!(
+                    "a note under the title must link ADR {number}, which supersedes this record"
+                ));
+            }
+        }
+        None => {
+            for note in notes
+                .iter()
+                .filter(|note| !note.text.starts_with(NARROWED_BY))
+            {
+                findings.add(format!(
+                    "a note under the title of an accepted record must start \"{NARROWED_BY}\" \
+                     and link the later record, found: {}",
+                    note.text
+                ));
+            }
+        }
     }
 }
 
@@ -460,6 +636,8 @@ struct Block {
     /// The text outside code and outside link texts: where a placeholder or a
     /// bare reference would be a mistake.
     prose: String,
+    /// The destination of each link in the block.
+    links: Vec<String>,
 }
 
 /// A record as the checks need it: the front matter and a flat run of blocks.
@@ -553,7 +731,14 @@ impl Reader {
                 }
             }
             Event::End(TagEnd::Heading(_) | TagEnd::Paragraph | TagEnd::Item) => self.close_block(),
-            Event::Start(Tag::Link { .. }) => self.link_text = Some(String::new()),
+            Event::Start(Tag::Link { dest_url, .. }) => {
+                let block = match &mut self.open {
+                    Some(block) => block,
+                    None => self.open_block(),
+                };
+                block.links.push(dest_url.into_string());
+                self.link_text = Some(String::new());
+            }
             Event::End(TagEnd::Link) => {
                 self.document.link_texts.extend(self.link_text.take());
                 self.document.link_prose.push('\n');
@@ -739,15 +924,42 @@ See [GitHub issue 1](https://github.com/example/project/issues/1).
   other
 ";
 
+    /// Accepted records without notes, named `names`.
+    fn accepted(names: &[&str]) -> Vec<RecordFile> {
+        names.iter().map(|name| file(name, VALID)).collect()
+    }
+
+    /// `VALID` with `note` under its title.
+    fn with_note(note: &str) -> String {
+        valid_with(
+            "# Keep the sample decision\n",
+            &format!("# Keep the sample decision\n\n{note}\n"),
+        )
+    }
+
+    const NARROWED_BY_0002: &str =
+        "Narrowed by [ADR 0002](0002-drop-the-other.md): the sample is kept on Mondays only.";
+
+    /// The index problems of the sample record, with `record` as its text and `entry` as its
+    /// entry, next to an accepted record 0002.
+    fn index_problems(record: &str, entry: &str) -> Vec<String> {
+        let records = [file(NAME, record), file("0002-drop-the-other.md", VALID)];
+        let index = format!(
+            "- [ADR 0001](adr/0001-keep-the-sample.md): {entry}\n\
+             - [ADR 0002](adr/0002-drop-the-other.md): drop the other\n"
+        );
+        index_violations(&records, &index)
+    }
+
     #[test]
     fn accepts_an_index_that_links_every_record() {
-        let records = [NAME, "0002-drop-the-other.md"];
+        let records = accepted(&[NAME, "0002-drop-the-other.md"]);
         assert_eq!(index_violations(&records, INDEX_TEXT), Vec::<String>::new());
     }
 
     #[test]
     fn reports_a_record_the_index_does_not_link() {
-        let records = [NAME, "0002-drop-the-other.md", "0004-add-a-third.md"];
+        let records = accepted(&[NAME, "0002-drop-the-other.md", "0004-add-a-third.md"]);
         assert_eq!(
             index_violations(&records, INDEX_TEXT),
             ["0004-add-a-third.md: docs/README.md does not link this record"]
@@ -759,7 +971,7 @@ See [GitHub issue 1](https://github.com/example/project/issues/1).
         let index = "- [ADR 0001](./adr/0001-keep-the-sample.md#context): keep\n\
                      - [ADR 0002](adr/0002-drop-the-other.md#decision-outcome): drop\n";
         assert_eq!(
-            index_violations(&[NAME, "0002-drop-the-other.md"], index),
+            index_violations(&accepted(&[NAME, "0002-drop-the-other.md"]), index),
             Vec::<String>::new()
         );
     }
@@ -767,8 +979,137 @@ See [GitHub issue 1](https://github.com/example/project/issues/1).
     #[test]
     fn reports_an_index_link_to_a_record_that_does_not_exist() {
         assert_eq!(
-            index_violations(&[NAME], INDEX_TEXT),
+            index_violations(&accepted(&[NAME]), INDEX_TEXT),
             ["docs/README.md links adr/0002-drop-the-other.md, which does not exist"]
+        );
+    }
+
+    #[test]
+    fn accepts_a_superseded_record_whose_entry_says_so() {
+        let record = valid_with(
+            "status: accepted",
+            "status: superseded by [ADR 0002](0002-drop-the-other.md)",
+        );
+        assert_eq!(
+            index_problems(&record, "keep the sample, superseded by ADR 0002"),
+            Vec::<String>::new()
+        );
+    }
+
+    #[test]
+    fn reports_a_superseded_record_whose_entry_does_not_say_so() {
+        let record = valid_with(
+            "status: accepted",
+            "status: superseded by [ADR 0002](0002-drop-the-other.md)",
+        );
+        assert_eq!(
+            index_problems(&record, "keep the sample, narrowed by ADR 0002"),
+            [
+                "0001-keep-the-sample.md: superseded by ADR 0002, but its entry in docs/README.md \
+                 does not say \"superseded by ADR 0002\"",
+                "0001-keep-the-sample.md: its entry in docs/README.md says narrowed by ADR 0002, \
+                 but no note under the title starting \"Narrowed by\" links that record"
+            ]
+        );
+    }
+
+    #[test]
+    fn reports_an_accepted_record_whose_entry_says_superseded() {
+        assert_eq!(
+            index_problems(VALID, "keep the sample, superseded by ADR 0002"),
+            [
+                "0001-keep-the-sample.md: its entry in docs/README.md says superseded, but the \
+              record is accepted"
+            ]
+        );
+    }
+
+    #[test]
+    fn accepts_a_narrowed_record_whose_entry_names_every_narrowing_record() {
+        let record = with_note(&format!(
+            "{NARROWED_BY_0002}\n\nNarrowed by [ADR 0003](0003-add-a-third.md) and\n\
+             [ADR 0004](./0004-add-a-fourth.md#decision-outcome): on Tuesdays too."
+        ));
+        assert_eq!(
+            index_problems(
+                &record,
+                "keep the\n  sample, narrowed by ADR 0002, ADR 0003 and\n  ADR 0004"
+            ),
+            Vec::<String>::new()
+        );
+    }
+
+    #[test]
+    fn reports_a_narrowed_record_whose_entry_does_not_name_the_narrowing_record() {
+        assert_eq!(
+            index_problems(&with_note(NARROWED_BY_0002), "keep the sample"),
+            [
+                "0001-keep-the-sample.md: a note under the title says ADR 0002 narrows it, but its \
+              entry in docs/README.md does not name ADR 0002 after \"narrowed by\""
+            ]
+        );
+    }
+
+    #[test]
+    fn reports_an_entry_that_names_a_record_no_note_links() {
+        assert_eq!(
+            index_problems(VALID, "keep the sample, narrowed by ADR 0002"),
+            [
+                "0001-keep-the-sample.md: its entry in docs/README.md says narrowed by ADR 0002, \
+              but no note under the title starting \"Narrowed by\" links that record"
+            ]
+        );
+    }
+
+    #[test]
+    fn reads_only_the_entry_of_each_record() {
+        // The entry of 0002 says narrowed, the sample's does not, and the sample has no note.
+        let records = accepted(&[NAME, "0002-drop-the-other.md"]);
+        let index = "- [ADR 0001](adr/0001-keep-the-sample.md): keep the sample\n\
+                     - [ADR 0002](adr/0002-drop-the-other.md): drop the other, narrowed by ADR \
+                     0001\n";
+        assert_eq!(
+            index_violations(&records, index),
+            [
+                "0002-drop-the-other.md: its entry in docs/README.md says narrowed by ADR 0001, but \
+              no note under the title starting \"Narrowed by\" links that record"
+            ]
+        );
+    }
+
+    #[test]
+    fn accepts_a_note_that_starts_narrowed_by() {
+        assert_accepted(&with_note(NARROWED_BY_0002));
+    }
+
+    #[test]
+    fn reports_a_note_of_an_accepted_record_that_does_not_start_narrowed_by() {
+        let record =
+            with_note("[ADR 0002](0002-drop-the-other.md) keeps the sample on Mondays only.");
+        assert_reported(
+            &record,
+            "a note under the title of an accepted record must start \"Narrowed by\"",
+        );
+    }
+
+    #[test]
+    fn reports_a_superseded_record_whose_note_does_not_link_its_successor() {
+        let record = with_note("A later record replaces this decision.").replacen(
+            "status: accepted",
+            "status: superseded by [ADR 0002](0002-drop-the-sample.md)",
+            1,
+        );
+        let problems = violations(&[
+            file(NAME, &record),
+            file("0002-drop-the-sample.md", VALID),
+            template(),
+        ]);
+        assert_eq!(
+            problems,
+            [
+                "0001-keep-the-sample.md: a note under the title must link ADR 0002, which \
+              supersedes this record"
+            ]
         );
     }
 
@@ -879,10 +1220,12 @@ See [GitHub issue 1](https://github.com/example/project/issues/1).
 
     #[test]
     fn accepts_a_superseding_record_that_exists() {
-        let record = valid_with(
-            "status: accepted",
-            "status: superseded by [ADR 0002](0002-drop-the-sample.md)",
-        );
+        let record = with_note("[ADR 0002](0002-drop-the-sample.md) replaces this decision.")
+            .replacen(
+                "status: accepted",
+                "status: superseded by [ADR 0002](0002-drop-the-sample.md)",
+                1,
+            );
         let problems = violations(&[
             file(NAME, &record),
             file("0002-drop-the-sample.md", VALID),

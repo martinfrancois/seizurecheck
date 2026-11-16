@@ -40,7 +40,7 @@ fn main() -> ExitCode {
             eprintln!("{BENCHMARK_USAGE}");
             eprintln!(
                 "  check-adr     check the shape of every decision record in docs/adr/ and that \
-                 docs/README.md links each"
+                 docs/README.md links each and states its status"
             );
             eprintln!(
                 "  fetch-ffmpeg  download, check and unpack the FFmpeg libraries pinned in {}",

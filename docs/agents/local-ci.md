@@ -56,7 +56,7 @@ The checks, in the order `ci/check.sh` runs them:
 | Check | Command |
 | --- | --- |
 | Formatting | `cargo fmt --all --check` |
-| Decision record shape | `cargo xtask check-adr` |
+| Decision record shape, and the index of records against each record's status and notes | `cargo xtask check-adr` |
 | Specs and changes | `openspec validate --all --strict --no-interactive` |
 | Licences, advisories, bans, sources | `cargo deny --locked check` |
 | Third-party licence list is current | `cargo about generate` writes `release/THIRD-PARTY.txt` again and compares it with the committed file |
