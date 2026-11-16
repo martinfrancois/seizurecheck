@@ -63,6 +63,15 @@ One or more consecutive transitions of one pixel in the same direction, each les
 after the one before. A run counts as one transition, at the time of its first member.
 _Avoid_: Streak, group
 
+**Counting window**:
+The second that ends at a frame, open at its start: a run counts at time `t` when its first
+member is later than `t - 1 s` and no later than `t`. A pixel exceeds a rule set's count when more
+runs count than the rule set allows. A transition continues a run only while the pixel's last
+transition is inside the counting window that ends at the new transition, so a direction expires
+after one second.
+_Avoid_: Sliding window, lookback (the time within which a transition reaches the critical
+difference), Window (a rectangle of the frame)
+
 **Flash**:
 A pair of opposing transitions: an increase followed by a decrease, or a decrease followed by an
 increase.
