@@ -37,9 +37,9 @@ _Avoid_: Unsupported, out of scope, the whole list of what a pass leaves out
 
 **Not read**:
 Said of a video written in a layout psecheck does not read, such as an MPEG-2 stream with field
-pictures or an H.264 or HEVC stream whose parameter sets describe the colours in different
-ways. The file may be well formed, but nothing shows that the decoder gives the pictures, with
-their colour description, that another decoder shows, so there is no verdict. For MPEG-1 and
+pictures or a stream whose headers describe the colours in different ways. The file may be well
+formed, but nothing shows that the decoder gives the pictures, with their colour description,
+that another decoder shows, so there is no verdict. For MPEG-1 and
 MPEG-2 video the layouts that are read form a stated set.
 _Avoid_: Damaged or corrupt, for a file that may be well formed
 

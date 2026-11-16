@@ -19,7 +19,7 @@ use std::collections::BTreeMap;
 use std::fmt;
 use std::iter;
 
-use crate::colour_descriptions::{self, Description, Descriptions, Mixed};
+use crate::colour_descriptions::{self, Description, Descriptions, Mixed, SEQUENCE_PARAMETER_SETS};
 
 /// A frame number that does not follow the one before.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -97,7 +97,7 @@ impl Default for FrameNumbers {
             sequences: BTreeMap::new(),
             pictures: BTreeMap::new(),
             previous: None,
-            colours: Descriptions::new("H.264"),
+            colours: Descriptions::new("H.264", SEQUENCE_PARAMETER_SETS),
         }
     }
 }
@@ -1357,7 +1357,7 @@ mod tests {
         assert_eq!(numbers.packet(&cut), Ok(()));
         assert_eq!(
             message(numbers.colours()),
-            "the sequence parameter sets of the H.264 stream describe the colours in two ways (none, then a set psecheck cannot read), and FFmpeg can give a frame the colour tags of another set than its own"
+            "the sequence parameter sets of the H.264 stream describe the colours in two ways (none, then one psecheck cannot read), and FFmpeg can give a frame the colour tags of another set than its own"
         );
     }
 

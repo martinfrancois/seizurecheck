@@ -21,6 +21,7 @@
 //! the standard error stream and an error FFmpeg only logs still ends the decoding.
 
 mod apng;
+mod av1;
 mod colour;
 mod colour_descriptions;
 mod error;
@@ -28,9 +29,12 @@ mod ffi;
 mod h264;
 mod hevc;
 mod info;
+mod mjpeg;
+mod mpeg4;
 mod mpeg_start_codes;
 mod mpeg_video;
 mod picture;
+mod png;
 mod stuffing;
 mod timing;
 mod video_file;

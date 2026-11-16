@@ -227,7 +227,8 @@ Platform, language and decoding:
 - [ADR 0074](adr/0074-pixel-formats-are-read-through-ffmpegs-own-description.md): one reader for
   every pixel format a frame can hold
 - [ADR 0075](adr/0075-colour-tags-are-taken-as-stated-or-refused-by-name.md): colour tags as
-  stated, unknown ones refused, missing ones filled in by a fixed rule; narrowed by ADR 0192
+  stated, unknown ones refused, missing ones filled in by a fixed rule; narrowed by ADR 0192 and
+  ADR 0196
 - [ADR 0076](adr/0076-transparent-pictures-are-put-on-a-white-backdrop.md): transparent pixels on
   a white or black backdrop
 - [ADR 0077](adr/0077-frame-times-are-exact-also-when-the-container-rounds-them.md): exact frame
@@ -288,6 +289,10 @@ Platform, language and decoding:
 - [ADR 0192](adr/0192-a-stream-whose-parameter-sets-describe-the-colours-differently-is-not-read.md):
   an H.264 or HEVC stream whose sequence parameter sets describe the colours in more than one way
   is not read
+- [ADR 0196](adr/0196-frames-of-other-codecs-get-a-verdict-only-where-their-headers-describe-the-colours-alike.md):
+  an AV1, MPEG-4 Part 2, PNG or Motion JPEG stream whose headers describe the colours in more
+  than one way is not read, and the other codecs psecheck has files of take each frame's colours
+  from its own header
 
 Evidence and publication:
 

@@ -1,27 +1,29 @@
-//! Follows how the sequence parameter sets of an H.264 or an HEVC stream describe the colours.
+//! Follows how the headers of a stream that state its colours describe them: the sequence
+//! parameter sets of H.264 and HEVC, the sequence headers of AV1 and the visual object headers of
+//! MPEG-4 Part 2.
 //!
 //! FFmpeg takes the colour tags of a frame from its decoder context, which holds what the last
-//! set FFmpeg read says. Where the set of a frame describes no colours, the frame keeps what an
-//! earlier or a later set said (`h264_init_ps` in `libavcodec/h264_slice.c`, and
+//! header FFmpeg read says. Where the header of a frame describes no colours, the frame keeps
+//! what an earlier or a later header said (`h264_init_ps` in `libavcodec/h264_slice.c`, and
 //! `fill_frame_props` in `libavcodec/decode.c`, which fills a frame's tags left unstated from the
 //! context when FFmpeg hands the frame out). So a frame can come out with the tags of another
-//! set than its own. A stream whose sets all describe the colours alike gives every frame those
-//! tags. Any other stream gets no verdict. Why:
-//! `docs/adr/0192-a-stream-whose-parameter-sets-describe-the-colours-differently-is-not-read.md`.
+//! header than its own. A stream whose headers all describe the colours alike gives every frame
+//! those tags. Any other stream gets no verdict. Why:
+//! `docs/adr/0192-a-stream-whose-parameter-sets-describe-the-colours-differently-is-not-read.md`
+//! and `docs/adr/0196-frames-of-other-codecs-get-a-verdict-only-where-their-headers-describe-the-colours-alike.md`.
 
 use std::fmt;
 
 use crate::h264::Bits;
 
-/// How one sequence parameter set describes the colours: the fields of its video usability
-/// information that FFmpeg turns into tags.
+/// How one header describes the colours: the fields FFmpeg turns into tags.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Description {
-    /// The set could not be read as far as the description.
+    /// The header could not be read as far as the description.
     Unread,
-    /// The set has no video signal type.
+    /// The header has no video signal type, or the frame has no header before it.
     None,
-    /// The set has a video signal type: whether the samples use the full range, and the
+    /// The header has a video signal type: whether the samples use the full range, and the
     /// numbers of the primaries, the transfer function and the matrix when it states them.
     SignalType {
         full_range: bool,
@@ -32,7 +34,7 @@ pub(crate) enum Description {
 impl fmt::Display for Description {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::Unread => write!(formatter, "a set psecheck cannot read"),
+            Self::Unread => write!(formatter, "one psecheck cannot read"),
             Self::None => write!(formatter, "none"),
             Self::SignalType {
                 full_range,
@@ -52,68 +54,94 @@ impl fmt::Display for Description {
     }
 }
 
-/// Sequence parameter sets of one stream that describe the colours in two ways.
+/// What a codec calls the headers that state its colours.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Headers {
+    /// One header: "sequence parameter set".
+    pub(crate) one: &'static str,
+    /// Several of them: "sequence parameter sets".
+    pub(crate) many: &'static str,
+    /// One of them after "another": "set".
+    pub(crate) short: &'static str,
+}
+
+/// The sequence parameter sets of H.264 and HEVC.
+pub(crate) const SEQUENCE_PARAMETER_SETS: Headers = Headers {
+    one: "sequence parameter set",
+    many: "sequence parameter sets",
+    short: "set",
+};
+
+/// Headers of one stream that describe the colours in two ways.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct Mixed {
     codec: &'static str,
+    headers: Headers,
     first: Description,
     other: Description,
 }
 
 impl fmt::Display for Mixed {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let Headers { one, many, short } = self.headers;
+        let codec = self.codec;
         if self.first == Description::Unread {
             return write!(
                 formatter,
-                "psecheck cannot read the colour description of a sequence parameter set of the \
-                 {} stream, and FFmpeg can give a frame the colour tags of another set than its \
-                 own",
-                self.codec
+                "psecheck cannot read the colour description of a {one} of the {codec} stream, \
+                 and FFmpeg can give a frame the colour tags of another {short} than its own"
             );
         }
         write!(
             formatter,
-            "the sequence parameter sets of the {} stream describe the colours in two ways \
-             ({}, then {}), and FFmpeg can give a frame the colour tags of another set than its \
-             own",
-            self.codec, self.first, self.other
+            "the {many} of the {codec} stream describe the colours in two ways ({}, then {}), \
+             and FFmpeg can give a frame the colour tags of another {short} than its own",
+            self.first, self.other
         )
     }
 }
 
-/// The description of the first sequence parameter set of a stream, against which every later
-/// set is held, and the first set that differs from it.
+/// The description of the first header of a stream, against which every later header is held,
+/// and the first header that differs from it.
 #[derive(Debug)]
 pub(crate) struct Descriptions {
     codec: &'static str,
+    headers: Headers,
     first: Option<Description>,
     mixed: Option<Mixed>,
 }
 
 impl Descriptions {
-    pub(crate) fn new(codec: &'static str) -> Self {
+    pub(crate) fn new(codec: &'static str, headers: Headers) -> Self {
         Self {
             codec,
+            headers,
             first: None,
             mixed: None,
         }
     }
 
-    /// Takes the description of a set. A set psecheck cannot read differs from every set, as
-    /// what it states is not known.
+    /// Whether no header was taken yet.
+    pub(crate) fn is_empty(&self) -> bool {
+        self.first.is_none()
+    }
+
+    /// Takes the description of a header. A header psecheck cannot read differs from every
+    /// header, as what it states is not known.
     pub(crate) fn take(&mut self, description: Description) {
         let first = *self.first.get_or_insert(description);
         let differs = first != description || description == Description::Unread;
         if differs && self.mixed.is_none() {
             self.mixed = Some(Mixed {
                 codec: self.codec,
+                headers: self.headers,
                 first,
                 other: description,
             });
         }
     }
 
-    /// An error once a set differed from the first, from then on.
+    /// An error once a header differed from the first, from then on.
     pub(crate) fn check(&self) -> Result<(), Mixed> {
         self.mixed.map_or(Ok(()), Err)
     }
@@ -131,6 +159,12 @@ pub(crate) fn signal_type(bits: &mut Bits) -> Option<Description> {
     if bits.take(1)? == 1 {
         let _overscan_appropriate = bits.take(1)?;
     }
+    video_signal_type(bits)
+}
+
+/// Reads `video_signal_type_present_flag` and the fields after it, which H.264, HEVC and MPEG-4
+/// Part 2 write alike. `None` when they are cut short.
+pub(crate) fn video_signal_type(bits: &mut Bits) -> Option<Description> {
     if bits.take(1)? == 0 {
         return Some(Description::None);
     }
@@ -146,4 +180,23 @@ pub(crate) fn signal_type(bits: &mut Bits) -> Option<Description> {
         full_range,
         colours,
     })
+}
+
+/// Packs bits written as ones and zeros, spaces left out, with the stop bit after them.
+#[cfg(test)]
+pub(crate) fn from_bits(bits: &str) -> Vec<u8> {
+    let mut bits: Vec<u8> = bits
+        .bytes()
+        .filter(|&bit| bit != b' ')
+        .map(|bit| bit - b'0')
+        .collect();
+    bits.push(1);
+    bits.chunks(8)
+        .map(|chunk| {
+            chunk
+                .iter()
+                .enumerate()
+                .fold(0, |byte, (index, &bit)| byte | (bit << (7 - index)))
+        })
+        .collect()
 }

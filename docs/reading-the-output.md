@@ -13,7 +13,9 @@ What `psecheck <file>` tells you, and what it does not.
 Code 2 covers every case without a verdict: a file that does not exist or can't be read, a file
 that is not a video, a file damaged at any frame, a codec, pixel format or colour description
 psecheck has no reading for, an MPEG-1 or MPEG-2 video written in a layout psecheck does not read,
-an H.264 or HEVC video whose parameter sets describe the colours in more than one way,
+an H.264, HEVC, AV1 or MPEG-4 Part 2 video whose headers describe the colours in more than one
+way, a PNG stream whose pictures carry different colour chunks, a Motion JPEG stream with the
+comment of the narrow range in some pictures but not all,
 a still image or a file with fewer than two frames, a report that can't be written, a file that
 changed while psecheck read it, a mistake in the arguments, a time range the file does not have,
 and an internal error of the program. Standard error says what was wrong. Standard output is

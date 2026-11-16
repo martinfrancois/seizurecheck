@@ -1330,13 +1330,72 @@ for parts in \
   log "$name.$codec"
   cat "$scratch/$first_part.$codec" "$scratch/$last_part.$codec" >"$media/$name.$codec"
 done
-# AV1 states the colours in each sequence header, and FFmpeg's frames show a change of them,
+
+# --- Headers of other codecs that describe the colours in different ways ---------------------
+# docs/adr/0196-frames-of-other-codecs-get-a-verdict-only-where-their-headers-describe-the-colours-alike.md
+# has the rule these files test. FFmpeg's decoders for AV1, MPEG-4 Part 2 and PNG keep the
+# colours of a header that states them for frames whose own header states none.
+# Joins two streams in a container with FFmpeg's concat demuxer. Arguments: the first part, the
+# last part and the name of the join.
+joined() {
+  log "${3##*/}"
+  printf 'ffconcat version 1.0\nfile %s\nfile %s\n' "$1" "$2" >"$scratch/parts.ffconcat"
+  ff -safe 0 -f concat -i "$scratch/parts.ffconcat" -c copy -map_metadata -1 -fflags +bitexact \
+    "$3"
+}
+# AV1 joins its streams byte for byte, as H.264 and HEVC do.
+encode "$scratch/no-description.obu" yuv420p 64x32 3 "${av1[@]}" -f obu
+encode "$scratch/description.obu" yuv420p 64x32 3 -vf "$bt709" "${av1[@]}" -f obu
+for parts in \
+  "no-description description unproven-colour-description-after-none" \
+  "description no-description unproven-no-colour-description-after-one" \
+  "description description colour-description-twice"; do
+  read -r first_part last_part name <<<"$parts"
+  log "$name.obu"
+  cat "$scratch/$first_part.obu" "$scratch/$last_part.obu" >"$media/$name.obu"
+done
+# FFmpeg's MPEG-4 encoder writes a visual object header without a video signal type before
+# every frame. The copy with one has each rewritten: video format 5, the narrow range, and
+# primaries, transfer function and matrix 1, then the stuffing to the next byte (ISO/IEC
+# 14496-2, 6.2.2).
+encode "$scratch/no-description.m4v" yuv420p 64x32 3 -c:v mpeg4 -q:v 4 -f m4v
+hex=$(hex_of "$scratch/no-description.m4v")
+without=${hex//000001b58913/}
+if [ "${hex:0:22}" != "000001b001000001b58913" ] || [ "${without//000001b5/}" != "$without" ]; then
+  echo "the MPEG-4 encoder wrote another visual object header than the one rewritten" >&2
+  exit 1
+fi
+hex=${hex//000001b58913/000001b5891d4040405f}
+# shellcheck disable=SC2059 # the format string is hexadecimal escapes of the bytes
+printf "$(printf '%s' "$hex" | sed 's/../\\x&/g')" >"$scratch/description.m4v"
+joined description.m4v no-description.m4v "$media/unproven-no-colour-description-after-one.avi"
+joined no-description.m4v description.m4v "$media/unproven-colour-description-after-none.avi"
+joined description.m4v description.m4v "$media/colour-description-twice.avi"
+# Frames before the first visual object header take the tags a later one states.
+hex=$(hex_of "$scratch/no-description.m4v")
+# shellcheck disable=SC2059 # the format string is hexadecimal escapes of the bytes
+printf "$(printf '%s' "${hex//000001b58913/}" | sed 's/../\\x&/g')" >"$scratch/no-header.m4v"
+joined no-header.m4v description.m4v "$media/unproven-colour-description-after-no-header.avi"
+# PNG: FFmpeg's encoder writes a gAMA chunk, with a cICP chunk, for the gamma 2.2 of BT.470 M.
+encode "$scratch/no-chunks.mkv" rgb24 64x32 3 -c:v png
+encode "$scratch/chunks.mkv" rgb24 64x32 3 -vf setparams=color_trc=bt470m -c:v png
+joined no-chunks.mkv chunks.mkv "$media/unproven-colour-chunks-after-none.mkv"
+joined chunks.mkv no-chunks.mkv "$media/unproven-no-colour-chunks-after-some.mkv"
+joined chunks.mkv chunks.mkv "$media/colour-chunks-twice.mkv"
+# Motion JPEG: FFmpeg's encoder writes the comment CS=ITU601 in each narrow-range picture, and
+# its decoder keeps the narrow range for every picture after one with the comment.
+encode "$scratch/narrow.avi" yuv420p 64x32 3 -vf setparams=range=tv -color_range tv -c:v mjpeg \
+  -q:v 4 -strict -1
+encode "$scratch/full.avi" yuv420p 64x32 3 -vf format=yuvj420p -c:v mjpeg -q:v 4
+joined narrow.avi full.avi "$media/unproven-no-range-comment-after-one.avi"
+joined full.avi narrow.avi "$media/unproven-range-comment-after-none.avi"
+joined narrow.avi narrow.avi "$media/range-comment-twice.avi"
+# ProRes states the colours in each frame header, and FFmpeg's frames show a change of them,
 # for the check of each frame's tags against the first.
-encode "$scratch/bt709.obu" yuv420p 64x32 3 -vf "$bt709" "${av1[@]}" -f obu
-encode "$scratch/bt601.obu" yuv420p 64x32 3 -vf "$(tags tv smpte170m smpte170m smpte170m)" \
-  "${av1[@]}" -f obu
-log colour-changes.obu
-cat "$scratch/bt709.obu" "$scratch/bt601.obu" >"$media/colour-changes.obu"
+encode "$scratch/bt709.mov" yuv422p10le 64x32 3 -vf "$bt709" -c:v prores_ks -profile:v proxy
+encode "$scratch/bt601.mov" yuv422p10le 64x32 3 -vf "$(tags tv smpte170m smpte170m smpte170m)" \
+  -c:v prores_ks -profile:v proxy
+joined bt709.mov bt601.mov "$media/colour-changes.mov"
 
 rm -r "$scratch"
 ls -l "$media" >&2

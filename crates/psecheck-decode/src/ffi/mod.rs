@@ -31,11 +31,13 @@ use psecheck_core::frame::FieldOrder;
 
 use crate::colour::{Tag, Tags};
 use crate::h264::FrameNumbers;
-use crate::hevc::ColourDescriptions;
 use crate::info::{Rational, ZeroStuffing};
+use crate::mjpeg::RangeComments;
 use crate::mpeg_start_codes::{self, NotFound, Sent};
 use crate::mpeg_video::{Outside, tag_decoded_another_way};
+use crate::png::ColourChunks;
 use crate::stuffing::HeldPackets;
+use crate::{av1, hevc, mpeg4};
 use log::Sink;
 
 // FFmpeg's libraries take random numbers from this Windows library, and the bindings crate does
@@ -412,7 +414,16 @@ enum PacketRule {
     /// parameter sets must describe the colours alike.
     H264(FrameNumbers),
     /// The sequence parameter sets of an HEVC stream must describe the colours alike.
-    Hevc(ColourDescriptions),
+    Hevc(hevc::ColourDescriptions),
+    /// The sequence headers of an AV1 stream must describe the colours alike.
+    Av1(av1::ColourDescriptions),
+    /// The visual object headers of an MPEG-4 Part 2 stream must describe the colours alike.
+    Mpeg4(mpeg4::ColourDescriptions),
+    /// The pictures of a PNG stream must have the same colour chunks.
+    Png(ColourChunks),
+    /// The pictures of a Motion JPEG stream must all have the comment of the narrow range, or
+    /// none.
+    Mjpeg(RangeComments),
     /// No rule of its own.
     Plain,
 }
@@ -460,7 +471,11 @@ impl Source {
         let packet_rule = match codec {
             codec::Id::THEORA => PacketRule::Theora,
             codec::Id::H264 => PacketRule::H264(FrameNumbers::new(&configuration)),
-            codec::Id::HEVC => PacketRule::Hevc(ColourDescriptions::new(&configuration)),
+            codec::Id::HEVC => PacketRule::Hevc(hevc::ColourDescriptions::new(&configuration)),
+            codec::Id::AV1 => PacketRule::Av1(av1::ColourDescriptions::new(&configuration)),
+            codec::Id::MPEG4 => PacketRule::Mpeg4(mpeg4::ColourDescriptions::new(&configuration)),
+            codec::Id::PNG => PacketRule::Png(ColourChunks::default()),
+            codec::Id::MJPEG => PacketRule::Mjpeg(RangeComments::default()),
             _ => PacketRule::Plain,
         };
         let mut source = Self {
@@ -718,18 +733,32 @@ impl Source {
                                 // FFmpeg would decode on with a copy of an earlier frame.
                                 return Err(self.fault(gap.to_string()));
                             }
-                            numbers.colours()
+                            numbers.colours().map_err(|mixed| mixed.to_string())
                         }
                         PacketRule::Hevc(descriptions) => {
                             if let Some(configuration) = new_extradata(&packet) {
                                 descriptions.configure(configuration);
                             }
-                            descriptions.packet(packet.data().unwrap_or_default())
+                            descriptions
+                                .packet(packet.data().unwrap_or_default())
+                                .map_err(|mixed| mixed.to_string())
                         }
+                        PacketRule::Av1(descriptions) => descriptions
+                            .packet(packet.data().unwrap_or_default())
+                            .map_err(|mixed| mixed.to_string()),
+                        PacketRule::Mpeg4(descriptions) => descriptions
+                            .packet(packet.data().unwrap_or_default())
+                            .map_err(|mixed| mixed.to_string()),
+                        PacketRule::Png(chunks) => chunks
+                            .packet(packet.data().unwrap_or_default())
+                            .map_err(|mixed| mixed.to_string()),
+                        PacketRule::Mjpeg(comments) => comments
+                            .packet(packet.data().unwrap_or_default())
+                            .map_err(|mixed| mixed.to_string()),
                         PacketRule::Theora | PacketRule::Plain => Ok(()),
                     };
-                    if let Err(mixed) = colours {
-                        return Err(self.not_read(mixed.to_string()));
+                    if let Err(message) = colours {
+                        return Err(self.not_read(message));
                     }
                     self.held.hold(Held {
                         packet,

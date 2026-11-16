@@ -13,6 +13,11 @@ Narrowed by
 an H.264 or HEVC stream whose sequence parameter sets describe the colours in more than one way
 is not read, because FFmpeg can give its frames the tags of another set than their own.
 
+Narrowed by
+[ADR 0196](0196-frames-of-other-codecs-get-a-verdict-only-where-their-headers-describe-the-colours-alike.md):
+the same holds for an AV1, MPEG-4 Part 2, PNG or Motion JPEG stream whose headers describe the
+colours in more than one way.
+
 ## Context and Problem Statement
 
 A frame of the analysis core carries a colour description: primaries, transfer function, matrix

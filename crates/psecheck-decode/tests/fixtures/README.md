@@ -90,11 +90,19 @@ names the image by its digest and the version of the FFmpeg package. It works in
    `size-changes`, `pixel-format-changes` and `colour-changes` exist as MPEG-2 joins, which the
    decoder refuses at the second sequence header, and as H.264 joins. The frames of the first two
    show the change. The decoder refuses `colour-changes.h264` at its second sequence parameter
-   set, which describes the colours in another way, and `colour-changes.obu`, an AV1 join, keeps
-   the check of each frame's colour tags against the first. The `unproven-` files that name a
-   colour description join two H.264 or HEVC streams whose sets describe the colours in
-   different ways: none and BT.709 in both orders, and none and a full range alone. The two
-   `colour-description-twice` files join two streams whose sets describe them alike. Four more
+   set, which describes the colours in another way, and `colour-changes.mov`, a ProRes join,
+   keeps the check of each frame's colour tags against the first. The `unproven-` files that
+   name a colour description join two H.264, HEVC or AV1 streams, or two MPEG-4 Part 2 streams
+   in AVI, whose headers describe the colours in different ways: none and BT.709 in both
+   orders, and none and a full range alone. The MPEG-4 part with BT.709 has its visual object
+   header rewritten, as FFmpeg's encoder writes none with colours. The `unproven-` files that
+   name colour chunks join two PNG streams in Matroska, one with a `gAMA` and a `cICP` chunk and
+   one without, in both orders. `unproven-colour-description-after-no-header.avi` joins an
+   MPEG-4 part whose visual object headers are taken out to the part with BT.709. The
+   `unproven-` files that name a range comment join a narrow-range Motion JPEG stream, whose
+   pictures carry the comment `CS=ITU601`, and a full-range one, in both orders. The
+   `colour-description-twice` files, `colour-chunks-twice.mkv` and `range-comment-twice.avi` join
+   two streams whose headers describe the colours alike. Four more
    Matroska files come from `generate.sh`. Two cut what FFmpeg reads one packet at a time:
    `unproven-start-code-cut-between-two-packets` cuts the last sequence header of
    `mpeg1-joined.m1v` after its prefix, and `unproven-picture-cut-before-its-first-slice`

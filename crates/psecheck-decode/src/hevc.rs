@@ -60,7 +60,7 @@ impl ColourDescriptions {
             length_size: 0,
             sequence_sets: HashMap::new(),
             picture_sets: HashMap::new(),
-            descriptions: Descriptions::new("HEVC"),
+            descriptions: Descriptions::new("HEVC", colour_descriptions::SEQUENCE_PARAMETER_SETS),
         };
         descriptions.configure(configuration);
         descriptions
@@ -387,30 +387,13 @@ fn skip_short_term_reference_sets(bits: &mut Bits) -> Option<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::colour_descriptions::from_bits;
 
     /// The error of a set without colours and a set with BT.709 below.
     const MIXED: &str = "the sequence parameter sets of the HEVC stream describe the colours in two \
                          ways (narrow range and no colours, then narrow range, primaries 1, \
                          transfer function 1, matrix 1), and FFmpeg can give a frame the colour \
                          tags of another set than its own";
-
-    /// Packs bits written as ones and zeros, spaces left out, with the stop bit after them.
-    fn from_bits(bits: &str) -> Vec<u8> {
-        let mut bits: Vec<u8> = bits
-            .bytes()
-            .filter(|&bit| bit != b' ')
-            .map(|bit| bit - b'0')
-            .collect();
-        bits.push(1);
-        bits.chunks(8)
-            .map(|chunk| {
-                chunk
-                    .iter()
-                    .enumerate()
-                    .fold(0, |byte, (index, &bit)| byte | (bit << (7 - index)))
-            })
-            .collect()
-    }
 
     /// Decodes hex digits into bytes.
     fn bytes(hex: &str) -> Vec<u8> {
