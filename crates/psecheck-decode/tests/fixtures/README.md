@@ -159,6 +159,11 @@ names the image by its digest and the version of the FFmpeg package. It works in
    recording whose audio starts inside an audio frame. The tone comes from FFmpeg's `sine`
    source. `damaged-audio-and-video.ts` is the transport stream with the data of a video packet
    overwritten the same way.
+   `damaged-data-ffv1-at-frame-21.mkv` has fifty FFV1 frames, the nine of the source over and
+   over, with the data of the 21st damaged, 0.8 s in, for a time range that ends before it.
+   `unproven-theora-header-in-the-packets.ogv` is `theora.ogv` with a second Theora stream,
+   tagged BT.601 625-line, chained after it in the same Ogg file, so that FFmpeg hands the
+   second stream's headers to the decoder among the packets.
 
 ## What the tests do with them
 

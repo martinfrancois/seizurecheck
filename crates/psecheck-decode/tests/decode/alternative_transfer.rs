@@ -36,8 +36,8 @@ fn streams_with_the_message_in_some_parts_are_not_read() {
             "the alternative transfer characteristics messages of the HEVC stream state two \
              transfer functions (18, then 16)",
         ),
-        // FFmpeg's frame threads would give the frames of the packets without the message the
-        // transfer function of the sets or of the message, by the thread that decodes them.
+        // On one thread FFmpeg gives every frame of this stream HLG, but ADR 0197 still refuses
+        // it; issue 185 is about reading such a stream as HLG.
         (
             "unproven-h264-hlg-message-in-key-frames.mkv",
             "the H.264 stream has packets with an alternative transfer characteristics message \

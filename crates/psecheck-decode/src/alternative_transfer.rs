@@ -5,14 +5,17 @@
 //! FFmpeg gives the frames the transfer function of the last message its decoder read, to the
 //! end of the stream (`h264_init_ps` in `libavcodec/h264_slice.c`,
 //! `export_stream_params_from_sei` in `libavcodec/hevc/hevcdec.c`). Its HEVC decoder hands that
-//! message from one frame thread to the next. Its H.264 decoder does not, so each thread keeps
-//! the message of the last packet it decoded itself (`ff_h264_update_thread_context`).
+//! message from one frame thread to the next. Its H.264 decoder does not
+//! (`ff_h264_update_thread_context`), which is why ADR 0197 asks more of H.264.
 //!
 //! So a frame is read with the transfer function of a message that belongs to it only where the
 //! messages state one value and come with every packet of an H.264 stream, or with every picture
 //! that starts a coded video sequence of an HEVC stream. Any other stream with such a message gets
 //! no verdict. Why:
 //! `docs/adr/0197-a-stream-gets-a-verdict-on-its-alternative-transfer-function-only-where-every-part-carries-it.md`.
+//! psecheck decodes on one thread (`docs/adr/0200-the-decoder-runs-on-one-thread.md`), which
+//! keeps the message of an H.264 stream as the HEVC decoder does; issue 185 is about applying the
+//! rule of a coded video sequence to H.264 as well.
 
 use std::fmt;
 
@@ -27,8 +30,8 @@ const HIGHEST_NAMED: u8 = 18;
 /// Which pictures must come with a message once a stream has one.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Scope {
-    /// The pictures of every packet, as a frame thread of FFmpeg's H.264 decoder keeps the
-    /// message of the packets it decodes itself.
+    /// The pictures of every packet, which ADR 0197 asks of an H.264 stream. Issue 185 is about
+    /// asking it only of the pictures that start a coded video sequence, as of HEVC.
     Packet,
     /// Every picture that starts a coded video sequence, and every picture before the first
     /// message.

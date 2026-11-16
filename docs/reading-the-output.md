@@ -243,9 +243,10 @@ starts or ends after the end of the file, gets no verdict and exit code 2.
 
 ## How many threads the analysis takes
 
-psecheck analyses each frame on one thread per processor and decodes the next frames at the same
-time. `--threads N` holds the analysis to N threads, for example to leave the machine free for
-other work. The verdicts and the reports are the same for every N.
+psecheck decodes on one thread and analyses each frame on one thread per processor
+([ADR 0200](adr/0200-the-decoder-runs-on-one-thread.md)). `--threads N` holds the analysis to N
+threads, for example to leave the machine free for other work. The verdicts and the reports are
+the same for every N, in every run and on any number of processors.
 
 ## A file without errors is no proof that it is complete
 

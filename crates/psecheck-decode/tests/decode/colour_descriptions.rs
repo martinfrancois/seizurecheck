@@ -5,7 +5,7 @@
 //! `docs/adr/0192-a-stream-whose-parameter-sets-describe-the-colours-differently-is-not-read.md`
 //! and `docs/adr/0196-frames-of-other-codecs-get-a-verdict-only-where-their-headers-describe-the-colours-alike.md`.
 
-use crate::{frames, not_read, once};
+use crate::{error_of, frames, not_read, once};
 
 #[test]
 fn sets_that_describe_the_colours_differently_are_not_read() {
@@ -153,4 +153,17 @@ fn headers_that_describe_the_colours_alike_are_read() {
     ] {
         assert_eq!(frames(name, &once()).len(), 6, "{name}");
     }
+}
+
+#[test]
+fn a_theora_header_in_the_packets_is_not_read() {
+    // The second of two Theora streams chained in one Ogg file brings its headers as packets.
+    let name = "unproven-theora-header-in-the-packets.ogv";
+    assert_eq!(
+        not_read(name),
+        "the Theora stream has a header among the packets of its frames, and FFmpeg can give the \
+         frames after it the colour tags of the header before"
+    );
+    // The three frames of the first stream come before the refusal.
+    assert_eq!(error_of(name).0, 3);
 }

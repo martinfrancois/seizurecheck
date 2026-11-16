@@ -15,9 +15,8 @@
 //!
 //! The check needs a decoder that decodes each slice before it looks for the next start code,
 //! and each packet before it returns a picture. FFmpeg's does so unless it runs threads, and
-//! psecheck asks for frame threads only
-//! (`docs/adr/0083-decoders-run-bit-exact-with-frame-threads.md`), which this decoder lacks. So
-//! the start codes of every packet sent are compared before the next picture is handed on.
+//! psecheck decodes on one thread (`docs/adr/0200-the-decoder-runs-on-one-thread.md`). So the
+//! start codes of every packet sent are compared before the next picture is handed on.
 
 use std::collections::VecDeque;
 use std::ffi::CStr;

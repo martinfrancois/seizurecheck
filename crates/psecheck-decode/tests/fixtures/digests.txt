@@ -35,6 +35,7 @@ refused  damaged-cut-in-the-last-picture.m2v
 refused  damaged-cut-in-the-last-slice-before-a-sequence-end-code.m1v
 refused  damaged-cut-in-the-last-slice-before-a-sequence-end-code.m2v
 refused  damaged-data-apng.apng
+refused  damaged-data-ffv1-at-frame-21.mkv
 refused  damaged-data-ffv1.mkv
 refused  damaged-data-gif.gif
 refused  damaged-data-webp.webp
@@ -250,6 +251,7 @@ refused  unproven-slice-written-twice.m2v
 refused  unproven-start-code-cut-between-two-packets.mkv
 refused  unproven-start-code-in-the-data-of-a-slice.m2v
 refused  unproven-stream-starting-inside-a-sequence.m2v
+refused  unproven-theora-header-in-the-packets.ogv
 refused  unproven-transfer-message-after-none.hevc
 refused  unproven-two-frames-in-one-packet.mkv
 refused  unproven-user-data-and-a-sequence-end-code-at-the-end.m2v

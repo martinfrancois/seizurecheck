@@ -15,8 +15,8 @@ pub struct Position {
     /// count starts again, so it is always a frame of the file.
     pub frame: u64,
     /// The byte offset of the last packet read from the file when decoding stopped, when the
-    /// container knows it. A decoder works on several frames at once, so the damage is in this
-    /// packet or in one read shortly before it.
+    /// container knows it. A decoder can read a few packets ahead of the frame it hands out, so
+    /// the damage is in this packet or in one read shortly before it.
     pub byte: Option<u64>,
 }
 

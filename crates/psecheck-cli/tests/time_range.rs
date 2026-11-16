@@ -15,8 +15,8 @@ use std::path::{Path, PathBuf};
 use serde_json::Value;
 
 use support::{
-    BLACK, GREY, Picture, WHITE, alternating, json, psecheck, rule_set, scratch, stderr, stdout,
-    write_apng,
+    BLACK, GREY, Picture, WHITE, alternating, fixture, json, psecheck, rule_set, scratch, stderr,
+    stdout, write_apng,
 };
 
 /// Frames per second of the test video.
@@ -377,4 +377,20 @@ fn damage_after_the_time_range_does_not_take_the_verdict_away() {
 
     assert_eq!(whole.status.code(), Some(2), "{}", stderr(&whole));
     assert_eq!(range.status.code(), Some(0), "{}", stderr(&range));
+}
+
+#[test]
+fn damage_after_the_time_range_gets_the_same_verdict_in_every_run() {
+    // Fifty FFV1 frames at 25 per second, with the data of the 21st, 0.8 s in, damaged. The
+    // range and the margin after it end before that frame.
+    const RUNS: usize = 11;
+    let video = fixture("damaged-data-ffv1-at-frame-21.mkv");
+    let check = || psecheck([OsStr::new("--to"), OsStr::new("0.7"), video.as_os_str()]);
+    let first = check();
+    assert_eq!(first.status.code(), Some(1), "{}", stderr(&first));
+    for _ in 1..RUNS {
+        let again = check();
+        assert_eq!(again.status.code(), Some(1), "{}", stderr(&again));
+        assert_eq!(stdout(&again), stdout(&first));
+    }
 }

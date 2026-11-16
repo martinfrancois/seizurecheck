@@ -8,6 +8,10 @@ informed: [martinfrancois, Future maintainers and coding agents working on this 
 
 # Frames of other codecs get a verdict only where their headers describe the colours alike
 
+Narrowed by [ADR 0200](0200-the-decoder-runs-on-one-thread.md): the decoder runs on one thread,
+on which FFmpeg reads a Theora identification header among the packets, so psecheck refuses such
+a header as not read on every computer.
+
 ## Context and Problem Statement
 
 [ADR 0192](0192-a-stream-whose-parameter-sets-describe-the-colours-differently-is-not-read.md)

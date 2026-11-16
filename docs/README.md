@@ -205,7 +205,8 @@ The program:
 - [ADR 0033](adr/0033-no-telemetry.md): no telemetry
 - [ADR 0029](adr/0029-name-psecheck.md): the name
 - [ADR 0125](adr/0125-the-command-analyses-on-one-thread-per-processor-and-the-core-on-one.md): the
-  command analyses on one thread per processor, the core on one unless asked
+  command analyses on one thread per processor, the core on one unless asked; narrowed by
+  ADR 0200
 - [ADR 0128](adr/0128-commands-that-run-side-by-side-share-the-processors-equally.md): commands
   that run side by side share the processors equally
 - [ADR 0129](adr/0129-a-test-analysis-takes-its-memory-s-share-of-the-processors.md): a test
@@ -246,7 +247,7 @@ Platform, language and decoding:
   pixel shape and container cropping are not applied
 - [ADR 0082](adr/0082-the-video-stream-is-the-one-ffmpeg-picks.md): which video stream is decoded
 - [ADR 0083](adr/0083-decoders-run-bit-exact-with-frame-threads.md): bit-exact decoding with frame
-  threads, and the measured speed
+  threads, and the measured speed; narrowed by ADR 0200
 - [ADR 0084](adr/0084-the-wtfpl-of-the-ffmpeg-bindings-is-accepted.md): the licence of the FFmpeg
   bindings
 - [ADR 0085](adr/0085-a-frame-missing-from-an-h264-stream-is-found-by-its-frame-numbers.md): a
@@ -295,11 +296,13 @@ Platform, language and decoding:
 - [ADR 0196](adr/0196-frames-of-other-codecs-get-a-verdict-only-where-their-headers-describe-the-colours-alike.md):
   an AV1, MPEG-4 Part 2, PNG or Motion JPEG stream whose headers describe the colours in more
   than one way is not read, and the other codecs psecheck has files of take each frame's colours
-  from its own header
+  from its own header; narrowed by ADR 0200
 - [ADR 0197](adr/0197-a-stream-gets-a-verdict-on-its-alternative-transfer-function-only-where-every-part-carries-it.md):
   an H.264 or HEVC stream with an alternative transfer characteristics message is read with its
   transfer function only where every packet (H.264) or coded video sequence (HEVC) carries the
   same message
+- [ADR 0200](adr/0200-the-decoder-runs-on-one-thread.md): the decoder runs on one thread, so a
+  file gets the same outcome in every run and on any number of processors
 
 Evidence and publication:
 

@@ -5,8 +5,7 @@
 //! ```
 //!
 //! It decodes the whole file once and prints the frame count, the time and the frames per
-//! second. The numbers of one run are in
-//! `docs/adr/0083-decoders-run-bit-exact-with-frame-threads.md`.
+//! second. The numbers of one run are in `docs/adr/0200-the-decoder-runs-on-one-thread.md`.
 
 use std::env;
 use std::process::ExitCode;

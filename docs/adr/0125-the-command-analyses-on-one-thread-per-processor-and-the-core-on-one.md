@@ -8,6 +8,10 @@ informed: [martinfrancois, Future maintainers and coding agents working on this 
 
 # The command analyses on one thread per processor, and the core on one
 
+Narrowed by [ADR 0200](0200-the-decoder-runs-on-one-thread.md): the decoder has no frame threads
+of its own and runs on the command's decoding thread alone, so decoding and analysis together take
+one thread more than the analysis.
+
 ## Context and Problem Statement
 
 The work on a frame now splits over threads, with the same result on any number of them

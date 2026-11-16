@@ -144,9 +144,9 @@ to regenerate and what the licence is.
   that states a literal expected value.
 - A lossless fixture is compared sample for sample with rendered frames. The pinned SHA3-256
   digests cover every fixture and are how a platform that decodes differently is found.
-- A test of a damaged file asserts the kind of error and its message, and the frame count only
-  where the cause is found before decoding starts. The decoder works on several frames at once,
-  so the number of frames handed out before the error varies from run to run.
+- A new test of a damaged file asserts the kind of error, its message and the frames handed
+  out before it. The decoder runs on one thread, so all three are the same in every run
+  ([ADR 0200](../adr/0200-the-decoder-runs-on-one-thread.md)).
 - MPEG-1 and MPEG-2 video gets a verdict only inside the set of streams that `Syntax` in
   `crates/psecheck-decode/src/mpeg_video.rs` reads; every other stream is refused as not read or
   as damaged

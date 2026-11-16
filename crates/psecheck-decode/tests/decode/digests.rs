@@ -13,7 +13,7 @@ use psecheck_core::frame::Pixels;
 use psecheck_decode::VideoFile;
 use sha3::{Digest, Sha3_256};
 
-use crate::{fixture, once};
+use crate::{fixture, fixture_names, once};
 
 /// The file with one line per fixture: its digest or the word `refused`, then its name.
 fn pinned_path() -> PathBuf {
@@ -64,19 +64,7 @@ fn digest(name: &str) -> String {
 
 /// The digest of every file in the fixture directory, by name.
 fn actual() -> BTreeMap<String, String> {
-    let directory = fixture("");
-    let mut names: Vec<String> = fs::read_dir(&directory)
-        .expect("the fixture directory exists")
-        .map(|entry| {
-            entry
-                .expect("the fixture directory can be listed")
-                .file_name()
-                .into_string()
-                .expect("fixture names are UTF-8")
-        })
-        .collect();
-    names.sort();
-    names
+    fixture_names()
         .into_iter()
         .map(|name| {
             let digest = digest(&name);

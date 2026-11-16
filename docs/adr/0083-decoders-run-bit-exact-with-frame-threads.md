@@ -8,6 +8,10 @@ informed: [martinfrancois, Future maintainers and coding agents working on this 
 
 # Decoders run bit-exact with frame threads
 
+Narrowed by [ADR 0200](0200-the-decoder-runs-on-one-thread.md): the decoder runs on one thread,
+because with frame threads where damage was found depended on timing, and with a time range so
+did whether there was a verdict at all; the bit-exact flags and the plain inverse transform stay.
+
 ## Context and Problem Statement
 
 psecheck promises the same verdict on Linux, macOS and Windows, on x86-64 and ARM64. FFmpeg's

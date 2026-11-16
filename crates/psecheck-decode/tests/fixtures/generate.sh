@@ -176,6 +176,13 @@ encode theora.ogv yuv420p 64x32 3 -c:v libtheora -q:v 6 -f ogg                 #
 # without data: each repeats the frame before.
 encode theora-repeated-frames.ogv yuv420p 64x32 3 -vf loop=loop=2:size=1:start=0 \
   -c:v libtheora -q:v 6 -f ogg
+# Two Theora streams chained in one Ogg file: FFmpeg hands the headers of the second to the
+# decoder as packets.
+encode "$scratch/theora-bt601-625.ogv" yuv420p 64x32 3 -vf "$(tags tv bt470bg bt470bg bt470bg)" \
+  -c:v libtheora -q:v 6 -f ogg
+chained="$media/unproven-theora-header-in-the-packets.ogv"
+log "${chained##*/}"
+cat "$media/theora.ogv" "$scratch/theora-bt601-625.ogv" >"$chained"
 # Single pictures. psecheck analyses no still images, and the decoder hands each out as one
 # frame, so that its caller can tell.
 encode still.png rgb24 16x8 1 -c:v png -f image2 -update 1                     # png_pipe
@@ -373,6 +380,11 @@ for name in ffv1-420-8-bt601-625.mkv apng-rgb-8.apng gif-transparent.gif; do
   packet "$media/$name" 2
   flipped "$media/$name" $((offset + size / 2)) "damaged-data-${name%%-*}.${name##*.}"
 done
+# Fifty FFV1 frames, the nine of the source over and over, with the 21st damaged, 0.8 s in: a
+# range that ends before it reads none of it.
+encode "$scratch/ffv1-50-frames.mkv" yuv420p 16x8 50 -vf loop=loop=-1:size=9 "${ffv1[@]}"
+packet "$scratch/ffv1-50-frames.mkv" 20
+flipped "$scratch/ffv1-50-frames.mkv" $((offset + size / 2)) damaged-data-ffv1-at-frame-21.mkv
 # The ffprobe of this FFmpeg version cannot list the packets of an animated WebP file. The
 # offset is inside the second of its three frames.
 flipped "$media/webp-rgba.webp" 200 damaged-data-webp.webp

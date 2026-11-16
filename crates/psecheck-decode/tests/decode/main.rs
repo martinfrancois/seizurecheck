@@ -13,6 +13,7 @@ mod alternative_transfer;
 mod colour_descriptions;
 mod digests;
 mod end_codes;
+mod every_run;
 mod facts;
 mod images;
 mod lossless;
@@ -27,11 +28,30 @@ use std::path::PathBuf;
 use psecheck_core::frame::Frame;
 use psecheck_decode::{DecodeError, Options, VideoFile};
 
+/// The directory of the fixtures.
+fn media() -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/media")
+}
+
 /// The path of a fixture.
 fn fixture(name: &str) -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("tests/fixtures/media")
-        .join(name)
+    media().join(name)
+}
+
+/// The names of all fixtures, sorted.
+fn fixture_names() -> Vec<String> {
+    let mut names: Vec<String> = std::fs::read_dir(media())
+        .expect("the fixture directory exists")
+        .map(|entry| {
+            entry
+                .expect("the fixture directory can be listed")
+                .file_name()
+                .into_string()
+                .expect("fixture names are UTF-8")
+        })
+        .collect();
+    names.sort();
+    names
 }
 
 /// The options that read the frames of a file once, also when it is a looping image.
@@ -74,9 +94,17 @@ fn not_read(name: &str) -> String {
 
 /// The error that ends the decoding of a fixture, and how many frames came before it.
 fn error_of(name: &str) -> (usize, DecodeError) {
-    let mut video = match VideoFile::open(fixture(name)) {
+    match ending(name, &Options::default()) {
+        (decoded, Some(error)) => (decoded, error),
+        (_, None) => panic!("{name} decodes to its end without an error"),
+    }
+}
+
+/// How many frames a fixture decodes to, and the error that ends the decoding, if any.
+fn ending(name: &str, options: &Options) -> (usize, Option<DecodeError>) {
+    let mut video = match VideoFile::open_with(fixture(name), options) {
         Ok(video) => video,
-        Err(error) => return (0, error),
+        Err(error) => return (0, Some(error)),
     };
     let mut decoded = 0;
     loop {
@@ -87,9 +115,9 @@ fn error_of(name: &str) -> (usize, DecodeError) {
                     video.next().is_none(),
                     "{name} yields a frame after its error"
                 );
-                return (decoded, error);
+                return (decoded, Some(error));
             }
-            None => panic!("{name} decodes to its end without an error"),
+            None => return (decoded, None),
         }
     }
 }

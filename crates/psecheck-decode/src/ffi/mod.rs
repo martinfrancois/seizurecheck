@@ -79,7 +79,8 @@ pub(crate) const CONTAINERS: [&str; 23] = [
 ];
 
 /// Decoder options that make every platform produce the same samples from the same file. Why:
-/// `docs/adr/0083-decoders-run-bit-exact-with-frame-threads.md`.
+/// `docs/adr/0083-decoders-run-bit-exact-with-frame-threads.md`, as narrowed by
+/// `docs/adr/0200-the-decoder-runs-on-one-thread.md`.
 const DECODER_OPTIONS: [(&str, &str); 2] = [("idct", "simple"), ("flags", "+bitexact")];
 
 /// The option that says what a decoder checks, and fails on, while it decodes.
@@ -408,7 +409,8 @@ pub(crate) struct Source {
 
 /// How the packets of one codec are read beyond FFmpeg's own checks.
 enum PacketRule {
-    /// A Theora packet without data repeats the frame before.
+    /// A Theora packet without data repeats the frame before, and a header among the packets of
+    /// the frames is not read.
     Theora,
     /// The frame numbers of an H.264 stream show a frame that is missing, its sequence
     /// parameter sets must describe the colours alike, and its packets must all carry the same
@@ -766,7 +768,10 @@ impl Source {
                         PacketRule::Mjpeg(comments) => comments
                             .packet(packet.data().unwrap_or_default())
                             .map_err(|mixed| mixed.to_string()),
-                        PacketRule::Theora | PacketRule::Plain => Ok(()),
+                        PacketRule::Theora => {
+                            theora_frame_packet(packet.data().unwrap_or_default())
+                        }
+                        PacketRule::Plain => Ok(()),
                     };
                     if let Err(message) = colours {
                         return Err(self.not_read(message));
@@ -865,6 +870,24 @@ impl Source {
             premultiplied: alpha_mode == sys::AVAlphaMode::AVALPHA_MODE_PREMULTIPLIED as c_int,
         };
         Picture::new(frame, facts, layout).map_err(|message| self.fault(message))
+    }
+}
+
+/// Refuses a Theora header among the packets of the frames, as the second of two Theora streams
+/// chained in an Ogg file brings it. On one thread FFmpeg reads a new identification header there
+/// and keeps the colours of the header before where the new one states none
+/// (`vp3_decode_frame` and `theora_decode_header` in `libavcodec/vp3.c`). Why:
+/// `docs/adr/0200-the-decoder-runs-on-one-thread.md`.
+fn theora_frame_packet(data: &[u8]) -> Result<(), String> {
+    /// The first bit of a Theora packet, set in a header and clear in a frame.
+    const HEADER: u8 = 0x80;
+    match data.first() {
+        Some(first) if first & HEADER != 0 => Err("the Theora stream has a header among the \
+                                                   packets of its frames, and FFmpeg can give \
+                                                   the frames after it the colour tags of the \
+                                                   header before"
+            .to_owned()),
+        _ => Ok(()),
     }
 }
 
@@ -1000,11 +1023,20 @@ unsafe fn open_decoder(
         .map_err(unreadable)?
         .decoder();
     context.set_packet_time_base(stream.time_base());
-    // Frame threads decode several frames at once. 0 lets FFmpeg take one per processor.
+    // One thread, so that FFmpeg logs damage while it decodes the packet the damage is in, never
+    // on a thread of its own at a time of its own. Why:
+    // `docs/adr/0200-the-decoder-runs-on-one-thread.md`.
     context.set_threading(codec::threading::Config {
-        kind: codec::threading::Type::Frame,
-        count: 0,
+        kind: codec::threading::Type::None,
+        count: 1,
     });
+    // FFmpeg's VVC decoder keeps one frame in decoding per processor, up to 16, whatever the
+    // thread count (`vvc_decode_init` in `libavcodec/vvc/dec.c`). Without low delay, which keeps
+    // one, the frame a refusal names, and whether a time range gets a verdict, depend on the number
+    // of processors. Why: `docs/adr/0200-the-decoder-runs-on-one-thread.md`.
+    if codec_id == codec::Id::VVC {
+        context.set_flags(codec::Flags::LOW_DELAY);
+    }
     // SAFETY: the context is valid and not open yet. `opaque` is the caller's field, which
     // FFmpeg only copies to the contexts of its worker threads. The caller keeps the sink where
     // it is for as long as the decoder lives.
