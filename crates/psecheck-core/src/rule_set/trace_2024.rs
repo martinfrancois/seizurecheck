@@ -92,6 +92,8 @@ pub const TRACE_2024: RuleSet = RuleSet {
     // "Reference luminance": SDR television is measured with the BT.1886
     // EOTF, with white at 200 cd/m2 and black at 0.
     sdr_video_display: SdrVideoDisplay::Bt1886,
+    // The text sets no level of light for its numbers for HDR content.
+    hdr_numbers_above_cd_m2: None,
     luminance_flash: FlashRule {
         clause: "main provision, luminance transitions",
         // The reference luminance is relative luminance 1.0 for sRGB and

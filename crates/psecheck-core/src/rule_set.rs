@@ -563,13 +563,35 @@ pub struct FlashRule {
     pub area: AreaLimit,
 }
 
-impl FlashRule {
-    /// The critical difference for content with this transfer function.
+/// Which of a rule set's two sets of numbers a verdict is measured with.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Numbers {
+    /// The numbers for SDR content.
+    Sdr,
+    /// The numbers for HDR content, which PQ and HLG content gets.
+    Hdr,
+}
+
+impl Numbers {
+    /// The numbers content with this transfer function gets, unless a rule
+    /// set holds PQ and HLG content to its numbers for SDR content while the
+    /// content stays dim, see [`RuleSet::hdr_numbers_above_cd_m2`].
     #[must_use]
-    pub const fn critical_difference_for(&self, transfer: Transfer) -> CriticalDifference {
+    pub const fn of(transfer: Transfer) -> Self {
         match transfer {
-            Transfer::Srgb | Transfer::SdrVideo => self.critical_difference,
-            Transfer::Pq | Transfer::Hlg => self.hdr_critical_difference,
+            Transfer::Srgb | Transfer::SdrVideo => Self::Sdr,
+            Transfer::Pq | Transfer::Hlg => Self::Hdr,
+        }
+    }
+}
+
+impl FlashRule {
+    /// The critical difference of these numbers.
+    #[must_use]
+    pub const fn critical_difference_for(&self, numbers: Numbers) -> CriticalDifference {
+        match numbers {
+            Numbers::Sdr => self.critical_difference,
+            Numbers::Hdr => self.hdr_critical_difference,
         }
     }
 
@@ -632,19 +654,18 @@ impl RelaxedTier {
         self.flash_limit * TRANSITIONS_PER_FLASH
     }
 
-    /// The strength limit for content with this transfer function.
+    /// The strength limit of these numbers.
     #[must_use]
-    pub const fn strength_for(&self, transfer: Transfer) -> StrengthLimit {
-        strength_for(transfer, self.strength, self.hdr_strength)
+    pub const fn strength_for(&self, numbers: Numbers) -> StrengthLimit {
+        strength_for(numbers, self.strength, self.hdr_strength)
     }
 }
 
-/// The one of two strength limits that applies to content with this
-/// transfer function.
-const fn strength_for(transfer: Transfer, sdr: StrengthLimit, hdr: StrengthLimit) -> StrengthLimit {
-    match transfer {
-        Transfer::Srgb | Transfer::SdrVideo => sdr,
-        Transfer::Pq | Transfer::Hlg => hdr,
+/// The one of two strength limits that belongs to `numbers`.
+const fn strength_for(numbers: Numbers, sdr: StrengthLimit, hdr: StrengthLimit) -> StrengthLimit {
+    match numbers {
+        Numbers::Sdr => sdr,
+        Numbers::Hdr => hdr,
     }
 }
 
@@ -674,10 +695,10 @@ pub struct SceneChangeRule {
 }
 
 impl SceneChangeRule {
-    /// The strength limit for content with this transfer function.
+    /// The strength limit of these numbers.
     #[must_use]
-    pub const fn strength_for(&self, transfer: Transfer) -> StrengthLimit {
-        strength_for(transfer, self.strength, self.hdr_strength)
+    pub const fn strength_for(&self, numbers: Numbers) -> StrengthLimit {
+        strength_for(numbers, self.strength, self.hdr_strength)
     }
 }
 
@@ -817,6 +838,12 @@ pub struct RuleSet {
     pub analysis_version: u32,
     /// The display the rule set assumes for SDR video.
     pub sdr_video_display: SdrVideoDisplay,
+    /// The light in cd/m2 that some pixel of PQ or HLG content must go above,
+    /// in a frame the analysis measures, for the rule set to measure the
+    /// content with its numbers for HDR content. Content whose every pixel
+    /// stays at or below it is measured with the numbers for SDR content.
+    /// `None` when all PQ and HLG content gets the numbers for HDR content.
+    pub hdr_numbers_above_cd_m2: Option<u32>,
     /// The limits for luminance flashes.
     pub luminance_flash: FlashRule,
     /// What red flashes have of their own. Their other limits are those of

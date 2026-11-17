@@ -710,8 +710,12 @@ limit.
   and note 1 sets the SDR peak to 200 cd/m2, of which they are 10% and 20%. Harding FPA reads 20%
   as 20 IRE of the signal. The guideline's own numbers come first (ADR 0008).
 - SDR has no darker-state condition. The SDR text states none. The HDR reading adds one.
-- HDR content is content with a PQ or HLG transfer function. The text says content with
-  regions above 200 cd/m2, and an SDR signal can't exceed its 200 cd/m2 peak.
+- The reading for HDR content applies to content with a PQ or HLG transfer function and a pixel
+  above 200 cd/m2 in some frame analysed. The text says content with regions above 200 cd/m2,
+  and an SDR signal can't exceed its 200 cd/m2 peak. PQ and HLG content that stays at or below
+  200 cd/m2 gets the SDR column. The analysis learns the brightest pixel only at the end, so it
+  measures such content with both columns and keeps the one the brightest pixel picks
+  ([ADR 0211](../adr/0211-nhk-jba-holds-pq-and-hlg-content-up-to-200-cd-m2-to-the-sdr-numbers.md)).
 - Rule 1 verdict. With `A(n)` the share of the frame whose pixels count `n` or more runs of
   luminance transitions in the last second:
 

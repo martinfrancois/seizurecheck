@@ -11,11 +11,12 @@ use psecheck_core::rule_set::{
     RuleSetId, TRACE_2024, WCAG_2_3_1,
 };
 use psecheck_core::viewing_condition::ViewingCondition;
-use psecheck_testgen::ColourEncoding;
+use psecheck_testgen::{ColourEncoding, VideoDefinition};
 
 use super::{GENTLE_BRIGHT, GENTLE_DARK, THIRTY, result, video};
 use crate::support::{
-    BLACK, RED, Video, WHITE, WITHOUT_A_TIER, format_of, grey, interpretation_ids, toggling,
+    BLACK, RED, Video, WHITE, WITHOUT_A_TIER, colour_of, format_of, grey, interpretation_ids,
+    rendered, toggling,
 };
 
 fn frame_at(frame: u64) -> FrameTime {
@@ -314,15 +315,27 @@ fn the_rule_set_names_its_edition_and_analysis_version() {
 /// transitions and for red transitions: photometry, detection and counting,
 /// then red detection and red counting.
 pub fn stage_counts(rule_sets: &[RuleSet], video: &Video) -> [usize; 5] {
-    let frame = video
-        .definition()
+    stage_counts_after(rule_sets, &video.definition(), 0)
+}
+
+/// The same after the first `frames` frames of `definition` are pushed.
+pub fn stage_counts_after(
+    rule_sets: &[RuleSet],
+    definition: &VideoDefinition,
+    frames: usize,
+) -> [usize; 5] {
+    let first = definition
         .frames()
         .expect("a definition that renders")
         .next()
         .expect("one frame");
-    let stages = Analyzer::new(rule_sets, ViewingCondition::Default, format_of(&frame))
-        .expect("a format with pixels")
-        .stages();
+    let mut analyzer = Analyzer::new(rule_sets, ViewingCondition::Default, format_of(&first))
+        .expect("a format with pixels");
+    let colour = colour_of(definition.colour_encoding);
+    for frame in rendered(definition, colour).take(frames) {
+        analyzer.push(&frame).expect("frames in order");
+    }
+    let stages = analyzer.stages();
     [
         stages.luminance,
         stages.detection,

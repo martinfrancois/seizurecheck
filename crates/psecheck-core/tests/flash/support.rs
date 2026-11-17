@@ -11,8 +11,8 @@ use psecheck_core::colour::{ColourDescription, Matrix, Primaries, Range, Transfe
 use psecheck_core::frame::{BitDepth, FieldOrder, Frame, FrameFormat, Pixels, TimeBase, Timestamp};
 use psecheck_core::photometry::PhotometricModel;
 use psecheck_core::rule_set::{
-    FlashKind, ISO_9241_391, ITU_R_BT1702_3, OFCOM_ANNEX_1, RULE_SETS, RuleSet, TRACE_2024,
-    WCAG_2_3_1,
+    FlashKind, ISO_9241_391, ITU_R_BT1702_3, Numbers, OFCOM_ANNEX_1, RULE_SETS, RuleSet,
+    TRACE_2024, WCAG_2_3_1,
 };
 use psecheck_core::viewing_condition::ViewingCondition;
 use psecheck_testgen::{
@@ -377,7 +377,7 @@ pub fn analyse_as(
 }
 
 /// The frames of `definition`, tagged with `colour`.
-fn rendered(
+pub fn rendered(
     definition: &VideoDefinition,
     colour: ColourDescription,
 ) -> impl Iterator<Item = Frame> {
@@ -455,10 +455,19 @@ fn pattern_detectors(format: &FrameFormat, rule_sets: &[RuleSet]) -> usize {
     let transfer = format.colour.transfer;
     let mut detectors = Vec::new();
     for rule_set in rule_sets {
-        if let Some(pattern) = rule_set.pattern {
+        // A rule set that holds dim PQ and HLG content to its numbers for SDR
+        // content measures such content with both.
+        let numbers = match (Numbers::of(transfer), rule_set.hdr_numbers_above_cd_m2) {
+            (Numbers::Hdr, Some(_)) => vec![Numbers::Hdr, Numbers::Sdr],
+            (numbers, _) => vec![numbers],
+        };
+        let Some(pattern) = rule_set.pattern else {
+            continue;
+        };
+        for numbers in numbers {
             let detector = (
                 PhotometricModel::for_content(transfer, rule_set.sdr_video_display),
-                rule_set.luminance_flash.critical_difference_for(transfer),
+                rule_set.luminance_flash.critical_difference_for(numbers),
                 pattern.stationary_pairs.min(pattern.changing_pairs),
                 pattern.checkerboards_exempt,
                 pattern.time_on_screen,

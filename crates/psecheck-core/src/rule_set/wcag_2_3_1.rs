@@ -103,6 +103,8 @@ pub const WCAG_2_3_1: RuleSet = RuleSet {
     // The Understanding page for 2.3.1 sends content outside sRGB to the
     // limits of ITU-R BT.1702, whose Annex 2 Table 1 uses BT.1886.
     sdr_video_display: SdrVideoDisplay::Bt1886,
+    // The text sets no level of light for its numbers for HDR content.
+    hdr_numbers_above_cd_m2: None,
     luminance_flash: FlashRule {
         clause: "general flash and red flash thresholds",
         // Relative luminance 1.0 is the white of the SDR screen, so the

@@ -39,11 +39,11 @@ use crate::frame::{Frame, FrameError, FrameFormat, Timestamp};
 use crate::pattern::{
     Band, DetectorKey, PatternDetector, PatternResult, PatternRuleState, Staging, Timeline,
 };
-use crate::photometry::{Photometer, PhotometricModel};
+use crate::photometry::{LUMINANCE_UNITS_PER_CD_M2, Photometer, PhotometricModel};
 use crate::rule_set::{
     Admission, AreaLimit, AreaTest, COUNTING_WINDOW, ChromaticityDistance, CriticalDifference,
     ExtendedFlashing, Findings, FlashKind, FlashRule, Interpretation, Interval, Lenient,
-    LenientReading, MOTION_COUNTS_AS_FLASHING, PatternRule, Readings, Region, RelaxedTier,
+    LenientReading, MOTION_COUNTS_AS_FLASHING, Numbers, PatternRule, Readings, Region, RelaxedTier,
     ReliedOn, RuleSet, RuleSetId, SceneChangeRule, StrengthLimit,
 };
 use crate::time_range::{Limits, Margins, Place, TimeRange};
@@ -348,6 +348,11 @@ pub struct RuleSetResult {
     /// content's transfer function and the rule set's display for SDR video
     /// decide it.
     pub photometric_model: PhotometricModel,
+    /// The rule set's numbers the verdict measured the video with: those
+    /// for HDR content on PQ and HLG content, unless the rule set holds
+    /// content that stays at or below a level of light to those for SDR
+    /// content, see [`RuleSet::hdr_numbers_above_cd_m2`].
+    pub numbers: Numbers,
     /// The interpretations this verdict relied on.
     pub interpretations: Vec<Interpretation>,
     /// The window the area limit was measured in, in pixels of the frame,
@@ -544,6 +549,17 @@ struct PhotometryStage {
     photometer: Photometer,
     luminance: History<u32>,
     saturated_red: History<bool>,
+    /// The levels of light a rule set asks about: whether some pixel went
+    /// above them.
+    levels: Vec<Level>,
+}
+
+/// Whether some pixel of the frames measured so far went above a luminance.
+#[derive(Clone, Copy, Debug)]
+struct Level {
+    /// The luminance, in units of 1/65,536 cd/m2.
+    luminance: u32,
+    exceeded: bool,
 }
 
 impl PhotometryStage {
@@ -570,6 +586,33 @@ impl PhotometryStage {
                 }
             },
         );
+    }
+
+    /// Asks whether some pixel goes above `luminance`.
+    fn watch(&mut self, luminance: u32) {
+        if !self.levels.iter().any(|level| level.luminance == luminance) {
+            self.levels.push(Level {
+                luminance,
+                exceeded: false,
+            });
+        }
+    }
+
+    /// Notes the levels that a pixel of the newest frame goes above. A level
+    /// once exceeded needs no more looking at.
+    fn note_levels(&mut self) {
+        let now = self.luminance.now();
+        for level in self.levels.iter_mut().filter(|level| !level.exceeded) {
+            level.exceeded = now.iter().any(|&luminance| luminance > level.luminance);
+        }
+    }
+
+    /// Whether some pixel went above `luminance`, which [`Self::watch`] asked
+    /// about.
+    fn exceeded(&self, luminance: u32) -> bool {
+        self.levels
+            .iter()
+            .any(|level| level.luminance == luminance && level.exceeded)
     }
 }
 
@@ -1584,8 +1627,16 @@ impl SceneState {
 #[derive(Debug)]
 struct RuleState {
     rule_set: RuleSet,
+    /// The place of the rule set in the selection, which orders the results.
+    selection: usize,
     /// The photometric model its verdict is measured with.
     photometric_model: PhotometricModel,
+    /// The rule set's numbers it measures with.
+    numbers: Numbers,
+    /// The level of light that decides between this state and the one of
+    /// the same rule set with its other numbers, when the rule set has one
+    /// for the content.
+    decided_by: Option<DecidingLevel>,
     /// The index of the detection stage of its luminance transitions.
     detection: usize,
     /// The index of the detection stage of its red transitions.
@@ -1608,6 +1659,16 @@ struct RuleState {
     evaluated: Vec<LenientReading>,
 }
 
+/// A level of light that decides which numbers a rule set's verdict is
+/// measured with, see [`RuleSet::hdr_numbers_above_cd_m2`].
+#[derive(Clone, Copy, Debug)]
+struct DecidingLevel {
+    /// The index of the photometry stage that watches it.
+    photometry: usize,
+    /// In units of 1/65,536 cd/m2.
+    luminance: u32,
+}
+
 /// A flash area that breaks a rule set's limits at one frame.
 #[derive(Clone, Copy, Debug)]
 struct OverTheLimit {
@@ -1617,6 +1678,25 @@ struct OverTheLimit {
 }
 
 impl RuleState {
+    /// Whether the rule set's result comes from this state once the video
+    /// has ended: always, unless a level of light decides between it and the
+    /// state with the other numbers.
+    fn gives_the_result(&self, photometries: &[PhotometryStage]) -> bool {
+        self.decided_by.is_none_or(|level| {
+            let exceeded = photometries[level.photometry].exceeded(level.luminance);
+            exceeded == (self.numbers == Numbers::Hdr)
+        })
+    }
+
+    /// Whether the state can no longer give the result, whatever frames
+    /// follow: it measures with the numbers for SDR content, and a pixel
+    /// already went above its level.
+    fn ruled_out(&self, photometries: &[PhotometryStage]) -> bool {
+        self.decided_by.is_some_and(|level| {
+            self.numbers == Numbers::Sdr && photometries[level.photometry].exceeded(level.luminance)
+        })
+    }
+
     /// The pixels of the region the area limit is a share of.
     fn region_pixels(&self, frame_pixels: u64) -> u64 {
         self.window.map_or(frame_pixels, Window::pixels)
@@ -1873,6 +1953,20 @@ pub struct Analyzer {
     gate: Gate,
     /// The staging plane the pattern detectors share.
     pattern_staging: Staging,
+    /// The lengths of the lists of states and stages before the states that
+    /// measure HDR content with the numbers for SDR content, while there are
+    /// such states.
+    before_sdr_numbers: Option<Lengths>,
+}
+
+/// How many rule states and stages of each kind an analysis has.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Lengths {
+    rules: usize,
+    detections: usize,
+    red_detections: usize,
+    countings: usize,
+    patterns: usize,
 }
 
 /// What [`Analyzer::offer`] did with a frame.
@@ -1946,29 +2040,73 @@ impl Analyzer {
             limits: None,
             gate: Gate::EVERY_FRAME,
             pattern_staging: Staging::default(),
+            before_sdr_numbers: None,
         };
         // The band and the tile depend on the frame's size and the viewing
         // condition only, so one serves every detector.
         let band = Band::new(viewing_condition, format.width, format.height);
-        for rule_set in rule_sets {
-            analyzer.add_rule_set(rule_set, band, pixels);
+        let numbers = Numbers::of(format.colour.transfer);
+        let mut held_to_sdr_numbers = Vec::new();
+        for (selection, rule_set) in rule_sets.iter().enumerate() {
+            let level = match (numbers, rule_set.hdr_numbers_above_cd_m2) {
+                // A level above what 32 bits hold is above every luminance: saturating keeps
+                // it so.
+                (Numbers::Hdr, Some(level)) => {
+                    Some(level.saturating_mul(LUMINANCE_UNITS_PER_CD_M2))
+                }
+                _ => None,
+            };
+            analyzer.add_rule_set(rule_set, selection, numbers, level, band, pixels);
+            if let Some(level) = level {
+                held_to_sdr_numbers.push((selection, rule_set, level));
+            }
+        }
+        // Which numbers apply is known only once a pixel goes above the level or the video
+        // ends, so such a rule set is also measured with its numbers for SDR content, see
+        // docs/adr/0211-nhk-jba-holds-pq-and-hlg-content-up-to-200-cd-m2-to-the-sdr-numbers.md
+        // Those states come last, and so do the stages only they read: once every level is
+        // exceeded, they go by shortening each list to its length here.
+        if !held_to_sdr_numbers.is_empty() {
+            analyzer.before_sdr_numbers = Some(analyzer.lengths());
+        }
+        for (selection, rule_set, level) in held_to_sdr_numbers {
+            analyzer.add_rule_set(rule_set, selection, Numbers::Sdr, Some(level), band, pixels);
         }
         analyzer.stand_in_for_merging_stages();
         Ok(analyzer)
     }
 
-    /// Adds `rule_set` with the stages it reads, sharing those another rule
-    /// set added before asked for. `band` serves every pattern detector.
-    fn add_rule_set(&mut self, rule_set: &RuleSet, band: Band, pixels: usize) {
+    /// Adds `rule_set`, the one at `selection` in the rule sets selected,
+    /// measured with `numbers`, with the stages it reads, sharing those
+    /// another rule set added before asked for. `level`, in
+    /// units of 1/65,536 cd/m2, decides between this state and the one with
+    /// the other numbers, when the rule set has one for the content. `band`
+    /// serves every pattern detector.
+    fn add_rule_set(
+        &mut self,
+        rule_set: &RuleSet,
+        selection: usize,
+        numbers: Numbers,
+        level: Option<u32>,
+        band: Band,
+        pixels: usize,
+    ) {
         let transfer = self.format.colour.transfer;
         let model = PhotometricModel::for_content(transfer, rule_set.sdr_video_display);
         let photometry = self.photometry_stage(model, pixels);
+        let decided_by = level.map(|luminance| {
+            self.photometries[photometry].watch(luminance);
+            DecidingLevel {
+                photometry,
+                luminance,
+            }
+        });
         // A red flash is counted within the limits of the luminance
         // flash, see
         // docs/adr/0068-a-red-flash-rule-holds-what-differs-from-the-luminance-rule.md
         let rule = &rule_set.luminance_flash;
         let red_rule = &rule_set.red_flash;
-        let critical_difference = rule.critical_difference_for(transfer);
+        let critical_difference = rule.critical_difference_for(numbers);
         let detection = self.detection_stage(photometry, critical_difference, rule.lookback);
         // A relaxed tier and scene changes ask how strong a transition
         // is.
@@ -2014,18 +2152,21 @@ impl Analyzer {
         let region = window.map_or(frame_pixels(self.frame), Window::pixels);
         self.rules.push(RuleState {
             rule_set: *rule_set,
+            selection,
             photometric_model: model,
+            numbers,
+            decided_by,
             detection,
             red_detection,
             window,
             kinds,
             tier: rule_set.relaxed_tier.map(|tier| {
-                let strength = tier.strength_for(transfer);
+                let strength = tier.strength_for(numbers);
                 TierState::new(tier, strength, pixels, evaluated.clone())
             }),
             scene: rule_set.scene_change.map(|rule| SceneState {
                 rule,
-                changes: SceneChanges::new(rule, rule.strength_for(transfer)),
+                changes: SceneChanges::new(rule, rule.strength_for(numbers)),
                 spans: Spans::default(),
                 largest: 0,
             }),
@@ -2056,6 +2197,39 @@ impl Analyzer {
         Ok(self)
     }
 
+    /// How many rule states and stages of each kind the analysis has.
+    fn lengths(&self) -> Lengths {
+        Lengths {
+            rules: self.rules.len(),
+            detections: self.detections.len(),
+            red_detections: self.red_detections.len(),
+            countings: self.countings.len(),
+            patterns: self.patterns.len(),
+        }
+    }
+
+    /// Drops the states that measure HDR content with the numbers for SDR
+    /// content, and the stages only they read, once some pixel went above
+    /// the level of each of them: no such state can give a result any more.
+    fn drop_the_sdr_numbers_once_exceeded(&mut self) {
+        let Some(before) = self.before_sdr_numbers else {
+            return;
+        };
+        let photometries = &self.photometries;
+        if !self.rules[before.rules..]
+            .iter()
+            .all(|rule| rule.ruled_out(photometries))
+        {
+            return;
+        }
+        self.rules.truncate(before.rules);
+        self.detections.truncate(before.detections);
+        self.red_detections.truncate(before.red_detections);
+        self.countings.truncate(before.countings);
+        self.patterns.truncate(before.patterns);
+        self.before_sdr_numbers = None;
+    }
+
     /// The index of the photometry stage for `model`, added when no rule set
     /// before asked for it.
     fn photometry_stage(&mut self, model: PhotometricModel, pixels: usize) -> usize {
@@ -2077,6 +2251,7 @@ impl Analyzer {
             ),
             luminance: History::new(pixels),
             saturated_red: History::new(pixels),
+            levels: Vec::new(),
         });
         self.photometries.len() - 1
     }
@@ -2255,10 +2430,19 @@ impl Analyzer {
     /// stage is set up, so that it does not depend on the order of the rule
     /// sets.
     fn stand_in_for_merging_stages(&mut self) {
+        let kept = self
+            .before_sdr_numbers
+            .map_or(self.countings.len(), |before| before.countings);
         for index in 0..self.countings.len() {
             let merging = &self.countings[index];
-            let stand_in = self
-                .countings
+            // A stage that stays when the states with the numbers for SDR
+            // content go never counts through one that goes with them.
+            let candidates = if index < kept {
+                &self.countings[..kept]
+            } else {
+                &self.countings[..]
+            };
+            let stand_in = candidates
                 .iter()
                 .position(|stage| stage.can_stand_in_for(merging));
             self.countings[index].stand_in = stand_in;
@@ -2428,6 +2612,7 @@ impl Analyzer {
 
         let keep_from = self.oldest_frame_reached();
         self.measure(frame, number, keep_from);
+        self.drop_the_sdr_numbers_once_exceeded();
         self.detect_transitions();
         let at = FrameTime {
             frame: position,
@@ -2476,6 +2661,7 @@ impl Analyzer {
         let code_values = self.code_values.now();
         for stage in &mut self.photometries {
             stage.measure(code_values, &self.bands);
+            stage.note_levels();
         }
     }
 
@@ -2857,8 +3043,12 @@ impl Analyzer {
         let transfer = self.format.colour.transfer;
         let viewing_condition = self.viewing_condition;
         let boxes = self.boxes;
-        let results = self
-            .rules
+        let photometries = &self.photometries;
+        let mut rules = self.rules;
+        rules.retain(|rule| rule.gives_the_result(photometries));
+        // A state with the numbers for SDR content comes after every other.
+        rules.sort_by_key(|rule| rule.selection);
+        let results = rules
             .into_iter()
             .map(|rule| {
                 let stages = || {
@@ -2868,6 +3058,7 @@ impl Analyzer {
                 };
                 let mut seen = Seen {
                     transfer,
+                    numbers: rule.numbers,
                     merged: stages().any(|stage| stage.counter.has_merged()),
                     red_against_black: red_detections[rule.red_detection].against_black,
                     viewing_condition,
@@ -2917,6 +3108,7 @@ impl Analyzer {
                     warnings,
                     pattern,
                     photometric_model: rule.photometric_model,
+                    numbers: rule.numbers,
                     interpretations,
                     window: rule.window,
                 }
@@ -3071,6 +3263,8 @@ fn oldest_frame_compared(clock: &Clock, lookback: Interval) -> FrameNumber {
 )]
 struct Seen {
     transfer: Transfer,
+    /// The rule set's numbers the verdict is measured with.
+    numbers: Numbers,
     /// Whether fast flashes merged at some pixel.
     merged: bool,
     /// Whether some pixel changed between a saturated red and black.
@@ -3114,6 +3308,8 @@ impl ReliedOn {
             Self::PqContent => seen.transfer == Transfer::Pq,
             Self::HlgContent => seen.transfer == Transfer::Hlg,
             Self::HdrContent => matches!(seen.transfer, Transfer::Pq | Transfer::Hlg),
+            Self::SdrNumbers => seen.numbers == Numbers::Sdr,
+            Self::HdrNumbers => seen.numbers == Numbers::Hdr,
             Self::FastFlashesMerged => seen.merged,
             Self::RedAgainstBlack => seen.red_against_black,
             Self::DefaultViewingCondition => !seen.viewing_condition.is_stated(),

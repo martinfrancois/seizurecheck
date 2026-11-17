@@ -8,6 +8,10 @@ informed: [martinfrancois, Future maintainers and coding agents working on this 
 
 # Read the NHK/JBA limits in cd/m2, with a relaxed tier and scene changes at 80% of the frame
 
+Narrowed by [ADR 0211](0211-nhk-jba-holds-pq-and-hlg-content-up-to-200-cd-m2-to-the-sdr-numbers.md):
+PQ and HLG content gets the reading for HDR content only once a pixel goes above 200 cd/m2, and
+the numbers for SDR content while every pixel stays at or below it.
+
 ## Context and Problem Statement
 
 The NHK/JBA guideline, revised on 1 April 2020, is short. Rule 1 asks to avoid more than 3 flashes

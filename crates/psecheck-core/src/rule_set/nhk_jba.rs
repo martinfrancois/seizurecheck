@@ -146,10 +146,15 @@ pub const NHK_JBA_2020: RuleSet = RuleSet {
     standard: "NHK/JBA guideline",
     edition: "revision of 1 April 2020",
     provisional: false,
-    analysis_version: 18,
+    analysis_version: 19,
     // Note 1 sets the nominal peaks of ITU-R BT.1702, whose Annex 2 gives
     // SDR screen luminance through BT.1886.
     sdr_video_display: SdrVideoDisplay::Bt1886,
+    // Rules 1 (2) and (3) give their reading for HDR content for HDR video
+    // with bright regions above 200 cd/m2, the peak of an SDR signal in note
+    // 1. A file that never goes above it gets the numbers for SDR content, see
+    // docs/adr/0211-nhk-jba-holds-pq-and-hlg-content-up-to-200-cd-m2-to-the-sdr-numbers.md
+    hdr_numbers_above_cd_m2: Some(SDR_PEAK_CD_M2),
     luminance_flash: FlashRule {
         clause: "rule 1 (2)",
         critical_difference: CriticalDifference {

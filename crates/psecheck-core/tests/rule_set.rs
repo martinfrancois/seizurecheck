@@ -11,7 +11,7 @@ use psecheck_core::photometry::{
 use psecheck_core::rule_set::{
     Admission, AreaLimit, AreaTest, BalanceLimit, COUNTING_WINDOW, ChromaticityDistance,
     Comparison, FinePatternTest, ISO_9241_391, ITU_R_BT1702_3, Interval, Lenient,
-    MichelsonContrast, NHK_JBA_2020, OFCOM_ANNEX_1, RULE_SETS, Region, RuleSet, RuleSetId,
+    MichelsonContrast, NHK_JBA_2020, Numbers, OFCOM_ANNEX_1, RULE_SETS, Region, RuleSet, RuleSetId,
     ShareOfTheDarkerState, Stage, StrengthLimit, TRACE_2024, TRANSITION_LOOKBACK, VisualAngle,
     WCAG_2_3_1,
 };
@@ -150,14 +150,16 @@ fn only_iso_9241_391_is_provisional() {
 /// four with a pattern rule raised it again when an edge move began to count
 /// where the edge arrives, again when a chain began to take a stripe that the
 /// side of a pattern cuts, and again when a tile began to turn over the window.
+/// NHK/JBA raised it once more when PQ and HLG content that stays at or below
+/// 200 cd/m2 began to get the numbers for SDR content.
 #[test]
-fn the_broadcast_rule_sets_are_at_analysis_version_20_nhk_jba_at_18_and_the_others_at_9() {
+fn the_broadcast_rule_sets_are_at_analysis_version_20_nhk_jba_at_19_and_the_others_at_9() {
     for rule_set in BROADCAST {
         assert_eq!(rule_set.analysis_version, 20, "{}", rule_set.standard);
     }
     assert_eq!(WCAG_2_3_1.analysis_version, 9);
     assert_eq!(TRACE_2024.analysis_version, 9);
-    assert_eq!(NHK_JBA_2020.analysis_version, 18);
+    assert_eq!(NHK_JBA_2020.analysis_version, 19);
 }
 
 #[test]
@@ -641,7 +643,7 @@ fn the_content_picks_the_critical_difference() {
         let rule = rule_set.luminance_flash;
         for transfer in [Transfer::Srgb, Transfer::SdrVideo] {
             assert_eq!(
-                rule.critical_difference_for(transfer),
+                rule.critical_difference_for(Numbers::of(transfer)),
                 rule.critical_difference,
                 "{} {transfer}",
                 rule_set.standard
@@ -649,7 +651,7 @@ fn the_content_picks_the_critical_difference() {
         }
         for transfer in [Transfer::Pq, Transfer::Hlg] {
             assert_eq!(
-                rule.critical_difference_for(transfer),
+                rule.critical_difference_for(Numbers::of(transfer)),
                 rule.hdr_critical_difference,
                 "{} {transfer}",
                 rule_set.standard
@@ -829,17 +831,25 @@ fn the_content_picks_the_strength_limit() {
     let tier = NHK_JBA_2020.relaxed_tier.expect("a relaxed tier");
     let scene_change = NHK_JBA_2020.scene_change.expect("a rule for scene changes");
     for transfer in [Transfer::Srgb, Transfer::SdrVideo] {
-        assert_eq!(tier.strength_for(transfer), tier.strength, "{transfer}");
         assert_eq!(
-            scene_change.strength_for(transfer),
+            tier.strength_for(Numbers::of(transfer)),
+            tier.strength,
+            "{transfer}"
+        );
+        assert_eq!(
+            scene_change.strength_for(Numbers::of(transfer)),
             scene_change.strength,
             "{transfer}"
         );
     }
     for transfer in [Transfer::Pq, Transfer::Hlg] {
-        assert_eq!(tier.strength_for(transfer), tier.hdr_strength, "{transfer}");
         assert_eq!(
-            scene_change.strength_for(transfer),
+            tier.strength_for(Numbers::of(transfer)),
+            tier.hdr_strength,
+            "{transfer}"
+        );
+        assert_eq!(
+            scene_change.strength_for(Numbers::of(transfer)),
             scene_change.hdr_strength,
             "{transfer}"
         );

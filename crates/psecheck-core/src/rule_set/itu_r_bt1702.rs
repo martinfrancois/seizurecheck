@@ -99,6 +99,8 @@ pub const ITU_R_BT1702_3: RuleSet = RuleSet {
     analysis_version: 20,
     // Annex 2 Table 1 gives SDR screen luminance through BT.1886.
     sdr_video_display: SdrVideoDisplay::Bt1886,
+    // The text sets no level of light for its numbers for HDR content.
+    hdr_numbers_above_cd_m2: None,
     luminance_flash: FlashRule {
         clause: "Annex 1, Guideline 1",
         critical_difference: CRITICAL_DIFFERENCE,

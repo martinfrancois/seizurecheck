@@ -40,6 +40,13 @@ pub enum ReliedOn {
     HlgContent,
     /// When the content has the PQ or the HLG transfer function.
     HdrContent,
+    /// When the verdict is measured with the rule set's numbers for SDR
+    /// content: on SDR content, and on PQ or HLG content that stays at or
+    /// below the rule set's level for its other numbers.
+    SdrNumbers,
+    /// When the verdict is measured with the rule set's numbers for HDR
+    /// content.
+    HdrNumbers,
     /// When fast flashes merged at some pixel.
     FastFlashesMerged,
     /// When some pixel changed between a saturated red and black.
@@ -517,10 +524,10 @@ pub(super) const FINE_BALANCED_PATTERNS_DO_NOT_COUNT: Interpretation = Interpret
 
 pub(super) const PERCENTAGES_ARE_SHARES_OF_THE_SDR_PEAK: Interpretation = Interpretation {
     id: "percentages-are-shares-of-the-sdr-peak",
-    summary: "On SDR content the 10 and 20 percent of the guideline are 20 and 40 cd/m2, shares of the 200 cd/m2 peak of its note 1 and the numbers of its own reading for HDR content, with no condition on the darker state.",
+    summary: "On SDR content, and on PQ and HLG content whose every pixel in the frames analysed stays at or below 200 cd/m2, the 10 and 20 percent of the guideline are 20 and 40 cd/m2, shares of the 200 cd/m2 peak of its note 1 and the numbers of its own reading for HDR content, with no condition on the darker state.",
     applied_reading: "10 and 20 percent are 20 and 40 cd/m2",
     record: "docs/adr/0050-nhk-jba-limits-in-candela-with-a-relaxed-tier-and-scene-changes.md",
-    relied_on: ReliedOn::SdrContent,
+    relied_on: ReliedOn::SdrNumbers,
     lenient: Lenient::NeedsASecondStage(Stage::TransitionDetection),
     applies_to: Findings::LUMINANCE_FLASHES
         .union(Findings::SCENE_CHANGES)
@@ -529,10 +536,10 @@ pub(super) const PERCENTAGES_ARE_SHARES_OF_THE_SDR_PEAK: Interpretation = Interp
 
 pub(super) const HDR_READING_FOR_PQ_AND_HLG_CONTENT: Interpretation = Interpretation {
     id: "hdr-reading-for-pq-and-hlg-content",
-    summary: "PQ and HLG content gets the guideline's reading for HDR content, whatever its brightest region: with a darker state below 160 cd/m2 a transition is a change of 20 cd/m2 or more and a strong change is one above 40 cd/m2, and from 160 cd/m2 on they are changes above 1/8 and above 1/4 of the darker state.",
-    applied_reading: "the guideline's HDR reading for all PQ and HLG content",
-    record: "docs/adr/0050-nhk-jba-limits-in-candela-with-a-relaxed-tier-and-scene-changes.md",
-    relied_on: ReliedOn::HdrContent,
+    summary: "PQ and HLG content with a pixel above 200 cd/m2 in any frame analysed gets the guideline's reading for HDR content: with a darker state below 160 cd/m2 a transition is a change of 20 cd/m2 or more and a strong change is one above 40 cd/m2, and from 160 cd/m2 on they are changes above 1/8 and above 1/4 of the darker state. One pixel is enough: content that stays at or below 200 cd/m2 gets the numbers for SDR content.",
+    applied_reading: "the guideline's HDR reading once one pixel goes above 200 cd/m2",
+    record: "docs/adr/0211-nhk-jba-holds-pq-and-hlg-content-up-to-200-cd-m2-to-the-sdr-numbers.md",
+    relied_on: ReliedOn::HdrNumbers,
     lenient: Lenient::AppliedIsLenient,
     applies_to: Findings::LUMINANCE_FLASHES
         .union(Findings::SCENE_CHANGES)

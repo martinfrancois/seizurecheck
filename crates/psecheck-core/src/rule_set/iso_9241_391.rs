@@ -109,6 +109,8 @@ pub const ISO_9241_391: RuleSet = RuleSet {
     // Annex D only draws a typical curve. The limits and the 200 cd/m2 screen
     // are Ofcom's, so the display is Ofcom's too.
     sdr_video_display: SdrVideoDisplay::OfcomTable,
+    // The text sets no level of light for its numbers for HDR content.
+    hdr_numbers_above_cd_m2: None,
     luminance_flash: FlashRule {
         clause: "5.2.1",
         critical_difference: CRITICAL_DIFFERENCE,

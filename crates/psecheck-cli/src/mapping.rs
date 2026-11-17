@@ -173,7 +173,6 @@ struct Mapping<'a> {
     /// The decoder's interpretations, which can decide every failure.
     decoder: &'a [report::Interpretation],
     window: Option<Window>,
-    transfer: Transfer,
     frame: NonZeroU32,
     clock: Clock,
 }
@@ -190,7 +189,6 @@ fn entry(
         result,
         decoder,
         window: result.window,
-        transfer: format.colour.transfer,
         frame: frame_pixels(format)?,
         clock,
     };
@@ -648,9 +646,9 @@ impl Mapping<'_> {
             })
     }
 
-    /// The strength limit of the relaxed tier for the content's transfer function.
+    /// The strength limit of the relaxed tier in the numbers the verdict was measured with.
     fn relaxed_strength(&self) -> Result<report::Limit, MappingError> {
-        let strength = self.tier()?.strength_for(self.transfer);
+        let strength = self.tier()?.strength_for(self.result.numbers);
         Ok(report::Limit::RelaxedStrength {
             change_cd_m2: strength.change_cd_m2,
             comparison: comparison(strength.comparison),
@@ -1222,6 +1220,11 @@ mod tests {
             "photometric_model",
             "the photometric model",
         ),
+        (
+            "RuleSetResult",
+            "numbers",
+            "picks the strength limit a failure of a relaxed tier names",
+        ),
         ("RuleSetResult", "interpretations", "the interpretations"),
         (
             "RuleSetResult",
@@ -1394,6 +1397,11 @@ mod tests {
             "RuleSet",
             "sdr_video_display",
             "left out: the interpretations name the display",
+        ),
+        (
+            "RuleSet",
+            "hdr_numbers_above_cd_m2",
+            "left out: the interpretations name the numbers a verdict used",
         ),
         (
             "RuleSet",
@@ -1644,11 +1652,7 @@ mod tests {
         ("FrameFormat", "width", "the video's width"),
         ("FrameFormat", "height", "the video's height"),
         ("FrameFormat", "bit_depth", "the still frames"),
-        (
-            "FrameFormat",
-            "colour",
-            "the colour description, and the transfer picks a tier's strength limit",
-        ),
+        ("FrameFormat", "colour", "the colour description"),
         (
             "FrameFormat",
             "field_order",

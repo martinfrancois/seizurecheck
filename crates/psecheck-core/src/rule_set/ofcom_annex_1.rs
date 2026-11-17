@@ -88,6 +88,8 @@ pub const OFCOM_ANNEX_1: RuleSet = RuleSet {
     analysis_version: 20,
     // Footnotes 1 and 2 and the voltage table of the annex.
     sdr_video_display: SdrVideoDisplay::OfcomTable,
+    // The text sets no level of light for its numbers for HDR content.
+    hdr_numbers_above_cd_m2: None,
     luminance_flash: FlashRule {
         clause: "Annex 1, paragraph 3.1.1",
         critical_difference: CRITICAL_DIFFERENCE,

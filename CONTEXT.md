@@ -55,9 +55,17 @@ _Avoid_: Flash (for a single change), flicker
 
 **Critical difference**:
 The least change between a darker and a brighter state that a rule set counts as a transition, for
-example 20 cd/m2 with the darker state below 160 cd/m2. A rule set has one for SDR content and one
-for HDR content.
+example 20 cd/m2 with the darker state below 160 cd/m2. A rule set has one in its numbers for SDR
+content and one in its numbers for HDR content.
 _Avoid_: Delta, step size
+
+**Numbers for SDR content, numbers for HDR content**:
+A rule set's two sets of the limits that depend on the content: the critical difference, and the
+strength limits of a relaxed tier and of scene changes. SDR content gets the numbers for SDR
+content and HDR content those for HDR content, except under the NHK/JBA guideline: HDR content
+whose pixels all stay at or below 200 cd/m2 in every frame analysed gets the numbers for SDR
+content.
+_Avoid_: HDR mode, SDR limits
 
 **Run**:
 One or more consecutive transitions of one pixel in the same direction, each less than one second
@@ -114,8 +122,9 @@ _Avoid_: Shot change
 The limits of rule 1 (3) of the NHK/JBA guideline, which take the place of the flash limit for
 luminance flashes. Where more than a quarter of the frame has more than 3 flashes within one
 second, that flashing stays within the limits while it has 5 flashes or fewer within one second,
-changes luminance by 40 cd/m2 or less, and lasts 2 seconds or less. On HDR content with a darker
-state of 160 cd/m2 or more, a quarter of the darker state takes the place of the 40 cd/m2.
+changes luminance by 40 cd/m2 or less, and lasts 2 seconds or less. Under the numbers for HDR
+content, with a darker state of 160 cd/m2 or more, a quarter of the darker state takes the place of
+the 40 cd/m2.
 Flashing that stays within the limits only under the relaxed tier draws a warning, also when other
 flashing fails the video. Red flashes have no relaxed tier.
 _Avoid_: Second tier, soft limit, tolerance
@@ -284,7 +293,8 @@ _Avoid_: Colour space, colour profile, pixel format
 
 **HDR content**:
 Content whose colour description has the PQ or the HLG transfer function. All other content is SDR
-content. The tags decide, not how bright the pictures are.
+content. The tags decide, not how bright the pictures are. Which numbers a rule set measures HDR
+content with can depend on its light, see numbers for HDR content.
 _Avoid_: HDR video when a file's brightness is meant, wide colour gamut
 
 **Code value**:

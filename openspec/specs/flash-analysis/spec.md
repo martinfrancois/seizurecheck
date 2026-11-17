@@ -140,18 +140,31 @@ ADRs 0054 and 0123 record this.
 #### Scenario: ITU-R BT.1702-3 and the NHK/JBA guideline on HDR content
 
 - **WHEN** PQ or HLG content is analysed against ITU-R BT.1702-3 and the NHK/JBA guideline, in
-  either order
+  either order, and a pixel of the first frame goes above 200 cd/m2
 - **THEN** one photometry stage runs, one detection stage and one counting stage for luminance
   transitions, because the two have the same critical difference for HDR content and the same
   transition limit, and one detection stage and one counting stage for red transitions
+- **AND** until a pixel goes above 200 cd/m2, the NHK/JBA guideline adds one detection stage and
+  one counting stage for luminance transitions with its numbers for SDR content
 
 #### Scenario: The NHK/JBA guideline next to the five others
 
 - **WHEN** content at 30 frames per second is analysed against all six rule sets
 - **THEN** on sRGB content and SDR video the NHK/JBA guideline adds one detection stage and one
   counting stage for luminance transitions to the stages of the five others, on PQ and HLG
-  content no stage, and on any content no stage for photometry or for red transitions
+  content no stage once a pixel went above 200 cd/m2, and on any content no stage for
+  photometry or for red transitions
 
+### Requirement: The numbers for SDR content on bright HDR content stop
+
+On PQ and HLG content the stages that measure NHK/JBA with its numbers for SDR content SHALL stop
+once a pixel of a frame the analysis measures goes above 200 cd/m2, as ADR 0211 records.
+
+#### Scenario: A bright first frame
+
+- **WHEN** the NHK/JBA guideline measures PQ content whose first frame has a pixel above 200 cd/m2
+- **THEN** after that frame the analysis runs no detection, count or pattern detector for the
+  numbers for SDR content
 ### Requirement: A stage with a merge interval counts through one without until frames come close
 
 A counting stage with a merge interval and an admission rule that decides each frame as it

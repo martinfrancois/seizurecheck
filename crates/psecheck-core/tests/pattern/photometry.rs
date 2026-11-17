@@ -45,6 +45,14 @@ pub const PQ: ColourEncoding = ColourEncoding::Bt2100Pq;
 pub const HLG: ColourEncoding = ColourEncoding::Bt2100Hlg;
 
 #[test]
+fn pq_stripes_up_to_200_cd_m2_count_20_cd_m2_above_a_darker_stripe_of_160_cd_m2_or_more() {
+    // Code 561 is 178.61 cd/m2 and code 571 199.30: 20.69 cd/m2 apart, less than the eighth of
+    // 22.33 that the reading for HDR content needs. No pixel goes above 200 cd/m2, so NHK/JBA
+    // counts the pair with its numbers for SDR content.
+    assert_eq!(stripes(PQ, 10, 561, 571), ONLY_NHK_JBA);
+}
+
+#[test]
 fn sdr_video_stripes_on_both_sides_of_20_cd_m2() {
     // Black is code value 16. Code 89 is 19.91 cd/m2 above it on Ofcom's table and 14.32 cd/m2
     // on a BT.1886 display. Code 90 is 20.47 cd/m2 above black on the table, and code 99 is
