@@ -44,6 +44,20 @@ pub fn interpretations(
             "docs/adr/0170-animated-png-delays-reach-the-analysis-at-their-stored-fraction.md",
         ));
     }
+    if notes.lengthened_frame_delays > 0 {
+        found.push(interpretation(
+            "short-frame-delays-shown-for-100-ms",
+            "short frame delays analysed as the 100 ms browsers show",
+            format!(
+                "{} of the animated image {} 0 or so short that Chromium, Firefox and Safari \
+                 show the frame for 100 ms, and {} analysed so.",
+                count(notes.lengthened_frame_delays, "frame delay", "frame delays"),
+                were(notes.lengthened_frame_delays),
+                were(notes.lengthened_frame_delays)
+            ),
+            "docs/adr/0224-a-looping-image-shows-a-short-frame-delay-for-100-ms-as-browsers-do.md",
+        ));
+    }
     found.extend(zero_stuffing(notes));
     found.extend(decoded_on_the_word_of_a_closed_group(notes));
     found.extend(left_out_at_the_start(notes));
@@ -488,6 +502,7 @@ mod tests {
                 last: at(2_304_000),
             }),
             rounded_frame_delays: 6,
+            lengthened_frame_delays: 12,
             empty_frame_slots: None,
             zero_stuffing: Some(ZeroStuffing {
                 pictures: 7,
@@ -512,6 +527,7 @@ mod tests {
                 "frames-without-a-stored-time",
                 "frame-times-from-the-decoding-times",
                 "frame-delays-rounded",
+                "short-frame-delays-shown-for-100-ms",
                 "zero-bytes-read-as-stuffing",
                 "closed-gop-flag-taken-at-its-word",
                 "start-of-a-cut-recording-left-out",

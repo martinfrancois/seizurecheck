@@ -284,6 +284,28 @@ RATE=10 encode webp-rgba.webp rgba 16x8 3 -c:v libwebp_anim -lossless 1 -loop 0
 # stream of its own.
 RATE=10 encode avif-444-8.avif yuv444p 64x32 3 -vf "$bt709" \
   -c:v libaom-av1 -cpu-used 8 -aom-params lossless=1 -f avif
+# Delays of 10 ms, which browsers show for 100 ms, and of 20 ms, which they keep. Why:
+# docs/adr/0224-a-looping-image-shows-a-short-frame-delay-for-100-ms-as-browsers-do.md.
+for rate in 100 50; do
+  delay=$((1000 / rate))
+  RATE=$rate encode "gif-delays-of-$delay-ms.gif" pal8 16x8 3 -c:v gif -loop 0
+  RATE=$rate encode "apng-delays-of-$delay-ms.apng" rgb24 16x8 3 -f apng -plays 0
+  RATE=$rate encode "webp-delays-of-$delay-ms.webp" rgba 16x8 3 -c:v libwebp_anim -lossless 1 \
+    -loop 0
+  RATE=$rate encode "avif-delays-of-$delay-ms.avif" yuv444p 64x32 3 -vf "$bt709" \
+    -c:v libaom-av1 -cpu-used 8 -aom-params lossless=1 -f avif
+done
+# An AVIF sequence whose frames last 1/10,000 s each, as the fuzzer found one: repeated as they
+# are, the 5 s after the first pass would take 16,666 passes.
+RATE=10000 encode avif-delays-of-a-ten-thousandth.avif yuv444p 64x32 3 -vf "$bt709" \
+  -c:v libaom-av1 -cpu-used 8 -aom-params lossless=1 -f avif
+# Delays on the limits: browsers show 10.5 ms in an APNG and 10 ms in an AVIF sequence for
+# 100 ms, and keep 11 ms in an APNG or a WebP and 10.01 ms in an AVIF sequence.
+RATE=2000/21 encode apng-delays-of-10.5-ms.apng rgb24 16x8 3 -f apng -plays 0
+RATE=1000/11 encode apng-delays-of-11-ms.apng rgb24 16x8 3 -f apng -plays 0
+RATE=1000/11 encode webp-delays-of-11-ms.webp rgba 16x8 3 -c:v libwebp_anim -lossless 1 -loop 0
+RATE=100000/1001 encode avif-delays-of-10.01-ms.avif yuv444p 64x32 3 -vf "$bt709" \
+  -c:v libaom-av1 -cpu-used 8 -aom-params lossless=1 -f avif
 
 # --- What a file says about its geometry and its streams --------------------------------------
 # Pixels one and a third as wide as high, and a display matrix that turns the picture.
@@ -397,6 +419,21 @@ flipped() {
   # shellcheck disable=SC2059 # the format string is the octal escape of the new byte
   printf "\\$(printf '%o' $((byte ^ 255)))" |
     dd of="$media/$3" bs=1 seek="$2" conv=notrunc status=none
+}
+
+# Prints the offset of every place where a file holds the given bytes, written as hexadecimal
+# pairs with spaces between them. Arguments: file, bytes.
+offsets_of() {
+  od -An -tx1 -v "$1" | tr -s ' ' '\n' | grep -v '^$' | awk -v bytes="$2" '
+    { held[NR - 1] = $1 }
+    END {
+      count = split(bytes, wanted, " ")
+      for (start = 0; start + count <= NR; start++) {
+        found = 1
+        for (i = 1; i <= count; i++) if (held[start + i - 1] != wanted[i]) found = 0
+        if (found) print start
+      }
+    }'
 }
 
 mp4="$media/h264-420-8-bt709.mp4"
@@ -760,6 +797,19 @@ packets() {
     printf '%s %s ' "$offset" "$size"
   done
 }
+# Animated images whose frames state a delay of 0, which FFmpeg and browsers show for 100 ms.
+# A GIF's delay is the 16 bits after the flags of a graphic control extension, `21 f9 04`, and a
+# WebP's the 24 bits 12 bytes into the data of an `ANMF` chunk, after its 8 bytes of header.
+delay_ranges=()
+for control in $(offsets_of "$media/gif-delays-of-20-ms.gif" "21 f9 04"); do
+  delay_ranges+=($((control + 4)) 2)
+done
+zeroed "$media/gif-delays-of-20-ms.gif" gif-delays-of-0-ms.gif "${delay_ranges[@]}"
+delay_ranges=()
+for frame in $(offsets_of "$media/webp-delays-of-20-ms.webp" "41 4e 4d 46"); do
+  delay_ranges+=($((frame + 20)) 3)
+done
+zeroed "$media/webp-delays-of-20-ms.webp" webp-delays-of-0-ms.webp "${delay_ranges[@]}"
 # shellcheck disable=SC2046 # the ranges are words on purpose
 {
   zeroed "$mpeg1" damaged-zeros-for-a-picture-in-the-middle-of-a-group.m1v $(packets "$mpeg1" 5)

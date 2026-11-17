@@ -14,6 +14,7 @@ use crate::frame_slots::FrameSlots;
 use crate::info::{Notes, PlacedFrames, PlayCount, UnstatedLength, VideoInfo};
 use crate::picture::{Backdrop, BackdropLevels, Plan, Reading};
 use crate::plays;
+use crate::shown_delays::{self, ShownDelays};
 use crate::timing::{Clock, StoredTime};
 
 /// How long the frames of a looping animated image are repeated after its first pass, unless
@@ -24,6 +25,11 @@ use crate::timing::{Clock, StoredTime};
 /// `docs/adr/0035-extended-flashing-is-a-warning.md`. Why this length:
 /// `docs/adr/0078-animated-images-are-analysed-as-loops.md`.
 pub const DEFAULT_LOOP_TAIL: Duration = Duration::from_secs(5);
+
+/// The most passes after the first that the loop of an animated image may take. With the delays
+/// browsers show, a pass lasts more than 10 ms, so the default tail takes at most 500. Why:
+/// `docs/adr/0224-a-looping-image-shows-a-short-frame-delay-for-100-ms-as-browsers-do.md`.
+pub(crate) const MOST_PASSES: u32 = 1_000;
 
 /// The containers FFmpeg reads animated images from, by its names for them.
 const GIF: &str = "gif";
@@ -106,6 +112,8 @@ pub struct VideoFile {
     notes: Notes,
     /// The exact times of an animated PNG whose delays FFmpeg rounds.
     delays: Option<Delays>,
+    /// The delays of an animated image as a browser shows them.
+    shown: Option<ShownDelays>,
     /// The grid of the stream's frame rate and the slots left empty on it, for a video file
     /// with such a rate.
     slots: Option<FrameSlots>,
@@ -150,16 +158,17 @@ fn open_source(path: &Path, stream: Option<usize>) -> Result<Source, DecodeError
 }
 
 /// What an animated image states that FFmpeg does not hand on: the exact delays of an animated
-/// PNG and how often the image plays.
+/// PNG, how often the image plays, and how many of its frames state a delay of 0.
 fn stated_by_the_image(
     path: &Path,
     container: &str,
-) -> Result<(Timing, Option<PlayCount>), DecodeError> {
+) -> Result<(Timing, Option<PlayCount>, u64), DecodeError> {
+    let as_read = |stated: plays::Stated| (Timing::AsRead, stated.plays, stated.zero_delays);
     let read = match container {
-        APNG => apng::read(path).map(|apng| (apng.timing, apng.plays)),
-        GIF => plays::of_gif(path).map(|plays| (Timing::AsRead, plays)),
-        ANIMATED_WEBP => plays::of_webp(path).map(|plays| (Timing::AsRead, plays)),
-        _ => Ok((Timing::AsRead, None)),
+        APNG => apng::read(path).map(|apng| (apng.timing, apng.plays, apng.zero_delays)),
+        GIF => plays::of_gif(path).map(as_read),
+        ANIMATED_WEBP => plays::of_webp(path).map(as_read),
+        _ => Ok(as_read(plays::Stated::default())),
     };
     read.map_err(|error| DecodeError::Open {
         path: path.to_path_buf(),
@@ -168,18 +177,53 @@ fn stated_by_the_image(
 }
 
 /// What the decoder notes before the first frame: the packets without data it passed over to
-/// reach it, the delays it rounds, and whether the format states the length.
-fn opening_notes(packets_without_data: u64, timing: &Timing, length_unstated: bool) -> Notes {
+/// reach it, the delays it rounds, the delays of 0 that FFmpeg lengthens, and whether the format
+/// states the length.
+fn opening_notes(
+    packets_without_data: u64,
+    timing: &Timing,
+    zero_delays: u64,
+    length_unstated: bool,
+) -> Notes {
     Notes {
         packets_without_data,
         rounded_frame_delays: timing.rounded(),
+        lengthened_frame_delays: zero_delays,
         unstated_length: length_unstated.then(UnstatedLength::default),
         ..Notes::default()
     }
 }
 
+/// The frame delays of an animated image as a browser shows them, for the time base the clock
+/// would read without them. Without a time base there is nothing to lengthen, and the clock
+/// refuses the file.
+fn shown_delays(
+    animated: Option<shown_delays::Format>,
+    timing: &Timing,
+    facts: &StreamFacts,
+) -> Option<ShownDelays> {
+    let (time_base, _) = timing.clock_base(facts.time_base, facts.frame_rate);
+    Some(ShownDelays::new(time_base?, animated?))
+}
+
+/// Which delays a browser lengthens in the file, when it is an animated image.
+fn animated(facts: &StreamFacts) -> Option<shown_delays::Format> {
+    if ANIMATED_IMAGE_CONTAINERS.contains(&facts.container.as_str()) {
+        Some(shown_delays::Format::Image)
+    } else if facts.major_brand.as_deref() == Some(AVIF_SEQUENCE_BRAND) {
+        Some(shown_delays::Format::AvifSequence)
+    } else {
+        None
+    }
+}
+
 /// The clock of the file's frames, given how they get their times.
-fn clock_of(timing: &Timing, facts: &StreamFacts, start: Position) -> Result<Clock, DecodeError> {
+fn clock_of(
+    timing: &Timing,
+    facts: &StreamFacts,
+    shown: Option<&ShownDelays>,
+    start: Position,
+) -> Result<Clock, DecodeError> {
     // FFmpeg would time every frame by the 25 frames per second it states for an elementary
     // stream. Why: `docs/adr/0208-an-elementary-stream-has-the-frame-rate-its-headers-state.md`,
     // as narrowed by `docs/adr/0216-every-header-of-an-elementary-stream-states-its-frame-rate.md`.
@@ -187,6 +231,7 @@ fn clock_of(timing: &Timing, facts: &StreamFacts, start: Position) -> Result<Clo
         return Err(DecodeError::NoFrameRate);
     }
     let (time_base, frame_rate) = timing.clock_base(facts.time_base, facts.frame_rate);
+    let time_base = shown.map_or(time_base, ShownDelays::time_base);
     Clock::new(time_base, frame_rate).map_err(|problem| DecodeError::Timestamp {
         position: start,
         problem,
@@ -218,8 +263,10 @@ impl VideoFile {
             frame: 0,
             byte: None,
         };
-        let (timing, plays) = stated_by_the_image(&path, &facts.container)?;
-        let clock = clock_of(&timing, &facts, start)?;
+        let (timing, plays, zero_delays) = stated_by_the_image(&path, &facts.container)?;
+        let animated = animated(&facts);
+        let shown = shown_delays(animated, &timing, &facts);
+        let clock = clock_of(&timing, &facts, shown.as_ref(), start)?;
         let picture = source
             .next_picture()
             .map_err(|fault| stopped(0, fault))?
@@ -253,8 +300,7 @@ impl VideoFile {
             field_order: field_order(&first),
         };
         let info = VideoInfo {
-            animated_image: ANIMATED_IMAGE_CONTAINERS.contains(&facts.container.as_str())
-                || facts.major_brand.as_deref() == Some(AVIF_SEQUENCE_BRAND),
+            animated_image: animated.is_some(),
             container: facts.container,
             codec: facts.codec,
             pixel_format: layout.name.clone(),
@@ -298,8 +344,9 @@ impl VideoFile {
             first: None,
             pass_frames: 0,
             looping: None,
-            notes: opening_notes(packets_without_data, &timing, length_unstated),
+            notes: opening_notes(packets_without_data, &timing, zero_delays, length_unstated),
             delays: timing.exact(),
+            shown,
             slots: None,
         };
         // An animated image states how long each frame lasts, so it has no grid of slots.
@@ -333,6 +380,8 @@ impl VideoFile {
                 last: timestamp(placed.last),
             }),
             empty_frame_slots: self.slots.as_ref().and_then(FrameSlots::empty),
+            lengthened_frame_delays: self.notes.lengthened_frame_delays
+                + self.shown.as_ref().map_or(0, ShownDelays::lengthened),
             ..self.notes
         }
     }
@@ -438,10 +487,16 @@ impl VideoFile {
         self.check_unchanged(picture)?;
         let facts = picture.facts();
         let position = self.here();
-        let stored = self
+        let mut stored = self
             .stored_time(facts)
             .map_err(|problem| DecodeError::Timestamp { position, problem })?;
-        // The clock moves on only for a frame that is yielded.
+        // The clock and the shown delays move on only for a frame that is yielded.
+        let mut shown = self.shown.clone();
+        if let Some(shown) = shown.as_mut() {
+            stored = shown
+                .time(stored)
+                .map_err(|problem| DecodeError::Timestamp { position, problem })?;
+        }
         let mut clock = self.clock.clone();
         let pts = clock
             .stamp(stored)
@@ -450,6 +505,7 @@ impl VideoFile {
             return Ok(None);
         }
         self.clock = clock;
+        self.shown = shown;
         if let Some(slots) = self.slots.as_mut() {
             slots.frame(pts);
         }
@@ -484,9 +540,10 @@ impl VideoFile {
         let (Some(start), Some(end)) = (self.clock.start(), self.clock.end()) else {
             return Err(timestamp(TimestampProblem::LoopLengthUnknown));
         };
-        let looping = match self.looping {
-            Some(looping) => looping,
-            None => self
+        let looping = if let Some(looping) = self.looping {
+            looping
+        } else {
+            let looping = self
                 .clock
                 .ticks(self.options.loop_tail)
                 .and_then(|tail| {
@@ -495,12 +552,20 @@ impl VideoFile {
                         stop: end.checked_add(tail)?,
                     })
                 })
-                .ok_or_else(|| timestamp(TimestampProblem::OutOfRange))?,
+                .ok_or_else(|| timestamp(TimestampProblem::OutOfRange))?;
+            // The tail after the first pass, `stop - end`, must fit in that many passes.
+            if looping.length.saturating_mul(i64::from(MOST_PASSES)) < looping.stop - end {
+                return Err(timestamp(TimestampProblem::PassTooShort));
+            }
+            looping
         };
         if end >= looping.stop {
             return Ok(false);
         }
         self.clock.repeat_after(looping.length).map_err(timestamp)?;
+        if let Some(shown) = self.shown.as_mut() {
+            shown.next_pass();
+        }
         self.looping = Some(looping);
         self.source = Some(open_source(&self.path, Some(self.info.stream))?);
         self.pass_frames = 0;

@@ -315,8 +315,14 @@ _Avoid_: Animation (for the file), moving picture
 
 **Loop tail**:
 How long an animated image is repeated after the end of its first pass, 5 seconds unless the
-caller sets it.
+caller sets it. A loop tail that would take more than 1,000 passes is refused.
 _Avoid_: Loop count, replay time
+
+**Shown delay**:
+How long a browser shows a frame of an animated image. Chromium, Firefox and Safari all show a
+frame of a GIF, an APNG or an animated WebP whose delay is under 11 ms, and a frame of an AVIF
+sequence whose delay is 10 ms or less, for 100 ms. The analysis does the same.
+_Avoid_: Clamped delay, minimum delay
 
 **Play count**:
 How often an animated image states that it plays on one page load, the first play included: a

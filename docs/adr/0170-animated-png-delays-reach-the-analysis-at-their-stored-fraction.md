@@ -8,6 +8,10 @@ informed: [martinfrancois, Future maintainers and coding agents working on this 
 
 # Animated PNG delays reach the analysis at their stored fraction
 
+Narrowed by [ADR 0224](0224-a-looping-image-shows-a-short-frame-delay-for-100-ms-as-browsers-do.md):
+a delay of 0 lasts 1/10 s instead of FFmpeg's 1/15 s, and a delay under 11 ms is analysed for the
+100 ms browsers show.
+
 ## Context and Problem Statement
 
 An animated PNG states each frame's delay as a fraction of a second, a numerator and a

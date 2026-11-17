@@ -99,6 +99,9 @@ pub enum TimestampProblem {
     /// The delay an animated PNG states for the frame does not round to the time FFmpeg read for
     /// it, so the two do not count the same frames.
     DelayNotAsRead,
+    /// A pass of the looping image is so short against the loop tail that the tail would take
+    /// more passes than psecheck analyses, even with the delays a browser shows.
+    PassTooShort,
 }
 
 impl fmt::Display for TimestampProblem {
@@ -134,6 +137,12 @@ impl fmt::Display for TimestampProblem {
             ),
             Self::DelayNotAsRead => formatter.write_str(
                 "the frame's delay in the file does not match the time FFmpeg read for the frame",
+            ),
+            Self::PassTooShort => write!(
+                formatter,
+                "the frame delays of the looping image are so short against its loop tail that \
+                 the tail would take more than {} passes",
+                crate::video_file::MOST_PASSES
             ),
         }
     }

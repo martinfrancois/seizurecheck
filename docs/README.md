@@ -264,7 +264,7 @@ Platform, language and decoding:
 - [ADR 0077](adr/0077-frame-times-are-exact-also-when-the-container-rounds-them.md): exact frame
   times from containers with a coarse time base, narrowed by ADR 0169, ADR 0170 and ADR 0203
 - [ADR 0078](adr/0078-animated-images-are-analysed-as-loops.md): animated images repeat for a
-  loop tail of 5 seconds; narrowed by ADR 0205
+  loop tail of 5 seconds; narrowed by ADR 0205 and ADR 0224
 - [ADR 0079](adr/0079-only-listed-containers-are-opened.md): only containers that hold their own
   video are opened
 - [ADR 0080](adr/0080-an-error-in-ffmpegs-log-ends-the-decoding.md): what counts as damage in a
@@ -285,7 +285,7 @@ Platform, language and decoding:
   frame time that repeats or steps back takes its decoding time when that is one frame on, or ends
   the decoding, narrowed by ADR 0171
 - [ADR 0170](adr/0170-animated-png-delays-reach-the-analysis-at-their-stored-fraction.md):
-  animated PNG delays reach the analysis at the fraction the file states
+  animated PNG delays reach the analysis at the fraction the file states; narrowed by ADR 0224
 - [ADR 0171](adr/0171-a-repeated-frame-time-shown-for-less-than-one-frame-is-placed-one-frame-on.md):
   a repeated frame time whose decoding time is less than one frame on is placed one frame after the
   frame before too, narrowed by ADR 0168
@@ -382,6 +382,9 @@ Platform, language and decoding:
 - [ADR 0223](adr/0223-an-avi-file-gets-a-verdict-only-where-ffmpeg-reads-its-chunks-alike-from-a-pipe.md):
   an AVI file gets no verdict where a stored chunk is longer than the size its header `RIFF`
   gives, so that FFmpeg reads it from the file and searches it for other chunks from a pipe
+- [ADR 0224](adr/0224-a-looping-image-shows-a-short-frame-delay-for-100-ms-as-browsers-do.md):
+  a frame of an animated image whose delay Chromium, Firefox and Safari all show for 100 ms is
+  analysed for 100 ms, and a loop whose tail would take more than 1,000 passes is refused
 - [ADR 0225](adr/0225-the-decoder-is-fuzzed-on-stable-without-a-sanitizer-and-run-by-hand.md):
   the decoder is fuzzed with cargo-fuzz on the stable toolchain without a sanitizer; every check
   builds the target, a run is started by hand, and the ADR records each run's result

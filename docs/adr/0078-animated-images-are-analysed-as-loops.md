@@ -12,6 +12,11 @@ Narrowed by [ADR 0205](0205-the-play-count-an-animated-image-states-is-reported-
 the play count a GIF, an APNG or an animated WebP states is read and named in the report, and the
 image is still analysed as a loop.
 
+Narrowed by [ADR 0224](0224-a-looping-image-shows-a-short-frame-delay-for-100-ms-as-browsers-do.md):
+a frame delay that Chromium, Firefox and Safari all show for 100 ms is analysed for 100 ms, and a
+loop whose tail would take more than 1,000 passes is refused, so the work of a loop has a limit
+that no file can raise.
+
 ## Context and Problem Statement
 
 A GIF, an APNG, an animated WebP or an AVIF sequence is shown in a loop. The viewer sees the last

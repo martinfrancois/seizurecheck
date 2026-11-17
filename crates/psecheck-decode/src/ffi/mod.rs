@@ -1142,6 +1142,17 @@ fn open_input(path: &Path, sink: &Sink) -> Result<(format::context::Input, Heade
     // it a cut FLV file passes with a note. Why:
     // `docs/adr/0222-a-container-that-states-its-length-refuses-a-file-that-falls-short-of-it.md`.
     options.set("flv_full_metadata", "1");
+    // FFmpeg's APNG reader gives a delay of 0 one frame at 15 frames per second; a browser shows
+    // it for 100 ms. Why:
+    // `docs/adr/0224-a-looping-image-shows-a-short-frame-delay-for-100-ms-as-browsers-do.md`.
+    options.set(
+        "default_fps",
+        &crate::apng::FRAMES_PER_SECOND_OF_A_ZERO_DELAY.to_string(),
+    );
+    // FFmpeg's WebP reader lengthens every delay of 10 ms or less to 100 ms on its own. With this
+    // it lengthens only a delay of 0, and `shown_delays` lengthens and counts the others, as for
+    // every animated image. FFmpeg's GIF reader has the option too and does not use it.
+    options.set("min_delay", "0");
     // The `file:` prefix makes FFmpeg take the rest as a file name, whatever it looks like.
     // Without it, a name such as `concat:a|b` selects another input protocol.
     let url = CString::new(format!("file:{path}"))

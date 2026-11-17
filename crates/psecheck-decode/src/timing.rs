@@ -85,7 +85,7 @@ pub(crate) struct Placed {
     pub(crate) last: i64,
 }
 
-fn greatest_common_divisor(mut a: i64, mut b: i64) -> i64 {
+pub(crate) fn greatest_common_divisor(mut a: i64, mut b: i64) -> i64 {
     while b != 0 {
         (a, b) = (b, a % b);
     }

@@ -6,7 +6,8 @@
 //! base that holds every delay. Why:
 //! `docs/adr/0170-animated-png-delays-reach-the-analysis-at-their-stored-fraction.md`.
 //!
-//! The same pass reads how often the file states that it plays, from its `acTL` chunk.
+//! The same pass reads how often the file states that it plays, from its `acTL` chunk, and counts
+//! the frames that state a delay of 0, which FFmpeg hands on as 100 ms like any other.
 
 use std::fs::File;
 use std::io::{self, BufReader, Read};
@@ -15,12 +16,15 @@ use std::path::Path;
 use crate::error::TimestampProblem;
 use crate::info::{PlayCount, Rational};
 use crate::plays;
+use crate::shown_delays;
+use crate::timing::greatest_common_divisor;
 
 /// The ticks per second FFmpeg reads an animated PNG in.
 const FFMPEG_TICKS_PER_SECOND: i64 = 100_000;
 
-/// The frames per second FFmpeg takes for a frame whose delay is 0, its `default_fps`.
-const FRAMES_PER_SECOND_OF_A_ZERO_DELAY: u16 = 15;
+/// The frames per second FFmpeg takes for a frame whose delay is 0, its `default_fps`, which
+/// psecheck sets so that the frame lasts the 100 ms a browser shows it for.
+pub(crate) const FRAMES_PER_SECOND_OF_A_ZERO_DELAY: u16 = shown_delays::SHOWN_FRAMES_PER_SECOND;
 
 /// The denominator FFmpeg and the APNG specification take when a frame states 0.
 const DENOMINATOR_OF_A_ZERO_DENOMINATOR: u16 = 100;
@@ -139,15 +143,8 @@ impl Delays {
     }
 }
 
-fn greatest_common_divisor(mut a: i64, mut b: i64) -> i64 {
-    while b != 0 {
-        (a, b) = (b, a % b);
-    }
-    a
-}
-
 /// A delay as FFmpeg takes it, in lowest terms: 0 in the denominator means 1/100, and 0 in the
-/// numerator means one frame at 15 frames per second.
+/// numerator means one frame at 10 frames per second.
 fn effective(numerator: u16, denominator: u16) -> (i64, i64) {
     let denominator = if denominator == 0 {
         DENOMINATOR_OF_A_ZERO_DENOMINATOR
@@ -223,6 +220,8 @@ pub(crate) struct Apng {
     pub(crate) timing: Timing,
     /// How often the file states that it plays, when it has an `acTL` chunk.
     pub(crate) plays: Option<PlayCount>,
+    /// The frames whose stated delay is 0.
+    pub(crate) zero_delays: u64,
 }
 
 /// How the frames of the APNG file at `path` get their times, and how often it plays.
@@ -231,10 +230,18 @@ pub(crate) fn read(path: &Path) -> io::Result<Apng> {
         Apng {
             timing: Timing::AsRead,
             plays: None,
+            zero_delays: 0,
         },
         |chunks| Apng {
             timing: timing_of(&chunks.delays),
             plays: chunks.plays.map(plays::counting_every_play),
+            zero_delays: chunks
+                .delays
+                .iter()
+                .filter(|&&(numerator, _)| numerator == 0)
+                .count()
+                .try_into()
+                .unwrap_or(u64::MAX),
         },
     ))
 }
@@ -372,19 +379,19 @@ mod tests {
     }
 
     #[test]
-    fn a_zero_delay_is_one_frame_at_15_frames_per_second() {
+    fn a_zero_delay_is_one_frame_at_10_frames_per_second() {
         let Timing::Exact(delays) = timing_of(&[(0, 30), (1, 0), (3, 7)]) else {
             panic!("3/7 s is not exact in FFmpeg's ticks");
         };
-        assert_eq!(delays.ticks_per_second, 2100);
+        assert_eq!(delays.ticks_per_second, 700);
         let exact: Vec<(i64, i64)> = (0..3)
             .map(|index| delays.frame(index).expect("a frame").exact)
             .collect();
-        assert_eq!(exact, [(0, 140), (140, 21), (161, 900)]);
+        assert_eq!(exact, [(0, 70), (70, 7), (77, 300)]);
         let read: Vec<(i64, i64)> = (0..3)
             .map(|index| delays.frame(index).expect("a frame").read)
             .collect();
-        assert_eq!(read, [(0, 6667), (6667, 1000), (7667, 42_857)]);
+        assert_eq!(read, [(0, 10_000), (10_000, 1000), (11_000, 42_857)]);
     }
 
     #[test]

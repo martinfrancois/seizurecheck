@@ -187,6 +187,10 @@ pub struct Notes {
     /// rounded time, because no time base that fits 32 bits holds every delay of the file. Why:
     /// `docs/adr/0170-animated-png-delays-reach-the-analysis-at-their-stored-fraction.md`.
     pub rounded_frame_delays: u64,
+    /// Frames of the first pass of an animated image whose stated delay was 0 or short enough
+    /// that a browser shows them for 100 ms, and that the analysis got for 100 ms too. Why:
+    /// `docs/adr/0224-a-looping-image-shows-a-short-frame-delay-for-100-ms-as-browsers-do.md`.
+    pub lengthened_frame_delays: u64,
     /// The pictures whose zero bytes after the last slice were read as stuffing, when there
     /// were any.
     pub zero_stuffing: Option<ZeroStuffing>,

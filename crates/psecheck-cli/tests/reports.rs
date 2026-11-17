@@ -604,6 +604,81 @@ fn animated_png_delays_no_time_base_holds_are_listed_as_rounded() {
 }
 
 #[test]
+fn an_animated_png_frame_that_states_a_delay_of_0_lasts_100_ms() {
+    let path = scratch("animated_png_delay_of_0").join("zero.apng");
+    let file = fs::File::create(&path).expect("the test input is created");
+    let mut encoder = png::Encoder::new(std::io::BufWriter::new(file), 16, 8);
+    encoder.set_color(png::ColorType::Rgb);
+    encoder
+        .set_animated(2, 0)
+        .expect("an animation of two frames");
+    let mut writer = encoder.write_header().expect("the PNG header is written");
+    for picture in [Picture::filled(16, 8, BLACK), Picture::filled(16, 8, WHITE)] {
+        writer.set_frame_delay(0, 100).expect("a frame delay");
+        writer
+            .write_image_data(&picture.rgb)
+            .expect("the frame is written");
+    }
+    writer.finish().expect("the PNG file is complete");
+
+    let output = psecheck(["--json".as_ref(), "-".as_ref(), path.as_os_str()]);
+
+    assert!(
+        matches!(output.status.code(), Some(0 | 1)),
+        "{}",
+        stderr(&output)
+    );
+    let report = json(&output);
+    // A pass of two frames of 100 ms, then the loop tail of 5 s.
+    assert_eq!(report["video"]["duration"]["seconds"], 5.2);
+    for entry in report["rule_sets"].as_array().expect("a list") {
+        let shown = entry["interpretations"]
+            .as_array()
+            .expect("a list of interpretations")
+            .iter()
+            .find(|interpretation| interpretation["id"] == "short-frame-delays-shown-for-100-ms")
+            .unwrap_or_else(|| panic!("{} lacks short-frame-delays-shown-for-100-ms", entry["id"]));
+        assert!(
+            shown["title"]
+                .as_str()
+                .expect("a title")
+                .starts_with("2 frame delays of the animated image were 0 or so short"),
+            "{shown}"
+        );
+    }
+}
+
+#[test]
+fn every_verdict_names_the_short_frame_delays_shown_for_100_ms() {
+    let output = psecheck([
+        "--json".as_ref(),
+        "-".as_ref(),
+        fixture("gif-delays-of-10-ms.gif").as_os_str(),
+    ]);
+
+    assert!(
+        matches!(output.status.code(), Some(0 | 1)),
+        "{}",
+        stderr(&output)
+    );
+    for entry in json(&output)["rule_sets"].as_array().expect("a list") {
+        let shown = entry["interpretations"]
+            .as_array()
+            .expect("a list of interpretations")
+            .iter()
+            .find(|interpretation| interpretation["id"] == "short-frame-delays-shown-for-100-ms")
+            .unwrap_or_else(|| panic!("{} lacks short-frame-delays-shown-for-100-ms", entry["id"]));
+        assert!(
+            shown["title"]
+                .as_str()
+                .expect("a title")
+                .starts_with("3 frame delays of the animated image were 0 or so short"),
+            "{shown}"
+        );
+    }
+}
+
+#[test]
 fn every_verdict_lists_the_zero_bytes_read_as_stuffing() {
     let output = psecheck([
         "--json".as_ref(),
