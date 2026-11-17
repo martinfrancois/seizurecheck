@@ -96,8 +96,8 @@ pub enum TimestampProblem {
     /// A looping animated image has a last frame without a duration, so the time at which the
     /// loop starts again is unknown.
     LoopLengthUnknown,
-    /// The delay an animated PNG states for the frame does not round to the time FFmpeg read for
-    /// it, so the two do not count the same frames.
+    /// The delay an animated PNG or a GIF states for the frame does not give the time FFmpeg read
+    /// for it, so the two do not count the same frames.
     DelayNotAsRead,
     /// A pass of the looping image is so short against the loop tail that the tail would take
     /// more passes than psecheck analyses, even with the delays a browser shows.

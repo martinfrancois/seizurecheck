@@ -158,17 +158,18 @@ fn open_source(path: &Path, stream: Option<usize>) -> Result<Source, DecodeError
 }
 
 /// What an animated image states that FFmpeg does not hand on: the exact delays of an animated
-/// PNG, how often the image plays, and how many of its frames state a delay of 0.
+/// PNG, the delays browsers read in a GIF, how often the image plays, and how many of its frames
+/// have a delay of 0.
 fn stated_by_the_image(
     path: &Path,
     container: &str,
 ) -> Result<(Timing, Option<PlayCount>, u64), DecodeError> {
-    let as_read = |stated: plays::Stated| (Timing::AsRead, stated.plays, stated.zero_delays);
+    let parts = |stated: plays::Stated| (stated.timing, stated.plays, stated.zero_delays);
     let read = match container {
         APNG => apng::read(path).map(|apng| (apng.timing, apng.plays, apng.zero_delays)),
-        GIF => plays::of_gif(path).map(as_read),
-        ANIMATED_WEBP => plays::of_webp(path).map(as_read),
-        _ => Ok(as_read(plays::Stated::default())),
+        GIF => plays::of_gif(path).map(parts),
+        ANIMATED_WEBP => plays::of_webp(path).map(parts),
+        _ => Ok(parts(plays::Stated::default())),
     };
     read.map_err(|error| DecodeError::Open {
         path: path.to_path_buf(),

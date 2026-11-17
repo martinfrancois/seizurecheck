@@ -154,15 +154,16 @@ fn only_iso_9241_391_is_provisional() {
 /// 200 cd/m2 began to get the numbers for SDR content. The four with a pattern
 /// rule raised it again when the last frame began to last as long as the file
 /// says. Every rule set raised it once more when a short frame delay of an
-/// animated image began to last the 100 ms browsers show.
+/// animated image began to last the 100 ms browsers show, and again when a GIF
+/// image without a graphic control extension did too.
 #[test]
-fn the_broadcast_rule_sets_are_at_analysis_version_22_nhk_jba_at_21_and_the_others_at_10() {
+fn the_broadcast_rule_sets_are_at_analysis_version_23_nhk_jba_at_22_and_the_others_at_11() {
     for rule_set in BROADCAST {
-        assert_eq!(rule_set.analysis_version, 22, "{}", rule_set.standard);
+        assert_eq!(rule_set.analysis_version, 23, "{}", rule_set.standard);
     }
-    assert_eq!(WCAG_2_3_1.analysis_version, 10);
-    assert_eq!(TRACE_2024.analysis_version, 10);
-    assert_eq!(NHK_JBA_2020.analysis_version, 21);
+    assert_eq!(WCAG_2_3_1.analysis_version, 11);
+    assert_eq!(TRACE_2024.analysis_version, 11);
+    assert_eq!(NHK_JBA_2020.analysis_version, 22);
 }
 
 #[test]

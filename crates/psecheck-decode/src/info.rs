@@ -190,6 +190,8 @@ pub struct Notes {
     /// Frames of the first pass of an animated image whose stated delay was 0 or short enough
     /// that a browser shows them for 100 ms, and that the analysis got for 100 ms too. Why:
     /// `docs/adr/0224-a-looping-image-shows-a-short-frame-delay-for-100-ms-as-browsers-do.md`.
+    /// A GIF image without a graphic control extension counts too, as browsers read its delay as
+    /// 0. Why: `docs/adr/0227-a-gif-frame-without-a-graphic-control-extension-lasts-100-ms.md`.
     pub lengthened_frame_delays: u64,
     /// The pictures whose zero bytes after the last slice were read as stuffing, when there
     /// were any.

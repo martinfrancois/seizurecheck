@@ -59,6 +59,22 @@ fn a_delay_of_0_is_analysed_for_100_ms_and_counted() {
     }
 }
 
+/// Browsers show a GIF image without a graphic control extension for 100 ms, where FFmpeg gives it
+/// the delay of the image before. Why:
+/// `docs/adr/0227-a-gif-frame-without-a-graphic-control-extension-lasts-100-ms.md`.
+#[test]
+fn a_gif_image_without_a_graphic_control_extension_is_analysed_for_100_ms_and_counted() {
+    let name = "gif-without-a-graphic-control-extension-before-the-second-image.gif";
+    assert_eq!(one_pass(name), (vec![0, 500_000, 600_000], 1));
+    // The second pass starts after the 1.1 s of the first.
+    let starts: Vec<i64> = frames(name, &Options::default())
+        .iter()
+        .take(4)
+        .map(milliseconds)
+        .collect();
+    assert_eq!(starts, [0, 500, 600, 1100]);
+}
+
 #[test]
 fn delays_just_under_the_limit_are_lengthened_and_delays_on_it_kept() {
     // GIF states hundredths, so its 10 ms and 20 ms are the delays on both sides of its limit.

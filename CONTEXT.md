@@ -321,7 +321,8 @@ _Avoid_: Loop count, replay time
 **Shown delay**:
 How long a browser shows a frame of an animated image. Chromium, Firefox and Safari all show a
 frame of a GIF, an APNG or an animated WebP whose delay is under 11 ms, and a frame of an AVIF
-sequence whose delay is 10 ms or less, for 100 ms. The analysis does the same.
+sequence whose delay is 10 ms or less, for 100 ms. A GIF image without a graphic control extension
+has a delay of 0, which Firefox and Chromium show for 100 ms. The analysis does the same.
 _Avoid_: Clamped delay, minimum delay
 
 **Play count**:

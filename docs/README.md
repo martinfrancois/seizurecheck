@@ -384,10 +384,14 @@ Platform, language and decoding:
   gives, so that FFmpeg reads it from the file and searches it for other chunks from a pipe
 - [ADR 0224](adr/0224-a-looping-image-shows-a-short-frame-delay-for-100-ms-as-browsers-do.md):
   a frame of an animated image whose delay Chromium, Firefox and Safari all show for 100 ms is
-  analysed for 100 ms, and a loop whose tail would take more than 1,000 passes is refused
+  analysed for 100 ms, and a loop whose tail would take more than 1,000 passes is refused;
+  narrowed by ADR 0227
 - [ADR 0225](adr/0225-the-decoder-is-fuzzed-on-stable-without-a-sanitizer-and-run-by-hand.md):
   the decoder is fuzzed with cargo-fuzz on the stable toolchain without a sanitizer; every check
   builds the target, a run is started by hand, and the ADR records each run's result
+- [ADR 0227](adr/0227-a-gif-frame-without-a-graphic-control-extension-lasts-100-ms.md): a GIF
+  image without a graphic control extension lasts 100 ms, as browsers show it, where FFmpeg gives
+  it the delay of the image before
 
 Evidence and publication:
 

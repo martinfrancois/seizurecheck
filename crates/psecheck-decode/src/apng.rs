@@ -49,12 +49,13 @@ const CHUNK_HEADER_LENGTH: usize = 8;
 /// The length of the CRC after a chunk's data.
 const CRC_LENGTH: i64 = 4;
 
-/// How the frames of an animated PNG get their times.
+/// How the frames of an animated PNG or a GIF get their times.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Timing {
     /// FFmpeg's times are exact: every delay is a whole number of its ticks.
     AsRead,
-    /// Every delay is exact in [`Delays::ticks_per_second`], and FFmpeg's times are not.
+    /// The frames get other times than FFmpeg's: the delays of an APNG, exact in
+    /// [`Delays::ticks_per_second`], or the delays browsers read in a GIF.
     Exact(Delays),
     /// No time base of 32 bits holds every delay, so the frames keep FFmpeg's rounded times.
     /// The count is the number of frames whose delay FFmpeg rounded.
@@ -113,6 +114,24 @@ struct FrameTime {
 }
 
 impl Delays {
+    /// The times of frames that last `exact` ticks each, which FFmpeg reads as `read` ticks
+    /// each, both in `ticks_per_second`.
+    pub(crate) fn of_durations(ticks_per_second: i32, exact: &[i64], read: &[i64]) -> Self {
+        let starts = |durations: &[i64]| {
+            std::iter::once(0)
+                .chain(durations.iter().scan(0, |end, duration| {
+                    *end += duration;
+                    Some(*end)
+                }))
+                .collect()
+        };
+        Self {
+            ticks_per_second,
+            starts: starts(exact),
+            read: starts(read),
+        }
+    }
+
     /// Frame `index` of a pass, when the file has that many frames.
     fn frame(&self, index: usize) -> Option<FrameTime> {
         let span = |starts: &[i64]| {

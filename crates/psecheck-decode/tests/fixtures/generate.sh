@@ -1384,6 +1384,16 @@ packet "$scratch/two-macroblocks.m2v" 1
   tail -c "+$((offset + 1))" "$scratch/two-macroblocks.m2v"
 } >"$media/unproven-start-code-in-the-data-of-a-slice.m2v"
 
+# --- An animated image without a stated delay -------------------------------------------------
+# A GIF whose frames last half a second, without the graphic control extension of 8 bytes before
+# its second image. FFmpeg gives that image the half second of the first, where browsers show it
+# for 100 ms. Why:
+# docs/adr/0227-a-gif-frame-without-a-graphic-control-extension-lasts-100-ms.md.
+RATE=2 encode "$scratch/gif-delays-of-500-ms.gif" pal8 16x8 3 -c:v gif -loop 0
+mapfile -t controls < <(offsets_of "$scratch/gif-delays-of-500-ms.gif" "21 f9 04")
+without "$scratch/gif-delays-of-500-ms.gif" "${controls[1]}" 8 \
+  gif-without-a-graphic-control-extension-before-the-second-image.gif
+
 # --- MPEG recordings cut out of a longer stream ------------------------------------------------
 # docs/adr/0198-an-mpeg-recording-cut-out-of-a-longer-stream-is-analysed-between-its-cuts.md has
 # the rule. A capture of a broadcast starts and stops where the recorder did, not where a

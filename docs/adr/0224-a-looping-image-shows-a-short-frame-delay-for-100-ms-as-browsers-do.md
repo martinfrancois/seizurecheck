@@ -8,6 +8,10 @@ informed: [martinfrancois, Future maintainers and coding agents working on this 
 
 # A looping image shows a short frame delay for 100 ms, as browsers do
 
+Narrowed by [ADR 0227](0227-a-gif-frame-without-a-graphic-control-extension-lasts-100-ms.md): a
+GIF image without a graphic control extension lasts 100 ms, as Firefox and Chromium show it, where
+FFmpeg gives it the delay of the image before.
+
 ## Context and Problem Statement
 
 [ADR 0078](0078-animated-images-are-analysed-as-loops.md) repeats the frames of an animated image
