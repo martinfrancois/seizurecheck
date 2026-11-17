@@ -36,12 +36,16 @@ thread per processor, so the task gives each command beside others `--threads` w
 of the processors, the processors divided by the jobs and at least 1: 6 threads each for four
 files on 24 processors. A file that runs alone gets every processor
 ([ADR 0128](../adr/0128-commands-that-run-side-by-side-share-the-processors-equally.md)). The
-thread count changes no result. The output and the results come in the order of the lists
-whatever the number. Each line of its output says `checked` with the time and the verdicts,
-`skipped` with the reason, `changed` for a verdict or analysis version that differs from the
-results file, or `finding` for a difference from the expectation that no finding explains. It ends
-with a count of checked, skipped and failed clips, and fails when anything changed or is
-unexplained.
+thread count changes no result. The task starts the files it checks alone first, one after the
+other, so that it never waits for every running file to end before one of them. It then starts
+the others from the most pixels to analyse to the fewest, width times height times the frames
+the manifest gives, with a part of unknown frames first, so that the longest run does not start
+last ([ADR 0229](../adr/0229-the-real-footage-check-starts-the-longest-runs-first.md)). The output
+and the results come in the order of the lists whatever the number and the start order. Each line
+of its output says `checked` with the time and the verdicts, `skipped` with the reason, `changed`
+for a verdict or analysis version that differs from the results file, or `finding` for a
+difference from the expectation that no finding explains. It ends with a count of checked,
+skipped and failed clips, and fails when anything changed or is unexplained.
 
 `ci/run` with `PSECHECK_FOOTAGE` set adds `cargo xtask real-footage --offline harmless` to the
 checks. It downloads nothing. With the pattern check it took 31 minutes on a 24-core machine

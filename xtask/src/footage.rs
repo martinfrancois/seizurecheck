@@ -13,8 +13,11 @@
 //! A long file that flashes names the time ranges to check in it, and a run checks those in place
 //! of the whole file unless it is asked for the whole files. Several files are checked side by
 //! side, and a file with frames larger than 1080p alone, so that memory stays under about 6 GB.
-//! Why: `docs/adr/0155-the-real-footage-check-reads-time-ranges-side-by-side.md`.
+//! Why: `docs/adr/0155-the-real-footage-check-reads-time-ranges-side-by-side.md`. The files checked
+//! alone start first, then the longest runs:
+//! `docs/adr/0229-the-real-footage-check-starts-the-longest-runs-first.md`.
 
+use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 use std::fs;
@@ -251,6 +254,7 @@ struct ManifestClip {
 struct Facts {
     width: Option<u32>,
     height: Option<u32>,
+    frame_count: Option<u64>,
 }
 
 /// Which list a clip comes from.
@@ -270,6 +274,8 @@ pub struct Clip {
     pub sha3_256: String,
     /// The pixels in a frame, when the list or the manifest says.
     pub pixels: Option<u64>,
+    /// The frames of the whole file, when the manifest says.
+    pub frames: Option<u64>,
     /// The time ranges a run checks in place of the whole file.
     pub time_ranges: Vec<TimeRange>,
 }
@@ -298,6 +304,28 @@ impl Part<'_> {
         self.clip
             .pixels
             .is_none_or(|pixels| pixels == 0 || pixels > ALONE_ABOVE_PIXELS)
+    }
+
+    /// The pixels of all the frames a run of the part analyses, when the manifest states the
+    /// frames of a whole clip: what the time a run takes grows with.
+    fn pixels_to_analyse(&self) -> Option<u64> {
+        match self.range {
+            None => self
+                .clip
+                .pixels
+                .zip(self.clip.frames)
+                .map(|(pixels, frames)| pixels.saturating_mul(frames)),
+            Some(_) => None,
+        }
+    }
+
+    /// Where the part comes in the order the runs beside others start in: from the most pixels
+    /// to analyse to the fewest, with the parts whose pixels are not known first. A long run
+    /// started last would keep the others' processors idle at the end. See
+    /// `docs/adr/0229-the-real-footage-check-starts-the-longest-runs-first.md`.
+    #[must_use]
+    pub fn start_order(&self) -> Reverse<u64> {
+        Reverse(self.pixels_to_analyse().unwrap_or(u64::MAX))
     }
 }
 
@@ -410,6 +438,7 @@ impl List {
             url: self.media_url(MANIFEST_FILE),
             sha3_256: self.media.manifest_sha3_256.clone(),
             pixels: None,
+            frames: None,
             time_ranges: Vec::new(),
         }
     }
@@ -439,6 +468,7 @@ impl List {
                     .width
                     .zip(clip.facts.height)
                     .map(|(width, height)| u64::from(width) * u64::from(height)),
+                frames: clip.facts.frame_count,
                 time_ranges: Vec::new(),
             });
         }
@@ -448,6 +478,7 @@ impl List {
             url: flashing.url.clone(),
             sha3_256: flashing.sha3_256.clone(),
             pixels: Some(u64::from(flashing.width) * u64::from(flashing.height)),
+            frames: None,
             time_ranges: flashing.time_ranges.clone(),
         }));
         let mut names = BTreeSet::new();
@@ -815,19 +846,25 @@ pub fn run_psecheck(
 }
 
 /// Runs `work` on every task, up to `jobs` at a time, and a task that is `alone` with no other
-/// beside it. `done` gets each result in the order of `tasks`, as soon as the results of the
-/// tasks before it are in, so the output does not depend on the number of jobs.
+/// beside it. The tasks that are `alone` start first, so that no running tasks have to end
+/// before one of them; then the rest start in the order of `start_order`, and in the order of
+/// `tasks` where it ties. `done` gets each result in the order of `tasks`, as soon as the
+/// results of the tasks before it are in, so the output depends neither on the number of jobs
+/// nor on the start order.
 ///
 /// # Panics
 ///
 /// When `work` panics, once the tasks already started have ended.
-pub fn side_by_side<T: Sync, R: Send>(
+pub fn side_by_side<T: Sync, R: Send, K: Ord>(
     tasks: &[T],
     jobs: NonZeroUsize,
     alone: impl Fn(&T) -> bool,
+    start_order: impl Fn(&T) -> K,
     work: impl Fn(&T) -> R + Sync,
     mut done: impl FnMut(&T, R),
 ) {
+    let mut starts: Vec<usize> = (0..tasks.len()).collect();
+    starts.sort_by_key(|&index| (!alone(&tasks[index]), start_order(&tasks[index])));
     let (sender, receiver) = mpsc::channel();
     thread::scope(|scope| {
         let mut next = 0;
@@ -836,7 +873,8 @@ pub fn side_by_side<T: Sync, R: Send>(
         let mut finished = BTreeMap::new();
         let mut reported = 0;
         while reported < tasks.len() {
-            while let Some(task) = tasks.get(next) {
+            while let Some(&index) = starts.get(next) {
+                let task = &tasks[index];
                 let lone = alone(task);
                 let fits = if lone {
                     running == 0
@@ -848,7 +886,6 @@ pub fn side_by_side<T: Sync, R: Send>(
                 }
                 let sender = sender.clone();
                 let work = &work;
-                let index = next;
                 scope.spawn(move || {
                     let result = panic::catch_unwind(AssertUnwindSafe(|| work(task)));
                     // The receiver lives until every task has sent.
@@ -932,7 +969,7 @@ mod tests {
     const MANIFEST: &str = r#"{
       "schema_version": 1,
       "clips": [
-        { "file": "clips/meadow.mp4", "sha3_256": "a7ffc6f8bf1ed76651c14756a061d662f580ff4de43b49fa82d80a4b80f8434a", "size": 10, "title": "Meadow", "facts": { "width": 3840, "height": 2160 } },
+        { "file": "clips/meadow.mp4", "sha3_256": "a7ffc6f8bf1ed76651c14756a061d662f580ff4de43b49fa82d80a4b80f8434a", "size": 10, "title": "Meadow", "facts": { "width": 3840, "height": 2160, "frame_count": 482 } },
         { "file": "clips/clock.webp", "sha3_256": "bfe7663e16ba0a07efe698c6009d6c2602d6ba8192f5cdf08273eb457b1ef109", "size": 20 }
       ]
     }"#;
@@ -1036,6 +1073,7 @@ time_ranges = [
                     url: "https://example.org/media/raw/0123abc/clips/meadow.mp4".to_owned(),
                     sha3_256: DIGEST_A.to_owned(),
                     pixels: Some(3840 * 2160),
+                    frames: Some(482),
                     time_ranges: Vec::new(),
                 },
                 Clip {
@@ -1044,6 +1082,7 @@ time_ranges = [
                     url: "https://example.org/media/raw/0123abc/clips/clock.webp".to_owned(),
                     sha3_256: DIGEST_B.to_owned(),
                     pixels: None,
+                    frames: None,
                     time_ranges: Vec::new(),
                 },
                 Clip {
@@ -1052,6 +1091,7 @@ time_ranges = [
                     url: "https://example.org/storm.webm".to_owned(),
                     sha3_256: DIGEST_C.to_owned(),
                     pixels: Some(1280 * 720),
+                    frames: None,
                     time_ranges: vec![
                         TimeRange {
                             from: "0:01".to_owned(),
@@ -1340,6 +1380,7 @@ time_ranges = [
             url: "https://example.org/abc.bin".to_owned(),
             sha3_256: "3a985da74fe225b2045c172d6bd390bd855f086e3e9d525b46bfe24511431532".to_owned(),
             pixels: None,
+            frames: None,
             time_ranges: Vec::new(),
         };
         let present = ensure(&clip, &scratch.0, false, |url, to| {
@@ -1545,6 +1586,7 @@ time_ranges = [
                 &tasks,
                 NonZeroUsize::new(jobs).expect("not 0"),
                 |&(_, alone)| alone,
+                |&(number, _)| Reverse(number),
                 |&(number, alone)| {
                     let now = running.fetch_add(1, Ordering::SeqCst) + 1;
                     most.fetch_max(now, Ordering::SeqCst);
@@ -1567,6 +1609,68 @@ time_ranges = [
             assert!(most.load(Ordering::SeqCst) <= jobs, "{jobs} jobs");
             assert_eq!(alone_with_others.load(Ordering::SeqCst), 0, "{jobs} jobs");
         }
+    }
+
+    #[test]
+    fn side_by_side_starts_the_tasks_alone_first_then_in_the_start_order() {
+        use std::sync::Mutex;
+
+        let tasks: Vec<(u64, bool)> = vec![(1, true), (2, false), (3, false), (4, false)];
+        let started = Mutex::new(Vec::new());
+        let mut order = Vec::new();
+        side_by_side(
+            &tasks,
+            NonZeroUsize::MIN,
+            |&(_, alone)| alone,
+            |&(number, _)| Reverse(number),
+            |&(number, _)| {
+                started.lock().expect("no task panicked").push(number);
+                number
+            },
+            |&(number, _), result| order.push((number, result)),
+        );
+        assert_eq!(
+            started.into_inner().expect("no task panicked"),
+            [1, 4, 3, 2]
+        );
+        assert_eq!(order, [(1, 1), (2, 2), (3, 3), (4, 4)]);
+    }
+
+    #[test]
+    fn a_whole_clip_of_known_frames_starts_by_its_pixels_and_one_of_unknown_frames_first() {
+        let meadow = Clip {
+            name: "meadow.mp4".to_owned(),
+            kind: Kind::Harmless,
+            url: String::new(),
+            sha3_256: String::new(),
+            pixels: Some(1920 * 1080),
+            frames: Some(482),
+            time_ranges: Vec::new(),
+        };
+        let fence = Clip {
+            pixels: Some(1920 * 1080),
+            frames: Some(180),
+            ..meadow.clone()
+        };
+        let storm = Clip {
+            kind: Kind::Flashing,
+            pixels: Some(1280 * 720),
+            frames: None,
+            time_ranges: vec![TimeRange {
+                from: "1".to_owned(),
+                to: "2".to_owned(),
+                what: String::new(),
+            }],
+            ..meadow.clone()
+        };
+        let whole = |clip: &Clip| clip.parts(true)[0].start_order();
+        assert_eq!(
+            meadow.parts(true)[0].pixels_to_analyse(),
+            Some(1920 * 1080 * 482)
+        );
+        assert_eq!(storm.parts(false)[0].pixels_to_analyse(), None);
+        assert!(whole(&meadow) < whole(&fence));
+        assert!(storm.parts(false)[0].start_order() < whole(&meadow));
     }
 
     #[test]

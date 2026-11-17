@@ -379,6 +379,7 @@ fn observe(
         &parts,
         jobs,
         |(part, _)| part.alone(),
+        |(part, _)| part.start_order(),
         |(part, path)| {
             let threads = if part.alone() {
                 processors
