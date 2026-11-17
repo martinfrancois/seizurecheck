@@ -22,6 +22,7 @@
 
 mod alternative_transfer;
 mod apng;
+mod asf;
 mod av1;
 mod avi_indexes;
 mod colour;
@@ -29,6 +30,7 @@ mod colour_descriptions;
 mod display_order;
 mod error;
 mod ffi;
+mod file_bytes;
 mod frame_slots;
 mod h264;
 mod hevc;

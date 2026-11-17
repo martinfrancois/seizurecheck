@@ -5,12 +5,14 @@
 #
 # It needs podman or docker and nothing else. Step 1 runs examples/fixture_sources.rs in the CI
 # container, which renders the test definition to raw files. Step 2 encodes them with a full
-# FFmpeg in a second container, because the FFmpeg psecheck links has no encoder. Step 3 damages
-# copies of some fixtures for the tests of unreadable files.
+# FFmpeg in a second container, because the FFmpeg psecheck links has no encoder, and with
+# GStreamer for a file of its ASF writer. Step 3 damages copies of some fixtures for the tests of
+# unreadable files.
 #
-# The committed files came from exactly this script. Another FFmpeg version gives other bytes,
-# so the image and the package version below are fixed on purpose and no update tool tracks
-# them. After a regeneration, follow README.md in this directory: the pinned digests change.
+# The committed files came from exactly this script. Another FFmpeg or GStreamer version gives
+# other bytes, so the image and the package versions below are fixed on purpose and no update
+# tool tracks them. After a regeneration, follow README.md in this directory: the pinned digests
+# change.
 set -euo pipefail
 
 fixtures="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
@@ -19,6 +21,7 @@ media="$fixtures/media"
 
 alpine_image="docker.io/library/alpine:3.24.4@sha256:f59abe656b692d901e184be3445e084786602108599d2a51d229c0f5a48c71bf"
 alpine_ffmpeg_version=8.1.3
+alpine_gstreamer_version=1.28.3
 
 if [ "${1:-}" != "--inside" ]; then
   engine="${PSECHECK_CONTAINER_ENGINE:-}"
@@ -36,13 +39,15 @@ if [ "${1:-}" != "--inside" ]; then
   mkdir -p "$sources" "$media"
   PSECHECK_CONTAINER_ENGINE="$engine" "$repo_root/ci/run" \
     cargo run --locked --package psecheck-decode --example fixture_sources -- /work/target/fixture-sources
-  # shellcheck disable=SC2016 # $1 is for the shell inside the container
+  # shellcheck disable=SC2016 # $1 and $2 are for the shell inside the container
   exec "$engine" run --rm \
     --volume "$fixtures:/fixtures:z" \
     --volume "$sources:/sources:ro,z" \
     "$alpine_image" \
-    sh -euc 'apk add --quiet --no-cache bash "ffmpeg~$1" >&2; exec bash /fixtures/generate.sh --inside' \
-    sh "$alpine_ffmpeg_version"
+    sh -euc 'apk add --quiet --no-cache bash "ffmpeg~$1" "gstreamer~$2" "gstreamer-tools~$2" \
+      "gst-plugins-base~$2" "gst-plugins-bad~$2" "gst-libav~$2" >&2
+      exec bash /fixtures/generate.sh --inside' \
+    sh "$alpine_ffmpeg_version" "$alpine_gstreamer_version"
 fi
 
 # From here on the script runs inside the Alpine container.
@@ -491,19 +496,39 @@ done
 # Written to a pipe, the writer cannot go back to fill in the length, and the file states none.
 # Arguments: name of the file, pixel format, size, then the options after the input.
 piped() {
-  local file=$1 format=$2 size=$3
+  local file=$1
+  shift
+  piped_to "$media/$file" "$@"
+}
+# As piped, to a path. Arguments: the path, then as piped.
+piped_to() {
+  local path=$1 format=$2 size=$3
   shift 3
-  log "$file"
+  log "${path##*/}"
   local input
   mapfile -t input < <(raw "$format" "$size")
   ff "${input[@]}" -frames:v 3 -an -threads 1 -map_metadata -1 -fflags +bitexact \
-    -flags:v +bitexact "$@" pipe:1 | cat >"$media/$file"
+    -flags:v +bitexact "$@" pipe:1 | cat >"$path"
 }
 piped unstated-length-written-to-a-pipe.avi yuv420p 64x32 -vf format=yuvj420p -c:v mjpeg \
   -q:v 4 -f avi
 piped unstated-length-written-to-a-pipe.ivf yuv420p 64x32 "${av1[@]}" -f ivf
 piped unstated-length-written-to-a-pipe.flv yuv420p 16x8 "${x264[@]}" -f flv
 piped unstated-length-written-to-a-pipe.asf yuv420p 64x32 -c:v wmv2 -q:v 4 -f asf
+# The same in packets of 200 bytes, cut before its last packet, in the second of its three
+# frames. FFmpeg hands on no frame whose end it has not read, and the count of the frames that end
+# in a whole packet leaves that frame out too. Why:
+# docs/adr/0230-an-asf-file-whose-packets-hold-more-frames-than-ffmpeg-reads-gets-no-verdict.md.
+asf_packet_size=200
+# The bytes of the Data Object before its first packet.
+asf_data_header=50
+piped_to "$scratch/piped.asf" yuv420p 64x32 -c:v wmv2 -q:v 4 -packet_size "$asf_packet_size" \
+  -f asf
+piped_header=$(od -An -tu8 -j 16 -N 8 "$scratch/piped.asf" | xargs)
+piped_first=$((piped_header + asf_data_header))
+piped_packets=$((($(stat -c %s "$scratch/piped.asf") - piped_first) / asf_packet_size))
+truncated "$scratch/piped.asf" $((piped_first + (piped_packets - 1) * asf_packet_size)) \
+  written-to-a-pipe-and-cut-in-the-second-frame.asf
 # A transport stream with one of its 188-byte packets lost from the middle: the decoder gets
 # a picture with a hole and fills it from its neighbours.
 encode "$scratch/long.ts" yuv420p 64x32 9 -c:v mpeg2video -flags:v +bitexact -q:v 2 -g 9
@@ -2128,6 +2153,27 @@ for ((entry = 0; entry < audio_entries; entry++)); do
     written_over "$listing_audio_alone" "$at" 99dc
   fi
 done
+
+# --- An ASF file of GStreamer's writer ------------------------------------------------------
+# An ASF file of GStreamer's asfmux, which writes a short data packet's length without the
+# padding after it. FFmpeg's reader takes the padding as part of that length and reads 2 of the
+# 3 frames. The random file ID, 24 bytes after the GUID of the File Properties Object and again
+# in the Data Object and the index, and the creation date, 48 bytes after that GUID, are zeroed
+# so that the file is the same on every run. Why:
+# docs/adr/0230-an-asf-file-whose-packets-hold-more-frames-than-ffmpeg-reads-gets-no-verdict.md.
+frame_bytes=$((64 * 32 * 3 / 2))
+head -c $((frame_bytes * 3)) "$sources/yuv420p-64x32.raw" >"$scratch/three-frames.yuv"
+gst-launch-1.0 -q filesrc location="$scratch/three-frames.yuv" blocksize="$frame_bytes" \
+  ! rawvideoparse width=64 height=32 format=i420 framerate=25/1 ! avenc_wmv2 \
+  ! asfmux packet-size=1000 ! filesink location="$scratch/asfmux.asf" >&2
+properties=$(offsets_of "$scratch/asfmux.asf" "a1 dc ab 8c 47 a9 cf 11 8e e4 00 c0 0c 20 53 65")
+file_id=$(od -An -tx1 -v -j "$((properties + 24))" -N 16 "$scratch/asfmux.asf" | xargs)
+id_ranges=()
+for at in $(offsets_of "$scratch/asfmux.asf" "$file_id"); do
+  id_ranges+=("$at" 16)
+done
+zeroed "$scratch/asfmux.asf" asfmux-packet-length-without-its-padding.asf \
+  "$((properties + 48))" 8 "${id_ranges[@]}"
 
 rm -r "$scratch"
 ls -l "$media" >&2

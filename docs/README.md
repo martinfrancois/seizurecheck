@@ -395,6 +395,9 @@ Platform, language and decoding:
 - [ADR 0227](adr/0227-a-gif-frame-without-a-graphic-control-extension-lasts-100-ms.md): a GIF
   image without a graphic control extension lasts 100 ms, as browsers show it, where FFmpeg gives
   it the delay of the image before
+- [ADR 0230](adr/0230-an-asf-file-whose-packets-hold-more-frames-than-ffmpeg-reads-gets-no-verdict.md):
+  an ASF file whose data packets hold more frames of the video than FFmpeg reads, as files of
+  GStreamer's `asfmux` can, gets no verdict, and FFmpeg's `asf_o` reader is not taken
 
 Evidence and publication:
 

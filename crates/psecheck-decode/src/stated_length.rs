@@ -24,11 +24,13 @@ use std::fs::File;
 use std::io::{self, BufReader, ErrorKind, Read, Seek, SeekFrom};
 use std::path::Path;
 
+use crate::asf;
+use crate::file_bytes::{bytes_at, le32, le64};
+
 /// FFmpeg's names for the containers this module reads.
 const AVI: &str = "avi";
 const IVF: &str = "ivf";
 const FLV: &str = "flv";
-const ASF: &str = "asf";
 const OGG: &str = "ogg";
 
 /// What a container states that the file's end is held against.
@@ -66,6 +68,11 @@ pub(crate) struct Reached {
 }
 
 impl Reached {
+    /// How many packets of the video stream were read.
+    pub(crate) fn packets(&self) -> u64 {
+        self.packets
+    }
+
     /// Takes the times of the next packet of the video stream.
     pub(crate) fn packet(&mut self, dts: Option<i64>, pts: Option<i64>) {
         self.packets += 1;
@@ -161,7 +168,7 @@ pub(crate) fn statement(path: &Path, opened: Opened<'_>) -> Statement {
     let reading: Reading = match container {
         AVI => avi,
         IVF => ivf,
-        ASF => asf,
+        asf::NAME => asf,
         OGG => ogg,
         FLV => {
             let length = std::fs::metadata(path).map(|metadata| metadata.len()).ok();
@@ -182,26 +189,6 @@ pub(crate) fn statement(path: &Path, opened: Opened<'_>) -> Statement {
         Statement::Chunks(_) if index_found => Statement::Whole,
         stated => stated,
     }
-}
-
-/// Reads a little-endian number of 4 bytes at `at` in `bytes`.
-fn le32(bytes: &[u8], at: usize) -> Option<u32> {
-    let field = bytes.get(at..at + 4)?;
-    Some(u32::from_le_bytes(field.try_into().ok()?))
-}
-
-/// Reads a little-endian number of 8 bytes at `at` in `bytes`.
-fn le64(bytes: &[u8], at: usize) -> Option<u64> {
-    let field = bytes.get(at..at + 8)?;
-    Some(u64::from_le_bytes(field.try_into().ok()?))
-}
-
-/// Reads `length` bytes at `at`, fewer where the file ends first.
-fn bytes_at<R: Read + Seek>(file: &mut R, at: u64, length: usize) -> io::Result<Vec<u8>> {
-    file.seek(SeekFrom::Start(at))?;
-    let mut bytes = Vec::with_capacity(length);
-    file.take(length as u64).read_to_end(&mut bytes)?;
-    Ok(bytes)
 }
 
 /// AVI: the stream header and the `OpenDML` super index of the `stream`th stream, the main
@@ -429,45 +416,6 @@ fn flv(filesize: Option<&str>, length: Option<u64>) -> Statement {
     }
 }
 
-/// The GUIDs of the ASF objects read, as the bytes the file stores.
-const ASF_HEADER: [u8; 16] = guid(
-    0x75B2_2630,
-    0x668E,
-    0x11CF,
-    [0xA6, 0xD9, 0x00, 0xAA, 0x00, 0x62, 0xCE, 0x6C],
-);
-const ASF_FILE_PROPERTIES: [u8; 16] = guid(
-    0x8CAB_DCA1,
-    0xA947,
-    0x11CF,
-    [0x8E, 0xE4, 0x00, 0xC0, 0x0C, 0x20, 0x53, 0x65],
-);
-const ASF_DATA: [u8; 16] = guid(
-    0x75B2_2636,
-    0x668E,
-    0x11CF,
-    [0xA6, 0xD9, 0x00, 0xAA, 0x00, 0x62, 0xCE, 0x6C],
-);
-
-/// A GUID as ASF stores it: the first three fields little-endian.
-const fn guid(first: u32, second: u16, third: u16, rest: [u8; 8]) -> [u8; 16] {
-    let first = first.to_le_bytes();
-    let second = second.to_le_bytes();
-    let third = third.to_le_bytes();
-    let mut bytes = [0; 16];
-    let mut at = 0;
-    while at < 16 {
-        bytes[at] = match at {
-            0..4 => first[at],
-            4..6 => second[at - 4],
-            6..8 => third[at - 6],
-            _ => rest[at - 8],
-        };
-        at += 1;
-    }
-    bytes
-}
-
 /// ASF: the data packets count of the File Properties Object, held against the whole packets
 /// the Data Object has in the file. FFmpeg's reader skips the count (`asf_read_file_properties`
 /// in `libavformat/asfdec_f.c`).
@@ -476,58 +424,17 @@ fn asf<R: Read + Seek>(
     length: u64,
     _stream: usize,
 ) -> io::Result<Statement> {
-    /// The flag of a file written as it was sent, whose counts are 0.
-    const BROADCAST: u32 = 1;
-    /// The most bytes of the header object read.
-    const MOST_HEADER_BYTES: u64 = 1 << 20;
-    /// The bytes of the Data Object before its first packet: GUID, size, file ID, packet count
-    /// and 2 reserved bytes.
-    const DATA_HEADER: u64 = 50;
-    let start = bytes_at(file, 0, 30)?;
-    if start.get(0..16) != Some(&ASF_HEADER[..]) {
-        return Ok(Statement::Unchecked);
-    }
-    let Some(header_size) = le64(&start, 16).filter(|&size| size <= MOST_HEADER_BYTES) else {
+    let Some(properties) = asf::properties(file)? else {
         return Ok(Statement::Unchecked);
     };
-    let header = bytes_at(file, 0, usize::try_from(header_size).unwrap_or(0))?;
-    let mut objects = header.get(30..).unwrap_or_default();
-    let mut properties = None;
-    while let (Some(id), Some(size)) = (objects.get(0..16), le64(objects, 16)) {
-        let size = usize::try_from(size).unwrap_or(usize::MAX);
-        if id == ASF_FILE_PROPERTIES {
-            properties = objects.get(..size.min(objects.len()));
-        }
-        if size < 24 {
-            break;
-        }
-        objects = objects.get(size..).unwrap_or_default();
-    }
-    let Some(properties) = properties else {
-        return Ok(Statement::Unchecked);
-    };
-    // After the GUID and the size: file ID, file size, creation date, packets count, play
-    // and send duration, preroll, flags, smallest and largest packet size.
-    let (Some(packets), Some(flags), Some(smallest), Some(largest)) = (
-        le64(properties, 56),
-        le32(properties, 88),
-        le32(properties, 92),
-        le32(properties, 96),
-    ) else {
-        return Ok(Statement::Unchecked);
-    };
-    if flags & BROADCAST != 0 || packets == 0 || smallest == 0 || smallest != largest {
+    let packets = properties.packets;
+    if properties.broadcast || packets == 0 || properties.packet_size.is_none() {
         return Ok(Statement::Unstated);
     }
-    let data = bytes_at(file, header_size, 24)?;
-    if data.get(0..16) != Some(&ASF_DATA[..]) {
+    let Some(data) = properties.data_packets(file, length)? else {
         return Ok(Statement::Unchecked);
-    }
-    let first_packet = header_size + DATA_HEADER;
-    let data_end = le64(&data, 16)
-        .filter(|&size| size >= DATA_HEADER)
-        .map_or(length, |size| (header_size + size).min(length));
-    let whole = data_end.saturating_sub(first_packet) / u64::from(smallest);
+    };
+    let whole = data.whole;
     Ok(if whole < packets {
         Statement::Short(format!(
             "the ASF header states {packets} data packets, and the file holds {whole}"
@@ -813,7 +720,7 @@ mod tests {
     /// 100 bytes with `flags`, and a Data Object that holds `held` of them.
     fn asf_file(packets: u64, flags: u32, held: u64) -> Vec<u8> {
         const PROPERTIES: u64 = 104;
-        let mut properties = ASF_FILE_PROPERTIES.to_vec();
+        let mut properties = asf::FILE_PROPERTIES.to_vec();
         properties.extend(PROPERTIES.to_le_bytes());
         properties.resize(56, 0);
         properties.extend(packets.to_le_bytes());
@@ -822,11 +729,11 @@ mod tests {
         properties.extend(100u32.to_le_bytes());
         properties.extend(100u32.to_le_bytes());
         properties.resize(104, 0);
-        let mut file = ASF_HEADER.to_vec();
+        let mut file = asf::HEADER.to_vec();
         file.extend((30 + PROPERTIES).to_le_bytes());
         file.extend([1, 0, 0, 0, 1, 2]);
         file.extend(properties);
-        file.extend(ASF_DATA);
+        file.extend(asf::DATA);
         file.extend((50 + packets * 100).to_le_bytes());
         file.resize(file.len() + 26, 0);
         file.resize(file.len() + usize::try_from(held * 100).unwrap(), 0);

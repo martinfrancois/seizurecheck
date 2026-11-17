@@ -12,6 +12,7 @@ f55719365336e0b1dedb83b6425a3bb1af1fb8fabad3111e5a8c2bab637f3ceb  apng-delays-of
 24652c5a1c5af940cf414b43e48a07cb8892907d134663124687e2ae3b4d3a75  apng-rgb-16.apng
 23d2156c286516e1b5797b888d318b0d971a282375232dedcbce08b4a6250c42  apng-rgb-8.apng
 9661be89e3aebae1b7ce22f72422474f518f05fad52b6dff5920ed4c7ef3d8e4  apng-rgba-8.apng
+refused  asfmux-packet-length-without-its-padding.asf
 refused  attached-picture-only.m4a
 eb613f79ff91f4defb229fc8c868d81bc9103f732a456e85b4ca30bc4eb4ca55  audio-starts-inside-a-frame.mpg
 b0b47e6715032f4e8e9e30ee659e8aae9c55cd5c2cf373877a91054d06c80b30  audio-starts-inside-a-frame.ts
@@ -378,3 +379,4 @@ fb9ff95af7b9130ac45ef2e7120f5d33b3d4cecdf6bdda23903e167d38403fbe  vfr-seventh-tr
 59296622975bc765e2cea4e9bb2095ee78cc1a590983caf9e3f423c446929670  webp-rgba.webp
 d7b451e4b84e5bb19d7124718a3eac4becfaa1ac29bd0c10d3f153e2840d3202  wmv2-small-packets.asf
 d7b451e4b84e5bb19d7124718a3eac4becfaa1ac29bd0c10d3f153e2840d3202  wmv2.asf
+571f8bd5bd0b84f8353562188e90864aa924d0a14940419a26ee8075f57c8a28  written-to-a-pipe-and-cut-in-the-second-frame.asf

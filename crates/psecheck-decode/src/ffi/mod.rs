@@ -29,6 +29,7 @@ use ffmpeg::util::frame::video::Video;
 use ffmpeg::{Dictionary, Packet, codec, color, decoder, format, media};
 use psecheck_core::frame::FieldOrder;
 
+use crate::asf;
 use crate::colour::{Tag, Tags};
 use crate::h264::FrameNumbers;
 use crate::info::{Crop, Rational, ZeroStuffing};
@@ -466,6 +467,9 @@ pub(crate) struct Source {
     /// reach towards it.
     stated: Statement,
     reached: Reached,
+    /// How many frames of the video the data packets of an ASF file hold, `None` for another
+    /// container or an ASF file whose packets psecheck cannot count.
+    asf_frames: Option<u64>,
 }
 
 /// How the packets of one codec are read beyond FFmpeg's own checks.
@@ -553,6 +557,7 @@ impl Source {
             _ => PacketRule::Plain,
         };
         let mut source = Self {
+            asf_frames: asf_frames_of(path, &input, facts.stream, codec),
             decoder,
             input,
             sink,
@@ -891,6 +896,17 @@ impl Source {
             }
             if let Some(short) = self.stated.falls_short(&self.reached) {
                 return Err(self.fault(short));
+            }
+            if let Some(held) = self
+                .asf_frames
+                .filter(|&held| self.reached.packets() < held)
+            {
+                // Why: `docs/adr/0230-an-asf-file-whose-packets-hold-more-frames-than-ffmpeg-reads-gets-no-verdict.md`.
+                return Err(self.not_read(format!(
+                    "an ASF file whose data packets hold {held} frames of the video, of which \
+                     FFmpeg reads {}, so a verdict would leave the others out",
+                    self.reached.packets()
+                )));
             }
             self.end_sent = true;
             let _entered = self.sink.enter();
@@ -1392,6 +1408,32 @@ fn stream_facts(input: &format::context::Input, stream: &format::stream::Stream)
     }
 }
 
+/// How many frames of the video stream, the `stream`th, the data packets of an ASF file hold,
+/// for a codec whose packets FFmpeg hands on one for each media object.
+fn asf_frames_of(
+    path: &Path,
+    input: &format::context::Input,
+    stream: usize,
+    codec: codec::Id,
+) -> Option<u64> {
+    if !one_packet_per_asf_object(codec) {
+        return None;
+    }
+    let id = input.stream(stream)?.id();
+    asf::held_frames(path, input.format().name(), id)
+}
+
+/// Whether FFmpeg's ASF reader hands on one packet for each media object of a stream of `codec`.
+/// It runs a parser on H.264, HEVC, MPEG-4 Part 2 and some MPEG-2 video
+/// (`asf_read_stream_properties` in `libavformat/asfdec_f.c`), which joins an object without a
+/// picture to the next, and it drops an MPEG-2 object of zeros (`asf_parse_packet`).
+fn one_packet_per_asf_object(codec: codec::Id) -> bool {
+    !matches!(
+        codec,
+        codec::Id::H264 | codec::Id::HEVC | codec::Id::MPEG4 | codec::Id::MPEG2VIDEO
+    )
+}
+
 /// What the container of the file at `path` states about the length of `stream`.
 /// `index_found` is whether FFmpeg found the index of an AVI file.
 fn stated(
@@ -1855,6 +1897,21 @@ pub(crate) fn version() -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_asf_frames_of_a_codec_ffmpeg_parses_are_not_counted() {
+        for codec in [
+            codec::Id::H264,
+            codec::Id::HEVC,
+            codec::Id::MPEG4,
+            codec::Id::MPEG2VIDEO,
+        ] {
+            assert!(!one_packet_per_asf_object(codec), "{codec:?}");
+        }
+        for codec in [codec::Id::WMV2, codec::Id::VC1, codec::Id::MJPEG] {
+            assert!(one_packet_per_asf_object(codec), "{codec:?}");
+        }
+    }
 
     #[test]
     fn ffmpegs_pick_is_taken_when_it_is_a_real_video_stream() {

@@ -97,7 +97,8 @@ before FFmpeg reads the first packet:
   last frame.
 * ASF: where the file is no broadcast and its packets have one size, the whole packets from the
   first one to the end of the Data Object, or of the file where it ends first, must reach the
-  count.
+  count. A Data Object that states a size under 100 bytes runs to the end of the file, as FFmpeg
+  reads it.
 * Ogg: the last whole page of the video stream must carry the end-of-stream flag. FFmpeg makes a
   stream of each page that begins one, so the page that begins the video stream names its serial
   number.

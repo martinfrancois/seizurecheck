@@ -19,8 +19,10 @@ sound from anywhere else.
   machines. The Xvid file carries the encoder's name and build number, `XviD0069`.
 
 The script is the record of how each file was made: it holds every FFmpeg command line. It runs a
-fixed FFmpeg in a container, because the FFmpeg that psecheck links has no encoder. The script
-names the image by its digest and the version of the FFmpeg package. It works in three steps:
+fixed FFmpeg in a container, because the FFmpeg that psecheck links has no encoder, and a fixed
+GStreamer for `asfmux-packet-length-without-its-padding.asf`, a file of its ASF writer. The script
+names the image by its digest and the versions of the FFmpeg and GStreamer packages. It works in
+three steps:
 
 1. `examples/fixture_sources.rs` renders the picture sequence to raw files, one per pixel format
    of the table in `tests/support/rawformat.rs`.
@@ -36,7 +38,11 @@ names the image by its digest and the version of the FFmpeg package. It works in
    and stored in ASF packets of 200 bytes. The four `unstated-length-written-to-a-pipe` files
    are what FFmpeg writes to a pipe, which states no length. `damaged-data-av1.ivf` is `av1.ivf`
    with one byte of its second frame inverted, which dav1d decodes to another picture and finds
-   only in strict mode.
+   only in strict mode. `asfmux-packet-length-without-its-padding.asf` is undamaged: GStreamer's
+   `asfmux` writes the length of its one data packet without the padding, and FFmpeg reads 2 of
+   its 3 frames. Its random file ID and its creation date are zeroed.
+   `written-to-a-pipe-and-cut-in-the-second-frame.asf` is what FFmpeg writes to a pipe in packets of
+   200 bytes, cut before its last packet, in its second frame, of which the file holds the start.
    `h264-starts-without-idr.h264` is undamaged: it is the second half of a stream, and it must
    decode although its first picture is no IDR picture.
    The files whose names start with `times-` have frame times that repeat, step back or jump,
@@ -288,9 +294,9 @@ names the image by its digest and the version of the FFmpeg package. It works in
 
 ## Regenerating
 
-Regenerate only to add a fixture or to change one. Another FFmpeg version gives other bytes for
-most files, so the image and the package version in the script are fixed and no update tool
-tracks them.
+Regenerate only to add a fixture or to change one. Another FFmpeg or GStreamer version gives other
+bytes for most files, so the image and the package versions in the script are fixed and no update
+tool tracks them.
 
 ```sh
 crates/psecheck-decode/tests/fixtures/generate.sh
