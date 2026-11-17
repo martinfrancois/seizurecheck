@@ -777,7 +777,7 @@ fn names_the_page_of_what_a_pass_does_not_cover() {
 }
 
 #[test]
-fn states_whether_the_format_states_no_length_and_what_a_hole_leaves_out() {
+fn states_whether_the_file_states_no_length_and_what_a_hole_leaves_out() {
     assert!(json_value(&example())["video"]["unstated_length"].is_null());
     for (missing_at_the_end, expected) in [
         (None, serde_json::Value::Null),

@@ -236,17 +236,19 @@ pub struct Video {
     /// The slots of the grid of the video's frame rate that hold no frame, or null when the
     /// frames leave none empty or do not sit on such a grid. Added in schema version 2.6.
     pub empty_frame_slots: Option<EmptyFrameSlots>,
-    /// What an elementary stream or an MPEG transport or program stream, whose format states
-    /// neither its length nor its number of frames, shows about its end. Null for any other
-    /// format, also one of the others that state no length, such as Ogg, GIF and NUT. Added in
-    /// schema version 2.7.
+    /// What a file that states neither its length nor its number of frames shows about its end:
+    /// an elementary stream, an MPEG transport or program stream, or an AVI, IVF, FLV or ASF
+    /// file whose writer left the length out. Null for any other file, also a GIF file, which
+    /// states no length either. Added in schema version 2.7.
     pub unstated_length: Option<UnstatedLength>,
 }
 
-/// What a file whose format states neither its length nor its number of frames shows about its
-/// end: an elementary stream, or an MPEG transport or program stream. Such a file cut at a frame
+/// What a file that states neither its length nor its number of frames shows about its end: an
+/// elementary stream, an MPEG transport or program stream, or an AVI, IVF, FLV or ASF file whose
+/// writer left the length out, as one that writes to a pipe does. Such a file cut at a frame
 /// boundary looks complete, so a pass says nothing about frames after its end. Why:
-/// `docs/adr/0217-a-cut-at-a-frame-boundary-of-a-stream-that-states-no-length-is-named.md`.
+/// `docs/adr/0217-a-cut-at-a-frame-boundary-of-a-stream-that-states-no-length-is-named.md` and
+/// `docs/adr/0222-a-container-that-states-its-length-refuses-a-file-that-falls-short-of-it.md`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, JsonSchema)]
 pub struct UnstatedLength {
     /// How many frames are missing from a hole in the order the frames are shown in, near the

@@ -23,6 +23,7 @@ mod lossless;
 mod mpeg_set;
 mod other_streams;
 mod refusals;
+mod stated_length;
 mod stuffing;
 mod times;
 mod unstated_length;

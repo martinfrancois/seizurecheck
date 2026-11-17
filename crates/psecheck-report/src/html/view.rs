@@ -304,9 +304,9 @@ pub(crate) fn empty_frame_slots_note(slots: &EmptyFrameSlots) -> String {
     )
 }
 
-/// The note on a file whose format states neither its length nor its number of frames.
+/// The note on a file that states neither its length nor its number of frames.
 pub(crate) fn unstated_length_note(unstated: &UnstatedLength) -> String {
-    const FORMAT: &str = "The file's format states neither its length nor its number of frames";
+    const FORMAT: &str = "The file states neither its length nor its number of frames";
     match unstated.missing_at_the_end {
         None => format!(
             "{FORMAT}, so a file cut at a frame boundary looks complete, and a pass says nothing \

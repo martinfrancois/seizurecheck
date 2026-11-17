@@ -277,6 +277,14 @@ frames the hole leaves out, as `video.unstated_length.missing_at_the_end` does. 
 as they are: they are those of the frames a player shows. Why:
 [ADR 0217](adr/0217-a-cut-at-a-frame-boundary-of-a-stream-that-states-no-length-is-named.md).
 
+AVI, IVF, FLV, ASF, Ogg and NUT files state how long the whole file is: an index and a frame
+count, a file size, a count of data packets, a flag on the last page of the video stream or an
+index at the end. psecheck refuses a file that falls short of it as damaged, the same way as a
+file cut inside a frame. A writer that writes to a pipe cannot go back to fill in the length of
+an AVI, IVF, FLV or ASF file and leaves it out, and such a file gets the same note as an
+elementary stream. Why:
+[ADR 0222](adr/0222-a-container-that-states-its-length-refuses-a-file-that-falls-short-of-it.md).
+
 ## Frame times that repeat or step back
 
 The analysis needs to know when each frame is shown. In some files a frame carries a time that is

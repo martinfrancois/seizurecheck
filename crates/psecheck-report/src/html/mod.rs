@@ -125,8 +125,8 @@ impl TimeRange {
 }
 
 impl UnstatedLength {
-    /// The note the HTML report gives under its heading, for example "The file's format states
-    /// neither its length nor its number of frames, ..."
+    /// The note the HTML report gives under its heading, for example "The file states neither
+    /// its length nor its number of frames, ..."
     #[must_use]
     pub fn in_words(&self) -> String {
         view::unstated_length_note(self)

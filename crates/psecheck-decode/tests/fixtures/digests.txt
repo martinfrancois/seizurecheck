@@ -48,6 +48,12 @@ refused  damaged-bit-in-the-stuffing-after-the-last-slice.m1v
 refused  damaged-bit-late-in-the-stuffing-after-the-last-slice.m1v
 refused  damaged-bits-after-the-last-slice.m1v
 refused  damaged-block-header.mkv
+refused  damaged-cut-at-a-frame-boundary.asf
+refused  damaged-cut-at-a-frame-boundary.avi
+refused  damaged-cut-at-a-frame-boundary.flv
+refused  damaged-cut-at-a-frame-boundary.ivf
+refused  damaged-cut-at-a-frame-boundary.nut
+refused  damaged-cut-at-a-frame-boundary.ogv
 refused  damaged-cut-in-the-last-slice-before-a-sequence-end-code.m1v
 refused  damaged-cut-in-the-last-slice-before-a-sequence-end-code.m2v
 refused  damaged-data-apng.apng
@@ -334,6 +340,10 @@ refused  unproven-two-frames-in-one-packet.mkv
 refused  unproven-unspecified-transfer-message-after-hlg.hevc
 refused  unproven-user-data-and-a-sequence-end-code-at-the-end.m2v
 refused  unproven-zeros-for-a-b-picture-before-a-cut-last-picture.m2v
+d7b451e4b84e5bb19d7124718a3eac4becfaa1ac29bd0c10d3f153e2840d3202  unstated-length-written-to-a-pipe.asf
+9f166409175b22086fac11895b73686f8256a51abdfb7e11716ea82f3c258716  unstated-length-written-to-a-pipe.avi
+d0d95c9971afd3353c5f5b48fc356eb69aaa6920453d3628d032d2dc32c35824  unstated-length-written-to-a-pipe.flv
+6862264eaa411def3cf537ed1a1f76fc3ae9bdb8a2b635109a0f5c29254281cb  unstated-length-written-to-a-pipe.ivf
 refused  unsupported-gbrpf32le.nut
 refused  unsupported-monob.nut
 refused  unsupported-rgb565le.nut
@@ -346,4 +356,5 @@ fb9ff95af7b9130ac45ef2e7120f5d33b3d4cecdf6bdda23903e167d38403fbe  vfr-seventh-tr
 62b185e9c132881671eb222a91d0a88e593a497e6078baedd602feb8c30a7529  vp9-420-8.webm
 0d7522e34aea2b4dbcbe0bb698f3434030c5b7a5dc6c4929968b291dbc68069d  vp9-444-10.webm
 59296622975bc765e2cea4e9bb2095ee78cc1a590983caf9e3f423c446929670  webp-rgba.webp
+d7b451e4b84e5bb19d7124718a3eac4becfaa1ac29bd0c10d3f153e2840d3202  wmv2-small-packets.asf
 d7b451e4b84e5bb19d7124718a3eac4becfaa1ac29bd0c10d3f153e2840d3202  wmv2.asf

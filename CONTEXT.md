@@ -224,12 +224,21 @@ and the verdicts stay as they are.
 _Avoid_: Dropped frame, frame gap
 
 **Unstated length**:
-The case of a file whose format states neither the length of the video nor its number of frames.
-Cut at a frame boundary, such a file looks complete. For an elementary stream and an MPEG
-transport or program stream, the report says so, and names the frames a hole in display order
-near the end leaves out, the sign of a stream cut after a picture coded ahead of pictures shown
-before it. Other formats that state no length, such as Ogg, GIF and NUT, get no note.
+The case of a file that states neither the length of the video nor its number of frames. Cut at
+a frame boundary, such a file looks complete. For an elementary stream, an MPEG transport or
+program stream, and an AVI, IVF, FLV or ASF file whose writer left the length out, as one that
+writes to a pipe does, the report says so. For a stream with B pictures it also names the frames
+a hole in display order near the end leaves out, the sign of a stream cut after a picture coded
+ahead of pictures shown before it. A GIF file, which states no length either, gets no note.
 _Avoid_: Truncated stream, missing length
+
+**Stated length**:
+What a container states about the whole file, which a file cut at a frame boundary falls short
+of: the index and the frame count of an AVI file, the frame count of an IVF file, the file size
+of an FLV file, the data packet count of an ASF file, the flag that ends the video stream on the
+last page of an Ogg file, and the index at the end of a NUT file. psecheck refuses a file that
+falls short of it as damaged.
+_Avoid_: Declared length, expected duration
 
 **Cut recording**:
 An MPEG-1 or MPEG-2 video that was cut out of a longer stream, as a capture of a broadcast is:

@@ -36,6 +36,7 @@ use crate::mjpeg::RangeComments;
 use crate::mpeg_start_codes::{self, NotFound, Sent};
 use crate::mpeg_video::{Outside, tag_decoded_another_way};
 use crate::png::ColourChunks;
+use crate::stated_length::{self, Opened, Reached, Statement};
 use crate::stated_rates::Unstated;
 use crate::stuffing::{HeldPackets, LeftOut};
 use crate::{av1, avi_indexes, hevc, mpeg4};
@@ -231,7 +232,7 @@ pub(crate) struct StreamFacts {
     /// Whether FFmpeg's reader is `h264` or `hevc`: the stream stores no frame times, and
     /// FFmpeg times every frame by the frame rate the parameter sets state.
     pub(crate) timed_by_the_frame_rate: bool,
-    /// Whether the format states neither the length of the video nor its number of frames.
+    /// Whether the file states neither the length of the video nor its number of frames.
     pub(crate) length_unstated: bool,
     /// The stated number of frames, 0 when the file states none.
     pub(crate) frames: i64,
@@ -461,6 +462,10 @@ pub(crate) struct Source {
     /// The B pictures sent that FFmpeg decodes without their forward reference because their
     /// group is marked `closed_gop`.
     closed_gop_pictures: u64,
+    /// What the container states about the length of the video, and how far the packets read
+    /// reach towards it.
+    stated: Statement,
+    reached: Reached,
 }
 
 /// How the packets of one codec are read beyond FFmpeg's own checks.
@@ -498,11 +503,11 @@ impl Source {
             .len();
         let sink = Box::new(Sink::default());
         let strays = log::strays();
-        let (mut input, decoder, facts, configured_by_the_container, indexed) = {
+        let (mut input, decoder, facts, configured_by_the_container, indexed, stated) = {
             let _entered = sink.enter();
             let (input, mut header) = open_input(path, &sink)?;
             let stream = pick_stream(&input, wanted)?;
-            let facts = stream_facts(&input, &stream);
+            let mut facts = stream_facts(&input, &stream);
             if let Some((start, size)) = packet_beyond(&stream, length) {
                 return Err(OpenFault::Stopped(Fault {
                     message: format!(
@@ -513,16 +518,18 @@ impl Source {
                     not_read: false,
                 }));
             }
-            // SAFETY: the sink is in a box that `Source` keeps, and `Source` drops the decoder
-            // before the sink, so the sink outlives the decoder and never moves.
-            let decoder = unsafe { open_decoder(&stream, &sink) }?;
-            let configured = header.configured.contains(&stream.index());
             let indexed = header
                 .indexed
                 .get_mut(stream.index())
                 .map(std::mem::take)
                 .unwrap_or_default();
-            (input, decoder, facts, configured, indexed)
+            let stated = stated(path, &input, &stream, !indexed.is_empty());
+            facts.length_unstated |= stated.unstated();
+            // SAFETY: the sink is in a box that `Source` keeps, and `Source` drops the decoder
+            // before the sink, so the sink outlives the decoder and never moves.
+            let decoder = unsafe { open_decoder(&stream, &sink) }?;
+            let configured = header.configured.contains(&stream.index());
+            (input, decoder, facts, configured, indexed, stated)
         };
         // Why: `docs/adr/0191-an-error-about-a-stream-psecheck-does-not-analyse-does-not-end-the-decoding.md`.
         discard_all_but(&mut input, facts.stream);
@@ -562,6 +569,8 @@ impl Source {
             packet_rule,
             zero_stuffing: None,
             closed_gop_pictures: 0,
+            stated,
+            reached: Reached::default(),
             held: if mpeg_video && configured_by_the_container {
                 HeldPackets::mpeg(&configuration)
             } else if mpeg_video {
@@ -880,6 +889,9 @@ impl Source {
                         .to_owned(),
                 ));
             }
+            if let Some(short) = self.stated.falls_short(&self.reached) {
+                return Err(self.fault(short));
+            }
             self.end_sent = true;
             let _entered = self.sink.enter();
             let sent = self.decoder.send_eof();
@@ -905,6 +917,7 @@ impl Source {
                         continue;
                     }
                     self.byte = u64::try_from(packet.position()).ok();
+                    self.reached.packet(packet.dts(), packet.pts());
                     if packet.is_corrupt() {
                         return Err(
                             self.fault("the container marks the packet as corrupt".to_owned())
@@ -1125,6 +1138,10 @@ fn open_input(path: &Path, sink: &Sink) -> Result<(format::context::Input, Heade
     let mut options = Dictionary::new();
     options.set("format_whitelist", &CONTAINERS.join(","));
     options.set("protocol_whitelist", "file");
+    // FFmpeg's FLV reader keeps the `filesize` of the metadata only with this option. Without
+    // it a cut FLV file passes with a note. Why:
+    // `docs/adr/0222-a-container-that-states-its-length-refuses-a-file-that-falls-short-of-it.md`.
+    options.set("flv_full_metadata", "1");
     // The `file:` prefix makes FFmpeg take the rest as a file name, whatever it looks like.
     // Without it, a name such as `concat:a|b` selects another input protocol.
     let url = CString::new(format!("file:{path}"))
@@ -1362,6 +1379,25 @@ fn stream_facts(input: &format::context::Input, stream: &format::stream::Stream)
         container_crop: container_crop(&parameters),
         major_brand: input.metadata().get("major_brand").map(str::to_owned),
     }
+}
+
+/// What the container of the file at `path` states about the length of `stream`.
+/// `index_found` is whether FFmpeg found the index of an AVI file.
+fn stated(
+    path: &Path,
+    input: &format::context::Input,
+    stream: &format::stream::Stream,
+    index_found: bool,
+) -> Statement {
+    let metadata = input.metadata();
+    let format = input.format();
+    let opened = Opened {
+        container: format.name(),
+        stream: stream.index(),
+        filesize: metadata.get("filesize"),
+        index_found,
+    };
+    stated_length::statement(path, opened)
 }
 
 /// Opens a decoder for a stream whose error messages go to `sink`.

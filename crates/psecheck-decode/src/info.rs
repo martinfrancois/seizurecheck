@@ -148,10 +148,12 @@ pub struct EmptyFrameSlots {
     pub last: Timestamp,
 }
 
-/// What a file whose format states neither the length of the video nor its number of frames
-/// shows about its end: an elementary stream, or an MPEG transport or program stream. Cut at a
-/// frame boundary, such a file reads as a complete, shorter video. Why:
-/// `docs/adr/0217-a-cut-at-a-frame-boundary-of-a-stream-that-states-no-length-is-named.md`.
+/// What a file that states neither the length of the video nor its number of frames shows about
+/// its end: an elementary stream, an MPEG transport or program stream, or an AVI, IVF, FLV or
+/// ASF file whose writer left the length out. Cut at a frame boundary, such a file reads as a
+/// complete, shorter video. Why:
+/// `docs/adr/0217-a-cut-at-a-frame-boundary-of-a-stream-that-states-no-length-is-named.md` and
+/// `docs/adr/0222-a-container-that-states-its-length-refuses-a-file-that-falls-short-of-it.md`.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct UnstatedLength {
     /// How many pictures are missing from a hole in the order the pictures are shown in, near
@@ -210,8 +212,8 @@ pub struct Notes {
     /// the grid of its rate and leave some empty. Animated images are not looked at: their
     /// frames last as long as each states.
     pub empty_frame_slots: Option<EmptyFrameSlots>,
-    /// What an elementary stream or an MPEG transport or program stream, whose format states no
-    /// length, shows about its end, and `None` for a file of any other format, also one of the
-    /// others that state no length, such as Ogg, GIF and NUT.
+    /// What a file that states no length shows about its end: an elementary stream, an MPEG
+    /// transport or program stream, or an AVI, IVF, FLV or ASF file whose writer left the length
+    /// out. `None` for any other file, also a GIF file, which states no length either.
     pub unstated_length: Option<UnstatedLength>,
 }

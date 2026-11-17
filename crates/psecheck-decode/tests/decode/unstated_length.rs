@@ -1,4 +1,4 @@
-//! A file whose format states neither its length nor its number of frames, and a hole in the
+//! A file that states neither its length nor its number of frames, and a hole in the
 //! order its pictures are shown in near its end, which shows that it was cut there. Why:
 //! `docs/adr/0217-a-cut-at-a-frame-boundary-of-a-stream-that-states-no-length-is-named.md`.
 //!
@@ -94,7 +94,7 @@ fn a_format_that_states_its_length_gets_no_note() {
 }
 
 #[test]
-fn another_format_that_states_no_length_gets_no_note() {
-    // ADR 0217 leaves Ogg open: its last page must carry a flag that ends the stream.
+fn an_ogg_file_gets_no_note() {
+    // The last page of an Ogg stream carries a flag that ends the stream.
     assert_eq!(unstated_length("theora.ogv"), None);
 }

@@ -30,8 +30,13 @@ names the image by its digest and the version of the FFmpeg package. It works in
 3. The script damages copies of some files, by cutting them off, changing one byte, removing a
    transport packet or a frame or emptying a packet, and adds files that are no video at all.
    The three files whose names start with `unnoticed-` are damaged in a way the decoder cannot
-   notice, and their tests pin that. `damaged-data-av1.ivf` is `av1.ivf` with one byte of its
-   second frame inverted, which dav1d decodes to another picture and finds only in strict mode.
+   notice, and their tests pin that. The six `damaged-cut-at-a-frame-boundary` files are
+   complete AVI, IVF, FLV, ASF, Ogg and NUT files cut where the packet with the third frame
+   starts, and their containers show the cut. `wmv2-small-packets.asf` is encoded as `wmv2.asf`
+   and stored in ASF packets of 200 bytes. The four `unstated-length-written-to-a-pipe` files
+   are what FFmpeg writes to a pipe, which states no length. `damaged-data-av1.ivf` is `av1.ivf`
+   with one byte of its second frame inverted, which dav1d decodes to another picture and finds
+   only in strict mode.
    `h264-starts-without-idr.h264` is undamaged: it is the second half of a stream, and it must
    decode although its first picture is no IDR picture.
    The files whose names start with `times-` have frame times that repeat, step back or jump,

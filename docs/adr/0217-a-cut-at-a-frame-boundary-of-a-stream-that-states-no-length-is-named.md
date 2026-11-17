@@ -8,6 +8,12 @@ informed: [martinfrancois, Future maintainers and coding agents working on this 
 
 # A cut at a frame boundary of a stream that states no length is named
 
+Narrowed by
+[ADR 0222](0222-a-container-that-states-its-length-refuses-a-file-that-falls-short-of-it.md):
+an AVI, IVF, FLV, ASF, Ogg or NUT file that falls short of the length its container states is
+refused, one of those whose writer left the length out gets the note too, and the note speaks of
+the file rather than its format.
+
 ## Context and Problem Statement
 
 A file cut off must end in an error, and psecheck finds a cut inside a frame through FFmpeg's

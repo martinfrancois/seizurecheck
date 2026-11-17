@@ -1118,7 +1118,7 @@
       ]
     },
     "UnstatedLength": {
-      "description": "What a file whose format states neither its length nor its number of frames shows about its\nend: an elementary stream, or an MPEG transport or program stream. Such a file cut at a frame\nboundary looks complete, so a pass says nothing about frames after its end. Why:\n`docs/adr/0217-a-cut-at-a-frame-boundary-of-a-stream-that-states-no-length-is-named.md`.",
+      "description": "What a file that states neither its length nor its number of frames shows about its end: an\nelementary stream, an MPEG transport or program stream, or an AVI, IVF, FLV or ASF file whose\nwriter left the length out, as one that writes to a pipe does. Such a file cut at a frame\nboundary looks complete, so a pass says nothing about frames after its end. Why:\n`docs/adr/0217-a-cut-at-a-frame-boundary-of-a-stream-that-states-no-length-is-named.md` and\n`docs/adr/0222-a-container-that-states-its-length-refuses-a-file-that-falls-short-of-it.md`.",
       "type": "object",
       "properties": {
         "missing_at_the_end": {
@@ -1184,7 +1184,7 @@
           "minimum": 0
         },
         "unstated_length": {
-          "description": "What an elementary stream or an MPEG transport or program stream, whose format states\nneither its length nor its number of frames, shows about its end. Null for any other\nformat, also one of the others that state no length, such as Ogg, GIF and NUT. Added in\nschema version 2.7.",
+          "description": "What a file that states neither its length nor its number of frames shows about its end:\nan elementary stream, an MPEG transport or program stream, or an AVI, IVF, FLV or ASF\nfile whose writer left the length out. Null for any other file, also a GIF file, which\nstates no length either. Added in schema version 2.7.",
           "anyOf": [
             {
               "$ref": "#/$defs/UnstatedLength"

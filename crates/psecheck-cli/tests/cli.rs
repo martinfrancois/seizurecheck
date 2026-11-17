@@ -638,7 +638,7 @@ fn a_stream_cut_after_a_picture_shown_later_is_named_and_the_verdict_stands() {
     );
     assert!(
         stdout(&output).contains(
-            "\nThe file's format states neither its length nor its number of frames, and the \
+            "\nThe file states neither its length nor its number of frames, and the \
              order its frames are shown in skips 2 frames near its end, so the file was cut. A \
              pass says nothing about the missing frames or any after them.\n"
         ),
@@ -666,12 +666,12 @@ fn a_check_that_stops_before_the_end_names_no_hole() {
 }
 
 #[test]
-fn a_complete_stream_names_only_that_its_format_states_no_length() {
+fn a_complete_stream_names_only_that_the_file_states_no_length() {
     let file = fixture("h264-b-pictures.h264");
     let output = psecheck([file.as_os_str()]);
     assert!(
         stdout(&output).contains(
-            "\nThe file's format states neither its length nor its number of frames, so a file \
+            "\nThe file states neither its length nor its number of frames, so a file \
              cut at a frame boundary looks complete, and a pass says nothing about frames after \
              its end.\n"
         ),

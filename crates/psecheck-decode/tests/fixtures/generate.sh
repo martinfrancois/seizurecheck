@@ -439,6 +439,34 @@ flipped "$media/webp-rgba.webp" 200 damaged-data-webp.webp
 # damage.
 packet "$media/av1.ivf" 1
 flipped "$media/av1.ivf" $((offset + size * 3 / 4)) damaged-data-av1.ivf
+# Copies cut before the third frame, at a packet boundary. AVI, IVF, FLV and ASF state the
+# length of the whole file, and the last page of an Ogg stream ends it, so each copy shows the
+# cut. NUT keeps an index at its end. Why:
+# docs/adr/0222-a-container-that-states-its-length-refuses-a-file-that-falls-short-of-it.md.
+# ASF fills a packet of 3,200 bytes with all three frames of wmv2.asf. In packets of 200 bytes
+# the file has three, and the third frame starts in the last.
+encode wmv2-small-packets.asf yuv420p 64x32 3 -c:v wmv2 -q:v 4 -packet_size 200 -f asf
+for name in mjpeg-420-full-range.avi av1.ivf h264.flv wmv2-small-packets.asf theora.ogv \
+  raw-yuv420p.nut; do
+  packet "$media/$name" 2
+  truncated "$media/$name" "$offset" "damaged-cut-at-a-frame-boundary.${name##*.}"
+done
+# Written to a pipe, the writer cannot go back to fill in the length, and the file states none.
+# Arguments: name of the file, pixel format, size, then the options after the input.
+piped() {
+  local file=$1 format=$2 size=$3
+  shift 3
+  log "$file"
+  local input
+  mapfile -t input < <(raw "$format" "$size")
+  ff "${input[@]}" -frames:v 3 -an -threads 1 -map_metadata -1 -fflags +bitexact \
+    -flags:v +bitexact "$@" pipe:1 | cat >"$media/$file"
+}
+piped unstated-length-written-to-a-pipe.avi yuv420p 64x32 -vf format=yuvj420p -c:v mjpeg \
+  -q:v 4 -f avi
+piped unstated-length-written-to-a-pipe.ivf yuv420p 64x32 "${av1[@]}" -f ivf
+piped unstated-length-written-to-a-pipe.flv yuv420p 16x8 "${x264[@]}" -f flv
+piped unstated-length-written-to-a-pipe.asf yuv420p 64x32 -c:v wmv2 -q:v 4 -f asf
 # A transport stream with one of its 188-byte packets lost from the middle: the decoder gets
 # a picture with a hole and fills it from its neighbours.
 encode "$scratch/long.ts" yuv420p 64x32 9 -c:v mpeg2video -flags:v +bitexact -q:v 2 -g 9

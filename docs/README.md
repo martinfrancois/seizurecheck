@@ -361,7 +361,8 @@ Platform, language and decoding:
   index lists other chunks than it stores, gets no verdict; narrowed by ADR 0221
 - [ADR 0217](adr/0217-a-cut-at-a-frame-boundary-of-a-stream-that-states-no-length-is-named.md): the
   report of a file whose format states no length says that a cut at a frame boundary looks
-  complete, and names the frames a hole in display order near the end leaves out
+  complete, and names the frames a hole in display order near the end leaves out, narrowed by
+  ADR 0222
 - [ADR 0221](adr/0221-an-avi-file-gets-a-verdict-only-where-its-indexes-agree-with-ffmpeg.md):
   an AVI file gets no verdict where VLC leaves out a stream before the video, where its two
   indexes list different chunks of the video, where the index VLC goes by lists other chunks than
@@ -369,6 +370,9 @@ Platform, language and decoding:
   reading on past that index finds a chunk of the video, where the chunks of the video in the
   order they are stored are not those of that index, or where FFmpeg reads a chunk its index does
   not list, whatever the codec
+- [ADR 0222](adr/0222-a-container-that-states-its-length-refuses-a-file-that-falls-short-of-it.md):
+  an AVI, IVF, FLV, ASF, Ogg or NUT file that falls short of the length its container states is
+  refused as damaged, and one whose writer left the length out gets the note of ADR 0217
 
 Evidence and publication:
 

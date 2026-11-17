@@ -40,6 +40,7 @@ mod mpeg_video;
 mod picture;
 mod plays;
 mod png;
+mod stated_length;
 mod stated_rates;
 mod stuffing;
 mod timing;

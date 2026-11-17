@@ -836,7 +836,7 @@ fn says_under_the_heading_which_slots_of_the_frame_rate_hold_no_frame() {
 }
 
 #[test]
-fn says_under_the_heading_that_the_format_states_no_length_and_what_a_hole_leaves_out() {
+fn says_under_the_heading_that_the_file_states_no_length_and_what_a_hole_leaves_out() {
     let header_of = |missing_at_the_end| {
         let mut video = video();
         video.unstated_length = Some(UnstatedLength { missing_at_the_end });
@@ -854,7 +854,7 @@ fn says_under_the_heading_that_the_format_states_no_length_and_what_a_hole_leave
         html[..html.find("</header>").expect("a header")].to_owned()
     };
 
-    let format = "The file&#39;s format states neither its length nor its number of frames";
+    let format = "The file states neither its length nor its number of frames";
     let header = header_of(None);
     assert!(
         header.contains(&format!(
