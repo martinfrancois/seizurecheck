@@ -71,15 +71,17 @@ The checks, in the order `ci/check.sh` runs them:
 | Tests | `cargo test --locked --workspace` |
 | The program's report | `cargo xtask smoke-test`: the program's JSON report on a generated video has the digest pinned in `xtask/src/smoke.rs` |
 | Real footage, only where `PSECHECK_FOOTAGE` is set | `cargo xtask real-footage --offline harmless` |
+| The fuzz target is formatted, its lockfile is current, and it builds | `cargo fmt --check`, `cargo fetch --locked` and `cargo fuzz build -s none` on `crates/psecheck-decode/fuzz`, not in `ci/check.sh platform`; see [Testing](testing.md#fuzzing-the-decoder) |
 
 When a check fails, fix its cause. Never weaken a check, skip it or mark its finding as accepted
 to get a pass, unless the owner decides so and a decision record says why.
 
 ## Without a container
 
-`mise trust && mise install` in the repository root installs the tools from `mise.toml`, and
-rustup installs the Rust version from `rust-toolchain.toml`. Then `ci/check.sh` runs the same
-checks directly. This needs a C compiler for linking and libclang for the FFmpeg bindings, which
+rustup installs the Rust version from `rust-toolchain.toml`; make it the default with
+`rustup default`. Then `mise trust && mise install` in the repository root installs the tools
+from `mise.toml`, and builds cargo-fuzz with that Rust. Then `ci/check.sh` runs the same checks
+directly. This needs a C compiler for linking and libclang for the FFmpeg bindings, which
 the image has and some machines lack, and `curl` and `tar` with xz support for
 `cargo xtask fetch-ffmpeg`. See [Dependencies](dependencies.md#the-ffmpeg-libraries).
 The container run is the reference: a pass without it does not replace `ci/run` before a pull

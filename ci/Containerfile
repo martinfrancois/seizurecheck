@@ -48,9 +48,11 @@ RUN set -eu; \
     rm /tmp/rustup-init
 
 # The toolchain itself comes from rust-toolchain.toml, the one place its
-# version is set.
+# version is set. It is also the default, which `mise install` needs to build
+# cargo-fuzz in a directory without that file.
 COPY rust-toolchain.toml /opt/psecheck/rust-toolchain.toml
-RUN cd /opt/psecheck && rustup toolchain install
+RUN cd /opt/psecheck && rustup toolchain install \
+    && rustup default "$(rustup show active-toolchain | cut -d ' ' -f 1)"
 
 # The release archive for Linux is built for musl, so that one file runs on any distribution
 # (docs/adr/0136-five-release-archives-with-musl-linux-and-a-static-windows-runtime.md). Only the
@@ -81,8 +83,8 @@ RUN set -eu; \
     install -m 755 mise /usr/local/bin/mise; \
     rm mise SHASUMS256.txt SHASUMS256.txt.minisig
 
-# Node, OpenSpec, cargo-deny, cargo-about, actionlint and shellcheck come from mise.toml, the
-# one place their versions are set. /work is where ci/run mounts the repository.
+# Node, OpenSpec, cargo-deny, cargo-about, actionlint, shellcheck and cargo-fuzz come from
+# mise.toml, the one place their versions are set. /work is where ci/run mounts the repository.
 ENV MISE_DATA_DIR=/usr/local/share/mise \
     MISE_TRUSTED_CONFIG_PATHS=/opt/psecheck:/work \
     MISE_YES=1 \

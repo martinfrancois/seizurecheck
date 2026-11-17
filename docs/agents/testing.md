@@ -155,6 +155,50 @@ to regenerate and what the licence is.
   a fixture from `generate.sh`, and give the reason in a record that narrows ADR 0186, as that
   record gives one for each row of its tables.
 
+## Fuzzing the decoder
+
+`crates/psecheck-decode/fuzz` holds a `cargo fuzz` target, `decode`. It writes any bytes to a file,
+opens that file as a user's file is opened, reads every frame and then `VideoFile::notes`. An error
+from the decoder is an answer. A panic, an abort, a crash, a hang or running out of memory fails the
+target. The fuzz crate is a workspace of its own, so `cargo build` and `cargo test` in the root
+never build libFuzzer, and `ci/check.sh` checks only that it is formatted, that its lockfile is
+current and that it builds. Why it is built this way and run by hand:
+[ADR 0225](../adr/0225-the-decoder-is-fuzzed-on-stable-without-a-sanitizer-and-run-by-hand.md).
+
+The fixtures seed a run, and the inputs it finds go to `corpus/decode`, which git ignores, so a
+later run on the same checkout starts from those as well:
+
+```sh
+ci/run bash -c 'cd crates/psecheck-decode/fuzz && mkdir -p corpus/decode \
+  && nice -n 10 cargo fuzz run -s none decode corpus/decode ../tests/fixtures/media -- \
+  -max_total_time=7200 -timeout=30 -fork=4 -ignore_crashes=1 -ignore_timeouts=1 \
+  -ignore_ooms=1 -print_final_stats=1'
+```
+
+`-fork` sets how many processes run at once; on a machine that others share, keep it at 4 or
+below. With the three `-ignore_` flags a run goes on after a finding and keeps each failing
+input in `artifacts/decode`.
+
+`-s none` builds without a sanitizer, on the pinned stable toolchain, so three kinds of fault
+stay out of reach:
+
+- A read or write past a buffer in the unsafe code of `crates/psecheck-decode/src/ffi/` that
+  does not crash. AddressSanitizer (`-s address`) finds it, but it needs a nightly toolchain.
+- The same in FFmpeg's C code: the libraries `cargo xtask fetch-ffmpeg` fetches are built
+  without a sanitizer. Finding it takes a second build of FFmpeg with `-fsanitize=address`.
+- Coverage inside FFmpeg. libFuzzer steers by the code it instruments, which is the Rust code of
+  the build and not FFmpeg's C code, so it reaches new code in a demuxer or a decoder only by
+  chance and through the seeds. That needs the second FFmpeg build with `-fsanitize-coverage`.
+
+[Issue 226](https://github.com/martinfrancois/psecheck/issues/226) is about closing these gaps.
+ADR 0225 has the result of each run.
+
+A finding in psecheck's own code gets a fix, a fixture made by `generate.sh` that triggers it,
+and a test, as any other decoder behaviour does. A finding whose fix needs a decision, such as a
+change of what a verdict covers, gets an issue that holds the failing input instead. A crash
+inside FFmpeg can be a security fault in FFmpeg: report it privately, as
+[FFmpeg's security page](https://ffmpeg.org/security.html) asks, and never in a public issue.
+
 ## Pinned outputs of the report crate
 
 Three files of `psecheck-report` are compared byte for byte with what the code writes: the JSON

@@ -1,0 +1,6 @@
+# What cargo-fuzz writes while it runs: the inputs it found, the ones that failed, and coverage.
+/corpus/
+/artifacts/
+/coverage/
+# Where cargo-fuzz builds when it runs outside ci/run, whose build directory is a volume.
+/target/

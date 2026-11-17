@@ -378,6 +378,9 @@ Platform, language and decoding:
 - [ADR 0222](adr/0222-a-container-that-states-its-length-refuses-a-file-that-falls-short-of-it.md):
   an AVI, IVF, FLV, ASF, Ogg or NUT file that falls short of the length its container states is
   refused as damaged, and one whose writer left the length out gets the note of ADR 0217
+- [ADR 0225](adr/0225-the-decoder-is-fuzzed-on-stable-without-a-sanitizer-and-run-by-hand.md):
+  the decoder is fuzzed with cargo-fuzz on the stable toolchain without a sanitizer; every check
+  builds the target, a run is started by hand, and the ADR records each run's result
 
 Evidence and publication:
 

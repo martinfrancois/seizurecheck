@@ -68,10 +68,21 @@ platform_checks() {
   fi
 }
 
+# The fuzz target of the decoder is a workspace of its own, which the checks above leave out.
+# It builds only where cargo-fuzz runs, as in the container of ci/run; running it is a separate
+# step, see docs/agents/testing.md.
+fuzz_target_checks() {
+  step cargo fmt --check --manifest-path crates/psecheck-decode/fuzz/Cargo.toml
+  # cargo-fuzz has no --locked and writes the lockfile again, so this checks it first.
+  step cargo fetch --locked --manifest-path crates/psecheck-decode/fuzz/Cargo.toml
+  step cargo fuzz build -s none --fuzz-dir crates/psecheck-decode/fuzz decode
+}
+
 case "${1:-all}" in
   all)
     portable_checks
     platform_checks
+    fuzz_target_checks
     ;;
   platform)
     platform_checks

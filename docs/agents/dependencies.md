@@ -9,8 +9,8 @@ actions, and the container image. The reasons are in
 | What | Where |
 | --- | --- |
 | Rust | `rust-toolchain.toml` |
-| Crates | the member `Cargo.toml` files, as exact `=` requirements, and `Cargo.lock` |
-| Node, OpenSpec, cargo-deny, cargo-about, actionlint, shellcheck | `mise.toml` |
+| Crates | the member `Cargo.toml` files, as exact `=` requirements, and `Cargo.lock`; the fuzz target's own `Cargo.toml` and `Cargo.lock` in `crates/psecheck-decode/fuzz`, see [the fuzz target](#the-fuzz-target) |
+| Node, OpenSpec, cargo-deny, cargo-about, actionlint, shellcheck, cargo-fuzz | `mise.toml` |
 | Base image, rustup, mise | `ci/Containerfile` |
 | GitHub actions | `.github/workflows/`, by full commit SHA with the version in a comment |
 | FFmpeg libraries | `crates/psecheck-decode/ffmpeg-pin.toml`, as a release tag and a SHA3-256 digest per platform |
@@ -67,6 +67,21 @@ Security fixes arrive in their own pull requests on any day.
 When the account's hosted minutes are used up, the Linux job fails without running, and Renovate
 merges nothing on its own. That is intended. Run `ci/run` on the branch and merge it when it
 passes. See [Local CI and platforms](local-ci.md).
+
+## The fuzz target
+
+`crates/psecheck-decode/fuzz` is a workspace of its own, as cargo-fuzz expects, so it has its own
+`Cargo.lock`. It holds the crates of `psecheck-decode` at the versions of the root `Cargo.lock`,
+and five that only libFuzzer needs: `libfuzzer-sys`, pinned in its `Cargo.toml`, `arbitrary`,
+`jobserver`, `getrandom` and `r-efi`. `cargo deny` reads only the root lockfile.
+
+Renovate moves the root lockfile alone. When it raises a crate that `psecheck-decode` or
+`psecheck-core` names, the step `cargo fetch --locked` on the fuzz target fails, and the pull
+request needs the fuzz lockfile again: copy the root `Cargo.lock` over it, run `cargo fetch
+--manifest-path crates/psecheck-decode/fuzz/Cargo.toml`, which adds the five crates back at their
+newest versions, and check that each was published at least seven days ago, as for a new crate. A
+crate the root lockfile moves only as a dependency of another does not fail the step; the same
+refresh brings it along.
 
 ## The FFmpeg libraries
 
