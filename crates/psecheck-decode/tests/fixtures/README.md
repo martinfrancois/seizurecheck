@@ -227,8 +227,10 @@ names the image by its digest and the version of the FFmpeg package. It works in
    a part `ix00` appended to the file. `raw-in-avi-read-by-its-index.avi` sets the flag
    `AVIF_MUSTUSEINDEX`, and `raw-in-avi-whose-idx1-offsets-count-from-the-start-of-the-file.avi`
    counts the offsets of `idx1` from the start of the file, and `raw-in-avi-after-audio.avi`
-   holds the video as the second stream, after PCM audio. The decoder decodes these five to the
-   source and refuses the other twelve. `raw-in-avi-leaving-a-chunk-out-of-its-index.avi` marks
+   holds the video as the second stream, after PCM audio. The decoder decodes these five,
+   `raw-in-avi-without-an-index-whose-riff-size-is-0.avi` and
+   `raw-in-avi-without-an-index-whose-riff-size-is-a-chunk-less-8-bytes.avi` to the source and
+   refuses the other fourteen. `raw-in-avi-leaving-a-chunk-out-of-its-index.avi` marks
    the fifth entry of `idx1` as one of stream 99,
    `raw-in-avi-whose-index-gives-a-chunk-another-length.avi` gives it the length of two chunks
    and a header, and `raw-in-avi-whose-index-lists-a-chunk-twice-in-a-row.avi` gives it the
@@ -249,6 +251,14 @@ names the image by its digest and the version of the FFmpeg package. It works in
    gives a scale of 9,000 to its rate of 8,000, and
    `raw-in-avi-after-audio-whose-idx1-lists-the-audio-alone.avi` marks every entry of `idx1` for
    the video as one of stream 99.
+   `raw-in-avi-without-an-index-whose-riff-size-is-a-chunk-less-8-bytes.avi`,
+   `raw-in-avi-without-an-index-whose-riff-size-is-a-chunk-less-9-bytes.avi` and
+   `raw-in-avi-without-an-index-whose-riff-size-is-0.avi` are `raw-in-avi.avi` with the tag
+   `idx1` written over with `JUNK`, so they have no index, and with the size in the header
+   `RIFF` written over with the length of a chunk of the video less 8 or 9 bytes, or with 0.
+   `raw-in-avi-without-an-index-whose-fifth-chunk-holds-the-sixth.avi` is the first of these
+   with the fifth chunk given the length of two chunks and a header, so that it holds the
+   sixth.
    The two `audio-starts-inside-a-frame` files hold MPEG-2 video and MPEG audio, in a transport
    and a program stream, with 0x55 bytes in place of the data of the first audio packet, as in a
    recording whose audio starts inside an audio frame. The tone comes from FFmpeg's `sine`

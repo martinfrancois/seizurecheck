@@ -224,6 +224,10 @@ refused  raw-in-avi-whose-idx1-starts-at-its-second-chunk.avi
 refused  raw-in-avi-whose-index-gives-a-chunk-another-length.avi
 refused  raw-in-avi-whose-index-lists-a-chunk-twice-in-a-row.avi
 c24091f7a140821764fc870824e5ab6073eef65a78866265f91b3be1e7c64ac4  raw-in-avi-with-two-indexes.avi
+refused  raw-in-avi-without-an-index-whose-fifth-chunk-holds-the-sixth.avi
+c24091f7a140821764fc870824e5ab6073eef65a78866265f91b3be1e7c64ac4  raw-in-avi-without-an-index-whose-riff-size-is-0.avi
+c24091f7a140821764fc870824e5ab6073eef65a78866265f91b3be1e7c64ac4  raw-in-avi-without-an-index-whose-riff-size-is-a-chunk-less-8-bytes.avi
+refused  raw-in-avi-without-an-index-whose-riff-size-is-a-chunk-less-9-bytes.avi
 c24091f7a140821764fc870824e5ab6073eef65a78866265f91b3be1e7c64ac4  raw-in-avi.avi
 d62d8758404413d3fed6a4a00dfe1c3dc7ab080a4bd60abbd7f2aad530d512d5  raw-nv12-odd.nut
 c81747792742cbb6335bc9a775cdbba6ee9718bd319ddda9e28653abb3ac4109  raw-nv12.nut

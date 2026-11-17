@@ -2019,6 +2019,28 @@ for ((entry = 0; entry < entries; entry++)); do
   written_over "$from_the_start" $((first_entry + 16 * entry + 8)) \
     "$(little_endian $((chunk + movi)) 4)"
 done
+# The tag "idx1" is overwritten with "JUNK", so these files have no index, and the size the header
+# "RIFF" gives the file is overwritten. From a pipe, FFmpeg cannot learn the file's length, takes a
+# chunk only if it is no longer than that size and the 8 bytes of the header, and searches a longer
+# one byte by byte for other chunks. A chunk of the video is as long as that in the first file and
+# a byte longer in the second.
+riff_size_fits=raw-in-avi-without-an-index-whose-riff-size-is-a-chunk-less-8-bytes.avi
+avi_overwritten "$raw_avi" "$riff_size_fits" "$idx1" JUNK
+written_over "$riff_size_fits" 4 "$(little_endian $((fifth_length - 8)) 4)"
+riff_size_short=raw-in-avi-without-an-index-whose-riff-size-is-a-chunk-less-9-bytes.avi
+avi_overwritten "$raw_avi" "$riff_size_short" "$idx1" JUNK
+written_over "$riff_size_short" 4 "$(little_endian $((fifth_length - 9)) 4)"
+# The first of these with the fifth chunk given the length of two chunks and a header, so that it
+# holds the sixth: FFmpeg reads the two as one packet from the file, and from a pipe searches the
+# fifth chunk and finds the sixth inside it.
+riff_size_holding=raw-in-avi-without-an-index-whose-fifth-chunk-holds-the-sixth.avi
+avi_copied "$riff_size_fits" "$riff_size_holding"
+written_over "$riff_size_holding" $((movi + 4 + 4 * (8 + fifth_length) + 4)) \
+  "$(little_endian $((2 * fifth_length + 8)) 4)"
+# The same with a size of 0, which FFmpeg takes for no size at all.
+riff_size_0=raw-in-avi-without-an-index-whose-riff-size-is-0.avi
+avi_overwritten "$raw_avi" "$riff_size_0" "$idx1" JUNK
+written_over "$riff_size_0" 4 "$(little_endian 0 4)"
 # The same frames after a stream of PCM audio, so that the video is the second stream, its chunks
 # are named 01dc, and idx1 lists the chunks of both streams. Audio of 8,000 samples a second has
 # a scale of 1 and a rate of 8,000 in its header.

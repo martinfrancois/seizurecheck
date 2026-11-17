@@ -379,6 +379,9 @@ Platform, language and decoding:
 - [ADR 0222](adr/0222-a-container-that-states-its-length-refuses-a-file-that-falls-short-of-it.md):
   an AVI, IVF, FLV, ASF, Ogg or NUT file that falls short of the length its container states is
   refused as damaged, and one whose writer left the length out gets the note of ADR 0217
+- [ADR 0223](adr/0223-an-avi-file-gets-a-verdict-only-where-ffmpeg-reads-its-chunks-alike-from-a-pipe.md):
+  an AVI file gets no verdict where a stored chunk is longer than the size its header `RIFF`
+  gives, so that FFmpeg reads it from the file and searches it for other chunks from a pipe
 - [ADR 0225](adr/0225-the-decoder-is-fuzzed-on-stable-without-a-sanitizer-and-run-by-hand.md):
   the decoder is fuzzed with cargo-fuzz on the stable toolchain without a sanitizer; every check
   builds the target, a run is started by hand, and the ADR records each run's result

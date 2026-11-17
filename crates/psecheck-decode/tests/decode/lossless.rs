@@ -167,13 +167,17 @@ fn lossless_h264_hevc_vp9_and_av1_decode_to_the_source() {
 fn raw_video_in_avi_whose_indexes_list_the_chunks_ffmpeg_reads_decodes_to_the_source() {
     // Two indexes that list the same chunks, a file FFmpeg reads in the order of its index,
     // offsets of idx1 that count from the start of the file, as both FFmpeg and VLC take them,
-    // and the video as the second stream, after audio.
+    // the video as the second stream, after audio, and files without an index whose header RIFF
+    // gives a size of 0, which FFmpeg takes for no size, or a size that with the header's 8 bytes
+    // is as long as a chunk, which FFmpeg takes whole from a pipe as well.
     for file in [
         "raw-in-avi.avi",
         "raw-in-avi-with-two-indexes.avi",
         "raw-in-avi-read-by-its-index.avi",
         "raw-in-avi-whose-idx1-offsets-count-from-the-start-of-the-file.avi",
         "raw-in-avi-after-audio.avi",
+        "raw-in-avi-without-an-index-whose-riff-size-is-0.avi",
+        "raw-in-avi-without-an-index-whose-riff-size-is-a-chunk-less-8-bytes.avi",
     ] {
         check(&Fixture {
             frames: 9,

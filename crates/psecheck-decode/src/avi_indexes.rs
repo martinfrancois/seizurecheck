@@ -118,6 +118,10 @@ pub(crate) struct Indexes {
     /// the index VLC goes by lists, in its order: `StoredOrder` or `UnknownChunk`. `None` where
     /// they are, and in a file without an index.
     in_stored_order: Option<Disagreement>,
+    /// Whether FFmpeg, reading the chunks in the order they are stored, can take a chunk from the
+    /// file that it searches from a pipe, where it holds a chunk against the size the header
+    /// `RIFF` gives. Also in a file without an index.
+    read_otherwise_from_a_pipe: bool,
 }
 
 /// How readers of an AVI file part on which chunks are the video.
@@ -139,6 +143,10 @@ pub(crate) enum Disagreement {
     /// Among the chunks stored from the list `movi` on is one that a reader that reads them in
     /// order does not pass over by its length.
     UnknownChunk,
+    /// A stored chunk is longer than the size the header `RIFF` gives the file, or can be where
+    /// FFmpeg searches byte by byte, so FFmpeg reading the chunks in the order they are stored
+    /// takes it from the file and searches it for other chunks from a pipe.
+    RiffSize,
     /// FFmpeg's index lists other chunks for the stream than the index VLC goes by.
     FfmpegAndVlc,
 }
@@ -179,6 +187,11 @@ impl fmt::Display for Disagreement {
                  in which a reader that reads the chunks in the order they are stored, as from a \
                  pipe, can find other chunks of the video"
             }
+            Self::RiffSize => {
+                "an AVI file in which FFmpeg can take a chunk from the file that it searches for \
+                 other chunks of the video from a pipe, a chunk longer than the size the RIFF \
+                 header gives"
+            }
             Self::FfmpegAndVlc => {
                 "an AVI file whose index lists other chunks of the video as FFmpeg reads it \
                  than as VLC reads it, so the two show different pictures"
@@ -214,6 +227,7 @@ impl Indexes {
             vlc,
             found_in_the_file: None,
             in_stored_order: None,
+            read_otherwise_from_a_pipe: false,
         }
     }
 
@@ -242,7 +256,13 @@ impl Indexes {
         if !with_data.eq(ffmpeg.iter().map(|&start| Some(start))) {
             return Err(Disagreement::FfmpegAndVlc);
         }
-        self.in_stored_order.map_or(Ok(()), Err)
+        if let Some(found) = self.in_stored_order {
+            return Err(found);
+        }
+        if self.read_otherwise_from_a_pipe {
+            return Err(Disagreement::RiffSize);
+        }
+        Ok(())
     }
 }
 
@@ -406,7 +426,150 @@ impl<R: Read + Seek> Reader<R> {
                 Some(_) => None,
             };
         }
+        // From a pipe, FFmpeg searches a chunk longer than the size the header `RIFF` gives for
+        // other chunks, and without this check psecheck would pass a file whose player shows
+        // them. Why:
+        // `docs/adr/0223-an-avi-file-gets-a-verdict-only-where-ffmpeg-reads-its-chunks-alike-from-a-pipe.md`.
+        if let Some((header, movi)) = self.ffmpeg_header_and_movi(&riff)? {
+            let streams = self.ffmpeg_streams(&header)?;
+            indexes.read_otherwise_from_a_pipe =
+                self.read_otherwise_from_a_pipe(&riff, &movi, streams)?;
+        }
         Ok(indexes)
+    }
+
+    /// The first list `hdrl` and the first list `movi` as FFmpeg finds them: it reads the chunks
+    /// from the start of the file on, into every list but `INFO` and `ncdt`, which it reads whole,
+    /// and stops at the first list `movi`, at any depth (`avi_read_header` in `avidec.c`). FFmpeg
+    /// also ends the header at a chunk over 1,000,000 bytes it does not know and logs an error
+    /// there, and psecheck refuses a file whose opening logs an error (`check_the_opening`).
+    fn ffmpeg_header_and_movi(&mut self, riff: &Chunk) -> io::Result<Option<(Chunk, Chunk)>> {
+        let mut header = None;
+        let mut next = riff.data_start() + LIST_TYPE_LENGTH;
+        while let Some(chunk) = self.chunk(next)? {
+            next = match self.list_type(&chunk)?.as_ref() {
+                Some(b"movi") => return Ok(header.map(|header| (header, chunk))),
+                Some(b"INFO" | b"ncdt") => chunk.end(),
+                Some(kind) => {
+                    if kind == b"hdrl" && header.is_none() {
+                        header = Some(chunk);
+                    }
+                    chunk.data_start() + LIST_TYPE_LENGTH
+                }
+                None => chunk.next(),
+            };
+        }
+        Ok(None)
+    }
+
+    /// Whether FFmpeg, with `streams` streams, reading the chunks in the order they are stored
+    /// from the list `movi` on, takes a chunk from the file that it searches byte by byte for
+    /// other chunks from a pipe (`avi_sync` in `avidec.c`). Where FFmpeg cannot learn the length
+    /// of its input, it takes a chunk no longer than the size the header `riff` gives plus the
+    /// header's own 8 bytes, and any chunk where that size is 0 (`avi_read_header`). From the
+    /// file it takes a chunk where the last byte of its header plus its length is within the
+    /// file. psecheck walks the chunks as `stored_in_order` does. From a pipe, FFmpeg holds a
+    /// list `movi` or `rec ` against the size like any chunk and searches a longer one, by rules
+    /// that can leave out chunks in it, so psecheck holds such a list against the size too.
+    /// FFmpeg searches a chunk `RIFF` byte by byte from the file and from a pipe, so psecheck
+    /// walks into one whatever its length where FFmpeg acts on no window of bytes in its header
+    /// (`ffmpeg_acts_inside_the_header_of`). Where both readings search byte by byte, psecheck
+    /// cannot follow FFmpeg's search, so the file counts as read otherwise where a chunk longer
+    /// than the size still fits in the file after that point. A chunk no longer than the size
+    /// that the file ends inside, which FFmpeg takes from a pipe and searches from the file, is
+    /// left to the reading of a cut file.
+    fn read_otherwise_from_a_pipe(
+        &mut self,
+        riff: &Chunk,
+        movi: &Chunk,
+        streams: usize,
+    ) -> io::Result<bool> {
+        if riff.length == 0 {
+            return Ok(false);
+        }
+        let longest_from_a_pipe = u64::from(riff.length) + CHUNK_HEADER_LENGTH;
+        let mut next = movi.data_start() + LIST_TYPE_LENGTH;
+        while let Some(chunk) = self.chunk(next)? {
+            // FFmpeg's search starts at the byte after the start of the chunk, and takes a chunk
+            // from the file where the last byte of its header plus its length is within the file.
+            let a_longer_chunk_fits_after_it =
+                chunk.start + 1 + CHUNK_HEADER_LENGTH + longest_from_a_pipe <= self.length;
+            let longer = u64::from(chunk.length) > longest_from_a_pipe;
+            next = match self.step_in_order(&chunk, streams)? {
+                Step::Search => return Ok(a_longer_chunk_fits_after_it),
+                // FFmpeg searches a chunk `RIFF` byte by byte from the file and from a pipe, and
+                // finds the list in it where it acts on no window of bytes before the list.
+                Step::Into(start) if &chunk.name == b"RIFF" => {
+                    if self.ffmpeg_acts_inside_the_header_of(
+                        &chunk,
+                        longest_from_a_pipe,
+                        streams,
+                    )? {
+                        return Ok(a_longer_chunk_fits_after_it);
+                    }
+                    start
+                }
+                _ if longer => {
+                    let taken_from_the_file =
+                        chunk.data_start() - 1 + u64::from(chunk.length) <= self.length;
+                    return Ok(taken_from_the_file || a_longer_chunk_fits_after_it);
+                }
+                Step::Into(start) => start,
+                Step::Over(_) if chunk.end() > self.length => return Ok(false),
+                Step::Over(_) => chunk.next(),
+            };
+        }
+        Ok(false)
+    }
+
+    /// Whether FFmpeg, from the file or from a pipe, acts on a window of 8 bytes that starts
+    /// inside the header of the chunk `riff`, before the list in it, where it looks for the next
+    /// chunk byte by byte (`avi_sync`): one whose first byte is below 128, whose length passes
+    /// the test of that reading, and whose name FFmpeg acts on (`ffmpeg_acts_on`). From a pipe
+    /// the test is that the length is at most `longest_from_a_pipe`, and from the file that the
+    /// window's last byte plus its length is within the file, or within that length where the
+    /// file is shorter. Where it does, psecheck cannot follow the reading.
+    fn ffmpeg_acts_inside_the_header_of(
+        &mut self,
+        riff: &Chunk,
+        longest_from_a_pipe: u64,
+        streams: usize,
+    ) -> io::Result<bool> {
+        let header = CHUNK_HEADER_LENGTH + LIST_TYPE_LENGTH;
+        // The last window starts at the last byte of the header.
+        let Some(bytes) = self.bytes(riff.start, header + CHUNK_HEADER_LENGTH - 1)? else {
+            return Ok(false);
+        };
+        let longest_from_the_file = self.length.max(longest_from_a_pipe);
+        Ok((1..header).any(|offset| {
+            let at = usize::try_from(offset).expect("a window within the header");
+            let name = array_at::<4>(&bytes, at);
+            let length = u64::from(u32::from_le_bytes(array_at::<4>(&bytes, at + 4)));
+            let last_byte = riff.start + offset + CHUNK_HEADER_LENGTH - 1;
+            let passes =
+                length <= longest_from_a_pipe || last_byte + length <= longest_from_the_file;
+            name[0] < 128 && passes && ffmpeg_acts_on(name, streams)
+        }))
+    }
+
+    /// What FFmpeg and VLC, reading the chunks in the order they are stored, do at `chunk` in a
+    /// file where FFmpeg sets up `streams` streams (`avi_sync` and `in_order`).
+    fn step_in_order(&mut self, chunk: &Chunk, streams: usize) -> io::Result<Step> {
+        let list_type = self
+            .bytes(chunk.data_start(), LIST_TYPE_LENGTH)?
+            .map(|kind| array_at::<4>(&kind, 0));
+        match (&chunk.name, list_type.as_ref()) {
+            (b"LIST", Some(b"movi" | b"rec ")) | (b"RIFF", Some(b"AVIX")) => {
+                return Ok(Step::Into(chunk.data_start() + LIST_TYPE_LENGTH));
+            }
+            (b"LIST" | b"RIFF", _) => return Ok(Step::Search),
+            _ => {}
+        }
+        Ok(match in_order(chunk.name, streams) {
+            InOrder::Searched => Step::Search,
+            InOrder::PaletteChange if !self.is_a_whole_palette_change(chunk)? => Step::Search,
+            taken => Step::Over(taken),
+        })
     }
 
     /// What the stream headers and the stored chunks show where VLC takes other chunks of the
@@ -480,28 +643,21 @@ impl<R: Read + Seek> Reader<R> {
         let mut found = Vec::new();
         let mut next = movi.data_start() + LIST_TYPE_LENGTH;
         while let Some(chunk) = self.chunk(next)? {
-            let list_type = self
-                .bytes(chunk.data_start(), LIST_TYPE_LENGTH)?
-                .map(|kind| array_at::<4>(&kind, 0));
-            match (&chunk.name, list_type.as_ref()) {
-                (b"LIST", Some(b"movi" | b"rec ")) | (b"RIFF", Some(b"AVIX")) => {
-                    next = chunk.data_start() + LIST_TYPE_LENGTH;
+            let taken = match self.step_in_order(&chunk, streams)? {
+                Step::Into(start) => {
+                    next = start;
                     continue;
                 }
-                (b"LIST" | b"RIFF", _) => return Ok(None),
-                _ => {}
-            }
-            let taken = in_order(chunk.name, streams);
-            match taken {
-                InOrder::Searched => return Ok(None),
-                InOrder::PaletteChange if !self.is_a_whole_palette_change(&chunk)? => {
-                    return Ok(None);
-                }
-                InOrder::Packet(number) if number == stream => found.push(Entry {
+                Step::Search => return Ok(None),
+                Step::Over(taken) => taken,
+            };
+            if let InOrder::Packet(number) = taken
+                && number == stream
+            {
+                found.push(Entry {
                     start: chunk.start,
                     length: chunk.length,
-                }),
-                _ => {}
+                });
             }
             // The file ends inside the chunk. FFmpeg takes a packet the file ends inside as one,
             // and looks for a chunk byte by byte inside any other chunk.
@@ -895,6 +1051,17 @@ fn is_part_of_an_index(name: [u8; 4]) -> bool {
     &name == b"indx" || name.starts_with(b"ix") || name.ends_with(b"ix")
 }
 
+/// What a reader that reads the chunks in the order they are stored does at a chunk.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Step {
+    /// It reads into the list or `RIFF` chunk, from the chunk that starts here on.
+    Into(u64),
+    /// It passes over the chunk by its length, or takes it as `InOrder` says.
+    Over(InOrder),
+    /// It looks for the next chunk byte by byte.
+    Search,
+}
+
 /// What FFmpeg, reading the chunks in the order they are stored, does with a chunk.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum InOrder {
@@ -998,6 +1165,19 @@ fn is_loaded_by_vlc(name: [u8; 4], tracks: &[Kind]) -> bool {
 fn is_read_on_as_the_stream(name: [u8; 4], stream: usize) -> bool {
     stream_number(name) == Some(stream)
         && matches!(named(name), Named::Of(Kind::Video | Kind::Audio))
+}
+
+/// Whether FFmpeg, looking for the next chunk byte by byte in a file where it sets up `streams`
+/// streams, acts on a window of bytes with the name `name` that passes its test of the length:
+/// it passes over `JUNK`, `idx1`, `indx` and a part `ix##` of an index of one of its streams,
+/// reads into a list, and takes a name that starts with the number of one of its streams
+/// (`avi_sync`). psecheck counts the last as acted on also where FFmpeg's rules on the order of
+/// the chunks would have it look on.
+fn ffmpeg_acts_on(name: [u8; 4], streams: usize) -> bool {
+    let of_a_stream = |name: [u8; 4]| stream_number(name).is_some_and(|number| number < streams);
+    matches!(&name, b"JUNK" | b"idx1" | b"indx" | b"LIST")
+        || (name.starts_with(b"ix") && of_a_stream([name[2], name[3], 0, 0]))
+        || of_a_stream(name)
 }
 
 /// The number of the stream a chunk with this name belongs to: the number its first two
@@ -1397,6 +1577,187 @@ mod tests {
         assert_eq!(ffmpeg_streams(&[*b"pads", *b"vids", *b"auds"]), 2);
         assert_eq!(ffmpeg_streams(&[*b"iavs", *b"auds"]), 1);
         assert_eq!(ffmpeg_streams(&[*b"vids", *b"iavs"]), 2);
+    }
+
+    /// Whether FFmpeg reads a file otherwise from a pipe whose `RIFF` header gives the size
+    /// `riff_size` and that holds a list `movi` of `chunks`, with one stream.
+    fn read_otherwise_from_a_pipe(riff_size: u32, chunks: &[u8]) -> bool {
+        let movi = stored(*b"LIST", &[b"movi".as_slice(), chunks].concat());
+        let mut bytes = stored(*b"RIFF", &[b"AVI ".as_slice(), &movi].concat());
+        bytes[4..8].copy_from_slice(&riff_size.to_le_bytes());
+        let length = u64::try_from(bytes.len()).expect("a short test file");
+        let mut file = Reader {
+            file: BufReader::new(Cursor::new(bytes)),
+            position: 0,
+            length,
+        };
+        let riff = file.chunk(0).expect("memory").expect("a chunk RIFF");
+        let movi = file.chunk(12).expect("memory").expect("a list movi");
+        file.read_otherwise_from_a_pipe(&riff, &movi, 1)
+            .expect("reading memory cannot fail")
+    }
+
+    #[test]
+    fn a_chunk_longer_than_the_riff_size_is_read_otherwise_from_a_pipe() {
+        let video = [stored(*b"00dc", &[0; 8]), stored(*b"00dc", &[0; 100])].concat();
+        // From a pipe FFmpeg takes a chunk no longer than the size plus the 8 bytes of the header
+        // RIFF.
+        assert!(!read_otherwise_from_a_pipe(92, &video));
+        assert!(read_otherwise_from_a_pipe(91, &video));
+        assert!(!read_otherwise_from_a_pipe(0, &video));
+    }
+
+    #[test]
+    fn a_chunk_ffmpeg_passes_over_counts_against_the_riff_size_too() {
+        let junk = [stored(*b"JUNK", &[0; 100]), stored(*b"00dc", &[0; 8])].concat();
+        assert!(!read_otherwise_from_a_pipe(92, &junk));
+        assert!(read_otherwise_from_a_pipe(91, &junk));
+    }
+
+    #[test]
+    fn a_list_rec_counts_against_the_riff_size_like_a_chunk() {
+        // From a pipe FFmpeg searches a longer list byte by byte, by rules that can leave out
+        // chunks in it. The list is 20 bytes long.
+        let video = stored(*b"00dc", &[0; 8]);
+        let rec = stored(*b"LIST", &[b"rec ".as_slice(), &video].concat());
+        let chunks = [rec, video].concat();
+        assert!(!read_otherwise_from_a_pipe(12, &chunks));
+        assert!(read_otherwise_from_a_pipe(11, &chunks));
+    }
+
+    #[test]
+    fn a_chunk_riff_is_walked_into_whatever_its_length() {
+        // The chunk RIFF is 32 bytes long, and the list movi in it 20.
+        let video = stored(*b"00dc", &[0; 8]);
+        let movi = stored(*b"LIST", &[b"movi".as_slice(), &video].concat());
+        let avix = stored(*b"RIFF", &[b"AVIX".as_slice(), &movi].concat());
+        assert!(!read_otherwise_from_a_pipe(12, &avix));
+        assert!(read_otherwise_from_a_pipe(11, &avix));
+    }
+
+    /// Whether FFmpeg acts on a window in the header of a chunk `RIFF` whose length is written
+    /// as `length`, in a file of `file_length` bytes whose first `RIFF` chunk is `longest` bytes
+    /// with its header, with one stream.
+    fn ffmpeg_acts_inside_the_header(length: [u8; 4], file_length: u64, longest: u64) -> bool {
+        let movi = stored(*b"LIST", b"movi");
+        let mut avix = stored(*b"RIFF", &[b"AVIX".as_slice(), &movi].concat());
+        avix[4..8].copy_from_slice(&length);
+        let mut file = Reader {
+            file: BufReader::new(Cursor::new(avix)),
+            position: 0,
+            length: file_length,
+        };
+        let riff = file.chunk(0).expect("memory").expect("a chunk RIFF");
+        file.ffmpeg_acts_inside_the_header_of(&riff, longest, 1)
+            .expect("reading memory cannot fail")
+    }
+
+    #[test]
+    fn ffmpeg_acts_on_a_window_in_the_header_of_a_riff_chunk_that_passes_its_test() {
+        // The window at byte 6 has the name "00AV", stream 0, and the length "IXLI",
+        // 1,229,740,105 bytes. Its last byte is byte 13.
+        let named_for_stream_0 = [0, 0, b'0', b'0'];
+        let edge = 13 + 1_229_740_105;
+        assert!(ffmpeg_acts_inside_the_header(named_for_stream_0, edge, 100));
+        assert!(!ffmpeg_acts_inside_the_header(
+            named_for_stream_0,
+            edge - 1,
+            100
+        ));
+        assert!(ffmpeg_acts_inside_the_header(
+            named_for_stream_0,
+            100,
+            1_229_740_105
+        ));
+        assert!(!ffmpeg_acts_inside_the_header(
+            named_for_stream_0,
+            100,
+            1_229_740_104
+        ));
+        // The window at byte 6 names stream 1, which a file of one stream does not have.
+        assert!(!ffmpeg_acts_inside_the_header(
+            [0, 0, b'0', b'1'],
+            u64::MAX / 2,
+            1 << 40
+        ));
+        // An ordinary length names no window FFmpeg acts on.
+        assert!(!ffmpeg_acts_inside_the_header(
+            [0, 0, 0, 0x40],
+            u64::MAX / 2,
+            1 << 40
+        ));
+    }
+
+    #[test]
+    fn ffmpeg_acts_on_a_window_named_for_one_of_its_streams_or_a_chunk_it_knows() {
+        assert!(ffmpeg_acts_on(*b"00dc", 1));
+        assert!(!ffmpeg_acts_on(*b"01dc", 1));
+        assert!(ffmpeg_acts_on(*b"01dc", 2));
+        assert!(ffmpeg_acts_on(*b"ix00", 1));
+        assert!(!ffmpeg_acts_on(*b"ix01", 1));
+        for known in [*b"JUNK", *b"idx1", *b"indx", *b"LIST"] {
+            assert!(ffmpeg_acts_on(known, 0));
+        }
+        assert!(!ffmpeg_acts_on(*b"AVIX", 1));
+    }
+
+    #[test]
+    fn a_search_counts_as_read_otherwise_where_a_longer_chunk_fits_after_it() {
+        // FFmpeg searches each of these byte by byte, from a pipe and from the file alike, by
+        // rules psecheck does not follow.
+        let tail = stored(*b"00dc", &[0; 100]);
+        for searched in [
+            stored(*b"ABCD", &[0; 8]),
+            stored(*b"01dc", &[0; 8]),
+            stored(*b"00wc", &[0; 56]),
+            stored(*b"LIST", b"INFO"),
+            stored(*b"00pc", &[0, 1, 0, 0]),
+        ] {
+            // The search starts at byte 25 of a file of 24 + `searched` + 108 bytes. Up to this
+            // size, a chunk there a byte longer than the size plus 8 ends within the file, and
+            // FFmpeg takes it from the file.
+            let edge = u32::try_from(searched.len()).expect("a short chunk") + 91;
+            let chunks = [searched, tail.clone()].concat();
+            assert!(read_otherwise_from_a_pipe(edge, &chunks));
+            assert!(!read_otherwise_from_a_pipe(edge + 1, &chunks));
+            assert!(!read_otherwise_from_a_pipe(0, &chunks));
+        }
+    }
+
+    #[test]
+    fn a_chunk_the_file_ends_inside_is_left_to_the_reading_of_a_cut_file() {
+        let mut cut = stored(*b"00dc", &[0; 100]);
+        cut.truncate(50);
+        assert!(!read_otherwise_from_a_pipe(100, &cut));
+        // A chunk longer than the size FFmpeg searches from the file as well.
+        assert!(read_otherwise_from_a_pipe(1, &cut));
+    }
+
+    #[test]
+    fn ffmpeg_finds_the_list_movi_inside_another_list_but_not_inside_info() {
+        let header = stored(*b"LIST", b"hdrl");
+        let movi = stored(
+            *b"LIST",
+            &[b"movi".as_slice(), &stored(*b"00dc", &[0; 8])].concat(),
+        );
+        let info = stored(*b"LIST", &[b"INFO".as_slice(), &movi].concat());
+        let other = stored(*b"LIST", &[b"ABCD".as_slice(), &movi].concat());
+        let inside = [b"AVI ".as_slice(), &header, &info, &other].concat();
+        let bytes = stored(*b"RIFF", &inside);
+        let length = u64::try_from(bytes.len()).expect("a short test file");
+        let mut file = Reader {
+            file: BufReader::new(Cursor::new(bytes)),
+            position: 0,
+            length,
+        };
+        let riff = file.chunk(0).expect("memory").expect("a chunk RIFF");
+        let (header, movi) = file
+            .ffmpeg_header_and_movi(&riff)
+            .expect("reading memory cannot fail")
+            .expect("a header and a list movi");
+        assert_eq!(header.start, 12);
+        let other_start = 24 + u64::try_from(info.len()).expect("a short list");
+        assert_eq!(movi.start, other_start + 12);
     }
 
     /// A change of palette from the entry `first` on of `count` entries, with `extra` bytes after

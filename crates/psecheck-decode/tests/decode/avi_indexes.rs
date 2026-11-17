@@ -117,3 +117,24 @@ fn an_avi_file_whose_readers_take_other_chunks_of_the_video_than_ffmpeg_is_not_r
         assert_eq!(decoded, frames, "{name}");
     }
 }
+
+#[test]
+fn an_avi_file_with_a_chunk_longer_than_its_riff_size_is_not_read() {
+    let riff_size = "an AVI file in which FFmpeg can take a chunk from the file that it searches \
+                     for other chunks of the video from a pipe, a chunk longer than the size the \
+                     RIFF header gives";
+    for name in [
+        // From a pipe, FFmpeg searches each chunk of the video, a byte longer than the size the
+        // header RIFF gives and its 8 bytes, for other chunks.
+        "raw-in-avi-without-an-index-whose-riff-size-is-a-chunk-less-9-bytes.avi",
+        // From a pipe, FFmpeg searches the fifth chunk and finds the sixth inside it.
+        "raw-in-avi-without-an-index-whose-fifth-chunk-holds-the-sixth.avi",
+    ] {
+        let (decoded, error) = error_of(name);
+        let DecodeError::NotRead { reason, .. } = error else {
+            panic!("{name} is not refused as unread: {error}");
+        };
+        assert_eq!(reason, riff_size, "{name}");
+        assert_eq!(decoded, 0, "{name}");
+    }
+}
