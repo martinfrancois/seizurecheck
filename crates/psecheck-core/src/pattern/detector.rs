@@ -170,7 +170,9 @@ impl PatternDetector {
             before: has_before.then_some(self.before.as_slice()),
             now: &self.map,
             returned: &self.returned,
+            luminance,
             width: self.width,
+            critical: self.key.critical_difference,
         };
         self.motion.push(number, planes, window_from, bands);
         self.motion.classes(&mut self.classes);

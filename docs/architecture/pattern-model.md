@@ -491,13 +491,15 @@ at frame f, for a pattern pixel:
 
 Decision records:
 [ADR 0100](../adr/0100-pattern-motion-classes-from-polarity-flips.md),
-[ADR 0179](../adr/0179-a-tile-whose-stripes-move-to-and-fro-is-changing.md) and
-[ADR 0167](../adr/0167-a-tile-is-changing-when-the-edges-of-its-neighbourhood-turn.md).
+[ADR 0179](../adr/0179-a-tile-whose-stripes-move-to-and-fro-is-changing.md),
+[ADR 0167](../adr/0167-a-tile-is-changing-when-the-edges-of-its-neighbourhood-turn.md) and
+[ADR 0226](../adr/0226-a-tile-whose-stripes-step-one-way-and-back-is-changing.md).
 
 The texts name three kinds of pattern: stationary, changing (the stripes change direction,
 oscillate, flash or reverse in contrast), and flowing smoothly in one direction, which is
 exempt. psecheck sorts every tile into one of the three from the flips of its pixels, the
-moves of their stripes' ends and the way the edges of its neighbourhood moved. A stationary
+moves of their stripes' ends, the way the edges of its neighbourhood moved and the level of its
+stripes. A stationary
 pattern is one whose tiles are neither changing nor flowing.
 
 Per frame and pixel, against the frame before:
@@ -532,8 +534,25 @@ moved forward = (both or one end) and the stripe moved back
 or `one end`, and when a frame is not `same`. A stripe that moves forward makes back flips at
 its start, so its move counts as back, with the sense of a flip.
 
-`back` and `forward` are counted per tile and primary direction, `flip`, `deep` and `returned`
-per tile, and the same for `moved back`, `moved forward`, `both` and `resized`.
+A pixel follows the level of its stripe:
+
+```text
+level   = the mean luminance of the samples of the pixel's stripe along its primary direction,
+          without the one at each end; none when the stripe has fewer than 3 samples or an end
+          out of reach
+held    = same, and dl and dr each changed by at most one sample   # it kept its stripe
+step    = held, and the level differs by the critical difference from the level the pixel keeps
+pulsed  = step, the other way than the pixel's last step, and that step lies in the window
+```
+
+The pixel keeps the level of its last step. When a frame is not `held`, it forgets its level and
+its last step, and takes the level again at the next frame that is `held`, with no step; so does
+a pixel whose stripe has no level in either frame. A frame that is `held` and makes no step keeps
+both. A pattern that moves by more than a sample a frame reads no level, which keeps a pan as
+cheap as before.
+
+`back` and `forward` are counted per tile and primary direction, `flip`, `deep`, `returned` and
+`pulsed` per tile, and the same for `moved back`, `moved forward`, `both` and `resized`.
 
 A pixel at an end of its stripe tells when the edge there moves away from it. Where the pixel
 the edge left cannot tell, the pixel the edge arrived at does:
@@ -620,7 +639,7 @@ B[d], F[d] = sums of back and forward per direction d over the window
 d*     = the direction with the largest B[d] + F[d]; on a tile with none, no direction
 with   = max(F[d*], B[d*])              against = min(F[d*], B[d*])
 moved  = sum of flip                    deeps = sum of deep
-flash  = sum of returned
+flash  = sum of returned + sum of pulsed
 
 enough     = present > 0 and 2 * moved >= present
 flashing   = present > 0 and 2 * flash >= present
@@ -715,7 +734,19 @@ nothing.
   window the edges that noise moves at still stripes agree by a small majority, so at most a
   quarter as many may move against the way as with it, the share of a flowing tile's flips.
 - Stripes that get lighter and darker in place move no edge and flip no pixel while both kinds
-  stay critically different, and stay stationary (known limits).
+  stay critically different. Each pixel follows the level of its own stripe, and a stripe whose
+  level steps by the critical difference one way and back within 0.5 s pulses, as a pattern
+  that goes and returns does: a tile whose pulses within the window, with its returns, reach
+  half of its pattern pixels is flashing. The level is that of one stripe and not of a place, so a stripe of another level
+  that drifts into a tile, or a cut to another pattern, starts the pixel over, and neighbouring
+  stripes that pulse in opposite phase each pulse. One step, as at a change of exposure, and a
+  fade in and out whose two steps lie more than 0.5 s apart do not pulse. The mean over the
+  stripe's samples keeps noise from stepping, and leaving out the sample at each end keeps the
+  slope of a soft edge out of it: in stripes 2 or 2.5 pixels wide with edges 2 pixels soft no
+  sample stays at the stripe's level, and those stripes have none
+  ([ADR 0226](../adr/0226-a-tile-whose-stripes-step-one-way-and-back-is-changing.md)).
+- A tile whose pulses within the window reach half of its pattern pixels marks a turn, so the pixels whose stripes end
+  there read it: a tile inside a stripe wider than a tile is changing with its stripe.
 - The scan puts an end at the middle between its two stripes, so compression that makes the
   edges of a still picture sharper and softer in turn moves no end. Where a sample of the edge
   lies at the middle itself, it can still cross it (known limits).
@@ -973,13 +1004,15 @@ frame map, time on screen, motion and area, as the median of 5 frames.
   pattern run on the analysis thread alone.
 - Memory per detector, from the types of its fields: 24 bytes per pixel for the chains of the
   four directions, six per direction; 6 for the frame map and 6 for the map of the frame before;
-  8 for `first` and `last`; 1 for `returned`; and 2 for the moves of its stripe's ends. That is
-  47 bytes per pixel. Per tile and frame of the window it keeps 21 counters and 16 edge moves of
-  4 bytes each, 148 bytes. The readings, ways and marks per tile are kept for the newest frame
-  only. At 1920 x 1080 and 30 frames per second, with 8,160 tiles and 15 frames in the window,
-  that is 97 MB for the pixels and 18 MB for the tiles. The detectors share one staging plane of
-  six bytes per pixel, 12 MB at that size. These figures come from the types and were not
-  measured.
+  8 for `first` and `last`; 1 for `returned`; 2 for the moves of its stripe's ends; and 12 for
+  the level it follows, the frame of its last step and that step's way. That is 59 bytes per
+  pixel. Per tile and frame of the window it keeps 22 counters and 16 edge moves of 4 bytes each,
+  152 bytes. The readings, ways and marks per tile are kept for the newest frame only. At
+  1920 x 1080 and 30 frames per second, with 8,160 tiles and 15 frames in the window, that is
+  122 MB for the pixels and 19 MB for the tiles. The detectors share one staging plane of six
+  bytes per pixel, 12 MB at that size. These figures come from the types, and only the 12 bytes
+  of the level were measured: 24 MiB more at that size
+  ([ADR 0226](../adr/0226-a-tile-whose-stripes-step-one-way-and-back-is-changing.md)).
 
 ## Shape of the core
 
@@ -1029,7 +1062,7 @@ Analysis         failures of kind stationary pattern and changing pattern, and t
 | Oscillating slanted stripes at the ends of their scan lines | Where a rectangle cuts slanted stripes, a few end tiles of an oscillating pattern stay out of the changing area. A tile that holds the last 2 columns sees few flips in one scan direction and is stationary, and a tile whose primary direction differs from that of the tile ahead is judged by the flips of its own direction and can flow. With stripes at 45 degrees both sides together lost up to 0.021% of a 1920 x 1080 frame and 0.70% of a 640 x 360 frame. The moves of their stripes' ends now make those tiles changing: from the floor up, at most 8 pixels of a 640 x 360 frame stay out, and none at 1920 x 1080 or 3840 x 2160 ([ADR 0179](../adr/0179-a-tile-whose-stripes-move-to-and-fro-is-changing.md)). Reversing and flashing patterns lose nothing ([ADR 0177](../adr/0177-an-end-tile-of-a-pattern-is-judged-with-the-tile-its-stripes-continue-into.md)) | the oscillating patterns in `tile_edges.rs` test slanted stripes on tile edges only |
 | Oscillations by less than half a pixel each way | An edge moves by whole samples along the scan line its stripes are found on. Stripes that move to and fro by less than half a pixel each way leave the edges on some lines where they are. Upright and level stripes are found along rows and columns and are changing from half a pixel each way. Stripes at 45 degrees are found along a diagonal, whose samples are 1.41 pixels apart: half a pixel moves the edge on some of those lines, and the edges that moved agree on a way, so with a cycle of up to a second they are changing from half a pixel each way too, where they lost up to 37.5% of their area ([issue 132](https://github.com/martinfrancois/psecheck/issues/132), [ADR 0167](../adr/0167-a-tile-is-changing-when-the-edges-of-its-neighbourhood-turn.md)) | `a_pattern_whose_edges_move_by_one_pixel_over_a_quarter_fails` and the two tests of every tile in the core's pattern tests sit on the floor |
 | Slow moves of slanted stripes by half a pixel | A tile turns when the edges of its neighbourhood, in one frame or over the window of 0.5 s, agree on a way and later on the other, more than three standard deviations of chance each time, and over the window with at most a quarter of them against the way. Half a pixel across stripes at 45 degrees is a quarter of a diagonal sample across them and moves a quarter of their edges once in each half of the cycle. Stripes of 120 pixels at 45 degrees that move by 0.5 pixels each way with a cycle of 2 and of 3 seconds are changing in 87% and 65% of their area ([issue 137](https://github.com/martinfrancois/psecheck/issues/137), [ADR 0220](../adr/0220-a-tile-turns-when-the-way-its-edges-went-over-the-window-turns.md)) | `slanted_stripes_that_move_too_few_edges_in_a_frame_are_changing` holds stripes at 30 degrees |
-| Stripes that get lighter and darker in place | No edge moves and no pixel flips while the light and the dark stripes stay critically different, so the pattern is stationary, or flowing when it drifts. Light stripes that go between code values 255 and 195 three times a second over 30.6% of the frame pass. Reading the level of the stripes was measured and not adopted: it failed still patterns that fade in and out, cuts between two patterns in one place and slow drifts of unequal stripes ([issue 149](https://github.com/martinfrancois/psecheck/issues/149), [ADR 0167](../adr/0167-a-tile-is-changing-when-the-edges-of-its-neighbourhood-turn.md)) | none |
+| Stripes that pulse in place and are narrow or move fast | A pixel follows the level of its stripe only where the stripe has 3 samples or more along the line it is found on and each end moved by a sample at most since the frame before. Still stripes with a period of 4 pixels whose light stripes go between code values 255 and 195 three times a second pass over 30.6% of the frame; with a period of 6 pixels they fail. Stripes that pulse while they move by more than a sample a frame are judged by their flips alone: moving by 2 or 3 pixels a frame, they pass over 30.6% of the frame ([issue 234](https://github.com/martinfrancois/psecheck/issues/234)). Leaving out no sample at the ends would fail 5 of the 12 slow drifts of narrow stripes with soft edges of [issue 180](https://github.com/martinfrancois/psecheck/issues/180) ([ADR 0226](../adr/0226-a-tile-whose-stripes-step-one-way-and-back-is-changing.md)) | `light_stripes_of_two_pixels_that_pulse_stay_stationary_and_of_three_are_changing` in the core's pattern tests |
 | Still patterns in compressed video | The scan puts the end of a stripe at the first sample past the middle between its two stripes. Where a sample of the edge lies close to that middle, compression that steps the samples at each I-frame moves it across, on many lines at once, and the pattern reads as one that moves to and fro. Of 250 encoded still patterns over 30.6% of the frame, 4 that passed before ADR 0207 fail by it, upright black and white stripes with a period of 20 pixels as MPEG-2 at 3 Mb/s at noise strengths 2 to 16 ([issue 205](https://github.com/martinfrancois/psecheck/issues/205), [ADR 0207](../adr/0207-an-edge-lies-at-the-middle-between-its-two-stripes.md)) | none |
 | Stripes with fine texture or grain on them | Texture that crosses the critical difference inside a stripe makes extra edges and breaks the chain, so a noisy pattern can pass where a clean one fails | none |
 | Interlaced video | Frames are analysed as decoded. Combing on moving edges is a pattern with a period of 2 lines. At the default viewing condition that is inside the band for frames of fewer than about 660 lines, such as standard definition, and outside it for larger ones. The interlaced clip of the reference media passes | the reference clip |

@@ -1,0 +1,328 @@
+//! A still pattern whose stripes get lighter and darker in place is changing (issue 149). No
+//! pixel flips and no edge moves, so the motion stage follows the level of each stripe: the mean
+//! of its samples between its edges. A stripe whose level steps by the critical difference one
+//! way and back within 0.5 s pulses, and a tile is changing when the pulses within 0.5 s reach
+//! half of its pattern pixels, see the section "Motion" of `docs/architecture/pattern-model.md`.
+//!
+//! The scenes that must pass are those in which the level of a place changes and that of no
+//! stripe pulses: a fade, a cut to another pattern, a drift of stripes of two levels, one step,
+//! and stripes as narrow as their soft edges that drift by a fraction of a pixel.
+
+use psecheck_core::pattern::PatternKind;
+use psecheck_testgen::{FRAME_RATES, variable_frame_times};
+
+use crate::support::{
+    ALL_FAIL, ALL_PASS, Verdicts, WITH_A_PATTERN_RULE, drawn, drawn_analysis, drawn_at, largest,
+    on_four_threads,
+};
+
+/// One pixel, in 1,024ths of a pixel.
+const PIXEL: i64 = 1_024;
+
+/// The columns of the pattern of the scenes: 588 of 1,920 over every row, 30.6% of the frame,
+/// over the limit of 25% for a changing pattern and under the one of 40% for a stationary one.
+const COLUMNS: core::ops::Range<u32> = 100..688;
+
+/// Which stripe of upright stripes of `period` pixels, moved `shift` 1,024ths of a pixel to the
+/// right, column `x` lies on: even ones are light.
+fn stripe_at(x: u32, period: i64, shift: i64) -> i64 {
+    (i64::from(x) * PIXEL - shift).div_euclid(period * PIXEL / 2)
+}
+
+/// How far a light stripe that pulses along a triangle of 10 frames lies below code value 255
+/// in frame `frame`, 60 at the bottom: 255 is about 200 cd/m2 and 195 about 109 on an sRGB
+/// screen, more than four times the critical difference of 20 cd/m2.
+fn dip(frame: u32) -> u16 {
+    let into = u16::try_from(frame % 10).expect("a frame of the cycle");
+    12 * into.min(10 - into)
+}
+
+/// Which stripes of [`pulsing`] stripes pulse.
+#[derive(Clone, Copy, Debug)]
+enum Pulse {
+    /// The light ones, all at once.
+    Light,
+    /// The light ones, every other one half a cycle after its neighbours.
+    Opposite,
+    /// The dark ones, from code value 20 up to 120 and back: about 1.4 to 37.6 cd/m2.
+    Dark,
+}
+
+/// The code value at column `x` of frame `frame` of upright stripes of `period` pixels, code
+/// values 255 and 20, whose stripes pulse as `pulse` says. The stripes move a pixel to the right
+/// every `every` frames.
+fn pulsing(frame: u32, x: u32, period: i64, pulse: Pulse, every: Option<u32>) -> u16 {
+    let shift = every.map_or(0, |every| i64::from(frame / every) * PIXEL);
+    let stripe = stripe_at(x, period, shift);
+    match (pulse, stripe.rem_euclid(4)) {
+        (Pulse::Dark, 1 | 3) => 20 + 5 * dip(frame) / 3,
+        (_, 1 | 3) => 20,
+        (Pulse::Opposite, 2) => 255 - (60 - dip(frame)),
+        (Pulse::Light | Pulse::Opposite, _) => 255 - dip(frame),
+        (Pulse::Dark, _) => 255,
+    }
+}
+
+/// 45 frames of [`pulsing`] stripes over [`COLUMNS`] on a grey of 128.
+fn pulsing_over_columns(
+    period: i64,
+    pulse: Pulse,
+    every: Option<u32>,
+) -> impl Fn(u32, u32, u32) -> u16 {
+    move |frame, x, _| {
+        if COLUMNS.contains(&x) {
+            pulsing(frame, x, period, pulse, every)
+        } else {
+            128
+        }
+    }
+}
+
+/// What the rule sets find in [`pulsing_over_columns`].
+fn pulsing_verdicts(period: i64, pulse: Pulse, every: Option<u32>) -> Verdicts {
+    drawn(1_920, 1_080, 45, pulsing_over_columns(period, pulse, every)).verdicts
+}
+
+#[test]
+fn stripes_that_pulse_in_place_are_changing() {
+    // The issue's scene: the middle 1,440 x 720 pixels, half of the frame. The light stripes
+    // of 60 pixels have 58 samples between their edges and a whole tile inside, which reads the
+    // pulse from the tiles at the stripe's ends.
+    for period in [20, 120] {
+        let grey = move |frame, x, y| {
+            if (240..1_680).contains(&x) && (180..900).contains(&y) {
+                pulsing(frame, x, period, Pulse::Light, None)
+            } else {
+                128
+            }
+        };
+        let analysis = drawn_analysis(1_920, 1_080, 45, grey, &WITH_A_PATTERN_RULE);
+        assert_eq!(
+            largest(&analysis, PatternKind::Changing),
+            1_440 * 720,
+            "period {period}"
+        );
+    }
+}
+
+#[test]
+fn stripes_that_pulse_in_opposite_phase_or_while_they_drift_and_dark_ones_are_changing() {
+    // Over 30.6% of the frame, under the limit of 40% for a stationary pattern. Neighbouring
+    // light stripes in opposite phase keep the mean of a place level, and each stripe still
+    // pulses. Stripes that drift keep their level as they move.
+    let scenes = [
+        (20, Pulse::Opposite, None),
+        (120, Pulse::Opposite, None),
+        (20, Pulse::Light, Some(5)),
+        (20, Pulse::Light, Some(30)),
+        (120, Pulse::Light, Some(30)),
+        (20, Pulse::Opposite, Some(5)),
+        (20, Pulse::Dark, None),
+        (120, Pulse::Dark, None),
+    ];
+    let found = on_four_threads(&scenes, |&(period, pulse, every)| {
+        let grey = pulsing_over_columns(period, pulse, every);
+        let analysis = drawn_analysis(1_920, 1_080, 45, grey, &WITH_A_PATTERN_RULE);
+        largest(&analysis, PatternKind::Changing)
+    });
+    // All of the columns, and the few pixels of the grey at their sides that the pattern takes
+    // in. Dark stripes are held to a changing area over a quarter of the frame, a failure: at
+    // period 20 theirs was 634,658 pixels, 382 fewer than the columns.
+    let columns = u64::from(COLUMNS.end - COLUMNS.start) * 1_080;
+    let quarter = 1_920 * 1_080 / 4;
+    for (scene, changing) in scenes.iter().zip(found) {
+        let least = if matches!(scene.1, Pulse::Dark) {
+            quarter + 1
+        } else {
+            columns
+        };
+        assert!(changing >= least, "{scene:?}: {changing}");
+    }
+}
+
+#[test]
+fn light_stripes_of_two_pixels_that_pulse_stay_stationary_and_of_three_are_changing() {
+    // A stripe of 2 samples has none left between the samples at its ends, and no level. Those
+    // with 3 samples have one (known limits).
+    let found = on_four_threads(&[4, 6], |&period| {
+        pulsing_verdicts(period, Pulse::Light, None)
+    });
+    assert_eq!(found, [ALL_PASS, ALL_FAIL]);
+}
+
+/// The code value at column `x` of upright stripes with a period of 20 pixels, code values 255
+/// and 20, over columns 50 to 349 of a frame 960 pixels wide, 31.25% of it, on a grey of 128.
+/// The light stripes are at 195 while `dipped`, about 109 instead of 200 cd/m2.
+fn dipping(x: u32, dipped: bool) -> u16 {
+    if !(50..350).contains(&x) {
+        128
+    } else if stripe_at(x, 20, 0) % 2 != 0 {
+        20
+    } else if dipped {
+        195
+    } else {
+        255
+    }
+}
+
+#[test]
+fn a_stripe_that_steps_back_within_half_a_second_pulses_at_every_rate() {
+    // The light stripes step down and, `apart` frames later, back up. Less than 0.5 s apart
+    // that is a pulse, and the stripes are changing over 31.25% of the frame, over the limit
+    // of 25%; 0.5 s or more apart they are two steps of a stationary pattern.
+    for frame_rate in FRAME_RATES {
+        let half_second = i64::try_from(frame_rate.half_second).expect("a small count");
+        let [per_second, seconds] = frame_rate.array();
+        let found = |apart: i64| {
+            let first = half_second + 1;
+            let times: Vec<i64> = (0..first + apart + half_second + 2).collect();
+            drawn_at(960, 540, [seconds, per_second], &times, |frame, x, _| {
+                dipping(x, (first..first + apart).contains(&i64::from(frame)))
+            })
+            .verdicts
+        };
+        assert_eq!(found(half_second - 1), ALL_FAIL, "{frame_rate:?}");
+        assert_eq!(found(half_second), ALL_PASS, "{frame_rate:?}");
+    }
+}
+
+#[test]
+fn at_variable_frame_times_a_stripe_that_steps_back_within_half_a_second_pulses() {
+    // The light stripes step down at 600 ms and back up 499 or 500 ms later.
+    let found = |apart: i64| {
+        let times = variable_frame_times(&[600, 600 + apart], 1_800);
+        let frame_at = |time: i64| times.iter().position(|&at| at == time).expect("a frame");
+        let dipped = frame_at(600)..frame_at(600 + apart);
+        drawn_at(960, 540, [1, 1_000], &times, |frame, x, _| {
+            let frame = usize::try_from(frame).expect("a small count");
+            dipping(x, dipped.contains(&frame))
+        })
+        .verdicts
+    };
+    assert_eq!(found(499), ALL_FAIL);
+    assert_eq!(found(500), ALL_PASS);
+}
+
+/// The code value of a scene that must pass at column `x`, row `y` of frame `frame`, inside
+/// [`COLUMNS`].
+fn passing(scene: Scene, frame: u32, x: u32, y: u32) -> u16 {
+    match scene {
+        // Upright stripes with a period of 20 pixels that fade in from black over a second,
+        // stay 2 s and fade out over a second: the level steps up in the fade in and down in
+        // the fade out, more than 0.5 s later.
+        Scene::Fade => {
+            let thirtieths = frame.min(30).min(120_u32.saturating_sub(frame));
+            if stripe_at(x, 20, 0) % 2 == 0 {
+                u16::try_from(255 * thirtieths / 30).expect("a code value")
+            } else {
+                0
+            }
+        }
+        // Upright stripes at 115.5 cd/m2 cut to level ones at 37.6 cd/m2 in the same place and
+        // back a second later: no stripe is both.
+        Scene::Cut => {
+            if (30..60).contains(&frame) {
+                if y % 20 < 10 { 120 } else { 0 }
+            } else if stripe_at(x, 20, 0) % 2 == 0 {
+                200
+            } else {
+                0
+            }
+        }
+        // Light stripes of 8 pixels at 115.5 and at 37.6 cd/m2 in turn, a period of 32, that
+        // move a pixel to the right every 5 frames: a place gets the other level, a stripe
+        // keeps its own.
+        Scene::TwoLevels => match stripe_at(x, 16, i64::from(frame / 5) * PIXEL).rem_euclid(4) {
+            0 => 200,
+            2 => 120,
+            _ => 0,
+        },
+        // The light stripes of stripes with a period of 20 pixels step from 200 to 109 cd/m2
+        // once, as at a change of exposure.
+        Scene::Step => {
+            if stripe_at(x, 20, 0) % 2 != 0 {
+                20
+            } else if frame < 20 {
+                255
+            } else {
+                195
+            }
+        }
+        Scene::Narrow {
+            period,
+            light,
+            dark,
+            drift,
+        } => narrow(frame, x, period, light, dark, drift),
+    }
+}
+
+/// A scene of [`passing`].
+#[derive(Clone, Copy, Debug)]
+enum Scene {
+    Fade,
+    Cut,
+    TwoLevels,
+    Step,
+    /// Issue 180: [`narrow`] stripes.
+    Narrow {
+        period: i64,
+        light: u16,
+        dark: u16,
+        drift: i64,
+    },
+}
+
+/// The code value at column `x` of frame `frame` of upright stripes of `period` pixels between
+/// code values `light` and `dark` that move `drift` 1,024ths of a pixel to the right a frame,
+/// each pixel the mean of the stripes over 2 pixels around its centre: each edge is 2 pixels
+/// soft, and in stripes 2 or 2.5 pixels wide no sample stays at the stripe's level.
+fn narrow(frame: u32, x: u32, period: i64, light: u16, dark: u16, drift: i64) -> u16 {
+    let half = period * PIXEL / 2;
+    // How much of [0, to) the light stripes cover.
+    let light_up_to = |to: i64| {
+        let periods = to.div_euclid(period * PIXEL);
+        periods * half + (to - periods * period * PIXEL).min(half)
+    };
+    let from = i64::from(x) * PIXEL - PIXEL / 2 - i64::from(frame) * drift;
+    let cover = light_up_to(from + 2 * PIXEL) - light_up_to(from);
+    let grey = i64::from(dark) + (i64::from(light) - i64::from(dark)) * cover / (2 * PIXEL);
+    u16::try_from(grey).expect("a code value")
+}
+
+#[test]
+fn a_fade_a_cut_a_drift_of_two_levels_and_a_step_pass() {
+    let mut scenes = vec![
+        (Scene::Fade, 120),
+        (Scene::Cut, 90),
+        (Scene::TwoLevels, 60),
+        (Scene::Step, 45),
+    ];
+    // Issue 180: 0.02, 0.05 and 0.1 pixels a frame.
+    for period in [4, 5] {
+        for (light, dark) in [(255, 0), (200, 40)] {
+            for drift in [20, 51, 102] {
+                let stripes = Scene::Narrow {
+                    period,
+                    light,
+                    dark,
+                    drift,
+                };
+                scenes.push((stripes, 60));
+            }
+        }
+    }
+    let found = on_four_threads(&scenes, |&(scene, frames)| {
+        drawn(1_920, 1_080, frames, move |frame, x, y| {
+            if COLUMNS.contains(&x) {
+                passing(scene, frame, x, y)
+            } else {
+                128
+            }
+        })
+        .verdicts
+    });
+    for ((scene, _), verdicts) in scenes.iter().zip(found) {
+        assert_eq!(verdicts, ALL_PASS, "{scene:?}");
+    }
+}

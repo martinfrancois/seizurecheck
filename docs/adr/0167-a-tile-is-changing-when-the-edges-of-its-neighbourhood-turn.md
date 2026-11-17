@@ -19,6 +19,10 @@ a pattern that jump opposite ways in bands turn.
 Narrowed by [ADR 0220](0220-a-tile-turns-when-the-way-its-edges-went-over-the-window-turns.md): a
 tile also turns when the way its edges went over the window turns.
 
+Narrowed by [ADR 0226](0226-a-tile-whose-stripes-step-one-way-and-back-is-changing.md): a
+stationary tile is also changing when the level of each of its stripes, followed one stripe at a
+time, steps one way and back within 0.5 s, so stripes that pulse in place are changing.
+
 ## Context and Problem Statement
 
 Six issues were open against the motion stage, all on the lenient side: a pattern that changes

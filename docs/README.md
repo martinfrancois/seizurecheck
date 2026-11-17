@@ -172,7 +172,7 @@ How regular patterns are measured, summed up in the [pattern model](architecture
 - [ADR 0167](adr/0167-a-tile-is-changing-when-the-edges-of-its-neighbourhood-turn.md): a tile
   is changing when the edges of its neighbourhood turn, and flows only with edges that agree,
   so slow oscillations, zooms and stripes that change width are changing, narrowed by ADR 0207,
-  ADR 0218 and ADR 0220
+  ADR 0218, ADR 0220 and ADR 0226
 - [ADR 0207](adr/0207-an-edge-lies-at-the-middle-between-its-two-stripes.md): an edge lies at
   the first sample past the middle between its two stripes, so a still pattern whose edges
   compression makes sharper and softer stays stationary
@@ -188,6 +188,9 @@ How regular patterns are measured, summed up in the [pattern model](architecture
 - [ADR 0220](adr/0220-a-tile-turns-when-the-way-its-edges-went-over-the-window-turns.md): a
   tile turns when the way its edges went over the window turns, so most slanted stripes that move
   by half a pixel or slowly are changing
+- [ADR 0226](adr/0226-a-tile-whose-stripes-step-one-way-and-back-is-changing.md): a tile
+  whose stripes step one way and back within 0.5 s is changing, so stripes that pulse in place
+  are changing and a fade, a cut or one step is not
 
 The program:
 

@@ -707,7 +707,7 @@ impl Chains {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::{
         ChainLimits, ChainSample, DIRECTIONS, Direction, EVEN, Edge, Line, StagedLines, find_edges,
         lines, scan_line, within,
@@ -717,7 +717,7 @@ mod tests {
     use crate::rule_set::CriticalDifference;
 
     /// The critical difference of ITU-R, Ofcom and ISO on SDR content.
-    const CRITICAL: CriticalDifference = CriticalDifference {
+    pub(crate) const CRITICAL: CriticalDifference = CriticalDifference {
         least_change_cd_m2: 20,
         darker_state_below_cd_m2: Some(160),
         bright_state_contrast: None,

@@ -9,7 +9,6 @@
 //! rectangles of the limits are at least 6 periods of the coarsest stripes long in that
 //! direction.
 
-use psecheck_core::analysis::Analysis;
 use psecheck_core::pattern::{PatternKind, PatternWarningKind};
 use psecheck_core::rule_set::ITU_R_BT1702_3;
 use psecheck_core::viewing_condition::ViewingCondition;
@@ -17,7 +16,7 @@ use psecheck_testgen::pattern::{Motion, Pattern, PatternLayer, Shape};
 
 use crate::support::{
     ALL_FAIL, ALL_PASS, Layered, Verdicts, WITH_A_PATTERN_RULE, drawn, drawn_analysis, found,
-    layer, rect, warning_kinds,
+    largest, layer, rect, warning_kinds,
 };
 
 /// Stripes of `period` pixels, half light and half dark, whose normal is turned by `degrees`
@@ -77,19 +76,6 @@ fn verdicts(degrees: u32, period: i64, amp: i64, shape: Shape) -> Verdicts {
     oscillating(degrees, period, amp, 10, shape)
         .found()
         .verdicts
-}
-
-/// The largest area of a failure of `kind` under ITU-R, 0 when there is none.
-fn largest(analysis: &Analysis, kind: PatternKind) -> u64 {
-    analysis.results[0]
-        .pattern
-        .as_ref()
-        .map_or(&[][..], |pattern| &pattern.failures[..])
-        .iter()
-        .filter(|failure| failure.kind == kind)
-        .map(|failure| failure.area_pixels)
-        .max()
-        .unwrap_or(0)
 }
 
 /// The issue's coarse stripes: a period of 120 pixels, stripes 60 wide.

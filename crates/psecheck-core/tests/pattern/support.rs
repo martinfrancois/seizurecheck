@@ -8,7 +8,7 @@ use std::thread;
 use psecheck_core::analysis::{Analysis, Analyzer, Offered, Verdict};
 use psecheck_core::colour::{ColourDescription, Matrix, Primaries, Range, Transfer};
 use psecheck_core::frame::{BitDepth, FieldOrder, Frame, FrameFormat, Pixels, TimeBase, Timestamp};
-use psecheck_core::pattern::{PatternResult, PatternWarningKind};
+use psecheck_core::pattern::{PatternKind, PatternResult, PatternWarningKind};
 use psecheck_core::rule_set::{ISO_9241_391, ITU_R_BT1702_3, NHK_JBA_2020, OFCOM_ANNEX_1, RuleSet};
 use psecheck_core::time_range::{Margins, TimeRange};
 use psecheck_core::viewing_condition::ViewingCondition;
@@ -219,6 +219,20 @@ fn analyse_on(
         Ending::Unstated | Ending::Range(..) => analyzer.finish(),
     }
     .expect("at least one frame")
+}
+
+/// The largest area of a failure of `kind` under ITU-R, the first rule set analysed, 0 when there
+/// is none.
+pub fn largest(analysis: &Analysis, kind: PatternKind) -> u64 {
+    analysis.results[0]
+        .pattern
+        .as_ref()
+        .map_or(&[][..], |pattern| &pattern.failures[..])
+        .iter()
+        .filter(|failure| failure.kind == kind)
+        .map(|failure| failure.area_pixels)
+        .max()
+        .unwrap_or(0)
 }
 
 /// Whether a rule set's pattern check found a failure.

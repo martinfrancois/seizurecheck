@@ -13,6 +13,7 @@ mod motion;
 mod oscillation;
 mod other_content;
 mod photometry;
+mod pulse;
 mod rule_sets;
 mod shape;
 mod support;

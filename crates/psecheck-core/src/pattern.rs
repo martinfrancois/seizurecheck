@@ -15,6 +15,7 @@ mod band;
 mod detector;
 mod events;
 mod frame_map;
+mod level;
 mod motion;
 mod scan;
 mod timeline;

@@ -174,6 +174,13 @@ A regular pattern whose stripes change direction, oscillate, flash or reverse in
 area limit is lower than that of a stationary pattern.
 _Avoid_: Moving pattern, dynamic pattern
 
+**Pulse**:
+A step of the level of a stripe of a regular pattern, the mean luminance across it, by the
+critical difference one way and back within half a second, while the stripe stays in place or
+drifts. A tile whose pulses within half a second, with the pixels that return, reach half of its
+pattern pixels is changing.
+_Avoid_: Throb, breathing
+
 **Flowing pattern**:
 A regular pattern whose stripes move smoothly in one direction, across, into or out of the
 screen. It is neither stationary nor changing, and the pattern rules exempt it.

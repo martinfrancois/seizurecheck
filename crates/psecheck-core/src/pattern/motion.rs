@@ -8,9 +8,10 @@
 use std::collections::VecDeque;
 
 use super::frame_map::{BandTiles, MapPixel, Tiles};
+use super::level::{Levels, NO_LEVEL};
 use super::scan::{DIRECTIONS, OUT_OF_REACH};
 use crate::bands::Bands;
-use crate::rule_set::Interval;
+use crate::rule_set::{CriticalDifference, Interval};
 
 /// The flips of a tile are summed over the frames that started less than this before the
 /// frame judged.
@@ -21,7 +22,7 @@ pub(crate) const WINDOW: Interval = Interval::fraction(1, 2);
 const MOVED_SHARE: (u32, u32) = (1, 2);
 
 /// A tile is flashing when at least this share of its pattern pixels returned after an absence
-/// within the window.
+/// within the window, or saw their stripe step one way and back, see [`follow`].
 const RETURNED_SHARE: (u32, u32) = (1, 2);
 
 /// A moving tile flows when at least this share of its flips have a side in its main direction.
@@ -68,7 +69,7 @@ pub(crate) enum Class {
 
 /// The counters of one tile at one frame: back and forward flips per direction, back and
 /// forward stripe moves per direction, then flips, deep flips, returned pixels, stripe moves of
-/// both ends and stripes that changed width.
+/// both ends, stripes that changed width and stripes that stepped back, see [`follow`].
 type Counters = [u32; COUNTERS];
 
 const BACK: usize = 0;
@@ -80,7 +81,8 @@ const DEEP: usize = FLIP + 1;
 const RETURNED: usize = DEEP + 1;
 const BOTH_ENDS: usize = RETURNED + 1;
 const RESIZED: usize = BOTH_ENDS + 1;
-const COUNTERS: usize = RESIZED + 1;
+const PULSED: usize = RESIZED + 1;
+const COUNTERS: usize = PULSED + 1;
 
 /// What the pixels of one tile saw and read at one frame.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -138,8 +140,12 @@ pub(crate) struct Planes<'a> {
     pub(crate) now: &'a [MapPixel],
     /// The pixels that came back after an absence.
     pub(crate) returned: &'a [bool],
+    /// The luminance of the frame, in units of 1/65,536 cd/m2.
+    pub(crate) luminance: &'a [u32],
     /// The width of the frame, in pixels.
     pub(crate) width: usize,
+    /// The change of a stripe's level that is a step.
+    pub(crate) critical: CriticalDifference,
 }
 
 /// What the tiles did up to the frame before, as the pixels of a frame read it.
@@ -302,6 +308,78 @@ fn stripe_move(
     done
 }
 
+/// What a pixel follows of its stripe's level: the level at the stripe's last step, or when the
+/// pixel began to follow it, and that step's frame and way, frame 0 for none.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Track {
+    level: u32,
+    step: u32,
+    up: bool,
+}
+
+impl Default for Track {
+    fn default() -> Self {
+        Self {
+            level: NO_LEVEL,
+            step: 0,
+            up: false,
+        }
+    }
+}
+
+/// Follows the level of a pixel's stripe to `level` at frame `number`, whose window starts at
+/// frame `oldest`, and whether the stripe stepped back: by the critical difference one way after
+/// a step the other way within the window. `level` is `None` when the pixel did not keep its
+/// stripe since the frame before: its polarity, its direction, and both ends within a sample.
+/// The pixel then forgets the level and its last step, and takes the level again at the next
+/// frame that keeps the stripe, so a pattern that moves faster reads no level.
+///
+/// A stripe that gets lighter and darker in place moves no edge and flips no pixel. Its level
+/// steps one way and back. One step is a change of exposure or a fade, and a stripe whose level
+/// steps back within 0.5 s pulses, as a flash does. The level is that of one stripe, so a stripe
+/// that drifts keeps it and a stripe that another one replaces starts over, see
+/// `docs/adr/0226-a-tile-whose-stripes-step-one-way-and-back-is-changing.md`.
+fn follow(
+    track: &mut Track,
+    level: Option<u32>,
+    critical: CriticalDifference,
+    number: u32,
+    oldest: u32,
+) -> bool {
+    let Some(level) = level else {
+        if *track != Track::default() {
+            *track = Track::default();
+        }
+        return false;
+    };
+    if level == track.level {
+        return false;
+    }
+    if track.level == NO_LEVEL || level == NO_LEVEL {
+        *track = Track {
+            level,
+            ..Track::default()
+        };
+        return false;
+    }
+    let up = level > track.level;
+    let (darker, brighter) = if up {
+        (track.level, level)
+    } else {
+        (level, track.level)
+    };
+    if !critical.is_reached(darker, brighter) {
+        return false;
+    }
+    let back = track.step >= oldest.max(1) && track.up != up;
+    *track = Track {
+        level,
+        step: number,
+        up,
+    };
+    back
+}
+
 /// What one band of rows gives [`MotionWindow::push`]: per tile it reaches, the counters, the
 /// pattern pixels and what they saw and read.
 type OfBand = (BandTiles<Counters>, BandTiles<u32>, BandTiles<Seen>);
@@ -312,24 +390,30 @@ fn count_band(
     planes: Planes<'_>,
     marks: Marks<'_>,
     first_row: usize,
-    pending: &mut [Pending],
+    (pending, tracks): (&mut [Pending], &mut [Track]),
     tiles: Tiles,
     tile_of: &TileOf,
+    (number, oldest): (u32, u32),
 ) -> OfBand {
     let Planes {
         before,
         now,
         returned,
+        luminance,
         width,
-        ..
+        critical,
     } = planes;
     let height = now.len() / width;
+    let mut levels = Levels::new(width, height, first_row);
     let rows = pending.len() / width;
     let mut counters: BandTiles<Counters> = BandTiles::new(tiles, first_row, rows);
     let mut present = BandTiles::new(tiles, first_row, rows);
     let mut seen: BandTiles<Seen> = BandTiles::new(tiles, first_row, rows);
-    for (row, pending) in (first_row..).zip(pending.chunks_exact_mut(width)) {
-        for (column, pending) in pending.iter_mut().enumerate() {
+    let rows_of = pending
+        .chunks_exact_mut(width)
+        .zip(tracks.chunks_exact_mut(width));
+    for (row, (pending, tracks)) in (first_row..).zip(rows_of) {
+        for (column, (pending, track)) in pending.iter_mut().zip(tracks).enumerate() {
             let pixel = row * width + column;
             let map = now[pixel];
             let kept = before
@@ -338,6 +422,18 @@ fn count_band(
             if kept.is_none() {
                 *pending = [0; 2];
             }
+            // The pixel kept its stripe: both ends within a sample of where they were.
+            let held = kept.is_some_and(|before| {
+                before.to_start.abs_diff(map.to_start) <= 1
+                    && before.to_end.abs_diff(map.to_end) <= 1
+            });
+            let level = if held {
+                Some(levels.of(luminance, now, map, column, row))
+            } else {
+                levels.skip(column, row);
+                None
+            };
+            let pulsed = follow(track, level, critical, number, oldest);
             if map.pairs == 0 {
                 continue;
             }
@@ -358,6 +454,7 @@ fn count_band(
             if returned[pixel] {
                 tile[RETURNED] += 1;
             }
+            tile[PULSED] += u32::from(pulsed);
             if let Some(before) = kept {
                 let outside = |steps: isize| at(steps).is_none_or(|other| now[other].pairs == 0);
                 let side = |back: bool| direction + if back { MOVED_BACK } else { MOVED_FORWARD };
@@ -561,6 +658,8 @@ pub(crate) struct MotionWindow {
     spare: Vec<WindowFrame>,
     /// Per pixel, how far its stripe's ends moved since its last stripe move.
     pending: Vec<Pending>,
+    /// Per pixel, what it follows of its stripe's level.
+    tracks: Vec<Track>,
     /// Per tile and direction, the way the rising and the falling edges of its neighbourhood
     /// last agreed on along that direction: 1 forward, -1 back, 0 for none since the tile last
     /// held no pattern pixel.
@@ -589,6 +688,7 @@ impl MotionWindow {
             moved: vec![[[0; FLOW_MOVES]; 2]; tiles.count()],
             spare: Vec::new(),
             pending: vec![[0; 2]; pixels],
+            tracks: vec![Track::default(); pixels],
             way: vec![[[0; KINDS]; DIRECTIONS.len()]; tiles.count()],
             window_ways: vec![WindowWays::default(); tiles.count()],
             marked: vec![[0; MARKS]; tiles.count()],
@@ -633,15 +733,20 @@ impl MotionWindow {
             any: self.readable.iter().fold(0, |any, tile| any | tile),
         };
         let tile_of = &self.tile_of;
-        let jobs = bands.of_mut(&mut self.pending).enumerate().collect();
-        let of_bands = bands.run(jobs, |(band, pending)| {
+        let jobs = bands
+            .of_mut(&mut self.pending)
+            .zip(bands.of_mut(&mut self.tracks))
+            .enumerate()
+            .collect();
+        let of_bands = bands.run(jobs, |(band, of_band)| {
             count_band(
                 planes,
                 marks,
                 Bands::first_row(band),
-                pending,
+                of_band,
                 tiles,
                 tile_of,
+                (number, oldest),
             )
         });
         for (of_band_counters, of_band_present, of_band_seen) in &of_bands {
@@ -724,6 +829,12 @@ impl MotionWindow {
     /// `docs/adr/0167-a-tile-is-changing-when-the-edges-of-its-neighbourhood-turn.md`.
     fn mark_edges(&mut self, number: u32, oldest: u32) {
         for tile in 0..self.tiles.count() {
+            // A tile whose stripes pulse turns, so a tile inside a stripe that does not pulse
+            // reads the pulse of its neighbours from the tiles at the stripe's ends.
+            let present = self.present[tile];
+            if present > 0 && at_least(self.sums[tile][PULSED], RETURNED_SHARE, present) {
+                self.marked[tile][TURNED] = number;
+            }
             if self.moved[tile].iter().any(went_one_way) {
                 self.marked[tile][AGREED] = number;
             }
@@ -915,7 +1026,7 @@ fn classify(sums: &Counters, present: u32) -> Class {
         return Class::Stationary;
     }
     let moved = sums[FLIP];
-    let flashing = at_least(sums[RETURNED], RETURNED_SHARE, present);
+    let flashing = at_least(sums[RETURNED] + sums[PULSED], RETURNED_SHARE, present);
     let enough = at_least(moved, MOVED_SHARE, present);
     let main = main_direction(sums);
     let (back, forward) = (sums[BACK + main], sums[FORWARD + main]);
@@ -942,14 +1053,49 @@ mod tests {
     use super::{
         AGREED, BACK, BOTH_ENDS, Class, Counters, DEEP, EDGE_MOVES, ENDLESS, FLIP, FORWARD, MARKS,
         MOVED_BACK, MOVED_FORWARD, MotionWindow, Planes, RESIZED, RETURNED, StripeMove, TURNED,
-        TileOf, agreed_way, classify, edge_move, flip, flow_of, stripe_move,
+        TileOf, Track, agreed_way, classify, edge_move, flip, flow_of, follow, stripe_move,
     };
     use crate::bands::Bands;
     use crate::pattern::frame_map::{MapPixel, Tiles};
     use crate::pattern::scan::Direction;
+    use crate::pattern::scan::tests::CRITICAL;
+    use crate::photometry::LUMINANCE_UNITS_PER_CD_M2;
 
     /// The direction the stripes of the test frames are found along.
     const ROWS: usize = Direction::Rows.index();
+
+    #[test]
+    fn a_stripe_steps_back_by_the_critical_difference_within_the_window() {
+        let cd = |cd_m2: u32| cd_m2 * LUMINANCE_UNITS_PER_CD_M2;
+        // The levels of a stripe from frame 1 on, whose window starts `reach` frames back:
+        // whether each frame stepped back.
+        let followed = |levels: &[u32], reach: u32, held: bool| {
+            let mut track = Track::default();
+            (1..)
+                .zip(levels)
+                .map(|(number, &level): (u32, &u32)| {
+                    let oldest = number.saturating_sub(reach).max(1);
+                    follow(&mut track, held.then_some(level), CRITICAL, number, oldest)
+                })
+                .collect::<Vec<_>>()
+        };
+        // Down by 20 cd/m2 at frame 3 and up by 20 at frame 5: a step back.
+        let pulse = [cd(100), cd(90), cd(80), cd(90), cd(100)];
+        assert_eq!(
+            followed(&pulse, 15, true),
+            [false, false, false, false, true]
+        );
+        // Down at frame 3 and up only after the window has left it: two steps, none back.
+        assert_eq!(followed(&pulse, 1, true), [false; 5]);
+        // A stripe that another one replaces every frame starts over.
+        assert_eq!(followed(&pulse, 15, false), [false; 5]);
+        // Down by 19.99 cd/m2 and back is no step; a drift that goes on steps once.
+        let drift = [cd(100), cd(80) + 1, cd(100), cd(80), cd(60)];
+        assert_eq!(followed(&drift, 15, true), [false; 5]);
+        // A step up after one up is no step back.
+        let up = [cd(20), cd(40), cd(60)];
+        assert_eq!(followed(&up, 15, true), [false; 3]);
+    }
 
     #[test]
     fn the_tables_give_the_tile_of_every_pixel() {
@@ -1020,12 +1166,15 @@ mod tests {
                 let bands = Bands::with_threads(width, threads).expect("threads");
                 let mut window = MotionWindow::new(tiles, width, pixels);
                 let mut before = None;
+                let luminance = vec![0; pixels];
                 for (number, now) in (1..).zip(&frames) {
                     let planes = Planes {
                         before,
                         now,
                         returned: &returned,
+                        luminance: &luminance,
                         width,
+                        critical: CRITICAL,
                     };
                     window.push(number, planes, 0, &bands);
                     before = Some(now.as_slice());
@@ -1249,13 +1398,16 @@ mod tests {
         let bands = Bands::new(SIDE);
         let mut window = MotionWindow::new(Tiles::new(16, SIDE, SIDE), SIDE, SIDE * SIDE);
         let returned = vec![false; SIDE * SIDE];
+        let luminance = vec![0; SIDE * SIDE];
         let mut before = None;
         for (number, now) in (1..).zip(maps) {
             let planes = Planes {
                 before,
                 now,
                 returned: &returned,
+                luminance: &luminance,
                 width: SIDE,
+                critical: CRITICAL,
             };
             window.push(number, planes, number.saturating_sub(reach).max(1), &bands);
             before = Some(now.as_slice());
@@ -1534,12 +1686,15 @@ mod tests {
         let read = |to_start: u8, to_end: u8| {
             let map = vec![MapPixel::on_stripe(true, to_start, to_end); SIDE * SIDE];
             let returned = vec![false; SIDE * SIDE];
+            let luminance = vec![0; SIDE * SIDE];
             let mut window = MotionWindow::new(Tiles::new(16, SIDE, SIDE), SIDE, SIDE * SIDE);
             let planes = Planes {
                 before: None,
                 now: &map,
                 returned: &returned,
+                luminance: &luminance,
                 width: SIDE,
+                critical: CRITICAL,
             };
             window.push(1, planes, 0, &Bands::new(SIDE));
             (window.seen[4].read[ENDLESS], classes(&window))
