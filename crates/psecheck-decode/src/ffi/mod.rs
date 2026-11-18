@@ -31,6 +31,7 @@ use psecheck_core::frame::FieldOrder;
 
 use crate::asf;
 use crate::colour::{Tag, Tags};
+use crate::flv_metadata;
 use crate::h264::FrameNumbers;
 use crate::info::{Crop, Rational, ZeroStuffing};
 use crate::mjpeg::RangeComments;
@@ -1212,6 +1213,12 @@ fn open_input(path: &Path, sink: &Sink) -> Result<(format::context::Input, Heade
         let found = sys::avformat_find_stream_info(input.as_mut_ptr(), ptr::null_mut());
         if found < 0 {
             return Err(unreadable(found));
+        }
+        // Why: `docs/adr/0234-a-complete-flv-file-whose-metadata-ffmpeg-cannot-read-gets-a-verdict.md`.
+        if input.format().name() == flv_metadata::NAME {
+            sink.forgive(flv_metadata::STRING_TOO_LONG, || {
+                flv_metadata::whole_with_a_string_too_long(Path::new(path))
+            });
         }
         Ok((
             input,

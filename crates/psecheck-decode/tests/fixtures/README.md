@@ -29,9 +29,10 @@ sound from anywhere else.
 
 The script is the record of how each file was made: it holds every FFmpeg command line. It runs a
 fixed FFmpeg in a container, because the FFmpeg that psecheck links has no encoder, and a fixed
-GStreamer for `asfmux-packet-length-without-its-padding.asf`, a file of its ASF writer. The script
-names the image by its digest and the versions of the FFmpeg and GStreamer packages. It works in
-three steps:
+GStreamer for `asfmux-packet-length-without-its-padding.asf` and
+`flvmux-metadata-with-a-string-longer-than-ffmpeg-reads.flv`, files of its ASF and FLV writers.
+The script names the image by its digest and the versions of the FFmpeg and GStreamer packages.
+It works in three steps:
 
 1. `examples/fixture_sources.rs` renders the picture sequence to raw files, one per pixel format
    of the table in `tests/support/rawformat.rs`.
@@ -50,6 +51,12 @@ three steps:
    only in strict mode. `asfmux-packet-length-without-its-padding.asf` is undamaged: GStreamer's
    `asfmux` writes the length of its one data packet without the padding, and FFmpeg reads 2 of
    its 3 frames. Its random file ID and its creation date are zeroed.
+   `flvmux-metadata-with-a-string-longer-than-ffmpeg-reads.flv` is undamaged: GStreamer's
+   `flvmux` pads its metadata with a string of 2,236 spaces, longer than FFmpeg's reader takes,
+   and states the size of the file. Its creation date is zeroed.
+   `damaged-flvmux-cut-at-a-frame-boundary.flv` is that file cut where the tag of the third frame
+   starts. `written-without-an-index.nut` is undamaged and written with `-write_index 0`, which
+   leaves it the same as a NUT file cut at a packet boundary, and it is refused.
    `written-to-a-pipe-and-cut-in-the-second-frame.asf` is what FFmpeg writes to a pipe in packets of
    200 bytes, cut before its last packet, in its second frame, of which the file holds the start.
    `fragmented.mp4` holds three fragments of three frames, with audio after the video in each.
@@ -357,3 +364,11 @@ the new table for `digests.txt`. Before you replace the table, read `git diff --
 `media/`: a file you did not mean to change must be byte for byte the same, and its digest too.
 A digest that changes without its file changing means the decoder changed, and that needs its
 own explanation in the pull request.
+
+## Same-length FLV damage
+
+`damaged-flvmux-same-length-final-tag.flv` replaces the final frame tag tail with the
+236 literal synthetic bytes of issue 250, keeping the original 3461-byte file length.
+`damaged-ffmpeg-same-length-final-tag.flv` applies those bytes, repeated to fill the tail,
+to `h264.flv`. Both have malformed tag bounds; their metadata size still matches.
+The intact originals and their shortened copies remain controls.

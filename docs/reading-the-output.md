@@ -285,6 +285,14 @@ an AVI, IVF, FLV or ASF file and leaves it out, and such a file gets the same no
 elementary stream. Why:
 [ADR 0222](adr/0222-a-container-that-states-its-length-refuses-a-file-that-falls-short-of-it.md).
 
+FFmpeg logs an error for some complete files, which psecheck then refuses as damaged. Two of
+them look like a file cut short, and stay refused: a NUT file written without the index at its
+end, and an FLV file that FFmpeg's writer wrote to a pipe with `-flvflags add_keyframe_index`,
+whose metadata has no end. To check such a file, write it again with the index, or without the
+flag. An FLV file of GStreamer's `flvmux` pads its metadata with a string longer than FFmpeg's
+reader takes; psecheck reads such a file where its metadata states the size the file has. Why:
+[ADR 0234](adr/0234-a-complete-flv-file-whose-metadata-ffmpeg-cannot-read-gets-a-verdict.md).
+
 ## Frame times that repeat or step back
 
 The analysis needs to know when each frame is shown. In some files a frame carries a time that is

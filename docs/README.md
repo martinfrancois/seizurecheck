@@ -388,7 +388,8 @@ Platform, language and decoding:
   not list, whatever the codec
 - [ADR 0222](adr/0222-a-container-that-states-its-length-refuses-a-file-that-falls-short-of-it.md):
   an AVI, IVF, FLV, ASF, Ogg or NUT file that falls short of the length its container states is
-  refused as damaged, and one whose writer left the length out gets the note of ADR 0217
+  refused as damaged, and one whose writer left the length out gets the note of ADR 0217;
+  narrowed by ADR 0251
 - [ADR 0223](adr/0223-an-avi-file-gets-a-verdict-only-where-ffmpeg-reads-its-chunks-alike-from-a-pipe.md):
   an AVI file gets no verdict where a stored chunk is longer than the size its header `RIFF`
   gives, so that FFmpeg reads it from the file and searches it for other chunks from a pipe
@@ -414,6 +415,12 @@ Platform, language and decoding:
   footer must fit the file, and a zero header footer offset gets the unstated-length note
 - [ADR 0243](adr/0243-count-coded-pictures-in-asf-media-objects.md): count supported coded pictures in ASF media
   objects and in FFmpeg packets to detect silently omitted video frames
+- [ADR 0251](adr/0251-flv-tags-must-fit-and-agree-with-their-backward-sizes.md): FLV tag bounds and backward sizes must agree with the file
+- [ADR 0234](adr/0234-a-complete-flv-file-whose-metadata-ffmpeg-cannot-read-gets-a-verdict.md):
+  an FLV file whose metadata holds a string too long for FFmpeg's reader, as files of
+  GStreamer's `flvmux` do, gets a verdict where psecheck reads the metadata whole and it states
+  the size of the file; an FLV file of FFmpeg's writer to a pipe with a keyframe index and a NUT
+  file without an index stay refused as damaged; narrowed by ADR 0251
 
 Evidence and publication:
 

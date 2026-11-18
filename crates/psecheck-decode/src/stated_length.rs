@@ -28,12 +28,12 @@ use std::io::{self, BufReader, ErrorKind, Read, Seek, SeekFrom};
 use std::path::Path;
 
 use crate::file_bytes::{bytes_at, le32, le64};
+use crate::flv_metadata;
 use crate::{asf, mp4, mxf};
 
 /// FFmpeg's names for the containers this module reads.
 const AVI: &str = "avi";
 const IVF: &str = "ivf";
-const FLV: &str = "flv";
 const OGG: &str = "ogg";
 
 /// What a container states that the file's end is held against.
@@ -174,7 +174,10 @@ pub(crate) fn statement(path: &Path, opened: Opened<'_>) -> Statement {
         OGG => ogg,
         "mxf" => mxf::statement,
         name if name.split(',').next() == Some("mov") => mp4::statement,
-        FLV => {
+        flv_metadata::NAME => {
+            if let Ok(Some(damage)) = flv_metadata::tag_damage(path) {
+                return Statement::Short(damage);
+            }
             let length = std::fs::metadata(path).map(|metadata| metadata.len()).ok();
             return flv(filesize, length);
         }

@@ -45,7 +45,7 @@ if [ "${1:-}" != "--inside" ]; then
     --volume "$sources:/sources:ro,z" \
     "$alpine_image" \
     sh -euc 'apk add --quiet --no-cache bash "ffmpeg~$1" "gstreamer~$2" "gstreamer-tools~$2" \
-      "gst-plugins-base~$2" "gst-plugins-bad~$2" "gst-libav~$2" >&2
+      "gst-plugins-base~$2" "gst-plugins-good~$2" "gst-plugins-bad~$2" "gst-libav~$2" >&2
       exec bash /fixtures/generate.sh --inside' \
     sh "$alpine_ffmpeg_version" "$alpine_gstreamer_version"
 fi
@@ -584,6 +584,10 @@ ff -stream_loop 5 "${mxf_input[@]}" -frames:v 48 -an -threads 1 \
 truncated "$media/mpeg2-long.mxf" 14602 damaged-mxf-cut-in-fill.mxf
 cp "$media/mpeg2.mxf" "$media/mxf-unstated-footer.mxf"
 head -c 8 /dev/zero | dd of="$media/mxf-unstated-footer.mxf" bs=1 seek=44 conv=notrunc 2>/dev/null
+# A NUT writer may leave the index out, and the file is then the same as one cut at a packet
+# boundary. Why:
+# docs/adr/0234-a-complete-flv-file-whose-metadata-ffmpeg-cannot-read-gets-a-verdict.md.
+encode written-without-an-index.nut yuv420p 16x8 3 -c:v rawvideo -write_index 0 -f nut
 # Written to a pipe, the writer cannot go back to fill in the length, and the file states none.
 # Arguments: name of the file, pixel format, size, then the options after the input.
 piped() {
@@ -2330,6 +2334,45 @@ ff -f lavfi -i color=black:size=64x32:rate=25 -f lavfi -i sine=sample_rate=8000 
   -map 1:a -map 0:v -frames:v 50 -shortest -threads 1 -map_metadata -1 -fflags +bitexact \
   -flags:v +bitexact -flags:a +bitexact -c:v libx264 -bf 0 -c:a wmav2 -b:a 24k \
   -f asf "$media/asf-h264-after-audio.asf"
+# --- An FLV file of GStreamer's writer ------------------------------------------------------
+# An FLV file of GStreamer's flvmux, written to a file it can seek in. Its onMetaData tag holds a
+# string of more than 2,000 spaces, which is longer than FFmpeg's reader takes, and states the
+# size of the file. The cut copy ends where the tag of the third frame starts. The creation date
+# is zeroed so that the file is the same on every run. Why:
+# docs/adr/0234-a-complete-flv-file-whose-metadata-ffmpeg-cannot-read-gets-a-verdict.md.
+gst-launch-1.0 -q filesrc location="$scratch/three-frames.yuv" blocksize="$frame_bytes" \
+  ! rawvideoparse width=64 height=32 format=i420 framerate=25/1 ! avenc_flv \
+  ! flvmux ! filesink location="$scratch/flvmux.flv" >&2
+# The name creationdate, the type of a string and its length of 24 bytes.
+created=$(offsets_of "$scratch/flvmux.flv" "63 72 65 61 74 69 6f 6e 64 61 74 65 02 00 18")
+zeroed "$scratch/flvmux.flv" flvmux-metadata-with-a-string-longer-than-ffmpeg-reads.flv \
+  "$((created + 15))" 24
+packet "$media/flvmux-metadata-with-a-string-longer-than-ffmpeg-reads.flv" 2
+truncated "$media/flvmux-metadata-with-a-string-longer-than-ffmpeg-reads.flv" "$offset" \
+  damaged-flvmux-cut-at-a-frame-boundary.flv
+
+# Same-length final-tag damage from issue 250. Literal synthetic bytes preserve the exact
+# GStreamer counterexample; repeat them for the longer FFmpeg tail. Packet positions come
+# from each newly encoded file, so the copies do not depend on old byte offsets.
+printf '%b' '\104\040\202\074\375\346\361\302\153\060\371\016\307\335\001\344\210\165\064\242\017\013\015\004\303\156\330\016\161\340\375\167\260\166\160\353\224\013\325\063\137\227\075\252\330\141\233\221\377\311\021\365\174\316\324\130\273\277\054\340\067\123\311\275\372\017\360\026\235\311\127\126\164\006\146\166\317\260\264\353\211\002\304\102\151\332\034\366\272\146\323\370\266\324\261\000\251\352\016\165\132\134\056\202\020\044\052\010\347\007\217\177\211\070\136\260\224\043\125\121\202\126\213\226\350\244\376\362\072\014\237\305\257\327\140\204\067\201\153\335\012\163\011\313\112\022\122\344\332\160\346\162\017\312\244\332\036\230\100\154\030\234\044\047\236\230\121\325\201\102\004\023\157\353\127\023\301\146\261\062\151\335\143\374\065\307\227\377\010\246\315\220\011\120\146\247\105\255\333\155\210\061\302\260\370\170\041\024\053\104\126\125\155\211\252\202\274\255\256\072\225\170\372\105\065\244\024\320\045\302\113\100\256\072\301\047' >"$scratch/flv-tail"
+for flv_writer in flvmux ffmpeg; do
+  if [ "$flv_writer" = flvmux ]; then
+    flv_source="$media/flvmux-metadata-with-a-string-longer-than-ffmpeg-reads.flv"
+  else
+    flv_source="$media/h264.flv"
+  fi
+  packet "$flv_source" 2
+  flv_output="$media/damaged-$flv_writer-same-length-final-tag.flv"
+  cp "$flv_source" "$flv_output"
+  flv_end=$(wc -c <"$flv_source")
+  while [ "$offset" -lt "$flv_end" ]; do
+    flv_count=$((flv_end - offset))
+    if [ "$flv_count" -gt 236 ]; then flv_count=236; fi
+    dd if="$scratch/flv-tail" of="$flv_output" bs=1 seek="$offset" count="$flv_count" \
+      conv=notrunc 2>/dev/null
+    offset=$((offset + flv_count))
+  done
+done
 
 rm -r "$scratch"
 ls -l "$media" >&2

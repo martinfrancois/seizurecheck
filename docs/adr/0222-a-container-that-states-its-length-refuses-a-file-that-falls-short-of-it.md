@@ -8,6 +8,8 @@ informed: [martinfrancois, Future maintainers and coding agents working on this 
 
 # A container that states its length refuses a file that falls short of it
 
+Narrowed by [ADR 0251](0251-flv-tags-must-fit-and-agree-with-their-backward-sizes.md): FLV tag bounds and backward sizes must agree even when the metadata size matches.
+
 ## Context and Problem Statement
 
 A file cut at a packet boundary decodes without an error, and psecheck analyses the frames it has

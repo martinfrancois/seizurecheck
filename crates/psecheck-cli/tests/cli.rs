@@ -910,3 +910,29 @@ fn a_report_already_in_place_is_removed_when_a_later_one_fails() {
     assert!(html.is_dir());
     assert_eq!(partial_files(&directory), Vec::<String>::new());
 }
+
+#[test]
+fn same_length_flv_damage_leaves_no_json_report() {
+    let directory = scratch("same_length_flv_damage_leaves_no_json_report");
+    for name in [
+        "damaged-flvmux-same-length-final-tag.flv",
+        "damaged-ffmpeg-same-length-final-tag.flv",
+    ] {
+        let json = directory.join(format!("{name}.json"));
+        assert!(!json.exists());
+        let output = psecheck([
+            "--standard".as_ref(),
+            "wcag-2-3-1".as_ref(),
+            "--json".as_ref(),
+            json.as_os_str(),
+            fixture(name).as_os_str(),
+        ]);
+        assert_no_verdict(&output);
+        assert!(
+            stderr(&output).contains("the FLV tag at byte"),
+            "{}",
+            stderr(&output)
+        );
+        assert!(!json.exists());
+    }
+}

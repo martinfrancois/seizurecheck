@@ -31,6 +31,7 @@ mod display_order;
 mod error;
 mod ffi;
 mod file_bytes;
+mod flv_metadata;
 mod frame_slots;
 mod h264;
 mod hevc;

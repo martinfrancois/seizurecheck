@@ -96,6 +96,16 @@ impl Sink {
         Some(texts.join("; "))
     }
 
+    /// Removes the messages where every one of them is `text` and `harmless` holds, which is
+    /// asked only then.
+    pub(crate) fn forgive(&self, text: &str, harmless: impl FnOnce() -> bool) {
+        let mut messages = self.messages.lock().unwrap_or_else(PoisonError::into_inner);
+        if !messages.is_empty() && messages.iter().all(|message| message.text == text) && harmless()
+        {
+            messages.clear();
+        }
+    }
+
     /// Whether messages wait and FFmpeg's own video decoders logged every one of them.
     pub(crate) fn holds_only_reading_ahead(&self) -> bool {
         let messages = self.messages.lock().unwrap_or_else(PoisonError::into_inner);
@@ -418,5 +428,22 @@ mod tests {
             Some("mpeg2video: Invalid frame dimensions 0x0.; mpegts: Packet corrupt")
         );
         assert!(!sink.holds_only_reading_ahead());
+    }
+
+    #[test]
+    fn a_sink_forgives_a_message_only_where_it_is_the_only_one_and_harmless() {
+        let text = "flv: AMF_DATA_TYPE_STRING parsing failed";
+        let sink = Sink::default();
+        sink.forgive(text, || panic!("asked with no message"));
+        sink.push(text.to_owned(), false);
+        sink.push("flv: Packet mismatch".to_owned(), false);
+        sink.forgive(text, || panic!("asked with another message"));
+        assert!(sink.take().is_some());
+        sink.push(text.to_owned(), false);
+        sink.forgive(text, || false);
+        assert_eq!(sink.take().as_deref(), Some(text));
+        sink.push(text.to_owned(), false);
+        sink.forgive(text, || true);
+        assert_eq!(sink.take(), None);
     }
 }

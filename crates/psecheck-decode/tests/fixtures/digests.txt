@@ -95,6 +95,9 @@ refused  damaged-data-gif.gif
 refused  damaged-data-webp.webp
 refused  damaged-empty-packet.nut
 refused  damaged-empty.mp4
+refused  damaged-ffmpeg-same-length-final-tag.flv
+refused  damaged-flvmux-cut-at-a-frame-boundary.flv
+refused  damaged-flvmux-same-length-final-tag.flv
 refused  damaged-fragmented-cut-in-audio.mp4
 refused  damaged-fragmented-large-mdat.mp4
 refused  damaged-fragmented-large-moov.mp4
@@ -143,6 +146,7 @@ refused  ffv1-unsupported-transfer.mkv
 d2bcd1fc65469c5e97df4e86774d7ec827ea5721e548204812ee6d2496c76381  ffv1-untagged-577-lines.mkv
 7b226df211905b86340110e0e7d67c0b0f8f055f7aca7fba500ae9a397fcc612  field-order-changes.m2v
 30be21fcd5a3fd4b3cd3e9af4cea3bb8ff514872d300f0f5921266c392f7b679  flashing-border.mkv
+e539b40b790d4e3c6e8f2ca3b1cb38010bd1138a2fe5eb20f484588c66931474  flvmux-metadata-with-a-string-longer-than-ffmpeg-reads.flv
 b7486cf2116d21165278fda02ac6522b37aec663a29f72e6d8639c019697c5b4  fragmented-mdat-to-eof.mp4
 d357eb0e1580e1c181387f2a37317e3c7b0c5caa8433a0dbf0187cb1563c7c45  fragmented-stops-after-first-fragment.mp4
 7bf099b512760096769db8ab757f0d08c63988969ddebbbc788af290d94a666a  fragmented-stops-after-second-fragment.mp4
@@ -417,3 +421,4 @@ fb9ff95af7b9130ac45ef2e7120f5d33b3d4cecdf6bdda23903e167d38403fbe  vfr-seventh-tr
 d7b451e4b84e5bb19d7124718a3eac4becfaa1ac29bd0c10d3f153e2840d3202  wmv2-small-packets.asf
 d7b451e4b84e5bb19d7124718a3eac4becfaa1ac29bd0c10d3f153e2840d3202  wmv2.asf
 571f8bd5bd0b84f8353562188e90864aa924d0a14940419a26ee8075f57c8a28  written-to-a-pipe-and-cut-in-the-second-frame.asf
+refused  written-without-an-index.nut
