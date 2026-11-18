@@ -106,6 +106,8 @@ pub enum FieldOrder {
 }
 
 /// How many pixels share one chroma sample of a Y'CbCr frame.
+/// The block sizes also determine partial edge planes and sample repetition; see
+/// `docs/adr/0246-read-additional-chroma-layouts-with-sample-repetition.md`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ChromaSubsampling {
     /// 4:4:4, one chroma sample per pixel.
@@ -114,24 +116,32 @@ pub enum ChromaSubsampling {
     Cs422,
     /// 4:2:0, one chroma sample per two by two pixels.
     Cs420,
+    /// 4:1:1, one chroma sample per four pixels of a row.
+    Cs411,
+    /// 4:1:0, one chroma sample per four by four pixels.
+    Cs410,
+    /// 4:4:0, one chroma sample per two pixels of a column.
+    Cs440,
 }
 
 impl ChromaSubsampling {
-    /// How often the frame's width halves to give the chroma width: 0 or 1.
+    /// How often the frame's width halves to give the chroma width: 0, 1 or 2.
     #[must_use]
     pub fn horizontal_shift(self) -> u32 {
         match self {
-            Self::Cs444 => 0,
+            Self::Cs444 | Self::Cs440 => 0,
             Self::Cs422 | Self::Cs420 => 1,
+            Self::Cs411 | Self::Cs410 => 2,
         }
     }
 
-    /// How often the frame's height halves to give the chroma height: 0 or 1.
+    /// How often the frame's height halves to give the chroma height: 0, 1 or 2.
     #[must_use]
     pub fn vertical_shift(self) -> u32 {
         match self {
-            Self::Cs444 | Self::Cs422 => 0,
-            Self::Cs420 => 1,
+            Self::Cs444 | Self::Cs422 | Self::Cs411 => 0,
+            Self::Cs420 | Self::Cs440 => 1,
+            Self::Cs410 => 2,
         }
     }
 

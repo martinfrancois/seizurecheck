@@ -529,3 +529,46 @@ fn a_single_picture_is_one_frame_and_no_animated_image() {
         assert_eq!(video.notes().repeated_passes, 0, "{name}");
     }
 }
+
+#[test]
+fn display_p3_keeps_its_stated_colour_and_photometry() {
+    use psecheck_core::conversion::rgb_row;
+    use psecheck_core::photometry::{Photometer, PhotometricModel, PhotometryPlanes};
+
+    // Keep the original name and bytes so the formerly refused file remains the regression.
+    let mut video = open("ffv1-unsupported-primaries.mkv", &once());
+    let expected = colour(
+        Primaries::P3D65,
+        Transfer::SdrVideo,
+        Matrix::Bt709,
+        Range::Narrow,
+    );
+    assert_eq!(video.info().format.colour, expected);
+    assert_eq!(video.info().tagged, all_stated(expected));
+    let frame = video.next().expect("one frame").expect("decoded");
+    assert!(video.next().is_none());
+    assert_eq!(frame.format().colour, expected);
+    assert_eq!((frame.format().width, frame.format().height), (16, 8));
+    let mut rgb = Vec::new();
+    rgb_row(&frame, 0, &mut rgb);
+    assert_eq!(rgb[0], [141, 230, 77]);
+    assert_eq!(rgb[8], [120, 19, 7]);
+
+    // Source Y'CbCr [200,60,90] and [40,110,180], converted with BT.709.
+    // BT.1886 at 200 cd/m2, evaluated separately with 60-digit decimal arithmetic,
+    // then weighted by P3-D65's [15006,45334,5196]/65536 from ADR 0090.
+    let meter = Photometer::new(
+        PhotometricModel::Bt1886,
+        frame.format().bit_depth,
+        expected.range,
+        expected.primaries,
+    );
+    let mut light = PhotometryPlanes::default();
+    meter
+        .measure_frame(&frame, &mut light)
+        .expect("matching format");
+    assert_eq!(light.luminance()[0], 9_407_549);
+    assert_eq!(light.luminance()[8], 502_775);
+    assert!(!light.saturated_red()[0]);
+    assert!(light.saturated_red()[8]);
+}

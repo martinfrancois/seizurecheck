@@ -34,12 +34,10 @@ The analysis core SHALL accept frames whose samples have a bit depth of 8, 9, 10
 
 ### Requirement: Frame samples match the frame's size
 
-The analysis core SHALL accept a packed R'G'B' frame only when it holds exactly three samples per
-pixel, and a planar Y'CbCr frame only when its luma plane holds one sample per pixel and each
-chroma plane holds one sample per chroma position. With 4:2:2 chroma the chroma width is half the
-frame width, rounded up. With 4:2:0 chroma the chroma height is halved the same way. A frame with
-a zero width or height, or a plane of another size, SHALL be refused with an error that names the
-plane.
+The analysis core SHALL accept packed R'G'B' only with three samples per pixel and planar
+Y'CbCr only with one luma sample per pixel and the exact chroma plane sizes for its layout.
+Supported chroma layouts are 4:4:4, 4:2:2, 4:2:0, 4:1:1, 4:1:0 and 4:4:0. Each plane dimension
+SHALL round up independently. Empty frames and wrong plane sizes SHALL be refused.
 
 #### Scenario: Packed R'G'B' of the right size
 
@@ -66,6 +64,17 @@ plane.
 
 - **WHEN** a frame with a width of 0 is built
 - **THEN** the frame is refused
+
+#### Scenario: Additional layouts at odd dimensions
+
+- **WHEN** a 5 by 5 frame uses 4:1:1, 4:1:0 or 4:4:0 chroma
+- **THEN** each chroma plane has respectively 10, 4 or 15 samples
+- **AND** a plane one sample shorter or longer is refused
+
+#### Scenario: Blocks covered by each additional layout
+
+- **WHEN** the layout is 4:1:1, 4:1:0 or 4:4:0
+- **THEN** one chroma position covers respectively four by one, four by four or one by two pixels
 
 ### Requirement: Sample values fit the bit depth
 

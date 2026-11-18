@@ -172,10 +172,12 @@ The steps, all in integers ([ADR
 
 1. Convert Y'CbCr to R'G'B' when the frame is not RGB, with the matrix and range of the colour
    description. The result keeps the bit depth and range of the file ([ADR
-   0058](../adr/0058-convert-ycbcr-to-rgb-code-values-of-the-same-depth-and-range.md)). With 4:2:2
-   or 4:2:0 chroma, each pixel takes the chroma sample at its own column, and with 4:2:0 also at
-   its own row, halved and rounded down. No chroma value is interpolated ([ADR
-   0056](../adr/0056-repeat-subsampled-chroma-samples.md)).
+   0058](../adr/0058-convert-ycbcr-to-rgb-code-values-of-the-same-depth-and-range.md)). Each pixel
+   takes the chroma sample at its column and row divided by the layout's block size, rounded
+   down. Blocks are two by one for 4:2:2, two by two for 4:2:0, four by one for 4:1:1, four by
+   four for 4:1:0 and one by two for 4:4:0. No chroma value is interpolated ([ADR
+   0056](../adr/0056-repeat-subsampled-chroma-samples.md), [ADR
+   0246](../adr/0246-read-additional-chroma-layouts-with-sample-repetition.md)).
 2. Look each of R', G', B' up in the table of the photometric model. The table has one entry per
    code value at the file's bit depth. An entry is the light of that component in units of
    1/65,536 cd/m2 for a white of that level: entry = round(peak * EOTF(V) * 65,536).

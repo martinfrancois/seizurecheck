@@ -121,18 +121,6 @@ fn a_picture_attached_to_a_file_is_not_a_video() {
 #[test]
 fn pixel_formats_without_a_frame_are_refused_by_name() {
     let cases = [
-        (
-            "yuv411p",
-            "a chroma layout other than 4:4:4, 4:2:2 and 4:2:0",
-        ),
-        (
-            "yuv410p",
-            "a chroma layout other than 4:4:4, 4:2:2 and 4:2:0",
-        ),
-        (
-            "yuv440p",
-            "a chroma layout other than 4:4:4, 4:2:2 and 4:2:0",
-        ),
         ("rgb565le", "components of different bit depths"),
         ("gbrpf32le", "floating-point samples"),
         ("monob", "samples that are not whole bytes"),
@@ -153,12 +141,6 @@ fn pixel_formats_without_a_frame_are_refused_by_name() {
 #[test]
 fn colour_tags_without_a_description_are_refused_by_name() {
     let cases = [
-        (
-            "primaries",
-            ColourProperty::Primaries,
-            "smpte432",
-            "primaries",
-        ),
         (
             "transfer",
             ColourProperty::TransferFunction,

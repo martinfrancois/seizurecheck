@@ -80,8 +80,8 @@ change of bit depth.
 ### Requirement: Pixel formats a frame can hold
 
 The decoder SHALL read every pixel format whose samples are whole numbers of 8 to 16 bits with
-the same depth for every component, as R'G'B', as Y'CbCr with 4:4:4, 4:2:2 or 4:2:0 chroma, as
-one grey component, or through a palette, in any plane order, packing and byte order. It SHALL
+the same depth for every component, as R'G'B', as Y'CbCr with 4:4:4, 4:2:2, 4:2:0, 4:1:1, 4:1:0 or 4:4:0 chroma, as
+one grey component, or through a palette, in any plane order and byte order with constant component byte steps. It SHALL
 refuse any other pixel format with an error that names the format and the reason.
 
 #### Scenario: Lowest depth
@@ -106,8 +106,20 @@ refuse any other pixel format with an error that names the format and the reason
 
 #### Scenario: A chroma layout a frame cannot hold
 
-- **WHEN** a file with the pixel format `yuv411p` is opened
-- **THEN** opening fails with an error that names `yuv411p` and the chroma layout as the reason
+- **WHEN** a pixel-format descriptor requests chroma shifts of three horizontally, or two
+  vertically without horizontal subsampling
+- **THEN** opening fails with an error that names the format and the unsupported layout
+
+#### Scenario: Additional chroma layouts
+
+- **WHEN** a file with pixel format `yuv411p`, `yuv410p` or `yuv440p` is decoded
+- **THEN** its stored luma and chroma samples reach the core unchanged in the matching layout
+
+#### Scenario: Additional layouts at odd dimensions
+
+- **WHEN** any of these layouts has a width and height of 5 pixels
+- **THEN** the decoder reads the complete chroma planes including their partial edge blocks
+- **AND** conversion maps each pixel to the sample of its block without interpolation
 
 #### Scenario: Floating-point samples
 
@@ -124,6 +136,11 @@ refuse any other pixel format with an error that names the format and the reason
 - **WHEN** a grey FFV1 file is decoded
 - **THEN** the frames are 4:2:0 Y'CbCr with neutral chroma
 
+#### Scenario: Packed 4:1:1 needs non-uniform luma steps
+
+- **WHEN** a file uses `uyyvyy411`, whose luma samples alternate byte steps inside each group
+- **THEN** opening fails with an error naming the packing and its non-constant byte step
+
 ### Requirement: Stated colour tags
 
 The decoder SHALL take each colour property a file states as stated and mark it as stated. It
@@ -138,13 +155,25 @@ that names the property and the value.
 
 #### Scenario: Primaries without a counterpart
 
-- **WHEN** a file tagged with the Display P3 primaries is opened
-- **THEN** opening fails with an error that names the primaries and the tag `smpte432`
+- **WHEN** a file tagged with the DCI-P3 primaries is opened
+- **THEN** opening fails with an error that names the primaries and the tag `smpte431`
 
 #### Scenario: A tag number without a name
 
 - **WHEN** an MPEG-2 stream whose primaries tag is the number 200 is opened
 - **THEN** opening fails with an error that names the primaries and the number 200
+
+#### Scenario: Display P3 primaries with independently stated transfer and matrix
+
+- **WHEN** the original FFV1 fixture tagged `smpte432`, BT.709 transfer, BT.709 matrix and narrow range is decoded
+- **THEN** its one frame has `P3D65`, SDR video transfer, BT.709 matrix and narrow range, all marked as stated
+- **AND** every sample equals the generated source
+- **AND** BT.1886 photometry at 200 cd/m2 gives luminance 9407549 and 502775 units of 1/65536 cd/m2 at pixels 0 and 8 of the first row
+
+#### Scenario: Unsupported matrices remain refused
+
+- **WHEN** a Y'CbCr frame states the FCC matrix
+- **THEN** the decoder refuses it by the name `fcc` instead of substituting BT.601
 
 ### Requirement: Missing colour tags
 

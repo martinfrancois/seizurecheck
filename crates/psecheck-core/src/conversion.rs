@@ -163,8 +163,8 @@ pub fn ycbcr_to_rgb(
 /// `frame`, left to right.
 ///
 /// With subsampled chroma every pixel takes the chroma sample at its own
-/// column and row halved and rounded down. Nothing is interpolated: a filter
-/// here would change which pixels count as a saturated red, see
+/// column and row divided by the layout's chroma block size, rounded down.
+/// Nothing is interpolated: a filter would change which pixels count as a saturated red, see
 /// `docs/adr/0056-repeat-subsampled-chroma-samples.md`. The field order does
 /// not change the rule, so an interlaced 4:2:0 frame is read like a
 /// progressive one.

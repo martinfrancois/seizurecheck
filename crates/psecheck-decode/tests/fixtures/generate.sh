@@ -381,13 +381,44 @@ done
 log mpeg2-primaries-number-200.m2v
 retagged "$scratch/small.m2v" "$media/mpeg2-primaries-number-200.m2v" 200 1 1
 
-# --- Pixel formats the analysis core has no frame for -----------------------------------------
+# --- Formats used by the original pixel-format refusal tests -----------------------------------------
+# The three chroma layouts are now readable. Keep their historical names and bytes.
 for format in yuv411p yuv410p yuv440p rgb565le gbrpf32le monob; do
   log "unsupported-$format.nut"
   ff -f lavfi -i testsrc=size=16x8:rate=25 -frames:v 1 -pix_fmt "$format" -an -threads 1 \
     -map_metadata -1 -fflags +bitexact -flags:v +bitexact -c:v rawvideo -f nut \
     "$media/unsupported-$format.nut"
 done
+
+# --- Additional chroma layouts at odd dimensions ----------------------------------------------
+# Literal 5-by-5 planes put a red/grey boundary inside the last partial chroma block.
+# These bytes are independent of the core's chroma-size and sample-position functions.
+for chroma_format in yuv411p yuv410p yuv440p; do
+  chroma_source="$scratch/$chroma_format-odd.raw"
+  printf '\077%.0s' {1..25} >"$chroma_source"
+  case "$chroma_format" in
+    yuv411p)
+      printf '\146\200\200\146\146\200\200\146\146\200' >>"$chroma_source"
+      printf '\360\200\200\360\360\200\200\360\360\200' >>"$chroma_source" ;;
+    yuv410p)
+      printf '\146\200\200\146' >>"$chroma_source"
+      printf '\360\200\200\360' >>"$chroma_source" ;;
+    yuv440p)
+      printf '\146\200\146\200\146\200\146\200\146\200\146\200\146\200\146' >>"$chroma_source"
+      printf '\360\200\360\200\360\200\360\200\360\200\360\200\360\200\360' >>"$chroma_source" ;;
+  esac
+  log "chroma-$chroma_format-odd.nut"
+  ff -f rawvideo -pixel_format "$chroma_format" -video_size 5x5 -framerate 25 \
+    -i "$chroma_source" -frames:v 1 -an -threads 1 -map_metadata -1 -fflags +bitexact \
+    -flags:v +bitexact -vf "$bt709" -c:v rawvideo -f nut "$media/chroma-$chroma_format-odd.nut"
+done
+
+# UYYVYY411 alternates luma byte steps inside each six-byte group. Keep its refusal until
+# a reader can follow those positions instead of FFmpeg's constant-step descriptor.
+printf '\146\077\100\360\101\102\200\120\121\200\122\123' >"$scratch/packed411.raw"
+ff -f rawvideo -pixel_format uyyvyy411 -video_size 4x2 -framerate 25 \
+  -i "$scratch/packed411.raw" -c copy -map_metadata -1 -fflags +bitexact -f nut \
+  "$media/unsupported-packed-uyyvyy411.nut"
 
 # --- Damaged files ------------------------------------------------------------------------------
 # Sets `offset` and `size` to where a packet of a file's video starts and how long it is.

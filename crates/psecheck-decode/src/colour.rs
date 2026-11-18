@@ -142,6 +142,9 @@ fn stated_primaries(primaries: Tag<color::Primaries>) -> Result<Option<Primaries
         Stated::SMPTE170M | Stated::SMPTE240M => Ok(Some(Primaries::Bt601Line525)),
         Stated::BT470BG => Ok(Some(Primaries::Bt601Line625)),
         Stated::BT2020 => Ok(Some(Primaries::Bt2020)),
+        // Only the primaries change; transfer and matrix remain independent tags.
+        // See docs/adr/0249-map-smpte432-to-p3-d65.md.
+        Stated::SMPTE432 => Ok(Some(Primaries::P3D65)),
         other => Err(unsupported(
             ColourProperty::Primaries,
             tag_name(other.name(), other),
@@ -425,6 +428,7 @@ mod tests {
             (color::Primaries::SMPTE240M, Primaries::Bt601Line525),
             (color::Primaries::BT470BG, Primaries::Bt601Line625),
             (color::Primaries::BT2020, Primaries::Bt2020),
+            (color::Primaries::SMPTE432, Primaries::P3D65),
         ];
         for (tag, primaries) in cases {
             let tags = Tags {
@@ -486,12 +490,22 @@ mod tests {
         let refused = |tags| describe(Components::YCbCr, tags, 1080).unwrap_err();
         assert_eq!(
             refused(Tags {
-                primaries: Tag::Named(color::Primaries::SMPTE432),
+                space: Tag::Named(color::Space::FCC),
+                ..UNTAGGED
+            }),
+            DecodeError::UnsupportedColour {
+                property: ColourProperty::Matrix,
+                tag: "fcc".to_owned(),
+            }
+        );
+        assert_eq!(
+            refused(Tags {
+                primaries: Tag::Named(color::Primaries::SMPTE431),
                 ..UNTAGGED
             }),
             DecodeError::UnsupportedColour {
                 property: ColourProperty::Primaries,
-                tag: "smpte432".to_owned(),
+                tag: "smpte431".to_owned(),
             }
         );
         assert_eq!(

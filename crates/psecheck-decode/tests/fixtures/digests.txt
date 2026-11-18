@@ -46,6 +46,9 @@ refused  av1-without-a-frame-rate.obu
 2b834d3d58041b8e964d2c000473501e2076942e87460d62d5fd46cec6f18cdc  avif-delays-of-10.01-ms.avif
 ff147b650031e642864173d4f585e7906d295a30d673943806dd7dbdc61db8d8  avif-delays-of-20-ms.avif
 bc8b3cca6758c11176bc3a618c5329ff1bb1edbe8e698ff591ad78372b8f15ca  avif-delays-of-a-ten-thousandth.avif
+d0dfc05324aaf47a1ccb68cc69cc96289453b693d4c1c78fd2d111f330aa0ac9  chroma-yuv410p-odd.nut
+fc2748cef5a91cdf870796dadbe0e710009d2a28439abd1107962886ef07495e  chroma-yuv411p-odd.nut
+060f28fc8a6d4efb6e5ae058c4c90355fd4211977c0a1b57fb3ecd2cd7a9405b  chroma-yuv440p-odd.nut
 refused  colour-changes.h264
 refused  colour-changes.m2v
 refused  colour-changes.mov
@@ -134,7 +137,7 @@ c6da5d93dd79410587e4b5307dfee5676b7197aceb8ee697a414c7d4cd224748  ffv1-420-8-srg
 ec35260ff5ac13eaf5d1991adb064234bac3d09d5231b7d2942a50a31825ca7c  ffv1-gbrp-10.mkv
 813e944fc384fca829d07bd70278335ea8e330e0403b5f6ec1c871590ff1a8db  ffv1-gray-8.mkv
 refused  ffv1-unsupported-matrix.mkv
-refused  ffv1-unsupported-primaries.mkv
+5c74c13a11a451a6a05c90eeb24bc6f01de1b42cc2445599afde6098d26154b9  ffv1-unsupported-primaries.mkv
 refused  ffv1-unsupported-transfer.mkv
 6dca38d0d732713302ff8900fbbb190da386da38b759348601d0f98d7146c869  ffv1-untagged-576-lines.mkv
 d2bcd1fc65469c5e97df4e86774d7ec827ea5721e548204812ee6d2496c76381  ffv1-untagged-577-lines.mkv
@@ -396,10 +399,11 @@ d0d95c9971afd3353c5f5b48fc356eb69aaa6920453d3628d032d2dc32c35824  unstated-lengt
 6862264eaa411def3cf537ed1a1f76fc3ae9bdb8a2b635109a0f5c29254281cb  unstated-length-written-to-a-pipe.ivf
 refused  unsupported-gbrpf32le.nut
 refused  unsupported-monob.nut
+refused  unsupported-packed-uyyvyy411.nut
 refused  unsupported-rgb565le.nut
-refused  unsupported-yuv410p.nut
-refused  unsupported-yuv411p.nut
-refused  unsupported-yuv440p.nut
+8713bc281e702db60d865a873a3f4e8ad19c06acfc6240d5d6d76439c8dbc82d  unsupported-yuv410p.nut
+018054839553b3e6729e9d165af411d2748bc24593061eb28bf55a141bde6141  unsupported-yuv411p.nut
+eda506a57e32dcc252f1d120a4224a82dd609154734d9b58db1c491595337dc7  unsupported-yuv440p.nut
 fb9ff95af7b9130ac45ef2e7120f5d33b3d4cecdf6bdda23903e167d38403fbe  vfr-seventh-transition-1000-ms-after-the-first.mkv
 9d5ae59e18fdf248bb84363bd7b34d8d94795923ac8603afae3449e10f2d3492  vfr-seventh-transition-999-ms-after-the-first.mkv
 336664f83a04e5b73ceae5e937c33a8820b3a16541b9e54efc8565f687f23476  vp8.webm

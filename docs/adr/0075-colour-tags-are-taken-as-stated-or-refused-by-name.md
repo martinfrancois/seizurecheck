@@ -24,6 +24,9 @@ the transfer function of an alternative transfer characteristics message is take
 every coded video sequence of an H.264 or HEVC stream carries the same message (for H.264 by
 ADR 0201).
 
+Narrowed by [ADR 0249](0249-map-smpte432-to-p3-d65.md): SMPTE432 maps to the
+P3-D65 primaries now described by the core; other colour properties remain independent.
+
 ## Context and Problem Statement
 
 A frame of the analysis core carries a colour description: primaries, transfer function, matrix

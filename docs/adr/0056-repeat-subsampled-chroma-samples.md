@@ -8,6 +8,9 @@ informed: [martinfrancois, Future maintainers and coding agents working on this 
 
 # Repeat subsampled chroma samples instead of interpolating them
 
+Narrowed by [ADR 0246](0246-read-additional-chroma-layouts-with-sample-repetition.md), which extends sample repetition to 4:1:1, 4:1:0 and 4:4:0.
+
+
 ## Context and Problem Statement
 
 Most video stores its two chroma planes at half the width of the picture, and often at half the

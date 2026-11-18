@@ -8,6 +8,9 @@ informed: [martinfrancois, Future maintainers and coding agents working on this 
 
 # Frames own their samples as 16-bit values and are checked once
 
+Narrowed by [ADR 0246](0246-read-additional-chroma-layouts-with-sample-repetition.md), which adds the three chroma layouts to the frame contract.
+
+
 ## Context and Problem Statement
 
 `Frame` is the only input of the analysis core. A decoder, the test generator and later a browser

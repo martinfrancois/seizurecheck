@@ -119,6 +119,11 @@ fn check(fixture: &Fixture) {
 const NOT_RAW: [&str; 1] = ["ya16be"];
 
 #[test]
+fn display_p3_preserves_every_source_sample() {
+    check(&long("ffv1-unsupported-primaries.mkv", "yuv420p", 1));
+}
+
+#[test]
 fn every_pixel_format_is_read_sample_for_sample() {
     for format in rawformat::FORMATS {
         if NOT_RAW.contains(&format.name) {

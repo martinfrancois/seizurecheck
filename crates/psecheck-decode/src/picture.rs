@@ -243,6 +243,13 @@ impl Plan {
         {
             return Err(refuse("samples that do not fit 16-bit words"));
         }
+        // This packed format alternates luma byte steps, which its descriptor cannot express.
+        // Why: `docs/adr/0246-read-additional-chroma-layouts-with-sample-repetition.md`.
+        if layout.name == "uyyvyy411" {
+            return Err(refuse(
+                "packed 4:1:1 whose luma samples do not have a constant byte step",
+            ));
+        }
         let big_endian = layout.flags & flag::BIG_ENDIAN != 0;
         let reader = |index: usize| Reader::new(layout.components[index], big_endian);
         if layout.flags & flag::PALETTE != 0 {
@@ -258,20 +265,24 @@ impl Plan {
         let rgb = layout.flags & flag::RGB != 0;
         let samples = match (colours, rgb) {
             (3, true) => Samples::Rgb([reader(0), reader(1), reader(2)]),
-            (3, false) => Samples::YCbCr(
-                [reader(0), reader(1), reader(2)],
-                match layout.chroma_shift {
+            (3, false) => {
+                let subsampling = match layout.chroma_shift {
                     (0, 0) => ChromaSubsampling::Cs444,
                     (1, 0) => ChromaSubsampling::Cs422,
-                    // The chroma rows are counted in the second and third plane.
-                    (1, 1) if [1, 2].map(|index| layout.components[index].plane) != [0, 0] => {
-                        ChromaSubsampling::Cs420
-                    }
-                    _ => {
-                        return Err(refuse("a chroma layout other than 4:4:4, 4:2:2 and 4:2:0"));
-                    }
-                },
-            ),
+                    (1, 1) => ChromaSubsampling::Cs420,
+                    (2, 0) => ChromaSubsampling::Cs411,
+                    (2, 2) => ChromaSubsampling::Cs410,
+                    (0, 1) => ChromaSubsampling::Cs440,
+                    _ => return Err(refuse("a chroma layout outside the six supported layouts")),
+                };
+                // Vertically subsampled chroma must have rows separate from luma.
+                if subsampling.vertical_shift() > 0
+                    && [1, 2].map(|index| layout.components[index].plane) == [0, 0]
+                {
+                    return Err(refuse("vertically subsampled chroma in the luma plane"));
+                }
+                Samples::YCbCr([reader(0), reader(1), reader(2)], subsampling)
+            }
             (1, false) => Samples::Grey(reader(0)),
             _ => return Err(refuse("a number of components other than one and three")),
         };
@@ -597,11 +608,14 @@ mod tests {
     }
 
     #[test]
-    fn only_the_three_chroma_layouts_of_a_frame_are_read() {
+    fn only_the_six_chroma_layouts_of_a_frame_are_read() {
         for (shift, subsampling) in [
             ((0, 0), ChromaSubsampling::Cs444),
             ((1, 0), ChromaSubsampling::Cs422),
             ((1, 1), ChromaSubsampling::Cs420),
+            ((2, 0), ChromaSubsampling::Cs411),
+            ((2, 2), ChromaSubsampling::Cs410),
+            ((0, 1), ChromaSubsampling::Cs440),
         ] {
             let plan = Plan::new(&layout(0, shift, planar(8))).unwrap();
             assert!(
@@ -609,11 +623,10 @@ mod tests {
                 "{shift:?}"
             );
         }
-        // 4:1:1, 4:1:0 and 4:4:0.
-        for shift in [(2, 0), (2, 2), (0, 1)] {
+        for shift in [(3, 0), (0, 2), (2, 1)] {
             assert_eq!(
                 reason(&layout(0, shift, planar(8))),
-                "a chroma layout other than 4:4:4, 4:2:2 and 4:2:0",
+                "a chroma layout outside the six supported layouts",
                 "{shift:?}"
             );
         }

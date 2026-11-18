@@ -8,6 +8,9 @@ informed: [martinfrancois, Future maintainers and coding agents working on this 
 
 # Pixel formats are read through FFmpeg's own description
 
+Narrowed by [ADR 0246](0246-read-additional-chroma-layouts-with-sample-repetition.md), which admits the three additional chroma layouts through FFmpeg descriptors.
+
+
 ## Context and Problem Statement
 
 A frame of the analysis core holds packed R'G'B' or planar Y'CbCr with 4:4:4, 4:2:2 or 4:2:0
