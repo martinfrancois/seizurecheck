@@ -116,6 +116,7 @@ How flashes are measured, summed up in the [analysis model](architecture/analysi
 - [ADR 0158](adr/0158-a-luminance-flash-failure-says-how-many-of-its-transitions-balance.md): a luminance flash failure says how many of its transitions balance, and names that motion counts as flashing from an eighth on, narrowed by ADR 0166
 - [ADR 0165](adr/0165-a-failure-says-which-interpretations-it-rests-on.md): a failure says which interpretations it rests on, for the eight lenient readings psecheck evaluates, and names the ones it does not evaluate, narrowed by ADR 0166
 - [ADR 0166](adr/0166-report-sentences-name-an-interpretation-by-its-reading.md): a report sentence names an interpretation by the reading psecheck applies, with its identifier in parentheses, and the words of the motion note
+- [ADR 0263](adr/0263-disclose-first-member-run-dating.md): disclose the prior-transition effect without claiming measured pass dependence
 - [ADR 0159](adr/0159-the-report-names-moving-flashes-and-interlaced-fields-as-not-checked.md):
   the report names flashes on a moving object, and on interlaced files flashes between the two
   fields, as not checked

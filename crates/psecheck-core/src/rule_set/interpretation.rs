@@ -376,9 +376,11 @@ pub(super) const RED_TRANSITION_WITHIN_66_MS: Interpretation = Interpretation {
     ..TRANSITION_WITHIN_66_MS
 };
 
+// Disclose the stricter reading without claiming a comparison we did not run.
+// See docs/adr/0263-disclose-first-member-run-dating.md.
 pub(super) const RUNS_IN_A_HALF_OPEN_SECOND: Interpretation = Interpretation {
     id: "runs-in-a-half-open-second",
-    summary: "Consecutive transitions in one direction, each less than one second after the one before, count once, at the time of the first, and a transition exactly one second after another is outside its second.",
+    summary: "Consecutive transitions in one direction, each less than one second after the one before, count once, at the time of the first, and a transition exactly one second after another is outside its second. When the first change of a burst continues a run dated before the counting second, that change adds no run within the second. Counting each second from its own transitions is a stricter reading that is not evaluated. The evaluated lenient reading instead lets a direction persist without expiring. The analysis does not determine whether a pass depends on that earlier transition.",
     applied_reading: "a transition in the direction of the last one, a second or more later, starts a run",
     record: "docs/adr/0157-a-pixels-last-direction-expires-after-the-counting-window.md",
     relied_on: ReliedOn::Always,

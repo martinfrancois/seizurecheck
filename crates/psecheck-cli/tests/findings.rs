@@ -110,6 +110,69 @@ fn schema_errors(report: &Value) -> Vec<String> {
     errors
 }
 
+#[test]
+fn a_report_discloses_first_member_run_dating_without_claiming_pass_dependence() {
+    let directory = scratch("first_member_run_dating_disclosure");
+    // The rise at frame 7 dates the run continued by the burst at frame 15, as in issue 186.
+    let mut two_frame_rise = vec![0; 6];
+    two_frame_rise.push(77);
+    two_frame_rise.extend([110; 8]);
+    for _ in 0..3 {
+        two_frame_rise.extend([255; 4]);
+        two_frame_rise.extend([110; 4]);
+    }
+    two_frame_rise.extend([255; 8]);
+    let mut one_frame_rise = two_frame_rise.clone();
+    one_frame_rise[6] = 0;
+    let without_prior_rise = two_frame_rise[10..].to_vec();
+    let rules = [
+        "itu-r-bt1702-3",
+        "ofcom-annex-1",
+        "wcag-2-3-1",
+        "iso-9241-391",
+        "trace-2024",
+    ];
+    let selected = rules.join(",");
+    for (name, mut levels, expected, code) in [
+        ("one-frame-rise", one_frame_rise, "pass", 0),
+        ("two-frame-rise", two_frame_rise, "pass", 0),
+        ("without-prior-rise", without_prior_rise, "fail", 1),
+    ] {
+        // Separate the reset from the burst and hold the initial level through the loop join.
+        levels.extend([255; 60]);
+        levels.extend([levels[0]; 60]);
+        let frames: Vec<_> = levels.into_iter().map(|level| whole([level; 3])).collect();
+        let path = directory.join(format!("{name}.png"));
+        write_apng(&path, 30, frames.iter());
+        let (actual_code, report, html, summary) =
+            run(&directory, &path, &["--standard", &selected]);
+        assert_eq!(actual_code, Some(code), "{name}: {summary}");
+        for id in rules {
+            let entry = rule_set(&report, id);
+            assert_eq!(entry["verdict"], expected, "{name}: {id}");
+            let interpretation = entry["interpretations"]
+                .as_array()
+                .expect("interpretations")
+                .iter()
+                .find(|note| note["id"] == "runs-in-a-half-open-second")
+                .expect("the applied run-dating interpretation");
+            assert_eq!(interpretation["lenient_reading"], "evaluated");
+            let text = interpretation["title"]
+                .as_str()
+                .expect("the interpretation text");
+            for disclosure in [
+                "When the first change of a burst continues a run dated before the counting second, that change adds no run within the second.",
+                "Counting each second from its own transitions is a stricter reading that is not evaluated.",
+                "The evaluated lenient reading instead lets a direction persist without expiring.",
+                "The analysis does not determine whether a pass depends on that earlier transition.",
+            ] {
+                assert!(text.contains(disclosure), "{name}: {id}: {text}");
+                assert!(html.contains(disclosure), "{name}: HTML omits {disclosure}");
+            }
+        }
+    }
+}
+
 fn failures<'a>(entry: &'a Value, limit: &str) -> Vec<&'a Value> {
     entry["failures"]
         .as_array()
