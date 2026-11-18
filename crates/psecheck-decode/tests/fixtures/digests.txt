@@ -73,6 +73,11 @@ refused  damaged-data-gif.gif
 refused  damaged-data-webp.webp
 refused  damaged-empty-packet.nut
 refused  damaged-empty.mp4
+refused  damaged-fragmented-cut-in-audio.mp4
+refused  damaged-fragmented-large-mdat.mp4
+refused  damaged-fragmented-large-moov.mp4
+refused  damaged-fragmented-large-mvex.mp4
+refused  damaged-fragmented-small-mdat.mp4
 refused  damaged-frame-length.mp4
 refused  damaged-last-row-missing-before-a-sequence-end-code.m2v
 refused  damaged-last-slice-missing.m1v
@@ -115,6 +120,12 @@ refused  ffv1-unsupported-transfer.mkv
 d2bcd1fc65469c5e97df4e86774d7ec827ea5721e548204812ee6d2496c76381  ffv1-untagged-577-lines.mkv
 7b226df211905b86340110e0e7d67c0b0f8f055f7aca7fba500ae9a397fcc612  field-order-changes.m2v
 30be21fcd5a3fd4b3cd3e9af4cea3bb8ff514872d300f0f5921266c392f7b679  flashing-border.mkv
+b7486cf2116d21165278fda02ac6522b37aec663a29f72e6d8639c019697c5b4  fragmented-mdat-to-eof.mp4
+d357eb0e1580e1c181387f2a37317e3c7b0c5caa8433a0dbf0187cb1563c7c45  fragmented-stops-after-first-fragment.mp4
+7bf099b512760096769db8ab757f0d08c63988969ddebbbc788af290d94a666a  fragmented-stops-after-second-fragment.mp4
+7bf099b512760096769db8ab757f0d08c63988969ddebbbc788af290d94a666a  fragmented-with-total-duration-stops-after-second-fragment.mp4
+b7486cf2116d21165278fda02ac6522b37aec663a29f72e6d8639c019697c5b4  fragmented-with-total-duration.mp4
+b7486cf2116d21165278fda02ac6522b37aec663a29f72e6d8639c019697c5b4  fragmented.mp4
 265832a98abcd154c3cc0e2474f42b667f3ba26059657dca182a6be89c701b26  gif-delays-of-0-ms.gif
 265832a98abcd154c3cc0e2474f42b667f3ba26059657dca182a6be89c701b26  gif-delays-of-10-ms.gif
 df0a5c751cd602acadd5bafb05a855d504f1c4f519af167967a1034837c2423c  gif-delays-of-20-ms.gif

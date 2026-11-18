@@ -14,18 +14,20 @@
 //! - FLV: the `filesize` of the `onMetaData` tag.
 //! - ASF: the data packets count of the File Properties Object.
 //! - Ogg: the end-of-stream flag on the last page of the video stream.
+//! - Fragmented MP4: the size of each top-level box.
 //!
 //! An AVI, IVF, FLV or ASF file whose writer left the statement out, as one that writes to a pipe
-//! does, states no length, and the report says so. Each container's reading is a function of its
-//! own. Why:
+//! does, states no length. A fragmented MP4 gets the same note because its selected video
+//! track can end short of the original while its box sizes still fit the file.
+//! Why:
 //! `docs/adr/0222-a-container-that-states-its-length-refuses-a-file-that-falls-short-of-it.md`.
 
 use std::fs::File;
 use std::io::{self, BufReader, ErrorKind, Read, Seek, SeekFrom};
 use std::path::Path;
 
-use crate::asf;
 use crate::file_bytes::{bytes_at, le32, le64};
+use crate::{asf, mp4};
 
 /// FFmpeg's names for the containers this module reads.
 const AVI: &str = "avi";
@@ -37,10 +39,9 @@ const OGG: &str = "ogg";
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Statement {
     /// The container is not one of those above, states what it states elsewhere, or states
-    /// something psecheck does not hold the file against. An MP4 or a Matroska file shows a cut
-    /// through its index or the size of its segment.
+    /// something psecheck does not hold the file against.
     Unchecked,
-    /// The file states no length that a cut falls short of.
+    /// The length of the selected video stream is unverified.
     Unstated,
     /// The whole file was there when it opened: what it states was checked then.
     Whole,
@@ -94,7 +95,7 @@ impl Reached {
 }
 
 impl Statement {
-    /// Whether the report says that the file states no length.
+    /// Whether the report says that the length of the selected video stream is unverified.
     pub(crate) fn unstated(&self) -> bool {
         *self == Self::Unstated
     }
@@ -170,6 +171,7 @@ pub(crate) fn statement(path: &Path, opened: Opened<'_>) -> Statement {
         IVF => ivf,
         asf::NAME => asf,
         OGG => ogg,
+        name if name.split(',').next() == Some("mov") => mp4::statement,
         FLV => {
             let length = std::fs::metadata(path).map(|metadata| metadata.len()).ok();
             return flv(filesize, length);

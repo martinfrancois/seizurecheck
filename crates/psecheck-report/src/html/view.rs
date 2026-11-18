@@ -304,12 +304,13 @@ pub(crate) fn empty_frame_slots_note(slots: &EmptyFrameSlots) -> String {
     )
 }
 
-/// The note on a file that states neither its length nor its number of frames.
+/// The note on a video stream with no verified total length or frame count.
 pub(crate) fn unstated_length_note(unstated: &UnstatedLength) -> String {
-    const FORMAT: &str = "The file states neither its length nor its number of frames";
+    const LENGTH: &str =
+        "psecheck has no verified total length or frame count for the selected video stream.";
     match unstated.missing_at_the_end {
         None => format!(
-            "{FORMAT}, so a file cut at a frame boundary looks complete, and a pass says nothing \
+            "{LENGTH} A file cut at a frame boundary can look complete. A pass says nothing \
              about frames after its end."
         ),
         Some(missing) => {
@@ -319,8 +320,8 @@ pub(crate) fn unstated_length_note(unstated: &UnstatedLength) -> String {
                 format!("{} frames", format::grouped(missing))
             };
             format!(
-                "{FORMAT}, and the order its frames are shown in skips {frames} near its end, so \
-                 the file was cut. A pass says nothing about the missing frames or any after them."
+                "{LENGTH} The order its frames are shown in skips {frames} near its end, so the \
+                 file was cut. A pass says nothing about the missing frames or any after them."
             )
         }
     }

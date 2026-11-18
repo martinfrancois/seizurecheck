@@ -61,6 +61,7 @@ fn a_complete_file_of_a_container_that_states_its_length_reads_to_its_end_withou
         ("mjpeg-420-full-range.avi", 3),
         ("av1.ivf", 3),
         ("h264.flv", 3),
+        ("h264-420-8-bt709.mp4", 9),
         ("wmv2.asf", 3),
         ("wmv2-small-packets.asf", 3),
         ("theora.ogv", 3),
@@ -84,6 +85,80 @@ fn a_file_written_to_a_pipe_states_no_length() {
     ] {
         let (frames, notes) = decoded(name);
         assert_eq!(frames.len(), 3, "{name}");
+        assert_eq!(
+            notes.unstated_length,
+            Some(UnstatedLength::default()),
+            "{name}"
+        );
+    }
+}
+
+#[test]
+fn fragmented_mp4_without_a_total_duration_notes_unstated_length() {
+    for (name, count) in [
+        ("fragmented.mp4", 9),
+        ("fragmented-stops-after-first-fragment.mp4", 3),
+        ("fragmented-stops-after-second-fragment.mp4", 6),
+        ("fragmented-mdat-to-eof.mp4", 9),
+    ] {
+        let (frames, notes) = decoded(name);
+        assert_eq!(frames.len(), count, "{name}");
+        assert_eq!(
+            notes.unstated_length,
+            Some(UnstatedLength::default()),
+            "{name}"
+        );
+    }
+}
+
+#[test]
+fn fragmented_mp4_with_a_broken_box_size_is_damaged() {
+    for (name, count, message) in [
+        (
+            "damaged-fragmented-cut-in-audio.mp4",
+            4,
+            "the MP4 mdat box at byte 3313 states a size of 1458 bytes, and only 1387 bytes fit",
+        ),
+        (
+            "damaged-fragmented-large-mdat.mp4",
+            4,
+            "the MP4 mdat box at byte 3313 states a size of 268435456 bytes, and only 3629 bytes fit",
+        ),
+        (
+            "damaged-fragmented-large-moov.mp4",
+            7,
+            "the MP4 moov box at byte 28 states a size of 7042 bytes, and only 6914 bytes fit",
+        ),
+        (
+            "damaged-fragmented-large-mvex.mp4",
+            7,
+            "the MP4 mvex box at byte 1070 states a size of 6942 bytes, and only 133 bytes fit",
+        ),
+        (
+            "damaged-fragmented-small-mdat.mp4",
+            4,
+            "the MP4 box at byte 3429 states a size of 3073169088 bytes, and only 3513 bytes fit",
+        ),
+    ] {
+        let (frames, error) = error_of(name);
+        let DecodeError::Damaged { message: found, .. } = error else {
+            panic!("{name} gives {error:?}");
+        };
+        assert_eq!((frames, found.as_str()), (count, message), "{name}");
+    }
+}
+
+#[test]
+fn fragmented_mp4_with_a_movie_duration_still_notes_unstated_video_length() {
+    for (name, count) in [
+        (
+            "fragmented-with-total-duration-stops-after-second-fragment.mp4",
+            6,
+        ),
+        ("fragmented-with-total-duration.mp4", 9),
+    ] {
+        let (frames, notes) = decoded(name);
+        assert_eq!(frames.len(), count, "{name}");
         assert_eq!(
             notes.unstated_length,
             Some(UnstatedLength::default()),

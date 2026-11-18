@@ -125,8 +125,7 @@ impl TimeRange {
 }
 
 impl UnstatedLength {
-    /// The note the HTML report gives under its heading, for example "The file states neither
-    /// its length nor its number of frames, ..."
+    /// The note the HTML report gives when the selected video stream has no verified length.
     #[must_use]
     pub fn in_words(&self) -> String {
         view::unstated_length_note(self)

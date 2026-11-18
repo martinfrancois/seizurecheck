@@ -148,12 +148,13 @@ pub struct EmptyFrameSlots {
     pub last: Timestamp,
 }
 
-/// What a file that states neither the length of the video nor its number of frames shows about
-/// its end: an elementary stream, an MPEG transport or program stream, or an AVI, IVF, FLV or
-/// ASF file whose writer left the length out. Cut at a frame boundary, such a file reads as a
-/// complete, shorter video. Why:
-/// `docs/adr/0217-a-cut-at-a-frame-boundary-of-a-stream-that-states-no-length-is-named.md` and
-/// `docs/adr/0222-a-container-that-states-its-length-refuses-a-file-that-falls-short-of-it.md`.
+/// What the end of a file shows when the decoder has no verified total length or frame count
+/// for the selected video stream. The decoder notes it for elementary streams, MPEG transport
+/// or program streams, AVI, IVF, FLV and ASF written without a length, and fragmented MP4.
+/// A cut at a frame boundary can leave a file that reads as a complete, shorter video. Why:
+/// `docs/adr/0217-a-cut-at-a-frame-boundary-of-a-stream-that-states-no-length-is-named.md`,
+/// `docs/adr/0222-a-container-that-states-its-length-refuses-a-file-that-falls-short-of-it.md`,
+/// and `docs/adr/0236-fragmented-mp4-box-sizes-show-cuts.md`.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct UnstatedLength {
     /// How many pictures are missing from a hole in the order the pictures are shown in, near
@@ -218,8 +219,7 @@ pub struct Notes {
     /// the grid of its rate and leave some empty. Animated images are not looked at: their
     /// frames last as long as each states.
     pub empty_frame_slots: Option<EmptyFrameSlots>,
-    /// What a file that states no length shows about its end: an elementary stream, an MPEG
-    /// transport or program stream, or an AVI, IVF, FLV or ASF file whose writer left the length
-    /// out. `None` for any other file, also a GIF file, which states no length either.
+    /// What the end of a file shows when the selected video stream has no verified length.
+    /// See [`UnstatedLength`] for the formats that get the note.
     pub unstated_length: Option<UnstatedLength>,
 }

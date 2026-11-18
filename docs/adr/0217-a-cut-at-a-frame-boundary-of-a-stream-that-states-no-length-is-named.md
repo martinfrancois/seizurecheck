@@ -14,6 +14,10 @@ an AVI, IVF, FLV, ASF, Ogg or NUT file that falls short of the length its contai
 refused, one of those whose writer left the length out gets the note too, and the note speaks of
 the file rather than its format.
 
+Narrowed by [ADR 0236](0236-fragmented-mp4-box-sizes-show-cuts.md): fragmented MP4 gets the
+note even with a movie-wide duration. The note describes whether the length of the selected
+video stream has been verified.
+
 ## Context and Problem Statement
 
 A file cut off must end in an error, and psecheck finds a cut inside a frame through FFmpeg's

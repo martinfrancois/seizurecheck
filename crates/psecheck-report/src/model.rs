@@ -236,19 +236,20 @@ pub struct Video {
     /// The slots of the grid of the video's frame rate that hold no frame, or null when the
     /// frames leave none empty or do not sit on such a grid. Added in schema version 2.6.
     pub empty_frame_slots: Option<EmptyFrameSlots>,
-    /// What a file that states neither its length nor its number of frames shows about its end:
-    /// an elementary stream, an MPEG transport or program stream, or an AVI, IVF, FLV or ASF
-    /// file whose writer left the length out. Null for any other file, also a GIF file, which
-    /// states no length either. Added in schema version 2.7.
+    /// What the file shows about its end when the selected video stream has no verified total
+    /// length or frame count. Null when the decoder gives no such note. Added in schema
+    /// version 2.7.
     pub unstated_length: Option<UnstatedLength>,
 }
 
-/// What a file that states neither its length nor its number of frames shows about its end: an
-/// elementary stream, an MPEG transport or program stream, or an AVI, IVF, FLV or ASF file whose
-/// writer left the length out, as one that writes to a pipe does. Such a file cut at a frame
-/// boundary looks complete, so a pass says nothing about frames after its end. Why:
-/// `docs/adr/0217-a-cut-at-a-frame-boundary-of-a-stream-that-states-no-length-is-named.md` and
-/// `docs/adr/0222-a-container-that-states-its-length-refuses-a-file-that-falls-short-of-it.md`.
+/// What the file shows about its end when the selected video stream has no verified total
+/// length or frame count. This includes elementary streams, MPEG transport or program
+/// streams, AVI, IVF, FLV and ASF written without a length, and fragmented MP4. A cut at a
+/// frame boundary can leave a file that looks complete. A pass says nothing about frames
+/// after its end. Why:
+/// `docs/adr/0217-a-cut-at-a-frame-boundary-of-a-stream-that-states-no-length-is-named.md`,
+/// `docs/adr/0222-a-container-that-states-its-length-refuses-a-file-that-falls-short-of-it.md`,
+/// and `docs/adr/0236-fragmented-mp4-box-sizes-show-cuts.md`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, JsonSchema)]
 pub struct UnstatedLength {
     /// How many frames are missing from a hole in the order the frames are shown in, near the

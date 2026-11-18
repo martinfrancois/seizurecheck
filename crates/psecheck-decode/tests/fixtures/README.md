@@ -43,6 +43,13 @@ three steps:
    its 3 frames. Its random file ID and its creation date are zeroed.
    `written-to-a-pipe-and-cut-in-the-second-frame.asf` is what FFmpeg writes to a pipe in packets of
    200 bytes, cut before its last packet, in its second frame, of which the file holds the start.
+   `fragmented.mp4` holds three fragments of three frames, with audio after the video in each.
+   Its cuts after one or two complete fragments still decode and get the unstated-length note.
+   The cut in the second fragment's audio and the two wrong sizes of its media data box get a
+   damage error, as do copies whose movie box extends past EOF or whose movie extends box
+   exceeds its parent. The other copies exercise an EOF-sized box and a movie with a 440 ms
+   total duration and an extended-size box. The latter and its cut after the second fragment
+   have the same movie duration and both get the unstated-length note.
    `h264-starts-without-idr.h264` is undamaged: it is the second half of a stream, and it must
    decode although its first picture is no IDR picture.
    The files whose names start with `times-` have frame times that repeat, step back or jump,

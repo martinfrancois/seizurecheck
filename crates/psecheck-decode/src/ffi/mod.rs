@@ -233,7 +233,7 @@ pub(crate) struct StreamFacts {
     /// Whether FFmpeg's reader is `h264` or `hevc`: the stream stores no frame times, and
     /// FFmpeg times every frame by the frame rate the parameter sets state.
     pub(crate) timed_by_the_frame_rate: bool,
-    /// Whether the file states neither the length of the video nor its number of frames.
+    /// Whether the length and frame count of the selected video stream are unverified.
     pub(crate) length_unstated: bool,
     /// The stated number of frames, 0 when the file states none.
     pub(crate) frames: i64,

@@ -454,6 +454,56 @@ truncated "$mkv" $(($(stat -c %s "$mkv") - 10)) damaged-truncated.mkv
 # An animated PNG ends with an IEND chunk of 12 bytes. Without it FFmpeg reads every frame.
 apng="$media/apng-delays-of-a-thirtieth.apng"
 truncated "$apng" $(($(stat -c %s "$apng") - 12)) unnoticed-apng-without-an-end.apng
+# Three fragments of three frames, with each fragment's audio after its video. The movie has
+# no `mehd`; a complete fragment can be the last one with or without a random access index.
+fragmented="$media/fragmented.mp4"
+mapfile -t fragment_input < <(raw yuv420p 64x32)
+ff "${fragment_input[@]}" -f lavfi -i sine=r=48000 -frames:v 9 -shortest -threads 1 \
+  -map_metadata -1 -fflags +bitexact -flags:v +bitexact -flags:a +bitexact \
+  -c:v libx264 -g 3 -sc_threshold 0 -bf 2 -c:a aac \
+  -movflags +frag_keyframe+empty_moov+default_base_moof "$fragmented"
+truncated "$fragmented" 3085 fragmented-stops-after-first-fragment.mp4
+truncated "$fragmented" 4771 fragmented-stops-after-second-fragment.mp4
+# The second fragment's audio starts at byte 3601.
+truncated "$fragmented" 4700 damaged-fragmented-cut-in-audio.mp4
+# The second `mdat` begins at byte 3313. Give it a size past EOF or only the size of its header.
+for variant in large small; do
+  name="damaged-fragmented-$variant-mdat.mp4"
+  size='\020\000\000\000'
+  if [ "$variant" = small ]; then size='\000\000\000\010'; fi
+  cp "$fragmented" "$media/$name"
+  printf '%b' "$size" | dd of="$media/$name" bs=1 seek=3313 conv=notrunc status=none
+done
+# The movie box starts at byte 28 and ends at byte 1203. The movie extends box starts at
+# byte 1070 inside it. Make the first box exceed the file and the second exceed its parent.
+cp "$fragmented" "$media/damaged-fragmented-large-moov.mp4"
+printf '\000\000\033\202' |
+  dd of="$media/damaged-fragmented-large-moov.mp4" bs=1 seek=28 conv=notrunc status=none
+cp "$fragmented" "$media/damaged-fragmented-large-mvex.mp4"
+printf '\000\000\033\036' |
+  dd of="$media/damaged-fragmented-large-mvex.mp4" bs=1 seek=1070 conv=notrunc status=none
+# Leave off the random access index and let the last media data box extend to EOF.
+truncated "$fragmented" 6756 fragmented-mdat-to-eof.mp4
+printf '\000\000\000\000' |
+  dd of="$media/fragmented-mdat-to-eof.mp4" bs=1 seek=5007 conv=notrunc status=none
+
+# Insert a version 1 `mehd` for 440 ms, in the movie's timescale of 1000. The fragment offsets
+# are relative to each `moof`, so only the sizes of `moov` and `mvex` grow by 20. Leave out the
+# random access index, which stores absolute offsets, and append an extended-size box.
+{
+  bytes_of "$fragmented" 0 28
+  printf '\000\000\004\253'
+  bytes_of "$fragmented" 32 1038
+  printf '\000\000\000\134'
+  bytes_of "$fragmented" 1074 68
+  printf '\000\000\000\024mehd\001\000\000\000\000\000\000\000\000\000\001\270'
+  bytes_of "$fragmented" 1142 5614
+  printf '\000\000\000\001free\000\000\000\000\000\000\000\020'
+} >"$media/fragmented-with-total-duration.mp4"
+# Cut before the third fragment, leaving the same 440 ms in `mehd`.
+truncated "$media/fragmented-with-total-duration.mp4" 4791 \
+  fragmented-with-total-duration-stops-after-second-fragment.mp4
+
 # In MP4 a frame starts with the length of its first unit, and the changed byte makes that
 # length larger than the frame.
 packet "$mp4" 4

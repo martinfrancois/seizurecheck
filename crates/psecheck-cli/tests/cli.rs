@@ -638,9 +638,9 @@ fn a_stream_cut_after_a_picture_shown_later_is_named_and_the_verdict_stands() {
     );
     assert!(
         stdout(&output).contains(
-            "\nThe file states neither its length nor its number of frames, and the \
-             order its frames are shown in skips 2 frames near its end, so the file was cut. A \
-             pass says nothing about the missing frames or any after them.\n"
+            "\npsecheck has no verified total length or frame count for the selected video \
+             stream. The order its frames are shown in skips 2 frames near its end, so the file \
+             was cut. A pass says nothing about the missing frames or any after them.\n"
         ),
         "stdout was: {}",
         stdout(&output)
@@ -666,14 +666,14 @@ fn a_check_that_stops_before_the_end_names_no_hole() {
 }
 
 #[test]
-fn a_complete_stream_names_only_that_the_file_states_no_length() {
+fn a_complete_stream_without_a_verified_length_gets_the_note() {
     let file = fixture("h264-b-pictures.h264");
     let output = psecheck([file.as_os_str()]);
     assert!(
         stdout(&output).contains(
-            "\nThe file states neither its length nor its number of frames, so a file \
-             cut at a frame boundary looks complete, and a pass says nothing about frames after \
-             its end.\n"
+            "\npsecheck has no verified total length or frame count for the selected video \
+             stream. A file cut at a frame boundary can look complete. A pass says nothing about \
+             frames after its end.\n"
         ),
         "stdout was: {}",
         stdout(&output)
@@ -685,12 +685,39 @@ fn a_complete_stream_names_only_that_the_file_states_no_length() {
 }
 
 #[test]
+fn a_fragment_cut_with_a_movie_duration_still_names_the_unverified_video_length() {
+    let file = fixture("fragmented-with-total-duration-stops-after-second-fragment.mp4");
+    let output = psecheck([file.as_os_str()]);
+    assert!(
+        stdout(&output).contains(
+            "psecheck has no verified total length or frame count for the selected video stream."
+        ),
+        "stdout was: {}",
+        stdout(&output)
+    );
+
+    let output = psecheck(["--json".as_ref(), "-".as_ref(), file.as_os_str()]);
+    assert_eq!(
+        output.status.code(),
+        Some(0),
+        "stderr was: {}",
+        stderr(&output)
+    );
+    let report: serde_json::Value = serde_json::from_slice(&output.stdout).expect("JSON");
+    assert_eq!(report["video"]["duration"]["seconds"], 0.24);
+    assert_eq!(
+        report["video"]["unstated_length"],
+        serde_json::json!({ "missing_at_the_end": null })
+    );
+}
+
+#[test]
 fn a_format_that_states_its_length_gets_no_such_note() {
     let file = fixture("h264-420-8-bt709.mp4");
     let output = psecheck(["--json".as_ref(), "-".as_ref(), file.as_os_str()]);
     let report: serde_json::Value = serde_json::from_slice(&output.stdout).expect("JSON");
     assert!(report["video"]["unstated_length"].is_null());
-    assert!(!stdout(&psecheck([file.as_os_str()])).contains("states neither its length"));
+    assert!(!stdout(&psecheck([file.as_os_str()])).contains("no verified total length"));
 }
 
 #[test]

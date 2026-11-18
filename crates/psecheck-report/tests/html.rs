@@ -836,7 +836,7 @@ fn says_under_the_heading_which_slots_of_the_frame_rate_hold_no_frame() {
 }
 
 #[test]
-fn says_under_the_heading_that_the_file_states_no_length_and_what_a_hole_leaves_out() {
+fn says_under_the_heading_that_the_video_length_is_unverified_and_what_a_hole_leaves_out() {
     let header_of = |missing_at_the_end| {
         let mut video = video();
         video.unstated_length = Some(UnstatedLength { missing_at_the_end });
@@ -854,25 +854,26 @@ fn says_under_the_heading_that_the_file_states_no_length_and_what_a_hole_leaves_
         html[..html.find("</header>").expect("a header")].to_owned()
     };
 
-    let format = "The file states neither its length nor its number of frames";
+    let note =
+        "psecheck has no verified total length or frame count for the selected video stream.";
     let header = header_of(None);
     assert!(
         header.contains(&format!(
-            "{format}, so a file cut at a frame boundary looks complete, and a pass says nothing \
-             about frames after its end."
+            "{note} A file cut at a frame boundary can look complete. A pass says nothing about \
+             frames after its end."
         )),
         "{header}"
     );
     let header = header_of(Some(1));
     assert!(
         header.contains(&format!(
-            "{format}, and the order its frames are shown in skips one frame near its end, so \
-             the file was cut. A pass says nothing about the missing frames or any after them."
+            "{note} The order its frames are shown in skips one frame near its end, so the file \
+             was cut. A pass says nothing about the missing frames or any after them."
         )),
         "{header}"
     );
     assert!(header_of(Some(2)).contains("skips 2 frames near its end"));
-    assert!(!html().contains("states neither its length"));
+    assert!(!html().contains(note));
 }
 
 #[test]

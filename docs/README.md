@@ -369,9 +369,8 @@ Platform, language and decoding:
   rate of its sequence header, and a file whose decoding times step by another length, or whose
   index lists other chunks than it stores, gets no verdict; narrowed by ADR 0221
 - [ADR 0217](adr/0217-a-cut-at-a-frame-boundary-of-a-stream-that-states-no-length-is-named.md): the
-  report of a file whose format states no length says that a cut at a frame boundary looks
-  complete, and names the frames a hole in display order near the end leaves out, narrowed by
-  ADR 0222
+  report names an unverified video length and the frames a hole in display order near the end
+  leaves out, narrowed by ADR 0222 and ADR 0236
 - [ADR 0221](adr/0221-an-avi-file-gets-a-verdict-only-where-its-indexes-agree-with-ffmpeg.md):
   an AVI file gets no verdict where VLC leaves out a stream before the video, where its two
   indexes list different chunks of the video, where the index VLC goes by lists other chunks than
@@ -398,6 +397,9 @@ Platform, language and decoding:
 - [ADR 0230](adr/0230-an-asf-file-whose-packets-hold-more-frames-than-ffmpeg-reads-gets-no-verdict.md):
   an ASF file whose data packets hold more frames of the video than FFmpeg reads, as files of
   GStreamer's `asfmux` can, gets no verdict, and FFmpeg's `asf_o` reader is not taken
+- [ADR 0236](adr/0236-fragmented-mp4-box-sizes-show-cuts.md): fragmented MP4 gets the
+  unverified length note even with a movie-wide duration, and a box whose size exceeds the
+  bytes it has makes the file damaged
 
 Evidence and publication:
 

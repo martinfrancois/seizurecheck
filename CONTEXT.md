@@ -240,12 +240,14 @@ and the verdicts stay as they are.
 _Avoid_: Dropped frame, frame gap
 
 **Unstated length**:
-The case of a file that states neither the length of the video nor its number of frames. Cut at
-a frame boundary, such a file looks complete. For an elementary stream, an MPEG transport or
-program stream, and an AVI, IVF, FLV or ASF file whose writer left the length out, as one that
-writes to a pipe does, the report says so. For a stream with B pictures it also names the frames
-a hole in display order near the end leaves out, the sign of a stream cut after a picture coded
-ahead of pictures shown before it. A GIF file, which states no length either, gets no note.
+The case where psecheck has no verified total length or frame count for the selected video
+stream. A cut at a frame boundary can leave a file that looks complete. The report gives the
+note for an elementary stream, an MPEG transport or program stream, and an AVI, IVF, FLV or
+ASF file whose writer left the length out. It also gives the note for fragmented MP4. A
+movie-wide duration names the longest track and cannot establish the length of the selected
+video stream. For a stream with B pictures the report also names the frames a hole in display
+order near the end leaves out. This hole shows a cut after a picture coded ahead of pictures
+shown before it. A GIF file, which states no length either, gets no note.
 _Avoid_: Truncated stream, missing length
 
 **Stated length**:
