@@ -395,12 +395,11 @@ pattern model specifies them.
 
 ### Requirement: A stripe whose level steps one way and back within half a second pulses
 
-A pixel MUST use the mean of its stripe's interior. At width two, use the mean of both
-samples unless their difference reaches the critical difference. One sample or an edge
-out of reach gives no level. Keep a local match, else carry a unique exact two-sample
-match along the scan line below half the period, or reset. The tile MUST count a critical
-step one way and back within 0.5 s with returning pixels. ADR 0226 and ADR 0239 specify
-this interpretation.
+At width three or more, a pixel MUST use its stripe's mean interior level. At width two, use
+the mean unless their difference reaches the critical difference. An edge out of reach
+gives no level. Keep a local match, else carry a unique exact two-sample match along the scan line
+below half the period, or reset. The tile MUST count a critical step one way and back within
+0.5 s with returning pixels. ADR 0226 and ADR 0239 specify this interpretation.
 
 #### Scenario: Stripes whose light stripes pulse in place
 
@@ -469,12 +468,39 @@ this interpretation.
   one-pixel-soft edges
 - **THEN** the video MUST pass under the four rule sets
 
+### Requirement: Single-sample pulses need agreeing neighbours and represent half a pair
+
+A single-sample stripe MUST supply its level only when both adjacent scan samples are inside
+the frame and differ by less than the critical difference; otherwise reset its pulse track.
+Its pulse MUST contribute half the detected period in scan samples, rounded down and at least
+one, to tile pulse evidence without enlarging pattern area. ADR 0244 specifies this interpretation.
+
+#### Scenario: Single-pixel light lines pulse in place
+
+- **WHEN** one-pixel light lines every 4, 6, 8, 12 or 20 pixels cover columns 100 through 687
+  of a 1920 by 1080 frame, on code value 20, and their value goes from 255 to 195 and back
+  in a ten-frame triangle at 30 frames per second
+- **THEN** the pattern is changing and fails all four pattern rule sets
+
+#### Scenario: Softened single-sample peaks pulse in place
+
+- **WHEN** columns 100 through 299 of a 640 by 128 frame repeat the four samples
+  [127,255,127,0] through [97,195,97,0] in a ten-frame triangle at 30 frames per second,
+  on a surround of 128, without moving
+- **THEN** the pattern is changing and fails all four pattern rule sets
+
+#### Scenario: Single-pixel lines stay still or step once
+
+- **WHEN** the hard-line patterns keep their level or step from 255 to 195 once
+- **THEN** they pass all four pattern rule sets and have no changing area
+
 ### Requirement: A turned square lattice of separated dots forms rows
 
 The analysis core SHALL count discernible rows in the full-frame two-tone square dot lattices
 specified below under the applicable pattern rule. Ofcom Annex 1 (2017), paragraphs 5 and 5.1,
 and ITU-R BT.1702-3, Annex 1, Guideline 2, include rows of repeated elements. ADR 0237 records
-the detector's interpretation and limits. ADR 0093 supplies the NHK/JBA limits and the separate
+the detector's interpretation and limits. ADR 0245 supplies its dot-row coherence decision.
+ADR 0093 supplies the NHK/JBA limits and the separate
 stationary pair count for provisional ISO 9241-391.
 
 #### Scenario: Stationary rows between the scan directions
@@ -506,3 +532,46 @@ stationary pair count for provisional ISO 9241-391.
 - **WHEN** stationary slanted stripes repeat every 20 units of the coordinate twice the column
   plus the row, with 5 light units per period, across a 640 by 360 frame
 - **THEN** all four rule sets report a pattern failure
+
+#### Scenario: Fine dots at two subpixel phases
+
+- **WHEN** a 640 by 360 black frame holds white round dots for one second with basis
+  (943, -400), pitch 3072 and diameter 1536 in units of 1/1024 pixel
+- **AND** the two lattice coordinates have offsets (371, 5811) or (6598, 2013)
+- **THEN** all four pattern rule sets MUST report a stationary pattern failure
+
+#### Scenario: Fine dots below the stationary area limit
+
+- **WHEN** that fine-dot arrangement occupies a 320 by 216 rectangle in a 640 by 360
+  frame for one second
+- **THEN** all four pattern rule sets MUST pass
+
+#### Scenario: Excluded textures retain their verdicts
+
+- **WHEN** the existing checkerboard and binary-noise controls are analysed
+- **THEN** their verdicts and uncounted-pattern warnings MUST retain their expected values
+
+### Requirement: Fine gratings retain coherence between scan directions
+
+The analysis core SHALL report the full-frame fine gratings below as stationary pattern
+failures under all four pattern rule sets. Ofcom Annex 1 (2017), paragraphs 5 and 5.1,
+and ITU-R BT.1702-3, Annex 1, Guideline 2, include discernible regular patterns in any
+orientation. ADR 0093 supplies the NHK/JBA and provisional ISO readings.
+ADR 0247 records the coherence measurement.
+
+#### Scenario: Fine grating at both reported phases
+
+- **WHEN** a 640 by 360 frame holds a black/white grating for one second whose white
+  pixels satisfy abs((400*x + 943*y + phase) modulo 3072 - 1536) <= 768
+- **AND** phase is 5811 or 2013
+- **THEN** all four pattern rule sets MUST report a stationary pattern failure
+
+#### Scenario: A fine grating below the stationary area limit
+
+- **WHEN** the same grating occupies a 320 by 216 rectangle in a 640 by 360 frame
+- **THEN** all four pattern rule sets MUST pass
+
+#### Scenario: Excluded textures
+
+- **WHEN** the existing checkerboard and binary-noise controls are analysed
+- **THEN** their verdicts and uncounted-pattern warnings MUST retain their expected values

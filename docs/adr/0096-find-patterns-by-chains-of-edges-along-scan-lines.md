@@ -20,6 +20,12 @@ of its period, when it is no wider than its neighbour of the same sense.
 Narrowed by [ADR 0237](0237-follow-the-rows-of-a-turned-dot-lattice.md) for a frame of separated
 dots whose rows follow a turned square lattice.
 
+Narrowed by [ADR 0245](0245-follow-the-verified-dot-row-for-coherence.md) for the coherence
+neighbour of a verified full-frame dot lattice.
+
+Narrowed by [ADR 0247](0247-check-coherence-on-adjacent-diagonal-lines.md) for the two
+ways to reach an adjacent diagonal scan line when checking coherence.
+
 ## Context and Problem Statement
 
 The pattern rules count light-dark pairs of stripes, compare the luminance of dark and light

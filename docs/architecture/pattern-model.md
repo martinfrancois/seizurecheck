@@ -243,6 +243,12 @@ center among equivalent sites up to two pitches away in either direction, breaki
 the shortest displacement. Otherwise it takes the background luminance. The scan and motion
 stages read those rows on the original grid. ADR 0237 records the choice.
 
+For a verified lattice, the frame map also checks one integer pitch along the dot row
+when its ordinary coherence neighbour fails. A neighbour perpendicular to the chosen scan
+direction crosses fine rows between scan directions and breaks their connected area. The neighbour still needs a strong
+chain of the same polarity in the same scan direction. The coherence threshold and
+checkerboard test apply as before. ADR 0245 records this use of the verified geometry.
+
 ### Edges
 
 Along a line with samples `v[0..n]`, edges come from tracking the extreme of the current stripe.
@@ -402,9 +408,12 @@ Per tile, with `c` the number of its `any` pixels:
 ```text
 coherence
     across(d) = (0, 1) for H, (1, 0) for V, (1, -1) for D1, (1, 1) for D2     # (dx, dy)
-    agree  = any pixels whose neighbour at across(primary) is inside the frame, is strong in
-             the primary direction, and has the same polarity there
-    coherent tile:  10 * agree >= 7 * c
+    agree[k] = any pixels whose neighbour for choice k is inside the frame, is strong in
+               the primary direction, and has the same polarity there
+    choice 0 = across(primary), with the verified-dot-row fallback when available
+    choice 1 = (dx, 0) for a diagonal primary of period below 4 pixels, else choice 0
+    choice 2 = (0, dy) for a diagonal primary of period below 4 pixels, else choice 0
+    coherent tile:  some k has 10 * agree[k] >= 7 * c
 
 checkerboard
     close(a, b) = |a - b| <= 16 or 4 * |a - b| <= max(a, b)                    # per16 values
@@ -417,7 +426,7 @@ checkerboard
 edge
     kept tile = a coherent tile that is not two-directional
     edge tile = a tile that is neither coherent nor two-directional, beside a kept tile n with
-                a fine pixel, such that 10 * (agree + agree of n) >= 7 * (c + c of n)
+                a fine pixel, such that some k has 10 * (agree[k] + agree[k] of n) >= 7 * (c + c of n)
     owner     = of the tiles n that qualify, the one with the most pixels p of the edge tile
                 whose neighbour across on the line before is strong in primary(p), has p's
                 polarity and lies in n; on a tie the first of left, right, above, below, then
@@ -431,11 +440,15 @@ this section works on pattern pixels with 6 or more pairs, and for ISO's station
 those with 9 or more.
 
 - Coherence. Stripes continue on the neighbouring parallel line, and noise does not. For a
-  diagonal direction the neighbour is the nearest pixel straight across the line, which is two
-  lines over. Without this rule eight tests of the prototype's set fail that should pass: seven
-  noise tests, with up to 60% of the frame in one pattern, and a checkerboard with squares of 3
-  pixels. A lower share drops fewer tiles and is the stricter value. 7/10 is the lowest tenth
-  that keeps every negative of the set passing (steps 2 and 3): with 6/10, grey noise in cells
+  diagonal direction the perpendicular neighbour is two lines over. At mean periods below
+  four pixels, two extra counts use the horizontal and vertical steps to an adjacent line.
+  One choice must meet the seven-tenths share over the whole tile. At measured periods above
+  about 3.91 pixels the two-line displacement itself retains that share on ideal rows, so coarser
+  chains keep the original comparison. ADR 0247 records the bound and the coarse-noise
+  regression that the bound prevents. Without coherence eight tests of the prototype's set
+  fail that should pass: seven noise tests, with up to 60% of the frame in one pattern, and a checkerboard with squares of 3
+  pixels. A lower share drops fewer tiles and is the stricter value. With the original neighbour,
+  7/10 is the lowest tenth that keeps every negative of the set passing (steps 2 and 3): with 6/10, grey noise in cells
   of 12 pixels fails with 50.9% of the frame in one pattern. With 9/10, five positives pass.
 - Edges ([ADR 0175](../adr/0175-a-tile-at-the-edge-of-a-pattern-counts-toward-the-pattern-next-to-it.md)).
   The last line of a pattern has no stripe beyond it, so a tile that holds only its last one,
@@ -771,7 +784,12 @@ nothing.
   three samples, the mean leaves out the sample at each end to avoid the slopes of soft edges.
   A stripe of two samples uses their mean unless their difference reaches the rule set's
   critical difference. A moving soft edge can change one sample enough to give a false pulse.
-  A critically different pair or a single sample has no level and clears the pulse track.
+  A critically different pair has no level and clears the pulse track. A single sample uses
+  its own level only when both adjacent scan samples lie inside the frame and differ by less
+  than the critical difference. Otherwise it clears the track. Its pulse contributes half
+  the detected period in scan samples, rounded down and at least one, to the tile's pulse
+  evidence. This gives the narrow line evidence for half the pair without enlarging the
+  measured pattern area. [ADR 0244](../adr/0244-count-single-sample-pulses.md)
   [ADR 0226](../adr/0226-a-tile-whose-stripes-step-one-way-and-back-is-changing.md)
   and [ADR 0239](../adr/0239-follow-pulsing-stripes-two-samples.md)
 - A pixel keeps its pulse track when both edges of the same stripe move by at most one sample.
@@ -1084,7 +1102,7 @@ Analysis         failures of kind stationary pattern and changing pattern, and t
 
 | Limit | What happens | Test |
 | --- | --- | --- |
-| Rows of repeated elements between the scan directions | The lattice test searches pitches up to 32 pixels in full-frame two-tone square arrangements on frames at least 64 pixels each way. At 640 by 360, both tested phases of 1.5-pixel dots spaced 3 pixels apart at -23 degrees still miss under all four pattern rule sets. Partial patterns, extra luminances or other lattices still rely on the four scan directions; issue 246 tracks the remaining cases | `dots-square-turned-12` now fails under all four pattern rule sets |
+| Rows of repeated elements between the scan directions | The lattice test searches pitches up to 32 pixels in full-frame two-tone square arrangements on frames at least 64 pixels each way. At 640 by 360, both reported phases of 1.5-pixel dots spaced 3 pixels apart at -23 degrees now fail under all four pattern rule sets. All 196 sampled combinations of seven angles, fourteen pitches and two phases fail, as recorded in ADR 0245. Partial patterns, extra luminances or other lattices still rely on the four scan directions | `dots-square-turned-12` now fails under all four pattern rule sets |
 | Checkerboards turned by 10 to 30 degrees | They pass, as upright ones do. With squares of 4 to 40 pixels at most 2.1% of the frame counts: the checkerboard test or the coherence test drops the other tiles | none |
 | Band ends | Stripes up to 8.2% past the coarse end and 8.6% past the fine end can count, depending on their angle. At the fine end a chain counts from a mean period of 3.25 pixels at 1920 x 1080, 0.4% below the band end, before the angle | `band-period-159`, `band-period-23-over-7` |
 | The frame's edge | A strip of surround between a pattern and the frame's edge counts as one more stripe when it is no wider along the scan line than the next stripe of its sense and its period is similar to the next one | `pairs-6-from-frame-edge`, `pairs-6-to-frame-edge` |
@@ -1097,7 +1115,7 @@ Analysis         failures of kind stationary pattern and changing pattern, and t
 | Oscillating slanted stripes at the ends of their scan lines | Where a rectangle cuts slanted stripes, a few end tiles of an oscillating pattern stay out of the changing area. A tile that holds the last 2 columns sees few flips in one scan direction and is stationary, and a tile whose primary direction differs from that of the tile ahead is judged by the flips of its own direction and can flow. With stripes at 45 degrees both sides together lost up to 0.021% of a 1920 x 1080 frame and 0.70% of a 640 x 360 frame. The moves of their stripes' ends now make those tiles changing: from the floor up, at most 8 pixels of a 640 x 360 frame stay out, and none at 1920 x 1080 or 3840 x 2160 ([ADR 0179](../adr/0179-a-tile-whose-stripes-move-to-and-fro-is-changing.md)). Reversing and flashing patterns lose nothing ([ADR 0177](../adr/0177-an-end-tile-of-a-pattern-is-judged-with-the-tile-its-stripes-continue-into.md)) | the oscillating patterns in `tile_edges.rs` test slanted stripes on tile edges only |
 | Oscillations by less than half a pixel each way | An edge moves by whole samples along the scan line its stripes are found on. Stripes that move to and fro by less than half a pixel each way leave the edges on some lines where they are. Upright and level stripes are found along rows and columns and are changing from half a pixel each way. Stripes at 45 degrees are found along a diagonal, whose samples are 1.41 pixels apart: half a pixel moves the edge on some of those lines, and the edges that moved agree on a way, so with a cycle of up to a second they are changing from half a pixel each way too, where they lost up to 37.5% of their area ([issue 132](https://github.com/martinfrancois/psecheck/issues/132), [ADR 0167](../adr/0167-a-tile-is-changing-when-the-edges-of-its-neighbourhood-turn.md)) | `a_pattern_whose_edges_move_by_one_pixel_over_a_quarter_fails` and the two tests of every tile in the core's pattern tests sit on the floor |
 | Slow moves of slanted stripes by half a pixel | A tile turns when the edges of its neighbourhood, in one frame or over the window of 0.5 s, agree on a way and later on the other, more than three standard deviations of chance each time, and over the window with at most a quarter of them against the way. Half a pixel across stripes at 45 degrees is a quarter of a diagonal sample across them and moves a quarter of their edges once in each half of the cycle. Stripes of 120 pixels at 45 degrees that move by 0.5 pixels each way with a cycle of 2 and of 3 seconds are changing in 87% and 65% of their area ([issue 137](https://github.com/martinfrancois/psecheck/issues/137), [ADR 0220](../adr/0220-a-tile-turns-when-the-way-its-edges-went-over-the-window-turns.md)) | `slanted_stripes_that_move_too_few_edges_in_a_frame_are_changing` holds stripes at 30 degrees |
-| Single-sample light lines that pulse in place | A stripe one sample wide has no level. Light lines one pixel wide at spacings of 4, 6, 8, 12 and 20 pixels pass over 30.6% of the frame as they dim and brighten. [Issue 241](https://github.com/martinfrancois/psecheck/issues/241) | none |
+| Single-sample pulses with asymmetric neighbours | A single-sample stripe has no level when its adjacent scan samples differ by the critical difference. The hard one-pixel lines at spacings 4 to 20 and the symmetric softened reproduction are covered; arbitrary asymmetric waveforms are not established by those controls. [ADR 0244](../adr/0244-count-single-sample-pulses.md) | The `issue_241_` pulse tests |
 | Stripes that pulse while moving faster than two samples per frame | The pulse track follows a shift of two samples when the previous frame has an exact match. Faster shifts can break that track. [ADR 0239](../adr/0239-follow-pulsing-stripes-two-samples.md) | `issue_234_stripes_pulsing_at_two_pixels_per_frame_are_changing` covers the two-sample case |
 | Still patterns in compressed video | The scan puts the end of a stripe at the first sample past the middle between its two stripes. Where a sample of the edge lies close to that middle, compression that steps the samples at each I-frame moves it across, on many lines at once, and the pattern reads as one that moves to and fro. Of 250 encoded still patterns over 30.6% of the frame, 4 that passed before ADR 0207 fail by it, upright black and white stripes with a period of 20 pixels as MPEG-2 at 3 Mb/s at noise strengths 2 to 16 ([issue 205](https://github.com/martinfrancois/psecheck/issues/205), [ADR 0207](../adr/0207-an-edge-lies-at-the-middle-between-its-two-stripes.md)) | none |
 | Stripes with fine texture or grain on them | Texture that crosses the critical difference inside a stripe makes extra edges and breaks the chain, so a noisy pattern can pass where a clean one fails | none |

@@ -151,7 +151,7 @@ How regular patterns are measured, summed up in the [pattern model](architecture
 - [ADR 0093](adr/0093-four-rule-sets-judge-regular-patterns-with-itu-r-numbers-for-nhk-jba.md): which rule sets judge patterns, and the limits of each
 - [ADR 0094](adr/0094-stripes-count-when-they-differ-by-the-flash-critical-difference.md): stripes count when they differ by the flash critical difference
 - [ADR 0095](adr/0095-pattern-band-of-0-41-to-18-5-cycles-per-degree.md): stripe pairs count between 0.41 and 18.5 cycles per degree
-- [ADR 0096](adr/0096-find-patterns-by-chains-of-edges-along-scan-lines.md): patterns are chains of edges along scan lines, with the regularity tolerance, narrowed by ADR 0175, ADR 0207, ADR 0219 and ADR 0237
+- [ADR 0096](adr/0096-find-patterns-by-chains-of-edges-along-scan-lines.md): patterns are chains of edges along scan lines, with the regularity tolerance, narrowed by ADR 0175, ADR 0207, ADR 0219, ADR 0237, ADR 0245 and ADR 0247
 - [ADR 0097](adr/0097-checkerboards-are-not-counted.md): checkerboards are not counted, narrowed by ADR 0209
 - [ADR 0098](adr/0098-a-pattern-counts-once-it-has-been-on-screen-for-half-a-second.md): a pattern counts after half a second on screen
 - [ADR 0214](adr/0214-the-last-frame-lasts-as-long-as-the-file-says.md): the last frame lasts as long as the file says, and after a time range until the end of the margin after it
@@ -196,7 +196,10 @@ How regular patterns are measured, summed up in the [pattern model](architecture
   whose stripes step one way and back within 0.5 s is changing, so stripes that pulse in place
   are changing and a fade, a cut or one step is not, narrowed by ADR 0239
 - [ADR 0237](adr/0237-follow-the-rows-of-a-turned-dot-lattice.md): follow the rows of a turned square lattice of separated dots
-- [ADR 0239](adr/0239-follow-pulsing-stripes-two-samples.md): follow a pulse two samples along its stripe
+- [ADR 0239](adr/0239-follow-pulsing-stripes-two-samples.md): follow a pulse two samples along its stripe, narrowed by ADR 0244
+- [ADR 0244](adr/0244-count-single-sample-pulses.md): count single-sample pulses with agreeing neighbours
+- [ADR 0245](adr/0245-follow-the-verified-dot-row-for-coherence.md): use the verified dot-row pitch for coherence
+- [ADR 0247](adr/0247-check-coherence-on-adjacent-diagonal-lines.md): check coherence on adjacent diagonal scan lines
 
 The program:
 

@@ -386,3 +386,88 @@ fn a_fade_a_cut_a_drift_of_two_levels_and_a_step_pass() {
         assert_eq!(verdicts, ALL_PASS, "{scene:?}");
     }
 }
+
+#[test]
+fn issue_241_single_pixel_light_lines_pulsing_in_place_are_changing() {
+    for period in [4, 6, 8, 12, 20] {
+        let analysis = drawn_analysis(
+            1_920,
+            1_080,
+            45,
+            |frame, x, _| {
+                if !COLUMNS.contains(&x) {
+                    128
+                } else if (x - COLUMNS.start).is_multiple_of(period) {
+                    255 - dip(frame)
+                } else {
+                    20
+                }
+            },
+            &WITH_A_PATTERN_RULE,
+        );
+        assert_eq!(
+            found(&analysis).verdicts,
+            ALL_FAIL,
+            "period {period}, changing {}",
+            largest(&analysis, PatternKind::Changing)
+        );
+        assert!(largest(&analysis, PatternKind::Changing) > 1_920 * 1_080 / 4);
+    }
+}
+
+#[test]
+fn issue_241_softened_stationary_pulse_is_changing() {
+    let analysis = drawn_analysis(
+        640,
+        128,
+        54,
+        |frame, x, _| {
+            if !(100..300).contains(&x) {
+                return 128;
+            }
+            let peak = 255 - dip(frame);
+            match (x - 100) % 4 {
+                0 | 2 => peak / 2,
+                1 => peak,
+                _ => 0,
+            }
+        },
+        &WITH_A_PATTERN_RULE,
+    );
+    assert_eq!(
+        found(&analysis).verdicts,
+        ALL_FAIL,
+        "changing {}",
+        largest(&analysis, PatternKind::Changing)
+    );
+    assert!(largest(&analysis, PatternKind::Changing) > 640 * 128 / 4);
+}
+
+#[test]
+fn issue_241_single_pixel_lines_that_are_still_or_step_once_pass() {
+    let scenes: Vec<_> = [4, 6, 8, 12, 20]
+        .into_iter()
+        .flat_map(|period| [(period, false), (period, true)])
+        .collect();
+    let analyses = on_four_threads(&scenes, |&(period, step)| {
+        drawn_analysis(
+            1_920,
+            1_080,
+            45,
+            |frame, x, _| {
+                if !COLUMNS.contains(&x) {
+                    128
+                } else if (x - COLUMNS.start).is_multiple_of(period) {
+                    if step && frame >= 20 { 195 } else { 255 }
+                } else {
+                    20
+                }
+            },
+            &WITH_A_PATTERN_RULE,
+        )
+    });
+    for (scene, analysis) in scenes.iter().zip(analyses) {
+        assert_eq!(found(&analysis).verdicts, ALL_PASS, "{scene:?}");
+        assert_eq!(largest(&analysis, PatternKind::Changing), 0, "{scene:?}");
+    }
+}

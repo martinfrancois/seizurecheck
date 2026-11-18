@@ -117,7 +117,8 @@ impl PatternDetector {
         bands: &Bands,
         staging: &mut Staging,
     ) {
-        let luminance = super::dot_rows::plane(luminance, &self.band, bands, &mut staging.dot_rows);
+        let (luminance, dot_pitch) =
+            super::dot_rows::plane(luminance, &self.band, bands, &mut staging.dot_rows);
         self.chains.scan(
             luminance,
             self.key.critical_difference,
@@ -137,6 +138,7 @@ impl PatternDetector {
                 strong_pairs: self.key.least_pairs,
                 finest: self.band.finest,
                 checkerboards_exempt: self.key.checkerboards_exempt,
+                dot_pitch,
             },
             bands,
             &mut self.map,

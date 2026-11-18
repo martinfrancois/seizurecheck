@@ -18,6 +18,11 @@ use crate::bands::Bands;
 /// `docs/adr/0096-find-patterns-by-chains-of-edges-along-scan-lines.md`.
 const COHERENCE_SHARE: (u64, u64) = (7, 10);
 
+/// Below four pixels the two-line diagonal step can cross too much of a stripe to
+/// retain 7/10 polarity agreement even for ideal rows. See
+/// docs/adr/0247-check-coherence-on-adjacent-diagonal-lines.md.
+const FINE_DIAGONAL_PERIOD: u32 = 4 * CHAIN_PERIOD_UNITS;
+
 /// A tile is two-directional, a checkerboard, when this share of its pixels with a strong chain
 /// has chains of close period along rows and columns, and the same share along both diagonals,
 /// see `docs/adr/0097-checkerboards-are-not-counted.md`.
@@ -172,8 +177,9 @@ pub(crate) enum TileRole {
 struct TileTests {
     /// Pixels with a strong chain in some direction.
     strong: u64,
-    /// Of those, the pixels whose neighbour across the stripe agrees.
-    agreeing: u64,
+    /// Agreement using the ordinary neighbour, or the horizontal or vertical step to
+    /// an adjacent diagonal line. Each choice is counted across the whole tile.
+    agreeing: [u64; 3],
     /// Of those, the pixels with close chains along rows and columns.
     rows_and_columns: u64,
     /// Of those, the pixels with close chains along both diagonals.
@@ -230,7 +236,9 @@ impl TileTests {
     /// Adds the counts of `other` to these.
     fn add(&mut self, other: &Self) {
         self.strong += other.strong;
-        self.agreeing += other.agreeing;
+        for (sum, count) in self.agreeing.iter_mut().zip(other.agreeing) {
+            *sum += count;
+        }
         for (sum, other) in self.continued_from.iter_mut().zip(other.continued_from) {
             *sum += other;
         }
@@ -249,6 +257,8 @@ pub(crate) struct MapRule {
     pub(crate) finest: u64,
     /// Whether two-directional tiles are dropped.
     pub(crate) checkerboards_exempt: bool,
+    /// Verified translation along a full-frame lattice's dot rows.
+    pub(crate) dot_pitch: Option<(isize, isize)>,
 }
 
 /// Whether two periods of crossing directions are close.
@@ -343,7 +353,9 @@ pub(crate) fn build(
 /// Whether enough of the strong pixels of `tile` have a neighbour across the stripe that agrees.
 fn coherent(tile: &TileTests) -> bool {
     let (numerator, denominator) = COHERENCE_SHARE;
-    denominator * tile.agreeing >= numerator * tile.strong
+    tile.agreeing
+        .iter()
+        .any(|&agreeing| denominator * agreeing >= numerator * tile.strong)
 }
 
 /// Whether `tile` has chains of close period in both pairs of crossing directions.
@@ -495,9 +507,26 @@ fn map_pixel(
                 neighbour.pairs >= rule.strong_pairs && neighbour.light() == chain.light()
             })
     };
+    // A scan-normal neighbour can lie across a gap in fine turned rows. Their verified
+    // pitch offers another neighbour on the row. See docs/adr/0245-follow-the-verified-dot-row-for-coherence.md.
     let (dx, dy) = across(primary);
-    if agreeing((dx, dy)).is_some() {
-        tile.agreeing += 1;
+    let ordinary =
+        agreeing((dx, dy)).is_some() || rule.dot_pitch.is_some_and(|step| agreeing(step).is_some());
+    // A diagonal's perpendicular step skips a line. Count each one-line choice
+    // separately so that a tile must agree on one choice throughout.
+    // See docs/adr/0247-check-coherence-on-adjacent-diagonal-lines.md.
+    let [horizontal, vertical] =
+        if dx != 0 && dy != 0 && u32::from(chain.period) < FINE_DIAGONAL_PERIOD {
+            [agreeing((dx, 0)).is_some(), agreeing((0, dy)).is_some()]
+        } else {
+            [ordinary; 2]
+        };
+    for (count, agrees) in tile
+        .agreeing
+        .iter_mut()
+        .zip([ordinary, horizontal, vertical])
+    {
+        *count += u64::from(agrees);
     }
     if let Some(entry) = agreeing((-dx, -dy)).and_then(|before| tiles.entry((column, row), before))
     {
@@ -581,6 +610,7 @@ mod tests {
             strong_pairs: 6,
             finest: 835,
             checkerboards_exempt: true,
+            dot_pitch: None,
         };
         let dropped = build(
             &chains,
@@ -639,6 +669,7 @@ mod tests {
             strong_pairs: 6,
             finest: 835,
             checkerboards_exempt: true,
+            dot_pitch: None,
         };
         build(
             &chains,
@@ -735,6 +766,7 @@ mod tests {
             strong_pairs: 6,
             finest: 835,
             checkerboards_exempt: true,
+            dot_pitch: None,
         };
         let dropped = build(
             &chains,

@@ -146,7 +146,7 @@ pub const NHK_JBA_2020: RuleSet = RuleSet {
     standard: "NHK/JBA guideline",
     edition: "revision of 1 April 2020",
     provisional: false,
-    analysis_version: 24,
+    analysis_version: 25,
     // Note 1 sets the nominal peaks of ITU-R BT.1702, whose Annex 2 gives
     // SDR screen luminance through BT.1886.
     sdr_video_display: SdrVideoDisplay::Bt1886,

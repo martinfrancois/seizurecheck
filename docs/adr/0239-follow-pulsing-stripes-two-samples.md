@@ -8,6 +8,8 @@ informed: [martinfrancois, Future maintainers and coding agents working on this 
 
 # Follow a pulse two samples along its stripe
 
+Narrowed by [ADR 0244](0244-count-single-sample-pulses.md), which admits single samples with agreeing neighbours.
+
 ## Context and Problem Statement
 
 The pulse rule in [ADR 0226](0226-a-tile-whose-stripes-step-one-way-and-back-is-changing.md)

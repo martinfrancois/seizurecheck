@@ -169,29 +169,30 @@ fn row_offsets((pitch_x, pitch_y): (i32, i32)) -> [(isize, isize); 4] {
 
 /// The luminance plane used to scan the stripes and follow their levels. Each patch
 /// must agree on the pitch and polarity before its dots are joined into rows.
+/// Returns the verified row displacement for the frame map's coherence neighbours.
 pub(super) fn plane<'a>(
     frame: &'a [u32],
     band: &Band,
     bands: &Bands,
     projected: &'a mut Vec<u32>,
-) -> &'a [u32] {
+) -> (&'a [u32], Option<(isize, isize)>) {
     let width = bands.width();
     let height = frame.len() / width;
     if width < SIDE || height < SIDE {
-        return frame;
+        return (frame, None);
     }
     let Some(center) = Patch::read(frame, width, (width - SIDE) / 2, (height - SIDE) / 2) else {
-        return frame;
+        return (frame, None);
     };
     let Some((dx, dy)) = center.pitch() else {
-        return frame;
+        return (frame, None);
     };
     let pitch_squared = u64::from((dx * dx + dy * dy).unsigned_abs()) * PERIOD_UNITS.pow(2);
     if ((dy == 0 || dx == dy.abs()) && center.differences(dx, dy).1 == 0)
         || pitch_squared < band.finest.saturating_pow(2)
         || pitch_squared > band.coarsest.saturating_pow(2)
     {
-        return frame;
+        return (frame, None);
     }
 
     for y in (0..height).step_by(SIDE) {
@@ -202,7 +203,7 @@ pub(super) fn plane<'a>(
                     && p.background == center.background
                     && p.square(dx, dy)
             }) {
-                return frame;
+                return (frame, None);
             }
         }
     }
@@ -226,5 +227,5 @@ pub(super) fn plane<'a>(
             };
         }
     });
-    projected
+    (projected, Some((dx as isize, dy as isize)))
 }

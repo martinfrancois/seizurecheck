@@ -1,13 +1,13 @@
 //! The level of each pattern pixel's stripe along its primary direction. A stripe of two samples
 //! uses their mean unless their difference reaches the rule set's critical difference.
-//! Wider stripes average their interior.
+//! A single sample needs agreeing neighbours. Wider stripes average their interior.
 //! See `docs/adr/0239-follow-pulsing-stripes-two-samples.md`.
 
 use super::frame_map::MapPixel;
 use super::scan::{DIRECTIONS, OUT_OF_REACH};
 use crate::rule_set::CriticalDifference;
 
-/// The level of a stripe with one sample, an end out of reach or two critically different samples.
+/// No level where an end is out of reach or a narrow stripe fails its sample agreement.
 pub(crate) const NO_LEVEL: u32 = u32::MAX;
 
 /// The samples left out at each end of a stripe. An edge lies at the middle between its two
@@ -92,11 +92,7 @@ impl Levels {
         row: usize,
     ) -> u32 {
         let Self { width, height, .. } = *self;
-        if here.pairs == 0
-            || here.to_start == OUT_OF_REACH
-            || here.to_end == OUT_OF_REACH
-            || here.stripe_width() == 0
-        {
+        if here.pairs == 0 || here.to_start == OUT_OF_REACH || here.to_end == OUT_OF_REACH {
             return NO_LEVEL;
         }
         let direction = here.primary();
@@ -132,6 +128,20 @@ impl Levels {
         ) else {
             return NO_LEVEL;
         };
+        // Reject a single-sample level while a drifting slope makes its neighbours critically
+        // different. See docs/adr/0244-count-single-sample-pulses.md.
+        if here.stripe_width() == 0 {
+            let (Some(left), Some(right)) = (end(-1), end(1)) else {
+                return NO_LEVEL;
+            };
+            let a = luminance[left];
+            let b = luminance[right];
+            return if self.critical.is_reached(a.min(b), a.max(b)) {
+                NO_LEVEL
+            } else {
+                luminance[first]
+            };
+        }
         // As a soft edge drifts through a sample, a critically different pair does not
         // give one level for the stripe (ADR 0239).
         if here.stripe_width() == 1 {

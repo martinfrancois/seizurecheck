@@ -22,8 +22,8 @@ pub(crate) const WINDOW: Interval = Interval::fraction(1, 2);
 /// `stripes_turn` counts stripe moves toward the same share.
 const MOVED_SHARE: (u32, u32) = (1, 2);
 
-/// A tile is flashing when at least this share of its pattern pixels returned after an absence
-/// within the window, or saw their stripe step one way and back, see [`follow`].
+/// A tile flashes when returning pixels and pulse evidence reach this share of its pattern
+/// pixels within the window. See [`follow`] and [`pulse_weight`].
 const RETURNED_SHARE: (u32, u32) = (1, 2);
 
 /// A moving tile flows when at least this share of its flips have a side in its main direction.
@@ -423,6 +423,19 @@ fn follow(
     back
 }
 
+/// A single-sample pulse represents half its repeated pair, so a narrow line contributes
+/// evidence for the pattern rather than just its own width. This weight changes no area.
+/// See docs/adr/0244-count-single-sample-pulses.md.
+fn pulse_weight(map: MapPixel) -> u32 {
+    if map.stripe_width() != 0 {
+        return 1;
+    }
+    let period = u64::from(map.period) * (PERIOD_UNITS / u64::from(CHAIN_PERIOD_UNITS));
+    u32::try_from(period / (2 * DIRECTIONS[map.primary()].step()))
+        .expect("a stripe period fits in u32")
+        .max(1)
+}
+
 /// What one band of rows gives [`MotionWindow::push`]: per tile it reaches, the counters, the
 /// pattern pixels and what they saw and read.
 type OfBand = (BandTiles<Counters>, BandTiles<u32>, BandTiles<Seen>);
@@ -503,7 +516,9 @@ fn count_band(
             if returned[pixel] {
                 tile[RETURNED] += 1;
             }
-            tile[PULSED] += u32::from(pulsed);
+            if pulsed {
+                tile[PULSED] += pulse_weight(map);
+            }
             if let Some(before) = kept {
                 let outside = |steps: isize| at(steps).is_none_or(|other| now[other].pairs == 0);
                 let side = |back: bool| direction + if back { MOVED_BACK } else { MOVED_FORWARD };
