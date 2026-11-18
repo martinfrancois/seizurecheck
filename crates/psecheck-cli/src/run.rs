@@ -79,6 +79,10 @@ fn decoder_options() -> Options {
 }
 
 /// Checks the file and gives exit code 0 or 1, or why there is no verdict.
+#[expect(
+    clippy::too_many_lines,
+    reason = "keeps decoding, range validation, analysis and report writing in their execution order"
+)]
 fn check(check: &Check) -> Result<u8, NoVerdict> {
     let path = &check.file;
     refuse_clashing_report_paths(check)?;
@@ -118,7 +122,13 @@ fn check(check: &Check) -> Result<u8, NoVerdict> {
         .finish(analyzer)
         .map_err(|error| NoVerdict::file(path, error))?;
     let decided = decoder::interpretations(&info, &notes, &options, file_read.clock);
-    let entries = mapping::entries(&analysis, file_read.clock, &decided).map_err(NoVerdict::run)?;
+    let entries = mapping::entries(
+        &analysis,
+        file_read.clock,
+        &decided,
+        check.time_range.and_then(TimeRange::to),
+    )
+    .map_err(NoVerdict::run)?;
     let viewing_condition =
         mapping::viewing_condition(analysis.viewing_condition).map_err(NoVerdict::run)?;
     let duration = end.map(|end| report::Time::new(end.numerator(), end.denominator()));

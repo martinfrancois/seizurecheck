@@ -369,9 +369,9 @@ pub(super) const QUALIFIED_LUMINANCE_EXTREMA: Interpretation = Interpretation {
 
 pub(super) const RED_TRANSITION_WITHIN_66_MS: Interpretation = Interpretation {
     id: "red-transition-within-66-ms",
-    summary: "A red transition reaches the chromaticity difference at most 66 ms after the first frame that shows the colour change. WCAG luminance transitions have no duration cutoff.",
+    summary: "WCAG red detection retains a borrowed 66 ms limit for reaching the chromaticity difference after the first frame showing a colour change. It requires exactly one saturated-red endpoint and assigns direction by entering or leaving saturated red. A duration-independent colour-path reading is not evaluated; a pass covers only the retained detector. WCAG luminance transitions have no duration cutoff.",
     applied_reading: "a red colour change that reaches its critical difference within 66 ms of the first changed frame",
-    record: "docs/adr/0235-wcag-luminance-transitions-follow-adjacent-extrema.md",
+    record: "docs/adr/0252-report-the-retained-wcag-red-trajectory-limits.md",
     applies_to: Findings::RED_FLASHES,
     ..TRANSITION_WITHIN_66_MS
 };

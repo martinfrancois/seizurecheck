@@ -799,7 +799,7 @@ fn failure_view(
             .filter(|encoded| {
                 encoded.still.rule_set == rule_set.id && encoded.still.failure == index
             })
-            .map(|encoded| still_view(encoded, failure.kind))
+            .map(|encoded| still_view(encoded, failure))
             .collect(),
     }
 }
@@ -962,7 +962,7 @@ pub(crate) fn pattern_found(found: &PatternFound, pattern_area: &Area) -> Vec<St
     ]
 }
 
-fn still_view(encoded: &EncodedStill<'_>, kind: FailureKind) -> StillView {
+fn still_view(encoded: &EncodedStill<'_>, failure: &Failure) -> StillView {
     let still = encoded.still;
     let outline = still.outline.map(|window| Rectangle {
         x: window.x,
@@ -970,10 +970,14 @@ fn still_view(encoded: &EncodedStill<'_>, kind: FailureKind) -> StillView {
         width: window.width.get(),
         height: window.height.get(),
     });
-    let outlined = match kind {
-        FailureKind::LuminanceFlash | FailureKind::RedFlash => "flash area",
-        FailureKind::SceneChange => "scene change",
-        FailureKind::StationaryPattern | FailureKind::ChangingPattern => "pattern",
+    let outlined = if failure.focus.is_some() {
+        "display focus"
+    } else {
+        match failure.kind {
+            FailureKind::LuminanceFlash | FailureKind::RedFlash => "flash area",
+            FailureKind::SceneChange => "scene change",
+            FailureKind::StationaryPattern | FailureKind::ChangingPattern => "pattern",
+        }
     };
     let caption = if outline.is_some() {
         format!("Frame at {}, {outlined} outlined", format::time(still.time))
@@ -1130,7 +1134,11 @@ fn chart(rule_set: &RuleSetResult, drawn: Drawn) -> Chart {
         end_label: format::time(drawn.end),
         summary: highest(&rule_set.transition_counts),
         scope_note: match rule_set.transition_counts_scope {
-            CountScope::WholeVideo => None,
+            CountScope::WholeVideo => Some(
+                "Counts cover the reported frames and require the rule set's area. \
+                 Counts at the retained-history limit are lower bounds. Tier and pacing rules \
+                 also affect the verdict.",
+            ),
             CountScope::FailuresOnly => Some(
                 "The chart shows the count during the failures only. Counts at or below the \
                  limit are not recorded, so the line stays at zero there.",
@@ -1219,12 +1227,21 @@ fn highest(stretches: &[CountStretch]) -> String {
     let highest = stretches
         .iter()
         .fold(None, |best: Option<&CountStretch>, stretch| match best {
-            Some(best) if best.count >= stretch.count => Some(best),
+            Some(best)
+                if (best.count, best.lower_bound) >= (stretch.count, stretch.lower_bound) =>
+            {
+                Some(best)
+            }
             _ => Some(stretch),
         });
     match highest {
         Some(stretch) => format!(
-            "Highest count: {} {} in one second, from {} to {}.",
+            "Highest count: {}{} {} in one second, from {} to {}.",
+            if stretches.iter().any(|stretch| stretch.lower_bound) {
+                "at least "
+            } else {
+                ""
+            },
             stretch.count,
             counted(stretch.kind),
             format::time(stretch.start),

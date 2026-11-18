@@ -83,6 +83,8 @@ How flashes are measured, summed up in the [analysis model](architecture/analysi
   measurements on Trace's lists, on real footage and of the cost, narrowed by ADR 0235
 - [ADR 0235](adr/0235-wcag-luminance-transitions-follow-adjacent-extrema.md): WCAG luminance
   transitions follow qualifying extrema without a duration cutoff
+- [ADR 0252](adr/0252-report-the-retained-wcag-red-trajectory-limits.md): report the retained
+  WCAG red duration and endpoint restrictions while the colour trajectory decision remains open
 - [ADR 0071](adr/0071-a-transition-is-dated-at-the-frames-in-which-the-pixel-changes.md): a
   transition is dated at the frames in which the pixel changes
 - [ADR 0044](adr/0044-count-runs-of-transitions-in-a-half-open-second.md): runs of transitions counted in a half-open second, superseded by ADR 0157
@@ -206,6 +208,8 @@ The program:
 - [ADR 0013](adr/0013-command-line-program-with-a-library.md): a command-line program with a library inside
 - [ADR 0027](adr/0027-command-defaults-exit-codes-and-report.md): default checks, exit codes and the report
 - [ADR 0028](adr/0028-html-report-follows-the-owners-ui-standards.md): the HTML report's contrast and themes
+- [ADR 0253](adr/0253-trace-focus-shows-the-first-reported-failing-frame.md): Trace display focus selects the densest failing-pixel window
+  at the first reported frame, without changing the area or verdict
 - [ADR 0060](adr/0060-json-report-is-a-versioned-contract-with-a-generated-schema.md): the JSON
   report's generated schema and what counts as a breaking change
 - [ADR 0061](adr/0061-report-crate-has-its-own-input-model.md): the report's own input model, which
@@ -547,3 +551,6 @@ and records, testing, Rust style, dependencies, writing, local CI, and what must
 - [ADR 0240](adr/0240-run-full-ci-after-archiving-the-specification.md): run full CI after archiving the specification
 - [ADR 0241](adr/0241-focused-container-checks-use-the-ci-warning-flags.md): focused container
   checks use CI's warning flags by default so they can reuse build artifacts
+
+- [ADR 0248](adr/0248-whole-video-counts-require-the-rules-area.md): whole-video counts require
+  the rule's area and disclose saturated history

@@ -461,6 +461,71 @@ fn hdr_content_lists_its_display_and_the_hdr_rule_of_each_rule_set() {
 }
 
 #[test]
+fn wcag_red_results_disclose_the_retained_trajectory_limits() {
+    // Both a pass and a red-only failure need the note. A pass is not evidence
+    // that the uncomputed duration-independent colour path would also pass.
+    let videos = [
+        (Video::full_frame((30, 1), vec![BLACK; 40]), Pass),
+        (
+            Video::full_frame(
+                (30, 1),
+                toggling(
+                    crate::red::CYAN,
+                    crate::red::JUST_RED,
+                    &[2, 3, 4, 5, 6, 7, 8],
+                    40,
+                ),
+            ),
+            Fail,
+        ),
+    ];
+    for (video, expected) in videos {
+        let analysis = analyse(&video.definition(), &RULE_SETS);
+        let result = analysis.result(RuleSetId::Wcag2_3_1).expect("WCAG result");
+        assert_eq!(result.verdict, expected);
+        assert!(
+            result
+                .failures
+                .iter()
+                .all(|failure| failure.kind == FlashKind::Red)
+        );
+        let note = result
+            .interpretations
+            .iter()
+            .find(|note| note.id == "red-transition-within-66-ms")
+            .expect("WCAG red interpretation");
+        for disclosure in [
+            "borrowed 66 ms limit",
+            "exactly one saturated-red endpoint",
+            "entering or leaving saturated red",
+            "duration-independent colour-path reading is not evaluated",
+        ] {
+            assert!(
+                note.summary.contains(disclosure),
+                "missing {disclosure}: {}",
+                note.summary
+            );
+        }
+        assert_eq!(
+            note.record,
+            "docs/adr/0252-report-the-retained-wcag-red-trajectory-limits.md"
+        );
+        for other in analysis
+            .results
+            .iter()
+            .filter(|other| other.rule_set.id != RuleSetId::Wcag2_3_1)
+        {
+            assert!(
+                !other
+                    .interpretations
+                    .iter()
+                    .any(|note| note.id == "red-transition-within-66-ms")
+            );
+        }
+    }
+}
+
+#[test]
 fn frames_further_apart_than_66_ms_rest_on_no_reading_of_their_own() {
     // The 66 ms start at the first frame that shows a change, so a change
     // between two frames takes no time at any frame rate, and one reading

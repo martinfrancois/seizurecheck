@@ -1,5 +1,5 @@
 {
-  "schema_version": "2.7",
+  "schema_version": "2.8",
   "tool_version": "0.1.0",
   "input": {
     "name": "clip.mp4",
@@ -80,6 +80,7 @@
             "limit": 0.25,
             "comparison": "more_than"
           },
+          "focus": null,
           "interpretations": [
             "motion-counts-as-flashing"
           ],
@@ -133,6 +134,7 @@
             "limit": 0.25,
             "comparison": "more_than"
           },
+          "focus": null,
           "interpretations": [],
           "rests_on_interpretation": true,
           "rests_on": [
@@ -184,7 +186,8 @@
             "numerator": 105,
             "denominator": 30
           },
-          "count": 8
+          "count": 8,
+          "lower_bound": false
         },
         {
           "kind": "red_flash",
@@ -198,7 +201,8 @@
             "numerator": 180,
             "denominator": 30
           },
-          "count": 7
+          "count": 7,
+          "lower_bound": false
         }
       ],
       "count_limits": [
@@ -277,6 +281,7 @@
             "limit": 0.25,
             "comparison": "more_than"
           },
+          "focus": null,
           "interpretations": [],
           "rests_on_interpretation": false,
           "rests_on": [],
@@ -306,7 +311,8 @@
             "numerator": 105,
             "denominator": 30
           },
-          "count": 8
+          "count": 8,
+          "lower_bound": false
         }
       ],
       "count_limits": [
@@ -390,7 +396,8 @@
             "numerator": 105,
             "denominator": 30
           },
-          "count": 8
+          "count": 8,
+          "lower_bound": false
         }
       ],
       "count_limits": [

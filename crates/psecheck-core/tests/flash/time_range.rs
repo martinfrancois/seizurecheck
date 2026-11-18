@@ -248,6 +248,10 @@ fn in_the_longer(at: FrameTime, cut_at: CutAt) -> FrameTime {
 fn in_the_longer_video(analysis: Analysis, cut_at: CutAt) -> Analysis {
     let mut analysis = analysis;
     for result in &mut analysis.results {
+        for stretch in &mut result.transition_counts {
+            stretch.start.pts += cut_at.pts;
+            stretch.end.pts += cut_at.pts;
+        }
         for failure in &mut result.failures {
             failure.start = in_the_longer(failure.start, cut_at);
             failure.end = in_the_longer(failure.end, cut_at);
@@ -295,7 +299,11 @@ fn check_against_the_frames_read(
     margins: Margins,
 ) -> Checked {
     let (limited, offers) = analyse_range(frames, rule_sets, range, margins);
-    let (read, pts) = cut_out(&frames[offers.skipped..offers.skipped + offers.analysed]);
+    // Preserve the unanalysed boundary frame too. Offering it tells both
+    // analyses where the margin ends; without it, the cut-out video has an
+    // unstated final-frame duration and its count stretch ends earlier.
+    let offered = offers.analysed + usize::from(offers.ended);
+    let (read, pts) = cut_out(&frames[offers.skipped..offers.skipped + offered]);
     // The range in the times of the cut-out video, whose first frame is the
     // first frame read.
     let first_read = time_of(frames, offers.skipped);
@@ -307,9 +315,13 @@ fn check_against_the_frames_read(
         .expect("a range that ends after it starts");
     let (alone, alone_offers) = analyse_range(&read, rule_sets, cut_range, margins);
     assert_eq!(
-        (alone_offers.skipped, alone_offers.analysed),
-        (0, read.len()),
-        "{what}: the cut-out video is read whole"
+        (
+            alone_offers.skipped,
+            alone_offers.analysed,
+            alone_offers.ended
+        ),
+        (0, offers.analysed, offers.ended),
+        "{what}: the cut-out video reads the same frames and ends the same way"
     );
     let cut_at = CutAt {
         frames: u64::try_from(offers.skipped).expect("a count fits in u64"),
@@ -320,10 +332,12 @@ fn check_against_the_frames_read(
         alone.map(|analysis| in_the_longer_video(analysis, cut_at)),
         "{what}: the range gives another result than the frames it read as a video of their own"
     );
+    let read_alone =
+        in_the_longer_video(analyse_whole(&read[..offers.analysed], rule_sets), cut_at);
     Checked {
         limited,
         offers,
-        read_alone: in_the_longer_video(analyse_whole(&read, rule_sets), cut_at),
+        read_alone,
     }
 }
 

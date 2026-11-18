@@ -358,7 +358,7 @@ as many decimals as it takes to read on the same side of that limit as the value
 ### Requirement: Still frames with the flash area outlined
 
 The HTML report SHALL embed the still frames the caller passes for a failure, each with the
-flash area outlined, next to that failure. It SHALL refuse a still frame for a failure that
+display focus outlined when present, otherwise its flash area, next to that failure. It SHALL refuse a still frame for a failure that
 does not exist, one whose pixel data does not match its size, and one whose outline reaches
 outside it.
 
@@ -506,15 +506,28 @@ the pixels of the whole window as the region the share is taken of.
 
 ### Requirement: What the counts cover
 
-Each rule set's entry SHALL say whether its stretches of the transition count cover the whole video
-or only the failures. When only the failures, the stretches give the count during each failure,
-and a time outside them may have had a count at or below the limit.
+Each entry SHALL identify whole-video or failures-only count coverage. The CLI SHALL report
+nonzero counts for every reported frame, including passing frames, with whole-video coverage.
+Flash counts SHALL be the largest run count supported by the rule's required area or viewing
+window. For per-transition area admission, each counted transition SHALL have passed admission.
+Scene-change counts SHALL count admitted runs. Zero stretches SHALL be omitted.
+
+#### Scenario: A passing video approaches the limit
+
+- **WHEN** six area-qualified alternating transitions enter then leave a one-second window
+- **THEN** the count rises through one to six and falls through five to one
+- **AND** the entry has whole-video coverage and a passing verdict
+
+#### Scenario: An isolated pixel flashes
+
+- **WHEN** transitions occur only on one pixel and do not meet the required area
+- **THEN** they produce no nonzero count stretch
 
 #### Scenario: Counts known only for the failures
 
-- **WHEN** the analysis knows the count only where it broke the limit
-- **THEN** the entry says that its stretches cover the failures only
-- **AND** the HTML report says under the chart that counts at or below the limit are not shown
+- **WHEN** a report producer supplies only failure counts
+- **THEN** the entry identifies failures-only coverage
+- **AND** HTML explains the missing below-limit counts
 
 #### Scenario: Counts of the whole video
 
@@ -613,19 +626,6 @@ outside, and a time range that does not end after it starts.
 
 - **WHEN** a report with a failure from 2.23 s is given the time range from 3 s
 - **THEN** the report is refused and names the rule set of the failure
-
-### Requirement: Failures of one kind that overlap make one count line
-
-Where the stretches of the transition count are the failures, and two failures of one kind
-overlap in time, the command SHALL split them at every start and end and give each part the
-highest count of the failures that cover it.
-
-#### Scenario: Too strong and too fast at once
-
-- **WHEN** a failure of the relaxed tier's strength with at least 7 transitions runs from 1 s to
-  3 s and one of its flashes with at least 11 runs from 2 s to 2.5 s
-- **THEN** the luminance stretches are 1 s to 2 s with 7, 2 s to 2.5 s with 11, and 2.5 s to 3 s
-  with 7
 
 ### Requirement: The limit and the warnings in words
 
@@ -1009,3 +1009,47 @@ out. No verdict SHALL change.
   Movie Extends Header
 - **THEN** the summary and HTML say that the selected video stream has no verified total
   length or frame count, and `video.unstated_length.missing_at_the_end` is null
+
+### Requirement: Count saturation is disclosed
+
+Each count stretch SHALL state whether its count is a lower bound. Counts below the retained
+capacity SHALL be exact under the applied reading. A count at capacity SHALL be a lower bound.
+HTML SHALL disclose saturation and qualify its highest count with "at least" when any series saturates.
+Counts SHALL follow frame judgements, cover only reported frames and end at the next frame's
+start or stated video end. Without a stated end, the last frame's start SHALL end the timeline.
+
+#### Scenario: The retained history fills
+
+- **WHEN** an ITU-R flash count reaches seven with more transitions arriving
+- **THEN** the timeline reports seven as a lower bound
+- **AND** the failure measurements and verdict remain unchanged
+
+#### Scenario: A reported time range
+
+- **WHEN** analysis reads margins around a requested range
+- **THEN** its chart contains only reported frames, with counts informed by the margins
+
+#### Scenario: The range ends between frame timestamps
+
+- **WHEN** a 30 fps video's reported range ends at 0.61 s while the count is nonzero
+- **THEN** the mapped stretch ends at exactly 0.61 s
+- **AND** the report passes time-range validation
+
+### Requirement: A failure can name a display focus separately from its measured area
+
+JSON schema 2.8 SHALL add optional `focus` to a failure, as a rectangle with `x`, `y`, `width`
+and `height` in source-frame pixels. A reported Trace failure SHALL name its first-frame
+display focus; other failures SHALL serialize null. This field SHALL NOT replace or alter
+`area.region`, the measured area or its limit.
+
+#### Scenario: Trace JSON and HTML agree
+
+- **WHEN** a Trace failure has focus at column 111, row 41 with width and height 41
+- **THEN** JSON names those four values in `focus`
+- **AND** the first-frame HTML still outlines the same rectangle and calls it a display focus
+- **AND** its area region remains `whole_frame`
+
+#### Scenario: A report without a display focus
+
+- **WHEN** a WCAG or broadcast-rule failure is reported
+- **THEN** `focus` is null and the existing still outline is retained

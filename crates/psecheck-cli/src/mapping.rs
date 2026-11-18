@@ -15,7 +15,7 @@ use std::fmt;
 use std::num::{NonZeroU32, NonZeroU64};
 
 use psecheck_core::analysis::{
-    Analysis, BalancedTransitions, Bounds, Failure, FrameTime, LenientOutcome, Limit,
+    Analysis, BalancedTransitions, Bounds, CountKind, Failure, FrameTime, LenientOutcome, Limit,
     RuleSetResult, Verdict, Warning, WarningKind, Window,
 };
 use psecheck_core::colour::{ColourDescription, Matrix, Primaries, Range, Transfer};
@@ -156,11 +156,12 @@ pub fn entries(
     analysis: &Analysis,
     clock: Clock,
     decoder: &[report::Interpretation],
+    range_end: Option<Seconds>,
 ) -> Result<Vec<Entry>, MappingError> {
     analysis
         .results
         .iter()
-        .map(|result| entry(result, &analysis.format, clock, decoder))
+        .map(|result| entry(result, &analysis.format, clock, decoder, range_end))
         .collect()
 }
 
@@ -182,6 +183,7 @@ fn entry(
     format: &FrameFormat,
     clock: Clock,
     decoder: &[report::Interpretation],
+    range_end: Option<Seconds>,
 ) -> Result<Entry, MappingError> {
     let rule_set = &result.rule_set;
     let mapping = Mapping {
@@ -198,11 +200,10 @@ fn entry(
         failures.push(mapping.failure(found)?);
         stills.push(StillOf {
             frame: found.start,
-            outline: found.window.unwrap_or(found.bounds),
+            outline: found.focus.or(found.window).unwrap_or(found.bounds),
         });
     }
-    // The count stretches come from the flash and scene change failures alone.
-    let transition_counts = transition_counts(result, &failures, clock)?;
+    let transition_counts = transition_counts(result, clock, range_end)?;
     let mut warnings = result
         .warnings
         .iter()
@@ -244,7 +245,7 @@ fn entry(
         interpretations,
         transition_counts,
         count_limits: count_limits(rule_set),
-        transition_counts_scope: report::CountScope::FailuresOnly,
+        transition_counts_scope: report::CountScope::WholeVideo,
         window: result.window.map(window_size).transpose()?,
         photometric_model: photometric_model(result.photometric_model),
         evidence_notes: vec![report::EvidenceNote {
@@ -296,33 +297,30 @@ fn lenient_reading(lenient: Lenient) -> report::LenientReading {
     }
 }
 
-/// The count stretches of the flash and scene change failures. The core keeps the count only
-/// during a failure, where it is one more than the limit, so the stretches are the failures. The
-/// entry says so with its scope.
+/// Maps the measured whole-video timeline, including counts below the limit.
 fn transition_counts(
     result: &RuleSetResult,
-    failures: &[report::Failure],
     clock: Clock,
+    range_end: Option<Seconds>,
 ) -> Result<Vec<report::CountStretch>, MappingError> {
-    let stretches: Vec<Stretch> = result
-        .failures
+    result
+        .transition_counts
         .iter()
-        .zip(failures)
-        .map(|(found, mapped)| Stretch {
-            kind: mapped.kind,
-            start: found.start.timestamp,
-            end: found.end.timestamp,
-            count: found.transitions,
-        })
-        .collect();
-    split_overlaps(&stretches)
-        .into_iter()
         .map(|stretch| {
+            // The core's timestamp has frame-time-base precision. Clip at
+            // the exact requested end when it falls between ticks.
+            let end = clock.seconds(stretch.end)?;
+            let end = range_end.map_or(end, |limit| end.min(limit));
             Ok(report::CountStretch {
-                kind: stretch.kind,
+                kind: match stretch.kind {
+                    CountKind::Luminance => report::FailureKind::LuminanceFlash,
+                    CountKind::Red => report::FailureKind::RedFlash,
+                    CountKind::SceneChange => report::FailureKind::SceneChange,
+                },
                 start: clock.time(stretch.start)?,
-                end: clock.time(stretch.end)?,
+                end: report::Time::new(end.numerator(), end.denominator()),
                 count: stretch.count,
+                lower_bound: stretch.lower_bound,
             })
         })
         .collect()
@@ -370,108 +368,6 @@ fn count_limits(rule_set: &RuleSet) -> Vec<report::CountLimit> {
         )
     });
     luminance.into_iter().chain([red]).chain(scene).collect()
-}
-
-/// A stretch of the transition count, on the frame times of the core.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-struct Stretch {
-    kind: report::FailureKind,
-    start: Timestamp,
-    end: Timestamp,
-    count: u32,
-}
-
-/// The stretches with each overlap of two stretches of one kind cut out and given the higher
-/// count of the two, so that every kind has one count at a time. Every cut is a start or an end
-/// of a stretch, so no new time is made up. Two failures of one kind overlap under a relaxed
-/// tier, whose limits are separate failures that can hold at once. The timestamps share the time
-/// base of the first frame, which [`Clock::time`] checks afterwards.
-fn split_overlaps(stretches: &[Stretch]) -> Vec<Stretch> {
-    let mut kinds: Vec<report::FailureKind> =
-        stretches.iter().map(|stretch| stretch.kind).collect();
-    kinds.sort();
-    kinds.dedup();
-    kinds
-        .into_iter()
-        .flat_map(|kind| split_one_kind(stretches, kind))
-        .collect()
-}
-
-impl Stretch {
-    /// Whether the stretch covers all of `start` to `end`.
-    const fn covers(&self, start: Timestamp, end: Timestamp) -> bool {
-        self.start.pts <= start.pts && self.end.pts >= end.pts
-    }
-}
-
-/// The highest count of the stretches that cover all of `start` to `end`.
-fn highest_count(stretches: &[Stretch], start: Timestamp, end: Timestamp) -> Option<u32> {
-    stretches
-        .iter()
-        .filter(|stretch| stretch.covers(start, end))
-        .map(|stretch| stretch.count)
-        .max()
-}
-
-/// The stretches of `kind` cut at every start and end. Between two cuts a piece takes the
-/// highest count that covers it. A cut gets a piece of its own, a single frame, where a stretch
-/// there has a higher count than both pieces beside it, as a failure of one frame inside a longer
-/// one has.
-fn split_one_kind(stretches: &[Stretch], kind: report::FailureKind) -> Vec<Stretch> {
-    let of_kind: Vec<Stretch> = stretches
-        .iter()
-        .filter(|stretch| stretch.kind == kind)
-        .copied()
-        .collect();
-    let mut cuts: Vec<Timestamp> = of_kind
-        .iter()
-        .flat_map(|stretch| [stretch.start, stretch.end])
-        .collect();
-    cuts.sort_by_key(|cut| cut.pts);
-    cuts.dedup_by_key(|cut| cut.pts);
-    let between: Vec<Option<u32>> = cuts
-        .windows(2)
-        .map(|pair| highest_count(&of_kind, pair[0], pair[1]))
-        .collect();
-    let mut pieces: Vec<Stretch> = Vec::new();
-    for (index, &cut) in cuts.iter().enumerate() {
-        let before = index.checked_sub(1).and_then(|before| between[before]);
-        let after = between.get(index).copied().flatten();
-        if let Some(count) = highest_count(&of_kind, cut, cut)
-            && Some(count) > before.max(after)
-        {
-            pieces.push(Stretch {
-                kind,
-                start: cut,
-                end: cut,
-                count,
-            });
-        }
-        if let (Some(count), Some(&next)) = (after, cuts.get(index + 1)) {
-            push_piece(&mut pieces, kind, cut, next, count);
-        }
-    }
-    pieces
-}
-
-/// Adds the piece from `start` to `end`, or makes the piece before it longer when it ends there
-/// with the same count.
-fn push_piece(
-    pieces: &mut Vec<Stretch>,
-    kind: report::FailureKind,
-    start: Timestamp,
-    end: Timestamp,
-    count: u32,
-) {
-    match pieces.last_mut() {
-        Some(last) if last.count == count && last.end.pts == start.pts => last.end = end,
-        _ => pieces.push(Stretch {
-            kind,
-            start,
-            end,
-            count,
-        }),
-    }
 }
 
 /// A rule set's pattern failures, each with its still frame, and its pattern warnings.
@@ -600,6 +496,7 @@ impl Mapping<'_> {
         };
         let lenient = self.lenient(failure.lenient, failure.findings());
         Ok(report::Failure {
+            focus: failure.focus.map(placed_window).transpose()?,
             kind,
             clause: failure.clause.to_owned(),
             recommendation: false,
@@ -897,6 +794,7 @@ impl Mapping<'_> {
         let even_pixels = self.pixels(failure.even_pixels, failure.area_pixels)?;
         let lenient = self.lenient(failure.lenient, Findings::PATTERNS);
         Ok(report::Failure {
+            focus: None,
             kind,
             clause: failure.clause.to_owned(),
             recommendation: failure.recommendation,
@@ -1178,7 +1076,7 @@ mod tests {
     use psecheck_core::viewing_condition::ViewingCondition;
     use psecheck_report as report;
 
-    use super::{Clock, Stretch, count_limits, entries, offered_rule_sets, split_overlaps};
+    use super::{Clock, count_limits, entries, offered_rule_sets};
 
     /// The fields of the core's result and of the rule data the mapping reads, by the type that
     /// holds them, with what the mapping does with each. A field the core adds to one of these
@@ -1193,6 +1091,11 @@ mod tests {
         ),
         ("Analysis", "viewing_condition", "the viewing condition"),
         ("Analysis", "results", "one entry per rule set"),
+        ("CountStretch", "kind", "the counted kind"),
+        ("CountStretch", "start", "the stretch start"),
+        ("CountStretch", "end", "the exclusive stretch end"),
+        ("CountStretch", "count", "the measured count"),
+        ("CountStretch", "lower_bound", "count saturation"),
         (
             "RuleSetResult",
             "rule_set",
@@ -1208,6 +1111,11 @@ mod tests {
             "RuleSetResult",
             "failures",
             "the failures and the count stretches",
+        ),
+        (
+            "RuleSetResult",
+            "transition_counts",
+            "the measured count timeline",
         ),
         ("RuleSetResult", "warnings", "the warnings"),
         (
@@ -1256,6 +1164,11 @@ mod tests {
             "Failure",
             "window",
             "the window's place and the outline of the still frame",
+        ),
+        (
+            "Failure",
+            "focus",
+            "the display focus and the first-frame still outline",
         ),
         (
             "Failure",
@@ -1694,6 +1607,157 @@ mod tests {
         analysis_of_red_flashes(&offered_rule_sets())
     }
 
+    #[test]
+    fn count_queries_use_the_area_and_viewing_window_instead_of_a_pixel_maximum() {
+        use psecheck_core::analysis::CountKind;
+        use psecheck_core::rule_set::WCAG_2_3_1;
+        let narrow = analysis_of(&[ITU_R_BT1702_3, WCAG_2_3_1], 10, |frame, pixel| {
+            if pixel % 64 < 10 && frame % 2 == 1 {
+                [255; 3]
+            } else {
+                [0; 3]
+            }
+        });
+        assert_eq!(narrow.results[0].transition_counts, []);
+        let counts = &narrow.results[1].transition_counts;
+        assert_eq!(
+            counts
+                .iter()
+                .filter(|stretch| stretch.kind == CountKind::Luminance)
+                .map(|stretch| stretch.count)
+                .collect::<Vec<_>>(),
+            [1, 2, 3, 4, 5, 6, 7]
+        );
+
+        let mixed = analysis_of(&[ITU_R_BT1702_3], 10, |frame, pixel| {
+            if frame == 1 || (pixel % 64 < 10 && frame % 2 == 1) {
+                [255; 3]
+            } else {
+                [0; 3]
+            }
+        });
+        assert_eq!(
+            mixed.results[0]
+                .transition_counts
+                .iter()
+                .map(|stretch| stretch.count)
+                .collect::<Vec<_>>(),
+            [1, 2]
+        );
+    }
+
+    #[test]
+    fn scattered_saturated_pixels_do_not_saturate_the_window_count() {
+        use psecheck_core::rule_set::WCAG_2_3_1;
+        // The scattered pixels exceed a window's area threshold in total,
+        // but no window holds enough of them. Only the first two changes
+        // cover enough area; a per-pixel or whole-frame shortcut is wrong.
+        let analysis = analysis_of(&[ITU_R_BT1702_3, WCAG_2_3_1], 20, |frame, pixel| {
+            let scattered = pixel % 64 % 4 == 0 && pixel / 64 % 4 == 0;
+            if frame == 1 || (frame % 2 == 1 && scattered) {
+                [255; 3]
+            } else {
+                [0; 3]
+            }
+        });
+        for result in &analysis.results {
+            assert_eq!(
+                result
+                    .transition_counts
+                    .iter()
+                    .map(|stretch| stretch.count)
+                    .collect::<Vec<_>>(),
+                [1, 2]
+            );
+            assert!(
+                result
+                    .transition_counts
+                    .iter()
+                    .all(|stretch| !stretch.lower_bound)
+            );
+        }
+    }
+
+    #[test]
+    fn a_ten_transition_burst_keeps_nhk_exact_while_red_and_ordinary_counts_saturate() {
+        use psecheck_core::analysis::CountKind;
+        let analysis = analysis_of(&RULE_SETS, 40, |frame, _| {
+            if frame < 10 && frame % 2 == 1 {
+                [255, 0, 0]
+            } else {
+                [0; 3]
+            }
+        });
+        for result in &analysis.results {
+            for kind in [CountKind::Luminance, CountKind::Red] {
+                let counts: Vec<_> = result
+                    .transition_counts
+                    .iter()
+                    .filter(|stretch| stretch.kind == kind)
+                    .collect();
+                let nhk_luminance =
+                    result.rule_set.id == NHK_JBA_2020.id && kind == CountKind::Luminance;
+                let expected: &[u32] = if nhk_luminance {
+                    &[1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 9, 8, 7, 6, 5, 4, 3, 2, 1]
+                } else {
+                    &[1, 2, 3, 4, 5, 6, 7, 6, 5, 4, 3, 2, 1]
+                };
+                assert_eq!(
+                    counts
+                        .iter()
+                        .map(|stretch| stretch.count)
+                        .collect::<Vec<_>>(),
+                    expected,
+                    "{:?}, {kind:?}",
+                    result.rule_set.id
+                );
+                for stretch in counts {
+                    assert_eq!(stretch.lower_bound, !nhk_luminance && stretch.count == 7);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn public_counts_keep_red_and_scene_changes_separate_and_stop_at_the_last_frame() {
+        use psecheck_core::analysis::CountKind;
+        let red = analysis_of_red_flashes(&[NHK_JBA_2020]);
+        let counts = &red.results[0].transition_counts;
+        let red_counts: Vec<_> = counts
+            .iter()
+            .filter(|stretch| stretch.kind == CountKind::Red)
+            .collect();
+        assert_eq!(
+            red_counts
+                .iter()
+                .map(|stretch| stretch.count)
+                .collect::<Vec<_>>(),
+            [1, 2, 3, 4, 5, 6, 7]
+        );
+        assert!(red_counts.last().unwrap().lower_bound);
+        assert_eq!(red_counts.last().unwrap().end, timestamp(19));
+
+        let white = analysis_of(&[NHK_JBA_2020], 20, |frame, _| {
+            if frame % 2 == 0 { [0; 3] } else { [255; 3] }
+        });
+        let counts = &white.results[0].transition_counts;
+        for (kind, cap) in [(CountKind::Luminance, 11), (CountKind::SceneChange, 4)] {
+            let counts: Vec<_> = counts
+                .iter()
+                .filter(|stretch| stretch.kind == kind)
+                .collect();
+            assert_eq!(
+                counts
+                    .iter()
+                    .map(|stretch| stretch.count)
+                    .collect::<Vec<_>>(),
+                (1..=cap).collect::<Vec<_>>()
+            );
+            assert!(counts.last().unwrap().lower_bound);
+            assert_eq!(counts.last().unwrap().end, timestamp(19));
+        }
+    }
+
     fn analysis_of_red_flashes(rule_sets: &[RuleSet]) -> Analysis {
         analysis_of(rule_sets, 20, |frame, _| {
             if frame % 2 == 0 {
@@ -1849,7 +1913,7 @@ mod tests {
     #[test]
     fn every_failure_under_the_nhk_jba_guideline_names_its_limit() {
         let analysis = analysis_of_red_flashes(&[NHK_JBA_2020]);
-        let entries = entries(&analysis, clock(), &[]).expect("a report");
+        let entries = entries(&analysis, clock(), &[], None).expect("a report");
         let limits: Vec<(report::FailureKind, &report::Limit)> = entries[0]
             .result
             .failures
@@ -1880,7 +1944,7 @@ mod tests {
         // 20 frames per second the seventh change is at frame 14, and 8 changes lie from there
         // to frame 29.
         let analysis = analysis_of_lights_lit_in_turn(&[ITU_R_BT1702_3]);
-        let entries = entries(&analysis, clock(), &[]).expect("a report");
+        let entries = entries(&analysis, clock(), &[], None).expect("a report");
         let result = &entries[0].result;
         let [failure] = &result.failures[..] else {
             panic!("one failure expected, found {:?}", result.failures);
@@ -1907,7 +1971,7 @@ mod tests {
         // The whole frame of 2,304 pixels changes at every frame. Its seventh transition is at
         // frame 7, and 13 frames lie from there to frame 19.
         let analysis = analysis_of_red_flashes(&[ITU_R_BT1702_3]);
-        let entries = entries(&analysis, clock(), &[]).expect("a report");
+        let entries = entries(&analysis, clock(), &[], None).expect("a report");
         let result = &entries[0].result;
         let luminance = result
             .failures
@@ -1967,40 +2031,6 @@ mod tests {
     }
 
     #[test]
-    fn failures_of_one_kind_that_overlap_split_the_count_line() {
-        let stretch = |kind, start, end, count| Stretch {
-            kind,
-            start: timestamp(start),
-            end: timestamp(end),
-            count,
-        };
-        let luminance = report::FailureKind::LuminanceFlash;
-        let red = report::FailureKind::RedFlash;
-
-        assert_eq!(
-            split_overlaps(&[
-                stretch(luminance, 20, 60, 7),
-                stretch(luminance, 40, 50, 11),
-                stretch(luminance, 55, 55, 12),
-                stretch(red, 30, 45, 7),
-                stretch(luminance, 80, 80, 7),
-                stretch(luminance, 90, 100, 7),
-                stretch(luminance, 95, 100, 7),
-            ]),
-            [
-                stretch(luminance, 20, 40, 7),
-                stretch(luminance, 40, 50, 11),
-                stretch(luminance, 50, 55, 7),
-                stretch(luminance, 55, 55, 12),
-                stretch(luminance, 55, 60, 7),
-                stretch(luminance, 80, 80, 7),
-                stretch(luminance, 90, 100, 7),
-                stretch(red, 30, 45, 7),
-            ]
-        );
-    }
-
-    #[test]
     fn every_field_of_the_core_s_result_is_mapped_or_left_out() {
         let mut owners: Vec<&str> = FIELDS.iter().map(|&(owner, _, _)| owner).collect();
         owners.dedup();
@@ -2045,6 +2075,7 @@ mod tests {
             ],
         ),
         ("FlashKind", &["Luminance", "Red"]),
+        ("CountKind", &["Luminance", "Red", "SceneChange"]),
         (
             "Lenient",
             &[

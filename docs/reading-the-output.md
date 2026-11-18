@@ -328,8 +328,24 @@ area, the window or the pattern outlined.
 Both reports identify the input file by its name, its size and the SHA3-256 fingerprint of its
 bytes, never by its folder.
 
-The chart of the transition count shows the count only during the failures for now. Counts at or
-below the limit are not recorded, and the report says so. Where two failures of one kind overlap,
-as the limits of the NHK/JBA guideline's relaxed tier can, the chart shows the higher count. The
+The transition-count chart covers all reported frames, including passing frames. A flash count
+requires enough pixels in the rule's area or viewing window. Trace counts only transitions
+that passed its area-admission check. Counts are sampled at frame starts. The chart omits zero
+stretches and holds each count until the next frame. Without a stated video end it stops at the
+last frame's start. Counts at retained-history capacity are lower bounds, marked by
+`lower_bound` in JSON and "at least" for the highest count in HTML. Tiers and pacing rules
+also affect verdicts, so a count alone does not predict a failure. The
 NHK/JBA chart has a line for the count above which the relaxed tier applies, next to the limits
 that fail.
+
+## Trace display focus
+
+A Trace failure's JSON `focus` names a rectangle in source-frame pixels, with `x`, `y`,
+`width` and `height`. It is the scaled Trace window holding the most pixels over the count
+limit at the first reported failing frame. Equal counts choose the topmost, then leftmost
+position. The HTML still shows that frame and outlines this display focus.
+
+The focus is a viewing aid. Other failing pixels can lie outside it, and it stays fixed
+when the failure continues. The measured area and its whole-frame region remain unchanged.
+Other rule sets have `focus: null` and keep their existing outlines. For a time-range
+report, focus belongs to the first reported failing frame, not an earlier context frame.

@@ -201,6 +201,7 @@ pub fn itu() -> RuleSetResult {
         provisional: false,
         failures: vec![
             Failure {
+                focus: None,
                 kind: FailureKind::LuminanceFlash,
                 clause: "Annex 1, Guideline 1".to_owned(),
                 recommendation: false,
@@ -224,6 +225,7 @@ pub fn itu() -> RuleSetResult {
                 balanced_transitions: balanced(2_400_000, 1_464_000),
             },
             Failure {
+                focus: None,
                 kind: FailureKind::RedFlash,
                 clause: "Annex 1, Guideline 1".to_owned(),
                 recommendation: false,
@@ -255,12 +257,14 @@ pub fn itu() -> RuleSetResult {
                 start: time(37, 30),
                 end: time(105, 30),
                 count: 8,
+                lower_bound: false,
             },
             CountStretch {
                 kind: FailureKind::RedFlash,
                 start: time(150, 30),
                 end: time(180, 30),
                 count: 7,
+                lower_bound: false,
             },
         ],
         count_limits: broadcast_limits(),
@@ -285,6 +289,7 @@ pub fn wcag() -> RuleSetResult {
         verdict_under_lenient_readings: Verdict::Fail,
         provisional: false,
         failures: vec![Failure {
+            focus: None,
             kind: FailureKind::LuminanceFlash,
             clause: "Success Criterion 2.3.1, general flash threshold".to_owned(),
             recommendation: false,
@@ -320,6 +325,7 @@ pub fn wcag() -> RuleSetResult {
             start: time(37, 30),
             end: time(105, 30),
             count: 8,
+            lower_bound: false,
         }],
         count_limits: broadcast_limits(),
         transition_counts_scope: CountScope::FailuresOnly,
@@ -361,6 +367,7 @@ pub fn nhk() -> RuleSetResult {
             start: time(37, 30),
             end: time(105, 30),
             count: 8,
+            lower_bound: false,
         }],
         count_limits: nhk_limits(),
         transition_counts_scope: CountScope::WholeVideo,
@@ -396,6 +403,7 @@ pub fn nhk_limits() -> Vec<CountLimit> {
 /// A failure of the NHK/JBA guideline for luminance flashes over the whole frame.
 fn nhk_failure(limit: Limit, start: u64, end: u64, measurements: Vec<Measurement>) -> Failure {
     Failure {
+        focus: None,
         kind: FailureKind::LuminanceFlash,
         clause: "rule 1 (3)".to_owned(),
         recommendation: false,
@@ -426,6 +434,7 @@ pub fn nhk_failing() -> RuleSetResult {
         comparison: Comparison::MoreThan,
     };
     let scene_change = Failure {
+        focus: None,
         kind: FailureKind::SceneChange,
         clause: "rule 2".to_owned(),
         limit: Limit::SceneChanges,
@@ -515,6 +524,7 @@ pub fn iso() -> RuleSetResult {
             start: time(0, 1),
             end: time(6, 1),
             count: 4,
+            lower_bound: false,
         }],
         count_limits: broadcast_limits(),
         transition_counts_scope: CountScope::WholeVideo,
@@ -575,6 +585,7 @@ pub fn itu_pattern() -> RuleSetResult {
     };
     RuleSetResult {
         failures: vec![Failure {
+            focus: None,
             kind: FailureKind::StationaryPattern,
             clause: clause.to_owned(),
             recommendation: false,

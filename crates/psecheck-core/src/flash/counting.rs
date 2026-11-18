@@ -322,8 +322,10 @@ impl Counter {
             places: Vec::new(),
             last: Vec::new(),
             merged: false,
-            asked: places
-                .into_iter()
+            // Whole-video charts query below-limit counts too. Keep an
+            // empty-query shortcut for every retained place, without
+            // increasing the per-pixel ring capacity.
+            asked: (0..=highest)
                 .map(|place| AskedPlace { place, newest: 0 })
                 .collect(),
             newest_after_a_pause: 0,
@@ -467,7 +469,7 @@ impl Counter {
     ///
     /// # Panics
     ///
-    /// When `runs` is not one more than a limit the rings were made for.
+    /// When `runs` is zero or exceeds the retained ring capacity.
     fn asked_place(&self, runs: usize) -> AskedPlace {
         *self
             .asked
@@ -490,7 +492,7 @@ impl Counter {
     ///
     /// # Panics
     ///
-    /// When `runs` is not one more than a limit the rings were made for.
+    /// When `runs` is zero or exceeds the retained ring capacity.
     pub(crate) fn for_each_with_runs(
         &self,
         runs: usize,
@@ -542,7 +544,7 @@ impl Counter {
     ///
     /// # Panics
     ///
-    /// When `runs` is not one more than a limit the rings were made for.
+    /// When `runs` is zero or exceeds the retained ring capacity.
     pub(crate) fn with_runs(&self, runs: usize, window_from: FrameNumber) -> Option<WithRuns<'_>> {
         let asked = self.asked_place(runs);
         (asked.newest >= window_from).then(|| WithRuns {
@@ -557,7 +559,7 @@ impl Counter {
     ///
     /// # Panics
     ///
-    /// When `runs` is not one more than a limit the rings were made for.
+    /// When `runs` is zero or exceeds the retained ring capacity.
     pub(crate) fn flash_area(
         &self,
         runs: usize,

@@ -55,7 +55,7 @@ fn schema_version_in_the_schema_is_the_one_reports_carry() {
         schema["properties"]["schema_version"]["const"],
         psecheck_report::SCHEMA_VERSION
     );
-    assert_eq!(psecheck_report::SCHEMA_VERSION, "2.7");
+    assert_eq!(psecheck_report::SCHEMA_VERSION, "2.8");
 }
 
 #[test]
@@ -139,4 +139,35 @@ fn the_schema_check_finds_a_wrong_report() {
             "/viewing_condition: matches 0 of the alternatives, not exactly 1",
         ]
     );
+}
+
+#[test]
+fn display_focus_is_an_optional_rectangle() {
+    let schema: Value = serde_json::from_str(&psecheck_report::json_schema()).unwrap();
+    let report = Report::new(
+        "0.1.0",
+        input(),
+        video(),
+        default_viewing_condition(),
+        vec![],
+        vec![itu()],
+    )
+    .unwrap();
+    let mut json: Value = serde_json::from_str(&report.to_json()).unwrap();
+    for focus in [
+        Value::Null,
+        serde_json::json!({"x":111,"y":41,"width":41,"height":41}),
+    ] {
+        json["rule_sets"][0]["failures"][0]["focus"] = focus;
+        let mut errors = vec![];
+        check(&schema, &schema, &json, "", &mut errors);
+        assert!(errors.is_empty(), "{errors:?}");
+    }
+    json["rule_sets"][0]["failures"][0]
+        .as_object_mut()
+        .unwrap()
+        .remove("focus");
+    let mut errors = vec![];
+    check(&schema, &schema, &json, "", &mut errors);
+    assert!(errors.is_empty(), "{errors:?}");
 }

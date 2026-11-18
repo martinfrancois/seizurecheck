@@ -148,8 +148,9 @@ pub struct Failure {
     /// The last frame of the span.
     pub end: FrameTime,
     /// The transitions within one second that every pixel of the flash area
-    /// saw: one more than the limit allows. Counting stops there, because a
-    /// verdict needs no more. For scene changes, the runs of scene changes
+    /// saw: one more than the limit allows. This failure measurement is a
+    /// lower bound; the count timeline also records below-limit counts.
+    /// For scene changes, the runs of scene changes
     /// within one second, counted the same way.
     pub transitions: u32,
     /// The largest flash area of the span, in pixels. Where the area limit
@@ -172,6 +173,11 @@ pub struct Failure {
     /// clipped to the frame. `None` where the flash area is measured on the
     /// whole frame, and where the area limit applies to each transition.
     pub window: Option<Bounds>,
+    /// A display focus for a Trace failure at its first reported frame: the
+    /// window containing the most pixels over the transition-count limit,
+    /// with ties resolved in row order and its size clipped to the frame.
+    /// It changes no measured area or verdict. `None` for other rule sets.
+    pub focus: Option<Bounds>,
     /// How many of the transitions of the flash area are balanced, added up
     /// over the frames of the span. Under a relaxed tier the flash area is
     /// the pixels over the flash limit, for each limit of the tier. `None`
@@ -317,6 +323,78 @@ pub struct Warning {
     pub bounds: Bounds,
 }
 
+/// What a whole-video count measures.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CountKind {
+    /// Area-qualified luminance transitions.
+    Luminance,
+    /// Area-qualified red transitions.
+    Red,
+    /// Admitted scene changes.
+    SceneChange,
+}
+
+/// A nonzero count over consecutive analysed frames. The end is exclusive
+/// when later than the start. Equal endpoints record a sample without a
+/// known display duration, including a frame at a requested range's end.
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct CountStretch {
+    /// What was counted.
+    pub kind: CountKind,
+    /// The first frame with this count.
+    pub start: Timestamp,
+    /// The next frame's start, or the stated video end. Without a stated
+    /// end, the final stretch ends at the last frame's start. A time range
+    /// clips it to its end, rounded up to a frame-time-base tick.
+    pub end: Timestamp,
+    /// Runs in the trailing second supported by the required area.
+    pub count: u32,
+    /// The retained history is full, so the actual count is at least this value.
+    pub lower_bound: bool,
+}
+
+/// Consecutive counts of one kind, with zero stretches omitted.
+#[derive(Debug, Default)]
+struct Counts {
+    open: Option<CountStretch>,
+    closed: Vec<CountStretch>,
+}
+
+impl Counts {
+    fn track(&mut self, kind: CountKind, at: Timestamp, count: u32, cap: u32) {
+        if let Some(open) = &mut self.open {
+            open.end = at;
+            if open.count == count {
+                return;
+            }
+        }
+        self.closed.extend(self.open.take());
+        if count > 0 {
+            self.open = Some(CountStretch {
+                kind,
+                start: at,
+                end: at,
+                count,
+                lower_bound: count == cap,
+            });
+        }
+    }
+
+    fn finish(mut self, end: Option<i64>, range_end: Option<i64>) -> Vec<CountStretch> {
+        if let (Some(open), Some(end)) = (&mut self.open, end) {
+            open.end.pts = end;
+        }
+        self.closed.extend(self.open);
+        if let Some(end) = range_end {
+            for stretch in &mut self.closed {
+                stretch.end.pts = stretch.end.pts.min(end);
+            }
+        }
+        self.closed
+    }
+}
+
 /// The result of one rule set.
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[non_exhaustive]
@@ -338,6 +416,9 @@ pub struct RuleSetResult {
     /// comes first, then the limits of a relaxed tier in the order flashes,
     /// strength, duration, then red flashes, then scene changes.
     pub failures: Vec<Failure>,
+    /// Nonzero, area-qualified transition and scene-change counts throughout
+    /// the reported frames, including passing frames.
+    pub transition_counts: Vec<CountStretch>,
     /// The warnings of the flash check in the order they began. A warning
     /// never changes the verdict.
     pub warnings: Vec<Warning>,
@@ -1077,6 +1158,7 @@ impl Found {
             region_pixels,
             bounds: over.bounds,
             window: over.window,
+            focus: None,
             balanced_transitions: balanced,
             lenient,
         }
@@ -1200,6 +1282,7 @@ struct KindState {
     /// The index of the counting stage it reads.
     counting: usize,
     spans: Spans,
+    counts: Counts,
 }
 
 impl KindState {
@@ -1209,6 +1292,7 @@ impl KindState {
             clause,
             counting,
             spans: Spans::default(),
+            counts: Counts::default(),
         }
     }
 }
@@ -1630,6 +1714,7 @@ struct SceneState {
     rule: SceneChangeRule,
     changes: SceneChanges,
     spans: Spans,
+    counts: Counts,
     /// The most pixels of one scene change since the count last went over
     /// the limit, 0 while it is not over.
     largest: u64,
@@ -1715,6 +1800,16 @@ struct OverTheLimit {
 }
 
 impl RuleState {
+    /// Collects each kind's timeline in kind order, closing its final frame.
+    fn finish_counts(&mut self, end: Option<i64>, range_end: Option<i64>) -> Vec<CountStretch> {
+        self.kinds
+            .iter_mut()
+            .map(|state| &mut state.counts)
+            .chain(self.scene.iter_mut().map(|scene| &mut scene.counts))
+            .flat_map(|counts| core::mem::take(counts).finish(end, range_end))
+            .collect()
+    }
+
     /// Whether the rule set's result comes from this state once the video
     /// has ended: always, unless a level of light decides between it and the
     /// state with the other numbers.
@@ -2218,6 +2313,7 @@ impl Analyzer {
                 rule,
                 changes: SceneChanges::new(rule, rule.strength_for(numbers)),
                 spans: Spans::default(),
+                counts: Counts::default(),
                 largest: 0,
             }),
             pattern,
@@ -2861,6 +2957,17 @@ impl Analyzer {
                 newest.failure(found, pixels, whole_frame, lenient)
             };
             scene.spans.track(self.gate.pass(area.map(lenient)));
+            let count = if self.gate.reports(at) {
+                scene.changes.count(newest.window_from)
+            } else {
+                0
+            };
+            scene.counts.track(
+                CountKind::SceneChange,
+                at.timestamp,
+                count,
+                scene.rule.run_limit + 1,
+            );
         }
     }
 
@@ -2970,6 +3077,74 @@ impl Analyzer {
                         if counting_for[state.counting] != index {
                             continue;
                         }
+                        let count_kind = match state.kind {
+                            FlashKind::Luminance => CountKind::Luminance,
+                            FlashKind::Red => CountKind::Red,
+                        };
+                        let cap = if state.kind == FlashKind::Luminance {
+                            luminance_limits_asked(&rule.rule_set)[0] + 1
+                        } else {
+                            flash.transition_limit() + 1
+                        };
+                        let runs = runs_over(flash.transition_limit());
+                        let tiered = state.kind == FlashKind::Luminance && rule.tier.is_some();
+                        let over = if tiered {
+                            None
+                        } else {
+                            rule.measure(
+                                area,
+                                runs,
+                                &stage.counter,
+                                &arrival,
+                                self.frame,
+                                &mut self.scratch,
+                                &self.bands,
+                            )
+                        };
+                        // This qualification belongs to this rule, kind and
+                        // arrival, including its area limit and window. Reuse
+                        // it only at the run count the stage measured. NHK's
+                        // luminance cap is eleven, not the ordinary seven.
+                        let cap_known = !tiered && cap == stage.transition_limit + 1;
+                        let mut low = if cap_known && over.is_some() && gate.reports(arrival.at) {
+                            cap
+                        } else {
+                            0
+                        };
+                        let mut high = if cap_known && over.is_none() {
+                            cap - 1
+                        } else {
+                            cap
+                        };
+                        while gate.reports(arrival.at) && low < high {
+                            let middle = low + (high - low).div_ceil(2);
+                            let runs = usize::try_from(middle).expect("a count fits in usize");
+                            let area = stage.counter.flash_area_as_applied(
+                                runs,
+                                arrival.window_from,
+                                &self.bands,
+                            );
+                            if rule
+                                .measure(
+                                    area,
+                                    runs,
+                                    &stage.counter,
+                                    &arrival,
+                                    self.frame,
+                                    &mut self.scratch,
+                                    &self.bands,
+                                )
+                                .is_some()
+                            {
+                                low = middle;
+                            } else {
+                                high = middle - 1;
+                            }
+                        }
+                        rule.kinds[kind]
+                            .counts
+                            .track(count_kind, arrival.at.timestamp, low, cap);
+                        let state = &rule.kinds[kind];
                         if let (FlashKind::Luminance, Some(tier)) = (state.kind, &mut rule.tier) {
                             // A rule set with a tier admits every transition,
                             // so the frame is counted as it arrives: the
@@ -3009,9 +3184,9 @@ impl Analyzer {
                             transitions: flash.transition_limit() + 1,
                         };
                         let region_pixels = rule.region_pixels(frame_pixels);
-                        let runs = runs_over(flash.transition_limit());
-                        let failure = rule
-                            .measure(
+                        let failure = over.map(|over| {
+                            let lenient = rule.lenient_flash_failure(
+                                state.kind,
                                 area,
                                 runs,
                                 &stage.counter,
@@ -3019,21 +3194,31 @@ impl Analyzer {
                                 self.frame,
                                 &mut self.scratch,
                                 &self.bands,
-                            )
-                            .map(|over| {
-                                let lenient = rule.lenient_flash_failure(
-                                    state.kind,
-                                    area,
+                            );
+                            found.failure(arrival.at, over, region_pixels, balanced, lenient)
+                        });
+                        let mut failure = gate.pass(failure);
+                        // Focus belongs to the first reported frame, which the still shows.
+                        // Why: docs/adr/0253-trace-focus-shows-the-first-reported-failing-frame.md.
+                        if let Some(failure) = &mut failure
+                            && rule.rule_set.id == RuleSetId::Trace2024
+                            && rule.kinds[kind].spans.open.is_none()
+                            && let Some(window) = rule.window
+                        {
+                            let set = &mut self.scratch.set;
+                            set.fill(
+                                self.frame.width,
+                                self.frame.height,
+                                &self.bands,
+                                stage.counter.has_runs(
                                     runs,
-                                    &stage.counter,
-                                    &arrival,
-                                    self.frame,
-                                    &mut self.scratch,
-                                    &self.bands,
-                                );
-                                found.failure(arrival.at, over, region_pixels, balanced, lenient)
-                            });
-                        rule.kinds[kind].spans.track(gate.pass(failure));
+                                    arrival.window_from,
+                                    RunReadings::default(),
+                                ),
+                            );
+                            failure.focus = Some(set.densest_window(window.width, window.height).1);
+                        }
+                        rule.kinds[kind].spans.track(failure);
                     }
                 }
             }
@@ -3122,6 +3307,10 @@ impl Analyzer {
     }
 
     /// [`Self::finish_at`] with the end the video states, if it states one.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "finishes the shared stages once, then assembles each rule's findings and count timeline"
+    )]
     fn finish_with(mut self, stated: Option<Timestamp>) -> Result<Analysis, AnalysisError> {
         if self.frames == 0 {
             return Err(AnalysisError::NoFrames);
@@ -3156,7 +3345,13 @@ impl Analyzer {
         rules.sort_by_key(|rule| rule.selection);
         let results = rules
             .into_iter()
-            .map(|rule| {
+            .map(|mut rule| {
+                let transition_counts = rule.finish_counts(
+                    end,
+                    self.limits
+                        .and_then(|limits| limits.end_of_range())
+                        .map(|end| end.pts),
+                );
                 let stages = || {
                     rule.kinds
                         .iter()
@@ -3211,6 +3406,7 @@ impl Analyzer {
                         pattern.as_ref(),
                     ),
                     failures,
+                    transition_counts,
                     warnings,
                     pattern,
                     photometric_model: rule.photometric_model,

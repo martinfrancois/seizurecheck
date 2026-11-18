@@ -75,6 +75,23 @@ impl SceneChanges {
         Some(taking_part)
     }
 
+    /// The admitted scene-change count, saturated at one above its limit.
+    pub(crate) fn count(&self, window_from: FrameNumber) -> u32 {
+        (1..=self.rule.run_limit + 1)
+            .take_while(|&count| {
+                self.counter
+                    .flash_area_as_applied(
+                        usize::try_from(count).expect("a count fits in usize"),
+                        window_from,
+                        &whole_frame(),
+                    )
+                    .pixels
+                    > 0
+            })
+            .last()
+            .unwrap_or(0)
+    }
+
     /// Whether more runs of scene changes than the rule allows began among
     /// the frames from `window_from` on, the oldest frame inside the
     /// counting window.

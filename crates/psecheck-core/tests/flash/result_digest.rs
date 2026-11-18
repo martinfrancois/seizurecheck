@@ -447,3 +447,22 @@ fn the_results_on_the_trace_media_have_not_changed_without_a_new_analysis_versio
          version, and both are pinned here"
     );
 }
+
+/// Display focus is pinned separately so the existing verdict, area and span digests
+/// still demonstrate that adding it changed none of those results. See ADR 0253.
+#[test]
+fn trace_display_focus_has_its_own_digest() {
+    let mut digest = Sha3_256::new();
+    for (set, test, _, result) in results_for(RuleSetId::Trace2024) {
+        for failure in &result.failures {
+            digest.update(format!(
+                "{set}/{test}; {:?}; {}; {}; {:?}\n",
+                failure.kind, failure.clause, failure.start.frame, failure.focus
+            ));
+        }
+    }
+    assert_eq!(
+        hex(&digest.finalize()),
+        "fd2d5c9c0594d45f31be4cc608cb4709dc9ddcdf1d4be917dd13c12262a6ceb5"
+    );
+}

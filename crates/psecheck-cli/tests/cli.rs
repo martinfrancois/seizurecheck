@@ -936,3 +936,51 @@ fn same_length_flv_damage_leaves_no_json_report() {
         assert!(!json.exists());
     }
 }
+
+#[test]
+fn trace_focus_is_the_same_rectangle_in_json_and_the_first_frame_still() {
+    let directory = scratch("trace_focus_is_the_same_rectangle_in_json_and_the_first_frame_still");
+    let video = directory.join("focus.apng");
+    let dark = Picture::filled(192, 108, BLACK);
+    let bright = dark
+        .clone()
+        .with_rectangle((10, 10, 21, 21), WHITE)
+        .with_rectangle((130, 60, 22, 22), WHITE);
+    let frames: Vec<_> = (0..12)
+        .map(|frame| {
+            if frame >= 8 || (2..8).contains(&frame) && frame % 2 == 0 {
+                &bright
+            } else {
+                &dark
+            }
+        })
+        .collect();
+    write_apng(&video, 30, frames.into_iter());
+    let json = directory.join("report.json");
+    let html = directory.join("report.html");
+    let output = psecheck([
+        "--standard".as_ref(),
+        "trace-2024".as_ref(),
+        "--json".as_ref(),
+        json.as_os_str(),
+        "--html".as_ref(),
+        html.as_os_str(),
+        video.as_os_str(),
+    ]);
+    assert_eq!(output.status.code(), Some(1), "{}", stderr(&output));
+    let report: serde_json::Value = serde_json::from_slice(&std::fs::read(json).unwrap()).unwrap();
+    let failure = &report["rule_sets"][0]["failures"][0];
+    assert_eq!(
+        failure["focus"],
+        serde_json::json!({"x":111,"y":41,"width":41,"height":41})
+    );
+    assert_eq!(failure["area"]["region"]["type"], "whole_frame");
+    assert_eq!(failure["area"]["pixels"], 925);
+    let html = std::fs::read_to_string(html).unwrap();
+    assert!(
+        html.contains(
+            "<rect class=\"outline-outer\" x=\"111\" y=\"41\" width=\"41\" height=\"41\""
+        )
+    );
+    assert!(html.contains("display focus outlined"));
+}

@@ -28,6 +28,123 @@ fn flashing_video(directory: &Path) -> PathBuf {
     path
 }
 
+#[test]
+fn a_passing_video_reports_counts_rising_to_the_limit_then_falling() {
+    let directory = scratch("passing_counts_rise_and_fall");
+    let video = directory.join("six-transitions.apng");
+    let mut animation = Apng::create_playing(&video, 64, 36, 60, 30, 1);
+    for frame in 0..60 {
+        let colour = if (frame.min(18) / 3) % 2 == 0 {
+            BLACK
+        } else {
+            WHITE
+        };
+        animation.push(&Picture::filled(64, 36, colour));
+    }
+    animation.finish();
+    let output = psecheck([
+        "--standard".as_ref(),
+        "itu-r-bt1702-3".as_ref(),
+        "--to".as_ref(),
+        "2".as_ref(),
+        "--json".as_ref(),
+        "-".as_ref(),
+        video.as_os_str(),
+    ]);
+    assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
+    let report = json(&output);
+    let itu = rule_set(&report, "itu-r-bt1702-3");
+    let counts = itu["transition_counts"]
+        .as_array()
+        .expect("count stretches");
+    assert_eq!(
+        counts
+            .iter()
+            .map(|stretch| stretch["count"].as_u64().unwrap())
+            .collect::<Vec<_>>(),
+        [1, 2, 3, 4, 5, 6, 5, 4, 3, 2, 1]
+    );
+    assert_eq!(itu["transition_counts_scope"], "whole_video");
+    assert!(counts.iter().all(|stretch| stretch["lower_bound"] == false));
+    let starts: Vec<_> = counts
+        .iter()
+        .map(|stretch| stretch["start"]["seconds"].as_f64().unwrap())
+        .collect();
+    let ends: Vec<_> = counts
+        .iter()
+        .map(|stretch| stretch["end"]["seconds"].as_f64().unwrap())
+        .collect();
+    assert_eq!(
+        starts,
+        [0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 1.1, 1.2, 1.3, 1.4, 1.5]
+    );
+    assert_eq!(
+        ends,
+        [0.2, 0.3, 0.4, 0.5, 0.6, 1.1, 1.2, 1.3, 1.4, 1.5, 1.6]
+    );
+
+    let clipped = json(&psecheck([
+        "--from".as_ref(),
+        "0.3".as_ref(),
+        "--to".as_ref(),
+        "0.6".as_ref(),
+        "--json".as_ref(),
+        "-".as_ref(),
+        video.as_os_str(),
+    ]));
+    let counts = rule_set(&clipped, "itu-r-bt1702-3")["transition_counts"]
+        .as_array()
+        .expect("clipped counts");
+    assert_eq!(
+        counts
+            .iter()
+            .map(|stretch| stretch["count"].as_u64().unwrap())
+            .collect::<Vec<_>>(),
+        [3, 4, 5, 6]
+    );
+    assert_eq!(counts[0]["start"]["seconds"], 0.3);
+    assert_eq!(counts.last().unwrap()["end"]["numerator"], 18);
+    assert_eq!(counts.last().unwrap()["end"]["denominator"], 30);
+    let fractional = psecheck([
+        "--from".as_ref(),
+        "0.3".as_ref(),
+        "--to".as_ref(),
+        "0.61".as_ref(),
+        "--json".as_ref(),
+        "-".as_ref(),
+        video.as_os_str(),
+    ]);
+    // NHK scene changes fail; the ITU-R result remains a pass.
+    assert_eq!(fractional.status.code(), Some(1), "{}", stderr(&fractional));
+    let fractional = json(&fractional);
+    assert_eq!(rule_set(&fractional, "itu-r-bt1702-3")["verdict"], "pass");
+    let counts = rule_set(&fractional, "itu-r-bt1702-3")["transition_counts"]
+        .as_array()
+        .unwrap();
+    assert_eq!(counts.last().unwrap()["end"]["seconds"], 0.61);
+}
+
+#[test]
+fn isolated_pixel_transitions_do_not_make_an_area_qualified_count() {
+    let directory = scratch("isolated_pixel_counts");
+    let video = directory.join("one-pixel.apng");
+    let dark = Picture::filled(64, 36, BLACK);
+    let light = dark.clone().with_rectangle((20, 10, 1, 1), WHITE);
+    let frames = alternating(&dark, &light, 20);
+    write_apng(&video, 20, frames.iter());
+    let output = psecheck(["--json".as_ref(), "-".as_ref(), video.as_os_str()]);
+    assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
+    let report = json(&output);
+    for entry in report["rule_sets"].as_array().expect("rule sets") {
+        assert_eq!(
+            entry["transition_counts"],
+            serde_json::json!([]),
+            "{}",
+            entry["id"]
+        );
+    }
+}
+
 fn schema_errors(report: &Value) -> Vec<String> {
     let schema: Value =
         serde_json::from_str(&psecheck_report::json_schema()).expect("the schema is JSON");
@@ -46,7 +163,7 @@ fn json_to_standard_output_replaces_the_summary() {
     assert_eq!(output.status.code(), Some(1), "{}", stderr(&output));
     assert_eq!(stderr(&output), "");
     let report = json(&output);
-    assert_eq!(report["schema_version"], "2.7");
+    assert_eq!(report["schema_version"], "2.8");
     assert_eq!(schema_errors(&report), Vec::<String>::new());
     assert_eq!(report["video"]["width"], 64);
     assert_eq!(report["video"]["height"], 36);
@@ -200,7 +317,7 @@ fn a_failure_carries_its_measurements_area_and_the_lower_bound() {
     assert_eq!(itu["verdict"], "fail");
     assert_eq!(itu["provisional"], false);
     assert_eq!(itu["window"], Value::Null);
-    assert_eq!(itu["transition_counts_scope"], "failures_only");
+    assert_eq!(itu["transition_counts_scope"], "whole_video");
     assert_eq!(
         itu["count_limits"],
         serde_json::json!([
@@ -232,11 +349,22 @@ fn a_failure_carries_its_measurements_area_and_the_lower_bound() {
     assert_eq!(failure["area"]["comparison"], "more_than");
     assert_eq!(failure["rests_on_interpretation"], false);
     let stretches = itu["transition_counts"].as_array().expect("a list");
-    assert_eq!(stretches.len(), 1);
-    assert_eq!(stretches[0]["kind"], "luminance_flash");
-    assert_eq!(stretches[0]["count"], 7);
-    assert_eq!(stretches[0]["start"], failure["start"]);
-    assert_eq!(stretches[0]["end"], failure["end"]);
+    assert_eq!(
+        stretches
+            .iter()
+            .map(|stretch| stretch["count"].as_u64().unwrap())
+            .collect::<Vec<_>>(),
+        [1, 2, 3, 4, 5, 6, 7]
+    );
+    let capped = stretches.last().expect("a saturated count");
+    assert_eq!(capped["kind"], "luminance_flash");
+    assert_eq!(capped["lower_bound"], true);
+    assert_eq!(capped["start"], failure["start"]);
+    assert!(
+        stretches[..6]
+            .iter()
+            .all(|stretch| stretch["lower_bound"] == false)
+    );
 
     let trace = rule_set(&report, "trace-2024");
     assert_eq!(trace["kind"], "proposal");

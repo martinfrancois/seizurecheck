@@ -83,6 +83,12 @@ after one second.
 _Avoid_: Sliding window, lookback (the time within which a transition reaches the critical
 difference), Window (a rectangle of the frame)
 
+**Reported transition count**:
+The largest run count supported by enough pixels in the rule set's required area or viewing
+window, at each reported frame. For per-transition area admission, the transitions have already
+passed admission. A count at retained-history capacity is a lower bound. Counts alone do not
+replace the tier, strength, duration or pacing rules that decide a verdict.
+
 **Flash**:
 A pair of opposing transitions: an increase followed by a decrease, or a decrease followed by an
 increase.
@@ -281,6 +287,11 @@ area as a part of the viewer's vision, and when it looks for regular patterns. I
 a display of 1920 by 1080 CSS pixels that the video fills as far as its shape allows, or a stated
 one: the screen's width and height and the viewing distance in millimetres.
 _Avoid_: Display profile, screen setup
+
+**Display focus**:
+A rectangle used to direct the reader of a Trace failure report to the window holding the
+most pixels over the count limit at its first reported frame. It is a viewing aid, not the
+measured region or the bounds of every failing pixel in the span.
 
 **Window**:
 A rectangle of the frame that stands for a 10 degree field of the viewer's vision under the

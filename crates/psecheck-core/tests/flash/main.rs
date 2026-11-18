@@ -16,6 +16,7 @@ mod count;
 mod extended;
 mod fast_flashes;
 mod fine_patterns;
+mod focus;
 mod frame_rates;
 mod generated_digest;
 mod hdr;

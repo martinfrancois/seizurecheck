@@ -33,7 +33,7 @@ pub struct Still {
     pub time: Time,
     /// The frame's pixels.
     pub image: StillImage,
-    /// The flash area to outline, in the still's own pixels: a caller that scales the frame
+    /// The failure's display focus or flash area, in the still's own pixels: a caller that scales the frame
     /// scales the outline with it.
     pub outline: Option<Window>,
 }

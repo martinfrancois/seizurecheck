@@ -13,7 +13,7 @@ use crate::ReportError;
 /// The version of the JSON report's schema, `MAJOR.MINOR`. A breaking change raises the major
 /// number and an addition the minor number; the rule is in
 /// `docs/adr/0060-json-report-is-a-versioned-contract-with-a-generated-schema.md`.
-pub const SCHEMA_VERSION: &str = "2.7";
+pub const SCHEMA_VERSION: &str = "2.8";
 
 /// The page that lists every known case a pass does not cover, as a path from the repository
 /// root. Every report points to it next to what psecheck does not check. Why:
@@ -695,6 +695,10 @@ pub struct Failure {
     pub measurements: Vec<Measurement>,
     /// The flash area, or the pattern's area, at the failure's peak.
     pub area: Area,
+    /// A display window around the densest place of pixels over the count at this
+    /// Trace failure's first frame. This is a viewing aid, not the measured region
+    /// or the bounds of the entire failure. Null for other rule sets. Added in schema 2.8.
+    pub focus: Option<Window>,
     /// Identifiers of the interpretations this failure relied on besides those its rule set
     /// relies on for every failure.
     pub interpretations: Vec<String>,
@@ -1177,6 +1181,9 @@ pub struct CountStretch {
     pub end: Time,
     /// The count during the stretch.
     pub count: u32,
+    /// Whether the actual count is at least this value because retained history
+    /// saturated. Added in schema version 2.8.
+    pub lower_bound: bool,
 }
 
 /// A count limit of a rule set, for one kind of count.

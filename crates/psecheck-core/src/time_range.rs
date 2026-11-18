@@ -354,8 +354,16 @@ impl Limits {
     /// frames read. `None` for a range without an end, before the first
     /// frame, or when the end can't be written in 64 bits.
     pub(crate) fn end_of_margin(&self) -> Option<Timestamp> {
+        self.timestamp_at(self.range.to?.checked_add(self.margins.after)?)
+    }
+
+    /// The reported range's end, rounded up to a tick of the frame time base.
+    pub(crate) fn end_of_range(&self) -> Option<Timestamp> {
+        self.timestamp_at(self.range.to?)
+    }
+
+    fn timestamp_at(&self, end: Seconds) -> Option<Timestamp> {
         let first = self.first?;
-        let end = self.range.to?.checked_add(self.margins.after)?;
         let time_base = first.time_base;
         // The end is n / d seconds, which is n * den / (d * num) ticks of num / den seconds.
         let numerator = u128::from(end.numerator) * u128::from(time_base.denominator());

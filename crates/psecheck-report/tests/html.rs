@@ -401,6 +401,28 @@ fn refuses_an_outline_outside_the_still() {
 }
 
 #[test]
+fn a_saturated_chart_highest_count_says_at_least() {
+    let mut rule_set = itu();
+    rule_set.transition_counts_scope = psecheck_report::CountScope::WholeVideo;
+    for stretch in &mut rule_set.transition_counts {
+        stretch.lower_bound = stretch.kind == FailureKind::RedFlash;
+    }
+    let html = Report::new(
+        "0.1.0",
+        input(),
+        video(),
+        default_viewing_condition(),
+        Vec::new(),
+        vec![rule_set],
+    )
+    .expect("consistent")
+    .to_html(&[])
+    .expect("no stills");
+    assert!(html.contains("Highest count: at least 8 transitions"));
+    assert!(html.contains("Counts at the retained-history limit are lower bounds"));
+}
+
+#[test]
 fn steps_between_touching_stretches_without_dropping_to_zero() {
     let mut rule_set = itu();
     // Given out of order, and touching at 3 s written two ways.
@@ -410,12 +432,14 @@ fn steps_between_touching_stretches_without_dropping_to_zero() {
             start: time(6, 2),
             end: time(4, 1),
             count: 5,
+            lower_bound: false,
         },
         CountStretch {
             kind: FailureKind::LuminanceFlash,
             start: time(2, 1),
             end: time(3, 1),
             count: 4,
+            lower_bound: false,
         },
     ];
     let html = Report::new(
@@ -564,7 +588,7 @@ fn shows_the_versions_and_the_fingerprint() {
     let html = html();
 
     assert!(html.contains("psecheck 0.1.0"));
-    assert!(html.contains("JSON schema version 2.7"));
+    assert!(html.contains("JSON schema version 2.8"));
     assert!(html.contains("analysis version 3"));
     assert!(html.contains("000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f"));
     assert!(html.contains("1,048,576 bytes"));

@@ -503,6 +503,7 @@ fn reports_extended_flashing_as_a_warning_beside_a_pass() {
         start: time(1, 1),
         end: time(2, 1),
         count: 4,
+        lower_bound: false,
     }];
     let report = Report::new(
         "0.1.0",
@@ -542,7 +543,8 @@ fn reports_extended_flashing_as_a_warning_beside_a_pass() {
             "kind": "luminance_flash",
             "start": { "seconds": 1, "numerator": 1, "denominator": 1 },
             "end": { "seconds": 2, "numerator": 2, "denominator": 1 },
-            "count": 4
+            "count": 4,
+            "lower_bound": false
         }])
     );
 }
@@ -621,18 +623,21 @@ fn refuses_overlapping_stretches_of_one_kind() {
             start: time(2, 1),
             end: time(4, 1),
             count: 7,
+            lower_bound: false,
         },
         CountStretch {
             kind: FailureKind::RedFlash,
             start: time(2, 1),
             end: time(4, 1),
             count: 3,
+            lower_bound: false,
         },
         CountStretch {
             kind: FailureKind::LuminanceFlash,
             start: time(1, 1),
             end: time(5, 2),
             count: 4,
+            lower_bound: false,
         },
     ];
 
@@ -927,7 +932,7 @@ fn a_window_past_the_edge_of_the_frame_keeps_the_whole_window_as_its_region() {
 fn a_report_of_the_whole_file_has_no_time_range() {
     let value = json_value(&example());
 
-    assert_eq!(value["schema_version"], "2.7");
+    assert_eq!(value["schema_version"], "2.8");
     assert!(value["time_range"].is_null());
     assert_eq!(value["video"]["duration"]["seconds"], 10);
 }

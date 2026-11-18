@@ -47,6 +47,12 @@ failure that may come from motion, for example, carries a note in the report. Se
 
 ## Readings that can pass what another reading fails
 
+WCAG red detection still requires exactly one saturated-red endpoint, uses entering or leaving
+red as direction, and retains the borrowed 66 ms limit. A duration-independent colour-path
+reading has not been evaluated. A pass does not establish that this alternative would pass.
+[ADR 0252](adr/0252-report-the-retained-wcag-red-trajectory-limits.md) records the endpoint-selection
+problem and the remaining work under [issue 181](https://github.com/martinfrancois/psecheck/issues/181).
+
 Where a text leaves a choice, psecheck applies one reading, and each verdict lists the
 interpretations it relies on. Each row here is a reading under which a video can pass that another
 reading fails, one that the text allows or a record weighed. The code classes seven of them as an
