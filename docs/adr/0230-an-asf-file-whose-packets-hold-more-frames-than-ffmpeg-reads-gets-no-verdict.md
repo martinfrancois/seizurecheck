@@ -8,6 +8,8 @@ informed: [martinfrancois, Future maintainers and coding agents working on this 
 
 # An ASF file whose packets hold more frames than FFmpeg reads gets no verdict
 
+Narrowed by [ADR 0243](0243-count-coded-pictures-in-asf-media-objects.md), which counts supported coded-picture layouts of the four excluded codecs.
+
 ## Context and Problem Statement
 
 GStreamer 1.28.3's `asfmux` wrote an ASF file of 50 WMV2 frames, and FFmpeg's ASF reader handed

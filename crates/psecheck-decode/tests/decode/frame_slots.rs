@@ -53,7 +53,7 @@ fn frames_that_step_by_other_lengths_name_no_empty_slot() {
 }
 
 #[test]
-fn only_the_fixtures_that_lack_frames_have_empty_slots() {
+fn only_the_fixtures_with_gaps_in_frame_times_have_empty_slots() {
     let found: Vec<(String, u64)> = fixture_names()
         .into_iter()
         .filter_map(|name| {
@@ -64,6 +64,10 @@ fn only_the_fixtures_that_lack_frames_have_empty_slots() {
     assert_eq!(
         found,
         [
+            // FFmpeg's MPEG-2 timing in ASF leaves an extra period after the first picture.
+            ("asf-mpeg2-header-object.asf".to_owned(), 1),
+            ("asf-mpeg2-split-objects.asf".to_owned(), 1),
+            ("asf-mpeg2.asf".to_owned(), 1),
             // Cut at both ends, and no packet holds the frame at 136,800 ticks.
             ("cut-at-both-ends.ts".to_owned(), 1),
             ("h264-missing-frame.mkv".to_owned(), 1),

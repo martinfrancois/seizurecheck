@@ -3,9 +3,11 @@
 //! FFmpeg's ASF reader (`libavformat/asfdec_f.c`) takes the padding a data packet states as part
 //! of the packet length it states. GStreamer's `asfmux` writes a packet length without the
 //! padding, so FFmpeg reads less of a short packet than it holds and leaves out the frames in the
-//! rest, without logging anything. The data packets show how many frames the file holds: each
-//! media object of the video stream is one frame, and FFmpeg hands on one packet for each, for
-//! the codecs it does not parse. Where FFmpeg hands on fewer, the file gets no verdict. Why:
+//! rest, without logging anything. For codecs FFmpeg does not parse, each media object is a
+//! frame. For H.264, HEVC and MPEG video, count picture starts in complete objects instead,
+//! because a header-only object is not a frame. Where FFmpeg hands on fewer, there is no verdict.
+//! The bounded coded-picture reading is in
+//! `docs/adr/0243-count-coded-pictures-in-asf-media-objects.md`. The original object count is in
 //! `docs/adr/0230-an-asf-file-whose-packets-hold-more-frames-than-ffmpeg-reads-gets-no-verdict.md`.
 
 use std::fs::File;
@@ -13,6 +15,7 @@ use std::io::{self, BufReader, Read, Seek, SeekFrom};
 use std::path::Path;
 
 use crate::file_bytes::{bytes_at, le32, le64};
+use crate::h264::{Bits, split_at_start_codes, units};
 
 /// FFmpeg's name for the ASF container.
 pub(crate) const NAME: &str = "asf";
@@ -167,25 +170,40 @@ impl Properties {
     }
 }
 
-/// How many media objects of the ASF stream numbered `stream` end in the whole data packets of
-/// the file at `path`, which FFmpeg read as `container`. FFmpeg's ASF reader numbers each stream
-/// as the file does, and hands on no object whose end it has not read, as in a file cut short.
+/// How many pictures of ASF stream `stream` end in whole data packets at `path`. Parsed codecs
+/// count picture starts in complete objects; other codecs count objects. FFmpeg numbers streams
+/// as the file does and hands on no object whose end it has not read, as in a file cut short.
 /// `None` where the file is not an ASF file with packets of one size, or a packet is laid out in
 /// a way this reading does not follow.
-pub(crate) fn held_frames(path: &Path, container: &str, stream: i32) -> Option<u64> {
+pub(crate) fn held_frames(
+    path: &Path,
+    container: &str,
+    stream: i32,
+    codec: Option<PictureCodec>,
+) -> Option<u64> {
     if container != NAME {
         return None;
     }
     let stream = u8::try_from(stream).ok()?;
     let file = File::open(path).ok()?;
     let length = file.metadata().ok()?.len();
-    count(&mut BufReader::new(file), length, stream)
+    count_pictures(&mut BufReader::new(file), length, stream, codec)
         .ok()
         .flatten()
 }
 
 /// The count of [`held_frames`] in a file of `length` bytes.
+#[cfg(test)]
 fn count<R: Read + Seek>(file: &mut R, length: u64, stream: u8) -> io::Result<Option<u64>> {
+    count_pictures(file, length, stream, None)
+}
+
+fn count_pictures<R: Read + Seek>(
+    file: &mut R,
+    length: u64,
+    stream: u8,
+    codec: Option<PictureCodec>,
+) -> io::Result<Option<u64>> {
     let Some(properties) = properties(file)? else {
         return Ok(None);
     };
@@ -195,19 +213,32 @@ fn count<R: Read + Seek>(file: &mut R, length: u64, stream: u8) -> io::Result<Op
     let Ok(size) = usize::try_from(packets.size) else {
         return Ok(None);
     };
-    // One packet at a time, so that a long file takes no more memory than a short one.
+    if size > MOST_OBJECT_BYTES {
+        return Ok(None);
+    }
+    let mut pictures = ObjectPictures::new(codec);
+    // One packet and one object at a time, with a fixed allocation bound.
     let mut packet = vec![0; size];
     let mut objects = 0;
     let mut started = false;
     file.seek(SeekFrom::Start(packets.first))?;
     for _ in 0..packets.whole {
         file.read_exact(&mut packet)?;
-        let Some(in_packet) = objects_in(&packet, stream, &mut started) else {
+        let Some(in_packet) = visit_objects(
+            &packet,
+            stream,
+            &mut started,
+            &mut |number, offset, size, data| pictures.fragment(number, offset, size, data),
+        ) else {
             return Ok(None);
         };
         objects += in_packet;
     }
-    Ok(Some(objects))
+    Ok(Some(if codec.is_some() {
+        pictures.count
+    } else {
+        objects
+    }))
 }
 
 /// The flag of the first byte of a data packet that says error correction data comes first, and
@@ -284,7 +315,17 @@ const OBJECT_SIZE_BYTES: u64 = 4;
 /// that does not start an object where none is under way (`asf_parse_packet`), so the end of an
 /// object whose start the file does not hold, as in a recording that starts in a frame, does
 /// not count.
+#[cfg(test)]
 fn objects_in(packet: &[u8], stream: u8, started: &mut bool) -> Option<u64> {
+    visit_objects(packet, stream, started, &mut |_, _, _, _| Some(()))
+}
+
+fn visit_objects(
+    packet: &[u8],
+    stream: u8,
+    started: &mut bool,
+    visit: &mut impl FnMut(u64, u64, u64, &[u8]) -> Option<()>,
+) -> Option<u64> {
     let mut fields = Fields { packet, at: 0 };
     let mut flags = fields.byte()?;
     if flags & ERROR_CORRECTION_PRESENT != 0 {
@@ -308,8 +349,7 @@ fn objects_in(packet: &[u8], stream: u8, started: &mut bool) -> Option<u64> {
     let mut objects = 0;
     for _ in 0..payloads {
         let number = fields.byte()? & STREAM_NUMBER;
-        // The media object number.
-        fields.sized(properties >> 4)?;
+        let object_number = fields.sized(properties >> 4)?;
         let offset = fields.sized(properties >> 2)?;
         let replicated = fields.sized(properties)?;
         let object_size = if replicated == COMPRESSED {
@@ -331,6 +371,8 @@ fn objects_in(packet: &[u8], stream: u8, started: &mut bool) -> Option<u64> {
         };
         match object_size {
             Some(size) if number == stream => {
+                let end = fields.at.checked_add(usize::try_from(length).ok()?)?;
+                visit(object_number, offset, size, packet.get(fields.at..end)?)?;
                 *started |= offset == 0;
                 if *started && offset + length == size {
                     objects += 1;
@@ -338,7 +380,14 @@ fn objects_in(packet: &[u8], stream: u8, started: &mut bool) -> Option<u64> {
                 }
             }
             Some(_) => {}
-            None => objects += compressed_objects(&fields, length)? * u64::from(number == stream),
+            None => {
+                objects += compressed_objects(&fields, length, &mut |data| {
+                    if number == stream {
+                        visit(object_number, 0, u64::try_from(data.len()).ok()?, data)?;
+                    }
+                    Some(())
+                })? * u64::from(number == stream);
+            }
         }
         fields.skip(length)?;
     }
@@ -360,7 +409,11 @@ fn single_length(packet_size: u64, packet_length: u64, padding: u64, at: usize) 
 
 /// How many objects the compressed payload of `length` bytes at the place of `fields` holds, each
 /// after a byte of its size.
-fn compressed_objects(fields: &Fields<'_>, length: u64) -> Option<u64> {
+fn compressed_objects(
+    fields: &Fields<'_>,
+    length: u64,
+    visit: &mut impl FnMut(&[u8]) -> Option<()>,
+) -> Option<u64> {
     let end = fields.at.checked_add(usize::try_from(length).ok()?)?;
     let mut sub_payloads = Fields {
         packet: fields.packet.get(fields.at..end)?,
@@ -369,10 +422,145 @@ fn compressed_objects(fields: &Fields<'_>, length: u64) -> Option<u64> {
     let mut count = 0;
     while sub_payloads.at < sub_payloads.packet.len() {
         let size = sub_payloads.byte()?;
+        let start = sub_payloads.at;
         sub_payloads.skip(u64::from(size))?;
+        visit(&sub_payloads.packet[start..sub_payloads.at])?;
         count += 1;
     }
     Some(count)
+}
+
+/// The independent picture count and the same count in packets FFmpeg hands on.
+pub(crate) struct Frames {
+    held: u64,
+    read: Option<u64>,
+    codec: Option<PictureCodec>,
+}
+
+impl Frames {
+    pub(crate) fn new(held: u64, codec: Option<PictureCodec>) -> Self {
+        Self {
+            held,
+            read: Some(0),
+            codec,
+        }
+    }
+
+    pub(crate) fn packet(&mut self, data: &[u8]) {
+        self.read = self.read.and_then(|read| {
+            read.checked_add(self.codec.map_or(Some(1), |codec| codec.pictures(data))?)
+        });
+    }
+
+    pub(crate) fn missing(&self, packets: u64) -> Option<(u64, u64)> {
+        let read = if self.codec.is_some() {
+            self.read?
+        } else {
+            packets
+        };
+        (read < self.held).then_some((self.held, read))
+    }
+}
+
+/// Codecs for which an ASF media object need not contain a picture.
+#[derive(Clone, Copy)]
+pub(crate) enum PictureCodec {
+    H264,
+    Hevc,
+    Mpeg4,
+    Mpeg2,
+}
+
+/// Bound both allocations even when a damaged file states an enormous packet or object.
+/// Larger objects keep the documented no-count fallback. Why:
+/// `docs/adr/0243-count-coded-pictures-in-asf-media-objects.md`.
+const MOST_OBJECT_BYTES: usize = 16 * 1024 * 1024;
+
+struct ObjectPictures {
+    codec: Option<PictureCodec>,
+    number: Option<u64>,
+    size: u64,
+    data: Vec<u8>,
+    count: u64,
+}
+
+impl ObjectPictures {
+    fn new(codec: Option<PictureCodec>) -> Self {
+        Self {
+            codec,
+            number: None,
+            size: 0,
+            data: Vec::new(),
+            count: 0,
+        }
+    }
+
+    fn fragment(&mut self, number: u64, offset: u64, size: u64, data: &[u8]) -> Option<()> {
+        let Some(codec) = self.codec else {
+            return Some(());
+        };
+        let size_usize = usize::try_from(size).ok()?;
+        if size_usize > MOST_OBJECT_BYTES {
+            return None;
+        }
+        if offset == 0 {
+            self.number = Some(number);
+            self.size = size;
+            self.data.clear();
+        }
+        // A recording may start inside an object, whose missing beginning cannot be counted.
+        let Some(started) = self.number else {
+            return Some(());
+        };
+        if started != number
+            || self.size != size
+            || offset != u64::try_from(self.data.len()).ok()?
+        {
+            return None;
+        }
+        let end = self.data.len().checked_add(data.len())?;
+        if end > size_usize {
+            return None;
+        }
+        self.data.extend_from_slice(data);
+        if end == size_usize {
+            self.count = self.count.checked_add(codec.pictures(&self.data)?)?;
+            self.number = None;
+            self.data.clear();
+        }
+        Some(())
+    }
+}
+
+impl PictureCodec {
+    /// Count a picture start, not each slice. Objects with more than one first slice are outside
+    /// this count: those starts can be separate pictures or redundant representations of one.
+    fn pictures(self, data: &[u8]) -> Option<u64> {
+        let mut pictures = 0;
+        for unit in units(data, split_at_start_codes) {
+            let &header = unit.first()?;
+            let starts = match self {
+                Self::H264 => match header & 0x1f {
+                    1 | 5 => Bits::new(unit.get(1..)?).unsigned()? == 0,
+                    // Partitioned, auxiliary and extension slices need another reading.
+                    2..=4 | 19..=21 => return None,
+                    _ => false,
+                },
+                Self::Hevc => {
+                    let &second = unit.get(1)?;
+                    // Only the base layer; another layer can repeat the same picture.
+                    if header & 1 != 0 || second & 0xf8 != 0 {
+                        return None;
+                    }
+                    header >> 1 & 0x3f <= 31 && unit.get(2)? & 0x80 != 0
+                }
+                Self::Mpeg4 => header == 0xb6,
+                Self::Mpeg2 => header == 0x00,
+            };
+            pictures += u64::from(starts);
+        }
+        (pictures <= 1).then_some(pictures)
+    }
 }
 
 #[cfg(test)]

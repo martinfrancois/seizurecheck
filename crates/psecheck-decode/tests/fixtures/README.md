@@ -294,6 +294,21 @@ three steps:
    `container-crop-around-a-flash.mp4` is that file copied to MP4 by the ffmpeg program, which
    writes the crop as a clean aperture box.
 
+## ASF coded-picture completeness
+
+The `asf-h264`, `asf-hevc`, `asf-mpeg4` and `asf-mpeg2` fixtures each hold 50 black frames,
+made with the same pinned encoder as the other fixtures. Their `overstated-padding` copies
+add 1,200 to the last data packet's padding field, located from the ASF header. All payload
+bytes stay intact. FFmpeg 9.0.2 reads 15, 15, 7 and 28 pictures respectively without an error;
+the independent count requires 50 and refuses the file. The decoder yields 27 MPEG-2 frames
+before the error because its last picture awaits flushing.
+
+Their `split-objects` controls use 200-byte data packets. Their `header-object` controls insert
+an object before the first picture, holding an H.264 or HEVC access-unit delimiter, MPEG-4
+user data or MPEG-2 zero stuffing. Each still yields 50 frames. The `multiple-slices` controls
+hold three pictures with two slices each. `asf-h264-after-audio.asf` puts audio before the
+selected video stream, which still yields 50 frames. All pixels and audio are generated.
+
 ## What the tests do with them
 
 - The lossless files are compared sample for sample with the frames `psecheck-testgen` and the

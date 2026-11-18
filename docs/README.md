@@ -400,13 +400,16 @@ Platform, language and decoding:
   it the delay of the image before
 - [ADR 0230](adr/0230-an-asf-file-whose-packets-hold-more-frames-than-ffmpeg-reads-gets-no-verdict.md):
   an ASF file whose data packets hold more frames of the video than FFmpeg reads, as files of
-  GStreamer's `asfmux` can, gets no verdict, and FFmpeg's `asf_o` reader is not taken
+  GStreamer's `asfmux` can, gets no verdict, and FFmpeg's `asf_o` reader is not taken;
+  narrowed by ADR 0243
 - [ADR 0236](adr/0236-fragmented-mp4-box-sizes-show-cuts.md): fragmented MP4 gets the
   unverified length note even with a movie-wide duration, and a box whose size exceeds the
   bytes it has makes the file damaged
 
 - [ADR 0242](adr/0242-mxf-stated-footers-must-fit-the-file.md): an MXF header's stated
   footer must fit the file, and a zero header footer offset gets the unstated-length note
+- [ADR 0243](adr/0243-count-coded-pictures-in-asf-media-objects.md): count supported coded pictures in ASF media
+  objects and in FFmpeg packets to detect silently omitted video frames
 
 Evidence and publication:
 

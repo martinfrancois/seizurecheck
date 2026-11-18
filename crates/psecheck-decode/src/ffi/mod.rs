@@ -469,7 +469,7 @@ pub(crate) struct Source {
     reached: Reached,
     /// How many frames of the video the data packets of an ASF file hold, `None` for another
     /// container or an ASF file whose packets psecheck cannot count.
-    asf_frames: Option<u64>,
+    asf_frames: Option<asf::Frames>,
 }
 
 /// How the packets of one codec are read beyond FFmpeg's own checks.
@@ -897,15 +897,15 @@ impl Source {
             if let Some(short) = self.stated.falls_short(&self.reached) {
                 return Err(self.fault(short));
             }
-            if let Some(held) = self
+            if let Some((held, read)) = self
                 .asf_frames
-                .filter(|&held| self.reached.packets() < held)
+                .as_ref()
+                .and_then(|frames| frames.missing(self.reached.packets()))
             {
                 // Why: `docs/adr/0230-an-asf-file-whose-packets-hold-more-frames-than-ffmpeg-reads-gets-no-verdict.md`.
                 return Err(self.not_read(format!(
                     "an ASF file whose data packets hold {held} frames of the video, of which \
-                     FFmpeg reads {}, so a verdict would leave the others out",
-                    self.reached.packets()
+                     FFmpeg reads {read}, so a verdict would leave the others out"
                 )));
             }
             self.end_sent = true;
@@ -934,6 +934,9 @@ impl Source {
                     }
                     self.byte = u64::try_from(packet.position()).ok();
                     self.reached.packet(packet.dts(), packet.pts());
+                    if let Some(frames) = &mut self.asf_frames {
+                        frames.packet(packet.data().unwrap_or_default());
+                    }
                     if packet.is_corrupt() {
                         return Err(
                             self.fault("the container marks the packet as corrupt".to_owned())
@@ -1409,29 +1412,23 @@ fn stream_facts(input: &format::context::Input, stream: &format::stream::Stream)
 }
 
 /// How many frames of the video stream, the `stream`th, the data packets of an ASF file hold,
-/// for a codec whose packets FFmpeg hands on one for each media object.
+/// counting picture starts for codecs whose parser joins header-only objects to pictures.
 fn asf_frames_of(
     path: &Path,
     input: &format::context::Input,
     stream: usize,
     codec: codec::Id,
-) -> Option<u64> {
-    if !one_packet_per_asf_object(codec) {
-        return None;
-    }
+) -> Option<asf::Frames> {
+    let picture_codec = match codec {
+        codec::Id::H264 => Some(asf::PictureCodec::H264),
+        codec::Id::HEVC => Some(asf::PictureCodec::Hevc),
+        codec::Id::MPEG4 => Some(asf::PictureCodec::Mpeg4),
+        codec::Id::MPEG2VIDEO => Some(asf::PictureCodec::Mpeg2),
+        _ => None,
+    };
     let id = input.stream(stream)?.id();
-    asf::held_frames(path, input.format().name(), id)
-}
-
-/// Whether FFmpeg's ASF reader hands on one packet for each media object of a stream of `codec`.
-/// It runs a parser on H.264, HEVC, MPEG-4 Part 2 and some MPEG-2 video
-/// (`asf_read_stream_properties` in `libavformat/asfdec_f.c`), which joins an object without a
-/// picture to the next, and it drops an MPEG-2 object of zeros (`asf_parse_packet`).
-fn one_packet_per_asf_object(codec: codec::Id) -> bool {
-    !matches!(
-        codec,
-        codec::Id::H264 | codec::Id::HEVC | codec::Id::MPEG4 | codec::Id::MPEG2VIDEO
-    )
+    let held = asf::held_frames(path, input.format().name(), id, picture_codec)?;
+    Some(asf::Frames::new(held, picture_codec))
 }
 
 /// What the container of the file at `path` states about the length of `stream`.
@@ -1897,21 +1894,6 @@ pub(crate) fn version() -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn the_asf_frames_of_a_codec_ffmpeg_parses_are_not_counted() {
-        for codec in [
-            codec::Id::H264,
-            codec::Id::HEVC,
-            codec::Id::MPEG4,
-            codec::Id::MPEG2VIDEO,
-        ] {
-            assert!(!one_packet_per_asf_object(codec), "{codec:?}");
-        }
-        for codec in [codec::Id::WMV2, codec::Id::VC1, codec::Id::MJPEG] {
-            assert!(one_packet_per_asf_object(codec), "{codec:?}");
-        }
-    }
 
     #[test]
     fn ffmpegs_pick_is_taken_when_it_is_a_real_video_stream() {

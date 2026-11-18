@@ -30,3 +30,54 @@ fn a_file_written_to_a_pipe_and_cut_in_a_frame_is_read() {
     assert_eq!(frames.len(), 1);
     assert_eq!(notes.unstated_length, Some(UnstatedLength::default()));
 }
+
+fn parsed_codec_is_complete(codec: &str, read: u64, yielded: usize) {
+    for suffix in ["", "-split-objects", "-header-object"] {
+        let control = format!("asf-{codec}{suffix}.asf");
+        assert_eq!(decoded(&control).0.len(), 50, "{control}");
+    }
+    let name = format!("asf-{codec}-overstated-padding.asf");
+    let (frames, error) = error_of(&name);
+    let DecodeError::NotRead { reason, .. } = error else {
+        panic!("{name}: yielded {frames} frames, ended with {error:?}");
+    };
+    assert_eq!(
+        reason,
+        format!(
+            "an ASF file whose data packets hold 50 frames of the video, of which FFmpeg reads \
+             {read}, so a verdict would leave the others out"
+        )
+    );
+    assert_eq!(frames, yielded, "{name}");
+}
+
+#[test]
+fn h264_pictures_skipped_by_the_asf_reader_are_not_read() {
+    parsed_codec_is_complete("h264", 15, 15);
+}
+
+#[test]
+fn hevc_pictures_skipped_by_the_asf_reader_are_not_read() {
+    parsed_codec_is_complete("hevc", 15, 15);
+}
+
+#[test]
+fn mpeg4_pictures_skipped_by_the_asf_reader_are_not_read() {
+    parsed_codec_is_complete("mpeg4", 7, 7);
+}
+
+#[test]
+fn mpeg2_pictures_skipped_by_the_asf_reader_are_not_read() {
+    parsed_codec_is_complete("mpeg2", 28, 27);
+}
+
+#[test]
+fn several_slices_are_one_picture_and_audio_objects_are_not_video() {
+    for name in [
+        "asf-h264-multiple-slices.asf",
+        "asf-hevc-multiple-slices.asf",
+    ] {
+        assert_eq!(decoded(name).0.len(), 3, "{name}");
+    }
+    assert_eq!(decoded("asf-h264-after-audio.asf").0.len(), 50);
+}

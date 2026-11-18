@@ -2235,5 +2235,70 @@ done
 zeroed "$scratch/asfmux.asf" asfmux-packet-length-without-its-padding.asf \
   "$((properties + 48))" 8 "${id_ranges[@]}"
 
+# --- Coded pictures in ASF media objects ------------------------------------------------------
+# Each control has 50 black frames. Read the header size and data-packet count from the file,
+# rather than relying on offsets from another FFmpeg build. The last packet uses a word of
+# padding; adding 1,200 makes the pinned decoder skip complete payloads without an error.
+for asf_codec in h264 hevc mpeg4 mpeg2; do
+  case "$asf_codec" in
+    h264) asf_options=(-c:v libx264); header_bytes='\0\0\1\11\360' ;;
+    hevc) asf_options=(-c:v libx265 -tag:v HEVC -x265-params pools=1:frame-threads=1:log-level=error:info=0)
+      header_bytes='\0\0\1\106\1\120' ;;
+    mpeg4) asf_options=(-c:v mpeg4); header_bytes='\0\0\1\262test' ;;
+    mpeg2) asf_options=(-c:v mpeg2video); header_bytes='\0\0\0\0' ;;
+  esac
+  asf_name="asf-$asf_codec.asf"
+  for asf_size in 3200 200; do
+    asf_output="$asf_name"
+    if [ "$asf_size" = 200 ]; then asf_output="asf-$asf_codec-split-objects.asf"; fi
+    log "$asf_output"
+    ff -f lavfi -i color=black:size=64x32:rate=25 -frames:v 50 -an -threads 1 \
+      -map_metadata -1 -fflags +bitexact -flags:v +bitexact "${asf_options[@]}" -bf 0 \
+      -packet_size "$asf_size" -f asf "$media/$asf_output"
+  done
+  asf_header=$(number_at "$asf_name" 16 8)
+  asf_packets=$(number_at "$asf_name" $((asf_header + 40)) 8)
+  asf_last=$((asf_header + 50 + (asf_packets - 1) * 3200))
+  test "$(number_at "$asf_name" "$asf_last" 4)" = 285212802
+  asf_padding=$(number_at "$asf_name" $((asf_last + 5)) 2)
+  cp "$media/$asf_name" "$media/asf-$asf_codec-overstated-padding.asf"
+  written_over "asf-$asf_codec-overstated-padding.asf" $((asf_last + 5)) \
+    "$(little_endian $((asf_padding + 1200)) 2)"
+
+  # Insert object 0 before object 1 in the first packet. It holds an access-unit delimiter,
+  # user data, or MPEG-2 zero stuffing, never a picture. Keep the packet's fixed size.
+  asf_first=$((asf_header + 50))
+  asf_padding=$(number_at "$asf_name" $((asf_first + 5)) 2)
+  asf_payloads=$(number_at "$asf_name" $((asf_first + 13)) 1)
+  printf '%b' "$header_bytes" >"$scratch/asf-header"
+  asf_header_length=$(stat -c %s "$scratch/asf-header")
+  asf_added=$((17 + asf_header_length))
+  test "$asf_padding" -ge "$asf_added"
+  asf_header_only="asf-$asf_codec-header-object.asf"
+  {
+    bytes_of "$media/$asf_name" 0 $((asf_first + 14))
+    printf '%b' "\201\0$(little_endian 0 4)\10$(little_endian "$asf_header_length" 4)\
+$(little_endian 3100 4)$(little_endian "$asf_header_length" 2)"
+    cat "$scratch/asf-header"
+    bytes_of "$media/$asf_name" $((asf_first + 14)) $((3200 - 14 - asf_added))
+    tail -c +$((asf_first + 3201)) "$media/$asf_name"
+  } >"$media/$asf_header_only"
+  written_over "$asf_header_only" $((asf_first + 13)) "$(little_endian $((asf_payloads + 1)) 1)"
+  written_over "$asf_header_only" $((asf_first + 5)) "$(little_endian $((asf_padding - asf_added)) 2)"
+done
+
+# Several slices still describe one picture. Audio first makes the selected video stream 2.
+ff -f lavfi -i color=black:size=128x128:rate=25 -frames:v 3 -an -threads 1 \
+  -map_metadata -1 -fflags +bitexact -flags:v +bitexact -c:v libx264 -bf 0 \
+  -x264-params slices=2 -f asf "$media/asf-h264-multiple-slices.asf"
+ff -f lavfi -i color=black:size=128x128:rate=25 -frames:v 3 -an -threads 1 \
+  -map_metadata -1 -fflags +bitexact -flags:v +bitexact -c:v libx265 -tag:v HEVC -bf 0 \
+  -x265-params pools=1:frame-threads=1:ctu=32:slices=2:log-level=error:info=0 \
+  -f asf "$media/asf-hevc-multiple-slices.asf"
+ff -f lavfi -i color=black:size=64x32:rate=25 -f lavfi -i sine=sample_rate=8000 \
+  -map 1:a -map 0:v -frames:v 50 -shortest -threads 1 -map_metadata -1 -fflags +bitexact \
+  -flags:v +bitexact -flags:a +bitexact -c:v libx264 -bf 0 -c:a wmav2 -b:a 24k \
+  -f asf "$media/asf-h264-after-audio.asf"
+
 rm -r "$scratch"
 ls -l "$media" >&2
