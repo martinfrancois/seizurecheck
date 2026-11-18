@@ -29,7 +29,7 @@ use crate::flash::admission::{FinePatternFilter, FrameSize, Scratch, SynchronyGa
 use crate::flash::balance::Boxes;
 use crate::flash::clock::{Clock, ClockError, Edge, FIRST_FRAME_NUMBER, FrameNumber};
 use crate::flash::counting::{Counter, FlashArea, RunReadings};
-use crate::flash::detection::{Direction, detect, detect_with_origins};
+use crate::flash::detection::{Direction, Extrema, detect, detect_with_origins};
 use crate::flash::extended::{ExtendedFlashingState, Near};
 use crate::flash::history::History;
 use crate::flash::red::{self, RedPlanes};
@@ -43,8 +43,8 @@ use crate::photometry::{LUMINANCE_UNITS_PER_CD_M2, Photometer, PhotometricModel}
 use crate::rule_set::{
     Admission, AreaLimit, AreaTest, COUNTING_WINDOW, ChromaticityDistance, CriticalDifference,
     ExtendedFlashing, Findings, FlashKind, FlashRule, Interpretation, Interval, Lenient,
-    LenientReading, MOTION_COUNTS_AS_FLASHING, Numbers, PatternRule, Readings, Region, RelaxedTier,
-    ReliedOn, RuleSet, RuleSetId, SceneChangeRule, StrengthLimit,
+    LenientReading, LuminanceTransition, MOTION_COUNTS_AS_FLASHING, Numbers, PatternRule, Readings,
+    Region, RelaxedTier, ReliedOn, RuleSet, RuleSetId, SceneChangeRule, StrengthLimit,
 };
 use crate::time_range::{Limits, Margins, Place, TimeRange};
 use crate::viewing_condition::ViewingCondition;
@@ -624,6 +624,8 @@ struct DetectionStage {
     photometry: usize,
     critical_difference: CriticalDifference,
     lookback: Interval,
+    luminance_transition: LuminanceTransition,
+    extrema: Vec<Extrema>,
     transitions: Vec<Option<Direction>>,
     /// Whether a rule set asks how strong the transitions are.
     measures_origins: bool,
@@ -666,6 +668,41 @@ struct FrameTransitions<'a> {
 }
 
 impl DetectionStage {
+    /// Detects qualifying extrema with constant state per pixel.
+    fn detect_extrema(&mut self, now: &[u32], bands: &Bands) {
+        self.extrema.resize(now.len(), Extrema::default());
+        self.transitions.resize(now.len(), None);
+        let critical = self.critical_difference;
+        let any = bands.map_two(
+            &mut self.extrema,
+            &mut self.transitions,
+            |first, extrema, transitions| {
+                let mut any = false;
+                for ((state, transition), &value) in
+                    extrema.iter_mut().zip(transitions).zip(&now[first..])
+                {
+                    *transition = state.advance(value, critical);
+                    any |= transition.is_some();
+                }
+                any
+            },
+        );
+        self.any_transition = any.contains(&true);
+        if self.measures_origins {
+            self.origins.clear();
+            self.origins
+                .extend(self.extrema.iter().zip(&self.transitions).zip(now).map(
+                    |((state, transition), &value)| {
+                        if transition.is_some() {
+                            state.origin()
+                        } else {
+                            value
+                        }
+                    },
+                ));
+        }
+    }
+
     fn frame_transitions(&self) -> FrameTransitions<'_> {
         FrameTransitions {
             of_pixels: &self.transitions,
@@ -2115,7 +2152,12 @@ impl Analyzer {
         let rule = &rule_set.luminance_flash;
         let red_rule = &rule_set.red_flash;
         let critical_difference = rule.critical_difference_for(numbers);
-        let detection = self.detection_stage(photometry, critical_difference, rule.lookback);
+        let detection = self.detection_stage(
+            photometry,
+            critical_difference,
+            rule.lookback,
+            rule.luminance_transition,
+        );
         // A relaxed tier and scene changes ask how strong a transition
         // is.
         self.detections[detection].measures_origins |=
@@ -2305,11 +2347,13 @@ impl Analyzer {
         photometry: usize,
         critical_difference: CriticalDifference,
         lookback: Interval,
+        luminance_transition: LuminanceTransition,
     ) -> usize {
         if let Some(index) = self.detections.iter().position(|stage| {
             stage.photometry == photometry
                 && stage.critical_difference == critical_difference
                 && stage.lookback == lookback
+                && stage.luminance_transition == luminance_transition
         }) {
             return index;
         }
@@ -2317,6 +2361,8 @@ impl Analyzer {
             photometry,
             critical_difference,
             lookback,
+            luminance_transition,
+            extrema: Vec::new(),
             transitions: Vec::new(),
             measures_origins: false,
             origins: Vec::new(),
@@ -2682,6 +2728,10 @@ impl Analyzer {
             let from = oldest_frame_compared(&self.clock, stage.lookback);
             let luminance = &self.photometries[stage.photometry].luminance;
             let now = luminance.now();
+            if stage.luminance_transition == LuminanceTransition::AdjacentExtrema {
+                stage.detect_extrema(now, &self.bands);
+                continue;
+            }
             let earlier: Vec<&[u32]> = luminance.since(from).collect();
             let earlier_band = |first: usize, pixels: usize| -> Vec<&[u32]> {
                 earlier

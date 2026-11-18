@@ -219,7 +219,8 @@ fn a_verdict_says_which_viewing_condition_sized_its_window() {
     assert_eq!(
         interpretation_ids(desktop(), &WCAG_2_3_1),
         [
-            "transition-within-66-ms",
+            "red-transition-within-66-ms",
+            "luminance-extrema-ignore-subcritical-reversals",
             "runs-in-a-half-open-second",
             "flash-area-is-counted-per-pixel",
             "ten-degree-field-as-a-square",

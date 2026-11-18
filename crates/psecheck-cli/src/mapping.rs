@@ -1456,6 +1456,11 @@ mod tests {
         ),
         (
             "FlashRule",
+            "luminance_transition",
+            "left out: an interpretation names the transition model",
+        ),
+        (
+            "FlashRule",
             "flash_limit",
             "the count limit, as transitions",
         ),

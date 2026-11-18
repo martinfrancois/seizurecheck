@@ -119,6 +119,7 @@ pub const ISO_9241_391: RuleSet = RuleSet {
         // `docs/adr/0042-photometric-model-per-standard-and-content-type.md`.
         hdr_critical_difference: CRITICAL_DIFFERENCE,
         lookback: TRANSITION_LOOKBACK,
+        luminance_transition: super::LuminanceTransition::WithinLookback,
         flash_limit: FLASH_LIMIT,
         merge_interval: Some(Interval::fraction(1, FASTEST_COUNTED_FLASHES_PER_SECOND)),
         admission: Admission::All,

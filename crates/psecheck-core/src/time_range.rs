@@ -20,7 +20,7 @@ use core::num::NonZeroU64;
 use crate::analysis::AnalysisError;
 use crate::frame::Timestamp;
 use crate::pattern::MOTION_WINDOW;
-use crate::rule_set::{Admission, COUNTING_WINDOW, Interval, RuleSet};
+use crate::rule_set::{Admission, COUNTING_WINDOW, Interval, LuminanceTransition, RuleSet};
 
 /// A time from the first frame of a video, exact, as a fraction of seconds.
 #[derive(Clone, Copy, Debug)]
@@ -195,6 +195,9 @@ impl TimeRange {
 /// What an analysis of a time range reads besides the range.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Margins {
+    /// Read from the first input frame to retain turning points of unlimited age.
+    /// When true, this takes precedence over `before`.
+    pub from_start: bool,
     /// The analysis starts with the frame on screen this long before the
     /// range starts.
     pub before: Seconds,
@@ -205,7 +208,8 @@ pub struct Margins {
 impl Margins {
     /// The margins `rule_sets` need, so that every window a frame of the
     /// range looks back over, and every frame its decision waits for, is
-    /// read.
+    /// read. WCAG luminance needs turning points of unlimited age, so its
+    /// margins set `from_start` and override the finite span below.
     ///
     /// Before the range, what a counted frame looks back over: the counting
     /// window, plus one more counting window, over which a transition at the
@@ -266,7 +270,14 @@ impl Margins {
             }
             after = after.max(sum(Seconds::ZERO, &[synchrony]));
         }
-        Self { before, after }
+        Self {
+            from_start: rule_sets.iter().any(|rule_set| {
+                rule_set.luminance_flash.luminance_transition
+                    == LuminanceTransition::AdjacentExtrema
+            }),
+            before,
+            after,
+        }
     }
 }
 
@@ -361,7 +372,8 @@ impl Limits {
     /// before begins: the frame is skipped only when the next one is shown
     /// by then.
     pub(crate) fn place(&self, time: Seconds, next: Option<Seconds>) -> Place {
-        if let Some(next) = next
+        if !self.margins.from_start
+            && let Some(next) = next
             && self
                 .range
                 .from

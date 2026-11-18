@@ -80,7 +80,9 @@ How flashes are measured, summed up in the [analysis model](architecture/analysi
 - [ADR 0043](adr/0043-a-transition-reaches-the-critical-difference-within-66-ms.md): a transition reaches the critical difference within 66 ms, superseded by ADR 0194
 - [ADR 0194](adr/0194-the-66-ms-of-a-transition-start-at-the-first-frame-that-shows-the-change.md): the 66 ms of a
   transition start at the first frame that shows the change, for luminance and red, with the
-  measurements on Trace's lists, on real footage and of the cost
+  measurements on Trace's lists, on real footage and of the cost, narrowed by ADR 0235
+- [ADR 0235](adr/0235-wcag-luminance-transitions-follow-adjacent-extrema.md): WCAG luminance
+  transitions follow qualifying extrema without a duration cutoff
 - [ADR 0071](adr/0071-a-transition-is-dated-at-the-frames-in-which-the-pixel-changes.md): a
   transition is dated at the frames in which the pixel changes
 - [ADR 0044](adr/0044-count-runs-of-transitions-in-a-half-open-second.md): runs of transitions counted in a half-open second, superseded by ADR 0157

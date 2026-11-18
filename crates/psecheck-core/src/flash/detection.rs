@@ -151,3 +151,83 @@ pub(crate) fn detect_with_origins(
     }
     any
 }
+
+/// The preceding sample and turning point of one pixel. Keeping a turning
+/// point avoids retaining every frame of a slow WCAG luminance change.
+/// See docs/adr/0235-wcag-luminance-transitions-follow-adjacent-extrema.md.
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct Extrema {
+    previous: Option<u32>,
+    low: u32,
+    high: u32,
+    direction: Option<Direction>,
+}
+
+impl Extrema {
+    /// Extends the current excursion. A reversal starts a new excursion only
+    /// when it reaches the critical difference; a smaller dip must not hide
+    /// a larger rise. Only a changed sample at a new extreme emits a transition.
+    pub(crate) fn advance(&mut self, now: u32, critical: CriticalDifference) -> Option<Direction> {
+        let Some(before) = self.previous.replace(now) else {
+            self.low = now;
+            self.high = now;
+            return None;
+        };
+        if before == now {
+            return None;
+        }
+        match self.direction {
+            Some(Direction::Rising) => {
+                if now < self.high && critical.is_reached(now, self.high) {
+                    self.low = now;
+                    self.direction = Some(Direction::Falling);
+                    Some(Direction::Falling)
+                } else if now >= self.high {
+                    self.high = now;
+                    critical
+                        .is_reached(self.low, now)
+                        .then_some(Direction::Rising)
+                } else {
+                    None
+                }
+            }
+            Some(Direction::Falling) => {
+                if now > self.low && critical.is_reached(self.low, now) {
+                    self.high = now;
+                    self.direction = Some(Direction::Rising);
+                    Some(Direction::Rising)
+                } else if now <= self.low {
+                    self.low = now;
+                    critical
+                        .is_reached(now, self.high)
+                        .then_some(Direction::Falling)
+                } else {
+                    None
+                }
+            }
+            None => {
+                self.low = self.low.min(now);
+                self.high = self.high.max(now);
+                let direction = if now > before && critical.is_reached(self.low, now) {
+                    self.high = now;
+                    Some(Direction::Rising)
+                } else if now < before && critical.is_reached(now, self.high) {
+                    self.low = now;
+                    Some(Direction::Falling)
+                } else {
+                    None
+                };
+                self.direction = direction;
+                direction
+            }
+        }
+    }
+
+    /// The qualifying turning point from which the current change is measured.
+    pub(crate) const fn origin(self) -> u32 {
+        match self.direction {
+            Some(Direction::Rising) | None => self.low,
+            Some(Direction::Falling) => self.high,
+        }
+    }
+}

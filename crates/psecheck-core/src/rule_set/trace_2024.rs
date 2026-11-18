@@ -113,6 +113,7 @@ pub const TRACE_2024: RuleSet = RuleSet {
         // "Qualifying duration": 66 ms or less to reach the critical
         // difference.
         lookback: TRANSITION_LOOKBACK,
+        luminance_transition: super::LuminanceTransition::WithinLookback,
         flash_limit: FLASH_LIMIT,
         merge_interval: Some(Interval::milliseconds(FAST_FLASH_MILLISECONDS)),
         admission: Admission::SynchronyGate(Interval::milliseconds(SYNCHRONY_MILLISECONDS)),

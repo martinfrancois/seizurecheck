@@ -487,7 +487,7 @@ fn on_hdr_content_the_rule_set_detects_and_counts_transitions_together_with_itu_
             assert_eq!(stages, [1, 2, 2, 1, 1]);
         }
         let stages = super::results::stage_counts_after(&RULE_SETS, &lit, 1);
-        assert_eq!(stages, [1, 3, 4, 2, 3]);
+        assert_eq!(stages, [1, 4, 4, 2, 3]);
     }
 }
 

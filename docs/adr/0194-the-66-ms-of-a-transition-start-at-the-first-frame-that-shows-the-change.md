@@ -8,6 +8,8 @@ informed: [martinfrancois, Future maintainers and coding agents working on this 
 
 # The 66 ms of a transition start at the first frame that shows the change
 
+Narrowed by [ADR 0235](0235-wcag-luminance-transitions-follow-adjacent-extrema.md) for WCAG luminance transitions.
+
 ## Context and Problem Statement
 
 [ADR 0043](0043-a-transition-reaches-the-critical-difference-within-66-ms.md) finds a transition

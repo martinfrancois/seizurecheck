@@ -159,11 +159,11 @@ fn only_iso_9241_391_is_provisional() {
 /// rule raised it again when a stripe whose level steps one way and back began
 /// to count as changing.
 #[test]
-fn the_broadcast_rule_sets_are_at_analysis_version_24_nhk_jba_at_23_and_the_others_at_11() {
+fn the_rule_sets_pin_their_analysis_versions() {
     for rule_set in BROADCAST {
         assert_eq!(rule_set.analysis_version, 24, "{}", rule_set.standard);
     }
-    assert_eq!(WCAG_2_3_1.analysis_version, 11);
+    assert_eq!(WCAG_2_3_1.analysis_version, 12);
     assert_eq!(TRACE_2024.analysis_version, 11);
     assert_eq!(NHK_JBA_2020.analysis_version, 23);
 }

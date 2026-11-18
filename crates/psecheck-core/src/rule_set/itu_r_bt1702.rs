@@ -112,6 +112,7 @@ pub const ITU_R_BT1702_3: RuleSet = RuleSet {
             ..CRITICAL_DIFFERENCE
         },
         lookback: TRANSITION_LOOKBACK,
+        luminance_transition: super::LuminanceTransition::WithinLookback,
         flash_limit: FLASH_LIMIT,
         // The text has no upper limit on the flash rate.
         merge_interval: None,

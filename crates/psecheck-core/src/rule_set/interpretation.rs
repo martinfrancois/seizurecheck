@@ -355,6 +355,27 @@ pub(super) const TRANSITION_WITHIN_66_MS: Interpretation = Interpretation {
     applies_to: Findings::FLASHES.union(Findings::SCENE_CHANGES),
 };
 
+/// WCAG's explicit adjacent-extrema definition governs luminance. The
+/// borrowed duration remains an interpretation for red only, see ADR 0235.
+pub(super) const QUALIFIED_LUMINANCE_EXTREMA: Interpretation = Interpretation {
+    id: "luminance-extrema-ignore-subcritical-reversals",
+    summary: "WCAG luminance changes have no duration cutoff. A reversal changes the tracked direction only when it reaches the critical difference from the current extreme; smaller reversals preserve the larger excursion.",
+    applied_reading: "turning points are separated by the critical difference, without a duration cutoff",
+    record: "docs/adr/0235-wcag-luminance-transitions-follow-adjacent-extrema.md",
+    relied_on: ReliedOn::Always,
+    lenient: Lenient::NeedsASecondStage(Stage::TransitionDetection),
+    applies_to: Findings::LUMINANCE_FLASHES,
+};
+
+pub(super) const RED_TRANSITION_WITHIN_66_MS: Interpretation = Interpretation {
+    id: "red-transition-within-66-ms",
+    summary: "A red transition reaches the chromaticity difference at most 66 ms after the first frame that shows the colour change. WCAG luminance transitions have no duration cutoff.",
+    applied_reading: "a red colour change that reaches its critical difference within 66 ms of the first changed frame",
+    record: "docs/adr/0235-wcag-luminance-transitions-follow-adjacent-extrema.md",
+    applies_to: Findings::RED_FLASHES,
+    ..TRANSITION_WITHIN_66_MS
+};
+
 pub(super) const RUNS_IN_A_HALF_OPEN_SECOND: Interpretation = Interpretation {
     id: "runs-in-a-half-open-second",
     summary: "Consecutive transitions in one direction, each less than one second after the one before, count once, at the time of the first, and a transition exactly one second after another is outside its second.",

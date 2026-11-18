@@ -19,7 +19,7 @@ use psecheck_core::viewing_condition::ViewingCondition;
 use psecheck_testgen::ColourEncoding;
 
 use crate::support::{
-    ALL_FAIL, ALL_PASS, BLACK, BROADCAST, Fail, Video, WHITE, WITHOUT_A_TIER, analyse,
+    ALL_FAIL, ALL_PASS, BLACK, BROADCAST, Fail, Pass, Video, WHITE, WITHOUT_A_TIER, analyse,
     analyse_with_patterns, grey, interpretation_ids, toggling,
 };
 
@@ -360,7 +360,8 @@ fn a_verdict_lists_the_interpretations_it_relied_on() {
     assert_eq!(
         interpretation_ids(&video, &WCAG_2_3_1),
         [
-            "transition-within-66-ms",
+            "red-transition-within-66-ms",
+            "luminance-extrema-ignore-subcritical-reversals",
             "runs-in-a-half-open-second",
             "flash-area-is-counted-per-pixel",
             "window-scales-with-the-frame",
@@ -444,7 +445,7 @@ fn hdr_content_lists_its_display_and_the_hdr_rule_of_each_rule_set() {
             [
                 display,
                 "hdr-limits-of-the-understanding-page",
-                "transition-within-66-ms"
+                "red-transition-within-66-ms"
             ]
         );
         for rule_set in RULE_SETS {
@@ -468,7 +469,11 @@ fn frames_further_apart_than_66_ms_rest_on_no_reading_of_their_own() {
     let usual = Video::full_frame((30, 1), vec![BLACK; 3]);
     for rule_set in RULE_SETS {
         let ids = interpretation_ids(&slow, &rule_set);
-        assert!(ids.contains(&"transition-within-66-ms"));
+        if rule_set.id == RuleSetId::Wcag2_3_1 {
+            assert!(ids.contains(&"red-transition-within-66-ms"));
+        } else {
+            assert!(ids.contains(&"transition-within-66-ms"));
+        }
         assert_eq!(ids, interpretation_ids(&usual, &rule_set));
     }
 }
@@ -564,16 +569,16 @@ fn red_stage_counts(rule_sets: &[RuleSet], format: FrameFormat) -> (usize, usize
 #[test]
 fn rule_sets_with_equal_limits_share_their_stages() {
     // sRGB content has one photometric model. ITU-R, Ofcom, ISO and WCAG
-    // have one critical difference and lookback, and the Trace Center 2024
+    // share a critical difference; WCAG tracks extrema separately. The Trace Center 2024
     // proposal adds a contrast rule for bright states. ITU-R and Ofcom count
     // together, and ISO with them until frames come closer together than
     // its merge interval. The proposal merges fast flashes at its own
     // interval and has its gate, and WCAG drops fine patterns.
-    assert_eq!(stage_counts(&WITHOUT_A_TIER, srgb_format(2, 2)), (1, 2, 3));
+    assert_eq!(stage_counts(&WITHOUT_A_TIER, srgb_format(2, 2)), (1, 3, 3));
     assert_eq!(stage_counts(&BROADCAST, srgb_format(2, 2)), (1, 1, 1));
     assert_eq!(
         stage_counts(&[ITU_R_BT1702_3, WCAG_2_3_1], srgb_format(2, 2)),
-        (1, 1, 2)
+        (1, 2, 2)
     );
     assert_eq!(
         stage_counts(&[ITU_R_BT1702_3, OFCOM_ANNEX_1], srgb_format(2, 2)),
@@ -591,8 +596,8 @@ fn sdr_video_is_measured_once_per_assumed_display() {
     // ITU-R, WCAG and the Trace Center 2024 proposal assume a BT.1886
     // display, Ofcom and ISO the Ofcom table. Ofcom and ISO share photometry,
     // detection and, until fast flashes can merge, counting. ITU-R and WCAG
-    // share photometry and detection and count apart.
-    assert_eq!(stage_counts(&WITHOUT_A_TIER, sdr_video_format()), (2, 3, 4));
+    // share photometry but detect and count apart.
+    assert_eq!(stage_counts(&WITHOUT_A_TIER, sdr_video_format()), (2, 4, 4));
     assert_eq!(stage_counts(&BROADCAST, sdr_video_format()), (2, 2, 2));
     assert_eq!(
         stage_counts(&[OFCOM_ANNEX_1, ISO_9241_391], sdr_video_format()),
@@ -617,18 +622,18 @@ fn hdr_format(transfer: Transfer) -> FrameFormat {
 fn hdr_content_is_measured_once_and_detected_per_contrast_rule() {
     // Every rule set measures PQ and HLG with the same model. ITU-R needs
     // more than 1/17 between bright states, WCAG and the Trace proposal 1/17
-    // or more, Ofcom and ISO have no rule there: three detection stages.
+    // or more, Ofcom and ISO have no rule there. WCAG adds a separate extrema stage.
     // Counting splits as for SDR video. Red detection does not depend on the
     // critical difference.
     for transfer in [Transfer::Pq, Transfer::Hlg] {
         assert_eq!(
             stage_counts(&WITHOUT_A_TIER, hdr_format(transfer)),
-            (1, 3, 4)
+            (1, 4, 4)
         );
         assert_eq!(stage_counts(&BROADCAST, hdr_format(transfer)), (1, 2, 2));
         assert_eq!(
             stage_counts(&[WCAG_2_3_1, TRACE_2024], hdr_format(transfer)),
-            (1, 1, 2)
+            (1, 2, 2)
         );
         assert_eq!(
             red_stage_counts(&WITHOUT_A_TIER, hdr_format(transfer)),
@@ -783,7 +788,7 @@ fn a_rise_that_takes_67_ms_from_its_first_frame_is_no_transition() {
     // Only the falls are left, and falls alone are one run.
     assert_eq!(
         verdicts_of_frames_at(&rises_over_two_frames(33, 67)),
-        ALL_PASS
+        [Pass, Pass, Fail, Pass, Pass]
     );
 }
 

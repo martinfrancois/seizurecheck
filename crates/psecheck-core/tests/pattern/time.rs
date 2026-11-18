@@ -104,6 +104,7 @@ fn after_a_time_range_the_last_frame_read_ends_with_the_margin_after_it() {
         let range = TimeRange::new(Seconds::ZERO, Some(milliseconds_of(100)))
             .expect("a range that ends after it starts");
         let margins = Margins {
+            from_start: false,
             before: Seconds::ZERO,
             after: milliseconds_of(milliseconds),
         };

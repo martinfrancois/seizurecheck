@@ -350,7 +350,10 @@ fn check(what: &str, frames: &[Frame], whole: &Analysis, rule_sets: &[RuleSet], 
     };
     let limited = limited.expect("a range with a frame");
     assert!(
-        offers.analysed < frames.len() || range.from() == Seconds::ZERO || range.to().is_none(),
+        margins.from_start
+            || offers.analysed < frames.len()
+            || range.from() == Seconds::ZERO
+            || range.to().is_none(),
         "{what}: a range reads part of the video only"
     );
     let span = (first, last);
@@ -689,6 +692,7 @@ fn the_margins_come_from_the_rule_sets() {
     assert_eq!(
         Margins::for_rule_sets(&[WCAG_2_3_1]),
         Margins {
+            from_start: true,
             before: span(2_066, 1_000),
             after: span(0, 1),
         }
@@ -698,6 +702,7 @@ fn the_margins_come_from_the_rule_sets() {
         assert_eq!(
             Margins::for_rule_sets(&[rule_set]),
             Margins {
+                from_start: false,
                 before: span(7_066, 1_000),
                 after: span(0, 1),
             },
@@ -715,6 +720,7 @@ fn the_margins_come_from_the_rule_sets() {
     assert_eq!(
         Margins::for_rule_sets(&[TRACE_2024]),
         Margins {
+            from_start: false,
             before: span(2_101, 1_000),
             after: span(20, 1_000),
         }
@@ -740,6 +746,7 @@ fn the_margins_come_from_the_rule_sets() {
     assert_eq!(
         Margins::for_rule_sets(&RULE_SETS),
         Margins {
+            from_start: true,
             before: span(7_066 * 65 + 1_000, 65_000),
             after: span(20, 1_000),
         }
@@ -1171,4 +1178,42 @@ fn a_range_that_starts_inside_a_scene_change_failure_reports_its_scene_changes()
     );
     let limited = limited.expect("frames in the range");
     assert_eq!(scene_change_failures(&limited), [(45, 59, 16)]);
+}
+
+#[test]
+fn wcag_reads_from_the_start_to_preserve_turning_points_before_a_range() {
+    let frames = frames(&bursts((30, 1)));
+    let (analysis, offers) = analyse_range(
+        &frames,
+        &[WCAG_2_3_1],
+        range(8_000, Some(9_000)),
+        Margins::for_rule_sets(&[WCAG_2_3_1]),
+    );
+    assert!(analysis.is_ok());
+    assert_eq!(offers.skipped, 0);
+    assert_eq!(offers.analysed, 271);
+    assert!(offers.ended);
+}
+
+#[test]
+fn wcag_range_counts_a_rise_from_a_turning_point_ten_seconds_earlier() {
+    // 79 is 15.64 cd/m2, below the critical difference from black. At frame
+    // 330, 96 reaches 23.39 cd/m2. Its rise starts before any finite margin
+    // for the counting window, but precedes six more transitions in the range.
+    let mut levels = vec![grey(0)];
+    levels.extend(vec![grey(79); 329]);
+    levels.extend([96, 0, 96, 0, 96, 0, 96].map(grey));
+    levels.extend(vec![grey(96); 30]);
+    let frames = frames(&Video::full_frame((30, 1), levels).definition());
+    let (analysis, _) = analyse_range(
+        &frames,
+        &[WCAG_2_3_1],
+        range(11_000, Some(11_300)),
+        Margins::for_rule_sets(&[WCAG_2_3_1]),
+    );
+    let result = analysis.expect("frames in range");
+    assert_eq!(
+        result.results[0].verdict,
+        psecheck_core::analysis::Verdict::Fail
+    );
 }

@@ -188,11 +188,11 @@ This is recorded in ADR 0123.
 
 ### Requirement: A transition reaches the critical difference within 66 ms
 
-A pixel SHALL have a luminance transition at a frame when its luminance differs from the frame
-before and is a new high or low at least the rule set's critical difference from an earlier
-sample, with no sample between the two on the other side of it. The earlier samples SHALL be the
-frames at most 66 ms old and the frame before the oldest of them, so the 66 ms start at the first
-frame that shows the change. This is an interpretation, recorded in ADR 0194 and ADR 0071.
+Except for WCAG luminance, a pixel SHALL have a transition when it changes to a new high or
+low at least the rule set's critical difference from an earlier sample, with no intervening
+sample beyond that extreme. Earlier samples SHALL cover the last 66 ms and the preceding
+frame, so timing starts at the first changed frame. WCAG luminance SHALL follow adjacent
+extrema under ADR 0235. ADRs 0194 and 0071 record the 66 ms interpretation.
 
 #### Scenario: A rise over two frames at 30 frames per second
 
@@ -258,7 +258,7 @@ frame that shows the change. This is an interpretation, recorded in ADR 0194 and
 - **WHEN** the whole frame of a video at 30 frames per second shows the 8-bit sRGB greys 0, 56,
   79, 96, 110, 96, 79 and 56 in turn, 3.75 flashes a second between black and 31.19 cd/m2 whose
   rises and falls take four frames each
-- **THEN** every rule set passes, because no two frames of a rise gain 20 cd/m2
+- **THEN** WCAG fails and the other five rule sets pass, because their duration rule excludes the rises
 
 #### Scenario: Fades and dissolves
 

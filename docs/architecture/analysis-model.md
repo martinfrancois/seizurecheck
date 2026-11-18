@@ -235,7 +235,16 @@ shows it. "New high" means no sample between the two is brighter than the curren
 means the pixel changes at frame `k`: a level that was reached at an earlier frame and only holds
 has no transition
 ([ADR 0071](../adr/0071-a-transition-is-dated-at-the-frames-in-which-the-pixel-changes.md)). The
-rule is the same for every rule set. Only the critical difference differs.
+rule applies outside WCAG luminance. The critical difference depends on the rule set.
+
+WCAG luminance instead tracks the preceding turning point of each pixel, without an age
+cutoff. Plateaus preserve it. Reversals change direction only after reaching the critical
+difference from the current extreme, so smaller dips do not hide a larger rise. A changing
+sample at a new extreme counts when its difference from the opposite extreme reaches the
+critical difference. Its time
+ranges analyse from the first input frame to retain older turning points. See
+[ADR 0235](../adr/0235-wcag-luminance-transitions-follow-adjacent-extrema.md).
+The following bounded-history algorithm applies to the other luminance rules.
 
 ```text
 lookback = 66 ms
@@ -271,7 +280,7 @@ Why this form, and what decided it:
 
 - A transition is found per pixel between a low and a high (WCAG 2.2 note on general flash and
   red flash thresholds; Harding FPA's published description).
-- The 66 ms limit applies under every rule set (step 1a). Only the Trace proposal states a
+- The 66 ms limit applies to red transitions and to luminance outside WCAG (step 1a). Only the Trace proposal states a
   time limit: a change that takes more than 66 ms to reach the critical difference is not a
   transition. No other standard says how slow a change may be.
 - The 66 ms run from the first frame that shows the change. The proposal takes the number from
@@ -1146,7 +1155,7 @@ The test generator needs definitions for each, on both sides of the limit:
 | --- | --- | --- |
 | sRGB content is decoded with sRGB at 200 cd/m2 under every rule set | step 1b, Trace lists | [ADR 0042](../adr/0042-photometric-model-per-standard-and-content-type.md) |
 | SDR video: BT.1886 under ITU-R, the table model under Ofcom and ISO | the standards' own tables; step 1a for ISO | [ADR 0042](../adr/0042-photometric-model-per-standard-and-content-type.md) |
-| A transition must reach the critical difference within 66 ms of the first frame that shows the change, under every rule set, for luminance and red | step 1a (the Trace proposal's number, as its source measures it) | [ADR 0194](../adr/0194-the-66-ms-of-a-transition-start-at-the-first-frame-that-shows-the-change.md) |
+| Outside WCAG luminance, a transition must reach the critical difference within 66 ms of the first frame that shows the change | step 1a (the Trace proposal's number, as its source measures it) | [ADR 0194](../adr/0194-the-66-ms-of-a-transition-start-at-the-first-frame-that-shows-the-change.md) |
 | A transition is a new extreme among the earlier samples | stricter reading | [ADR 0194](../adr/0194-the-66-ms-of-a-transition-start-at-the-first-frame-that-shows-the-change.md) |
 | A transition is dated at the frames in which the pixel changes | step 1b (Trace's synchrony set), kept at every frame rate | [ADR 0071](../adr/0071-a-transition-is-dated-at-the-frames-in-which-the-pixel-changes.md) |
 | Runs count once, dated by their first member, in a half-open second | step 1b | [ADR 0157](../adr/0157-a-pixels-last-direction-expires-after-the-counting-window.md) |

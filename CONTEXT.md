@@ -50,7 +50,9 @@ _Avoid_: Best-effort result, approximate verdict
 
 **Transition**:
 A change in luminance, or to or from saturated red, in one direction at one pixel, that reaches a
-rule set's critical difference at most 66 ms after the first frame that shows it.
+rule set's critical difference. WCAG luminance compares adjacent peaks and valleys without a
+duration cutoff; the other current transition rules require the difference within 66 ms of the
+first changed frame.
 _Avoid_: Flash (for a single change), flicker
 
 **Critical difference**:

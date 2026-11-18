@@ -49,7 +49,7 @@ pub const RULE_SETS: [RuleSet; 6] = [
 ];
 
 /// A transition must reach the critical difference within 66 ms of the first
-/// frame that shows the change, under every rule set. The number is the
+/// frame that shows the change, except for WCAG luminance. The number is the
 /// qualifying transition duration of the Trace Center 2024 proposal, the only
 /// published one, see
 /// `docs/adr/0194-the-66-ms-of-a-transition-start-at-the-first-frame-that-shows-the-change.md`.
@@ -539,6 +539,15 @@ impl fmt::Display for FlashKind {
     }
 }
 
+/// Which earlier luminance a transition is measured from.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LuminanceTransition {
+    /// A new extreme within the rule's lookback.
+    WithinLookback,
+    /// A change from the preceding qualifying peak or valley, without a duration cutoff.
+    AdjacentExtrema,
+}
+
 /// The limits of one kind of flash under one rule set.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[non_exhaustive]
@@ -549,9 +558,11 @@ pub struct FlashRule {
     pub critical_difference: CriticalDifference,
     /// The least change that counts as a transition on PQ and HLG content.
     pub hdr_critical_difference: CriticalDifference,
-    /// How long a change may take to reach the critical difference, from the
-    /// first frame that shows it.
+    /// How long red changes and luminance changes using `WithinLookback` may
+    /// take to reach the critical difference, from the first changed frame.
     pub lookback: Interval,
+    /// How luminance transitions choose their earlier state.
+    pub luminance_transition: LuminanceTransition,
     /// More flashes than this within [`COUNTING_WINDOW`] break the rule.
     pub flash_limit: u32,
     /// Flashes whose same-direction transitions are this close or closer

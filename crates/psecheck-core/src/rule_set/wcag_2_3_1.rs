@@ -10,9 +10,10 @@
 use super::interpretation::{
     FINE_BALANCED_PATTERNS_DO_NOT_COUNT, FLASH_AREA_IS_COUNTED_PER_PIXEL,
     HDR_LIMITS_OF_THE_UNDERSTANDING_PAGE, HLG_ON_A_1000_CD_M2_DISPLAY, MOTION_COUNTS_AS_FLASHING,
-    PQ_AT_ITS_ABSOLUTE_LUMINANCE, RED_AGAINST_BLACK_COUNTS, RED_DISTANCE_HAS_THIN_EVIDENCE,
-    RED_ON_LINEAR_LIGHT_COUNTED_APART, RUNS_IN_A_HALF_OPEN_SECOND, SDR_VIDEO_ON_A_BT1886_DISPLAY,
-    TEN_DEGREE_FIELD_AS_A_SQUARE, TRANSITION_WITHIN_66_MS, WINDOW_SCALES_WITH_THE_FRAME,
+    PQ_AT_ITS_ABSOLUTE_LUMINANCE, QUALIFIED_LUMINANCE_EXTREMA, RED_AGAINST_BLACK_COUNTS,
+    RED_DISTANCE_HAS_THIN_EVIDENCE, RED_ON_LINEAR_LIGHT_COUNTED_APART, RED_TRANSITION_WITHIN_66_MS,
+    RUNS_IN_A_HALF_OPEN_SECOND, SDR_VIDEO_ON_A_BT1886_DISPLAY, TEN_DEGREE_FIELD_AS_A_SQUARE,
+    WINDOW_SCALES_WITH_THE_FRAME,
 };
 use super::{
     Admission, AreaLimit, BalanceLimit, ChromaticityDistance, Comparison, CriticalDifference,
@@ -99,7 +100,7 @@ pub const WCAG_2_3_1: RuleSet = RuleSet {
     standard: "WCAG 2.0, 2.1 and 2.2, Success Criterion 2.3.1",
     edition: "text of WCAG 2.2, measured with the current red definition",
     provisional: false,
-    analysis_version: 11,
+    analysis_version: 12,
     // The Understanding page for 2.3.1 sends content outside sRGB to the
     // limits of ITU-R BT.1702, whose Annex 2 Table 1 uses BT.1886.
     sdr_video_display: SdrVideoDisplay::Bt1886,
@@ -118,6 +119,7 @@ pub const WCAG_2_3_1: RuleSet = RuleSet {
         },
         hdr_critical_difference: HDR_CRITICAL_DIFFERENCE,
         lookback: TRANSITION_LOOKBACK,
+        luminance_transition: super::LuminanceTransition::AdjacentExtrema,
         flash_limit: FLASH_LIMIT,
         // The text has no upper limit on the flash rate.
         merge_interval: None,
@@ -147,7 +149,8 @@ pub const WCAG_2_3_1: RuleSet = RuleSet {
         PQ_AT_ITS_ABSOLUTE_LUMINANCE,
         HLG_ON_A_1000_CD_M2_DISPLAY,
         HDR_LIMITS_OF_THE_UNDERSTANDING_PAGE,
-        TRANSITION_WITHIN_66_MS,
+        RED_TRANSITION_WITHIN_66_MS,
+        QUALIFIED_LUMINANCE_EXTREMA,
         RUNS_IN_A_HALF_OPEN_SECOND,
         FLASH_AREA_IS_COUNTED_PER_PIXEL,
         MOTION_COUNTS_AS_FLASHING,

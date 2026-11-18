@@ -1,6 +1,6 @@
 //! Changes that take more than one frame: which of them are transitions.
 //!
-//! A change counts when it reaches the critical difference at most 66 ms
+//! Except for WCAG luminance between adjacent extrema, a change counts when it reaches the critical difference at most 66 ms
 //! after the first frame that shows it, see
 //! `docs/adr/0194-the-66-ms-of-a-transition-start-at-the-first-frame-that-shows-the-change.md`.
 //! At 24 to 30 frames per second that is a change over two frames, at 50 and
@@ -59,12 +59,15 @@ fn the_same_pictures_get_the_same_verdict_at_twice_the_frame_rate() {
     );
     // A rise and a fall over three frames each, in steps of 7.91, 7.73 and
     // 7.75 cd/m2, five times a second: no two steps reach 20 cd/m2, so it
-    // passes at 30 frames per second, and with each frame twice at 60.
+    // passes the other five rule sets at 30 frames per second and with each frame twice at 60.
     let three_steps_each_way = [0, 56, 79, 96, 79, 56];
-    assert_eq!(six_verdicts((30, 1), &three_steps_each_way, 40), [Pass; 6]);
+    assert_eq!(
+        six_verdicts((30, 1), &three_steps_each_way, 40),
+        [Pass, Pass, Fail, Pass, Pass, Pass]
+    );
     assert_eq!(
         six_verdicts((60, 1), &each_frame_twice(&three_steps_each_way), 40),
-        [Pass; 6]
+        [Pass, Pass, Fail, Pass, Pass, Pass]
     );
 }
 
@@ -74,7 +77,7 @@ fn the_same_pictures_get_the_same_verdict_at_twice_the_frame_rate() {
 // a second, so a rise that counts makes ten transitions a second.
 
 #[test]
-fn a_rise_over_two_frames_counts_at_30_frames_per_second_and_over_three_does_not() {
+fn only_wcag_counts_the_three_step_rise_at_30_frames_per_second() {
     // Row C: 19.98, 33.03, 43.91 cd/m2, steps of 13.05 and 10.88.
     assert_eq!(
         six_verdicts((30, 1), &[89, 113, 129, 89, 89, 89], 40),
@@ -86,10 +89,10 @@ fn a_rise_over_two_frames_counts_at_30_frames_per_second_and_over_three_does_not
         [Fail; 6]
     );
     // Row E: 19.98, 27.69, 36.89, 43.91 cd/m2. No two steps reach 20 cd/m2
-    // (16.91 and 16.22), so only the falls are transitions, which is one run.
+    // (16.91 and 16.22). Only WCAG counts both the rises and falls.
     assert_eq!(
         six_verdicts((30, 1), &[89, 104, 119, 129, 89, 89], 40),
-        [Pass; 6]
+        [Pass, Pass, Fail, Pass, Pass, Pass]
     );
 }
 
@@ -128,7 +131,7 @@ fn a_change_over_two_frames_starts_the_run_that_a_later_change_in_its_direction_
 }
 
 #[test]
-fn a_rise_over_four_frames_counts_at_60_frames_per_second_and_over_five_does_not() {
+fn only_wcag_counts_the_five_step_rise_at_60_frames_per_second() {
     // 19.98, 25.49, 29.41, 33.03, 43.91 cd/m2: no three steps reach 20 cd/m2
     // (13.05 and 18.42).
     assert_eq!(
@@ -147,19 +150,19 @@ fn a_rise_over_four_frames_counts_at_60_frames_per_second_and_over_five_does_not
             &[89, 100, 107, 113, 121, 129, 89, 89, 89, 89, 89, 89],
             40
         ),
-        [Pass; 6]
+        [Pass, Pass, Fail, Pass, Pass, Pass]
     );
 }
 
 #[test]
-fn a_slow_triangle_of_31_cd_m2_still_passes() {
-    // What the 66 ms leave out: 3.75 flashes a second between black and
+fn wcag_counts_a_slow_triangle_between_adjacent_peaks_and_valleys() {
+    // What the 66 ms leave out under the other rule sets: 3.75 flashes a second between black and
     // 31.19 cd/m2, with rises and falls of 133 ms. No part of a rise reaches
     // 20 cd/m2 within 66 ms of its first frame: two steps are 15.64 cd/m2 at
     // 30 frames per second, and four are 15.64 at 60.
     assert_eq!(
         six_verdicts((30, 1), &[0, 56, 79, 96, 110, 96, 79, 56], 30),
-        [Pass; 6]
+        [Pass, Pass, Fail, Pass, Pass, Pass]
     );
     assert_eq!(
         six_verdicts(
@@ -169,7 +172,15 @@ fn a_slow_triangle_of_31_cd_m2_still_passes() {
             ],
             30
         ),
-        [Pass; 6]
+        [Pass, Pass, Fail, Pass, Pass, Pass]
+    );
+    assert_eq!(
+        six_verdicts(
+            (60, 1),
+            &each_frame_twice(&[0, 56, 79, 96, 110, 96, 79, 56]),
+            30
+        ),
+        [Pass, Pass, Fail, Pass, Pass, Pass]
     );
 }
 
@@ -230,12 +241,12 @@ fn a_chain_of_dissolves_passes_at_every_frame_rate() {
 }
 
 #[test]
-fn a_slow_rise_before_three_flashes_is_no_seventh_transition() {
+fn wcag_counts_a_slow_rise_before_three_flashes() {
     // The example of the paper's section 6.4.1, at 24 frames per second: a
     // rise from black to 60.11 cd/m2 over 750 ms, 18 frames, then three
     // flashes to black and back. The flashes are six transitions. The rise
-    // gains at most 7.28 cd/m2 in two frames, so it is none, and the rule
-    // sets without a relaxed tier pass.
+    // gains at most 7.28 cd/m2 in two frames. Only WCAG counts it among
+    // the rule sets without a relaxed tier.
     let mut levels: Vec<u16> = vec![0; 24];
     levels.extend([
         35, 51, 63, 73, 82, 89, 96, 102, 108, 113, 119, 124, 128, 133, 137, 141, 145, 149,
@@ -243,5 +254,30 @@ fn a_slow_rise_before_three_flashes_is_no_seventh_transition() {
     levels.extend([0, 149, 0, 149, 0, 149]);
     levels.extend(vec![149; 48]);
     let colours = levels.into_iter().map(grey).collect();
-    assert_eq!(Video::full_frame((24, 1), colours).verdicts(), ALL_PASS);
+    assert_eq!(
+        Video::full_frame((24, 1), colours).verdicts(),
+        [Pass, Pass, Fail, Pass, Pass]
+    );
+}
+
+#[test]
+fn wcag_slow_excursions_still_need_the_critical_difference() {
+    // At 60 fps these cycles flash five times a second. Grey 89 reaches
+    // 19.98 cd/m2 and 90 reaches 20.45; no four steps gain 20 cd/m2.
+    assert_eq!(
+        six_verdicts(
+            (60, 1),
+            &[0, 38, 56, 68, 79, 88, 89, 88, 79, 68, 56, 38],
+            24
+        ),
+        [Pass; 6]
+    );
+    assert_eq!(
+        six_verdicts(
+            (60, 1),
+            &[0, 38, 56, 68, 79, 88, 90, 88, 79, 68, 56, 38],
+            24
+        ),
+        [Pass, Pass, Fail, Pass, Pass, Pass]
+    );
 }

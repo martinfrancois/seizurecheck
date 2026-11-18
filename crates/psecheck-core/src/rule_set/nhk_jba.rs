@@ -171,6 +171,7 @@ pub const NHK_JBA_2020: RuleSet = RuleSet {
             bright_state_contrast: Some(HDR_BRIGHT_STATE_CONTRAST),
         },
         lookback: TRANSITION_LOOKBACK,
+        luminance_transition: super::LuminanceTransition::WithinLookback,
         flash_limit: FLASH_LIMIT,
         // The text has no upper limit on the flash rate.
         merge_interval: None,

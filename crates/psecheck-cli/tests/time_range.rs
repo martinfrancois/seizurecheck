@@ -281,12 +281,12 @@ fn the_html_report_of_a_time_range_says_so() {
 
     assert_eq!(output.status.code(), Some(1), "{}", stderr(&output));
     let page = std::fs::read_to_string(&html).expect("the report is written");
-    // Reading starts with the frame on screen about 7.081 s before 9 s, the margin of
-    // ISO 9241-391, which starts at 1.90 s.
+    // The default selection includes WCAG, whose luminance turning points need
+    // context from the beginning of the input.
     assert!(
         page.contains(
             "Only part of the file was checked: from 0:09.00 to 0:11.00, as if the file began at \
-             0:01.90."
+             0:00.00."
         ),
         "{page}"
     );

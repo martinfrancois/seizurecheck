@@ -7,8 +7,8 @@
 use psecheck_testgen::{FRAME_RATES, FrameRate};
 
 use crate::support::{
-    ALL_FAIL, ALL_PASS, AT_MILLISECONDS, BLACK, CONTENTS, Content, Verdicts, Video, WHITE,
-    changing_at_milliseconds, grey, repeated, toggling, verdicts_at_milliseconds,
+    ALL_FAIL, ALL_PASS, AT_MILLISECONDS, BLACK, CONTENTS, Content, Fail, Pass, Verdicts, Video,
+    WHITE, changing_at_milliseconds, grey, repeated, toggling, verdicts_at_milliseconds,
 };
 
 /// Transitions of `content` between black and its bright level at the
@@ -162,7 +162,7 @@ fn a_rise_counts_up_to_66_ms_after_its_first_frame_and_one_frame_later_does_not(
         }
         assert_eq!(
             sawtooth(frame_rate.pair(), RISES[most]),
-            ALL_PASS,
+            [Pass, Pass, Fail, Pass, Pass],
             "{frame_rate:?}"
         );
     }
@@ -196,7 +196,7 @@ fn at_variable_frame_times_a_rise_counts_66_ms_after_its_first_frame_and_not_67(
     );
     assert_eq!(
         rises_at_milliseconds(&RISE_IN_TWO_STEPS, &[0, 33, 100]),
-        ALL_PASS
+        [Pass, Pass, Fail, Pass, Pass]
     );
 }
 
@@ -210,7 +210,7 @@ fn the_66_ms_start_at_the_first_frame_of_the_rise_however_long_the_frame_before_
     );
     assert_eq!(
         rises_at_milliseconds(&RISE_IN_TWO_STEPS, &[0, 100, 167]),
-        ALL_PASS
+        [Pass, Pass, Fail, Pass, Pass]
     );
     // It is a time and no number of frames: three steps within the 66 ms
     // count too.
@@ -220,7 +220,7 @@ fn the_66_ms_start_at_the_first_frame_of_the_rise_however_long_the_frame_before_
     );
     assert_eq!(
         rises_at_milliseconds(&RISE_IN_THREE_STEPS, &[0, 100, 133, 167]),
-        ALL_PASS
+        [Pass, Pass, Fail, Pass, Pass]
     );
 }
 
@@ -240,6 +240,9 @@ fn below_15_frames_per_second_a_change_between_two_frames_still_counts() {
 #[test]
 fn below_15_frames_per_second_a_rise_over_two_frames_does_not_count() {
     // The second frame of the rise comes 100 ms after the first.
-    assert_eq!(sawtooth((10, 1), &RISE_IN_TWO_STEPS), ALL_PASS);
+    assert_eq!(
+        sawtooth((10, 1), &RISE_IN_TWO_STEPS),
+        [Pass, Pass, Fail, Pass, Pass]
+    );
     assert_eq!(sawtooth((10, 1), &RISE_IN_ONE_STEP), ALL_FAIL);
 }
