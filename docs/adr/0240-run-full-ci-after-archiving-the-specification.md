@@ -1,0 +1,67 @@
+---
+status: accepted
+date: 2026-11-18
+decision-makers: [implementing coding agent]
+consulted: []
+informed: [martinfrancois, Future maintainers]
+---
+
+# Run full CI after archiving the specification
+
+## Context and Problem Statement
+
+The workflow ran full CI, archived the OpenSpec change, and ran full CI again. Archiving merges
+the specification delta and moves the change documents; it does not change the implementation.
+The two runs repeat the flash, pattern, decoder and command suites. How can both forms of the
+specification be checked without repeating every implementation test for that document move?
+
+## Decision Drivers
+
+* Active specification deltas and archived specifications must both be validated.
+* The final commit must pass every required CI check before merge.
+* Unchanged implementation tests need not run twice solely because documents moved.
+* Review rounds, findings and merge conditions remain mandatory.
+
+## Considered Options
+
+* Validate the active change, archive, then run full CI
+* Run full CI both before and after archiving
+
+## Decision Outcome
+
+Chosen option: "Validate the active change, archive, then run full CI", because strict validation
+checks the active delta and the final full run checks the merged specification alongside the
+implementation. The affected tests still run during development before review.
+
+The final commit must pass `ci/run`. Behavior changes after a review or a rebase onto a changed
+base still require validation of the resulting final commit. This decision changes only the
+placement of archiving; it does not remove a CI check or reduce the review-round budget.
+
+### Consequences
+
+* Good, because moving specification documents does not duplicate the full test suite.
+* Good, because full CI tests the same archived tree that will be committed and merged.
+* Bad, because a failure discovered by full CI can require editing an already archived change.
+
+### Confirmation
+
+Follow `docs/agents/default-workflow.md`: retain the active change's strict-validation result,
+archive it, and retain a successful `ci/run` for the final commit. Check that review fixes and
+rebases are covered by that final run.
+
+## Pros and Cons of the Options
+
+### Validate the active change, archive, then run full CI
+
+Run focused development checks and strict delta validation before archiving. Run every CI check
+after archiving.
+
+* Good, because both specification states are checked and the implementation has one final gate.
+* Bad, because final failures require updates to the archived artifacts when they affect the spec.
+
+### Run full CI both before and after archiving
+
+Run every check on the active change, then repeat every check after moving its documents.
+
+* Good, because this keeps the previous sequence.
+* Bad, because the second implementation test run repeats work when only specifications moved.

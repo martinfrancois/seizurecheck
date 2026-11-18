@@ -8,6 +8,9 @@ informed: [martinfrancois, Future maintainers and coding agents working on this 
 
 # Each release publishes the reference-set results from the pinned digests
 
+Narrowed by [ADR 0238](0238-release-results-name-each-video.md), which adds per-video results
+and comparisons from the checked-in reference set.
+
 ## Context and Problem Statement
 
 "Each release publishes the reference-set results per rule set and lists which videos changed

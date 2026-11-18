@@ -28,7 +28,7 @@ use std::process::Command;
 use std::sync::mpsc;
 use std::thread;
 
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 
 use crate::dist;
 use crate::ffmpeg::{self, cannot, is_digest, is_name, sha3_256_of};
@@ -193,7 +193,7 @@ struct Finding {
 }
 
 /// A pass or a fail, as the JSON report writes it.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Verdict {
     Pass,
@@ -210,7 +210,7 @@ impl Verdict {
 }
 
 /// One rule set's result for one clip.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct RuleSetResult {
     pub verdict: Verdict,
@@ -218,7 +218,7 @@ pub struct RuleSetResult {
 }
 
 /// What psecheck said about one clip.
-#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(untagged)]
 pub enum Observation {
     /// No verdict, with the reason psecheck gave.
@@ -231,8 +231,9 @@ pub enum Observation {
 #[derive(Debug, Default, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Results {
+    /// The recorded observation of each whole file or time range.
     #[serde(default)]
-    clips: BTreeMap<String, Observation>,
+    pub(crate) clips: BTreeMap<String, Observation>,
 }
 
 /// The part of the media repository's manifest this task reads.

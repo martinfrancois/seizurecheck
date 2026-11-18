@@ -1,0 +1,792 @@
+itu-r-bt1702-3	30fps_alternating_01/f001c037	pass
+itu-r-bt1702-3	30fps_alternating_01/f001f037	fail	luminance flash (Annex 1, Guideline 1)
+itu-r-bt1702-3	30fps_alternating_01/f002c033	pass
+itu-r-bt1702-3	30fps_alternating_01/f002c037	pass
+itu-r-bt1702-3	30fps_alternating_01/f003c038	pass
+itu-r-bt1702-3	30fps_alternating_01/f003f033	fail	luminance flash (Annex 1, Guideline 1)
+itu-r-bt1702-3	30fps_alternating_01/f004c032	pass
+itu-r-bt1702-3	30fps_alternating_01/f004c034	pass
+itu-r-bt1702-3	30fps_alternating_01/f005c031	pass
+itu-r-bt1702-3	30fps_alternating_01/f005f034	fail	luminance flash (Annex 1, Guideline 1)
+itu-r-bt1702-3	30fps_alternating_01/f006c035	pass
+itu-r-bt1702-3	30fps_alternating_01/f006f031	fail	luminance flash (Annex 1, Guideline 1)
+itu-r-bt1702-3	30fps_alternating_01/f007c032	pass
+itu-r-bt1702-3	30fps_alternating_01/f007c038	pass
+itu-r-bt1702-3	30fps_alternating_01/f008c035	pass
+itu-r-bt1702-3	30fps_alternating_01/f008c036	pass
+itu-r-bt1702-3	broadcast_30fps_01/a001f008	pass
+itu-r-bt1702-3	broadcast_30fps_01/a002f002	pass
+itu-r-bt1702-3	broadcast_30fps_01/a003f031	pass
+itu-r-bt1702-3	broadcast_30fps_01/a004f026	pass
+itu-r-bt1702-3	broadcast_30fps_01/a005f015	pass
+itu-r-bt1702-3	broadcast_30fps_01/a006fr007	pass
+itu-r-bt1702-3	broadcast_30fps_01/a007fr014	pass
+itu-r-bt1702-3	broadcast_30fps_01/a008f013	pass
+itu-r-bt1702-3	broadcast_30fps_01/f001c001	pass
+itu-r-bt1702-3	broadcast_30fps_01/f001f005	fail	luminance flash (Annex 1, Guideline 1)
+itu-r-bt1702-3	broadcast_30fps_01/f001l012	pass
+itu-r-bt1702-3	broadcast_30fps_01/f001y033	fail	luminance flash (Annex 1, Guideline 1)
+itu-r-bt1702-3	broadcast_30fps_01/f002cr015	pass
+itu-r-bt1702-3	broadcast_30fps_01/f002f038	fail	luminance flash (Annex 1, Guideline 1)
+itu-r-bt1702-3	broadcast_30fps_01/f002l008	pass
+itu-r-bt1702-3	broadcast_30fps_01/f002y017	pass
+itu-r-bt1702-3	broadcast_30fps_01/f003c028	pass
+itu-r-bt1702-3	broadcast_30fps_01/f003f014	fail	luminance flash (Annex 1, Guideline 1)
+itu-r-bt1702-3	broadcast_30fps_01/f003lr013	pass
+itu-r-bt1702-3	broadcast_30fps_01/f003y012	pass
+itu-r-bt1702-3	broadcast_30fps_01/f004c012	pass
+itu-r-bt1702-3	broadcast_30fps_01/f004f013	fail	luminance flash (Annex 1, Guideline 1)
+itu-r-bt1702-3	broadcast_30fps_01/f004l025	pass
+itu-r-bt1702-3	broadcast_30fps_01/f004y024	pass
+itu-r-bt1702-3	broadcast_30fps_01/f005cr006	pass
+itu-r-bt1702-3	broadcast_30fps_01/f005f021	fail	luminance flash (Annex 1, Guideline 1)
+itu-r-bt1702-3	broadcast_30fps_01/f005l006	pass
+itu-r-bt1702-3	broadcast_30fps_01/f005y036	fail	luminance flash (Annex 1, Guideline 1)
+itu-r-bt1702-3	broadcast_30fps_01/f006c004	pass
+itu-r-bt1702-3	broadcast_30fps_01/f006fr002	fail	luminance flash (Annex 1, Guideline 1)
+itu-r-bt1702-3	broadcast_30fps_01/f006l034	fail	luminance flash (Annex 1, Guideline 1)
+itu-r-bt1702-3	broadcast_30fps_01/f006y001	pass
+itu-r-bt1702-3	broadcast_30fps_01/f007c033	pass
+itu-r-bt1702-3	broadcast_30fps_01/f007f007	fail	luminance flash (Annex 1, Guideline 1)
+itu-r-bt1702-3	broadcast_30fps_01/f007lr007	pass
+itu-r-bt1702-3	broadcast_30fps_01/f007y028	pass
+itu-r-bt1702-3	broadcast_30fps_01/f008c017	pass
+itu-r-bt1702-3	broadcast_30fps_01/f008fr016	fail	luminance flash (Annex 1, Guideline 1)
+itu-r-bt1702-3	broadcast_30fps_01/f008l011	pass
+itu-r-bt1702-3	broadcast_30fps_01/f008y005	pass
+itu-r-bt1702-3	broadcast_30fps_combo01/a001_001fr	pass
+itu-r-bt1702-3	broadcast_30fps_combo01/a003_002fl	pass
+itu-r-bt1702-3	broadcast_30fps_combo01/a007_001fb	pass
+itu-r-bt1702-3	broadcast_30fps_combo01/a008_002fr	pass
+itu-r-bt1702-3	broadcast_30fps_combo01/f001_001p	fail	red flash (Annex 1, Guideline 1)
+itu-r-bt1702-3	broadcast_30fps_combo01/f002_002p	pass
+itu-r-bt1702-3	broadcast_30fps_combo01/f003_001fb	fail	luminance flash (Annex 1, Guideline 1)	red flash (Annex 1, Guideline 1)
+itu-r-bt1702-3	broadcast_30fps_combo01/f004_001fr	fail	red flash (Annex 1, Guideline 1)
+itu-r-bt1702-3	broadcast_30fps_combo01/f004_002p	pass
+itu-r-bt1702-3	broadcast_30fps_combo01/f005_002fb	fail	luminance flash (Annex 1, Guideline 1)	red flash (Annex 1, Guideline 1)
+itu-r-bt1702-3	broadcast_30fps_combo01/f006_001fl	fail	luminance flash (Annex 1, Guideline 1)	red flash (Annex 1, Guideline 1)
+itu-r-bt1702-3	broadcast_30fps_combo01/f006_002fr	fail	red flash (Annex 1, Guideline 1)
+itu-r-bt1702-3	broadcast_30fps_combo01/f007_001p	fail	red flash (Annex 1, Guideline 1)
+itu-r-bt1702-3	broadcast_30fps_combo01/f008_002fl	fail	luminance flash (Annex 1, Guideline 1)	red flash (Annex 1, Guideline 1)
+itu-r-bt1702-3	broadcast_30fps_inf01/a006f026_f003co023	pass
+itu-r-bt1702-3	broadcast_30fps_inf01/a008f014_f005cs015	pass
+itu-r-bt1702-3	broadcast_30fps_inf01/f001c024_f002cs027	pass
+itu-r-bt1702-3	broadcast_30fps_inf01/f002c015_f001cs012	pass
+itu-r-bt1702-3	broadcast_30fps_inf01/f003y038_f005cs035	fail	luminance flash (Annex 1, Guideline 1)
+itu-r-bt1702-3	broadcast_30fps_inf01/f004f011_f003cs018	fail	luminance flash (Annex 1, Guideline 1)
+itu-r-bt1702-3	broadcast_30fps_inf01/f005f027_f007co026	fail	luminance flash (Annex 1, Guideline 1)
+itu-r-bt1702-3	broadcast_30fps_inf01/f006f029_f004co021	fail	luminance flash (Annex 1, Guideline 1)
+itu-r-bt1702-3	broadcast_30fps_inf01/f007y012_f006co013	pass
+itu-r-bt1702-3	broadcast_30fps_inf01/f008f036_f004cs034	fail	luminance flash (Annex 1, Guideline 1)
+itu-r-bt1702-3	broadcast_30fps_inf02/a002tf03_f006ics03	pass
+itu-r-bt1702-3	broadcast_30fps_inf02/a003tf01_f008ico01	pass
+itu-r-bt1702-3	broadcast_30fps_inf02/f001tf03_f003ico03	fail	luminance flash (Annex 1, Guideline 1)
+itu-r-bt1702-3	broadcast_30fps_inf02/f002tc03_f004ics03	pass
+itu-r-bt1702-3	broadcast_30fps_inf02/f003tf01_f005ico01	pass
+itu-r-bt1702-3	broadcast_30fps_inf02/f004tc01_f002ics01	pass
+itu-r-bt1702-3	broadcast_30fps_inf02/f005ty01_f007ico01	pass
+itu-r-bt1702-3	broadcast_30fps_inf02/f006tc03_f001ico03	pass
+itu-r-bt1702-3	broadcast_30fps_inf02/f007ty03_f006ics03	pass
+itu-r-bt1702-3	broadcast_30fps_inf02/f008tc01_f001ics01	pass
+itu-r-bt1702-3	broadcast_30fps_red01/a004f013m	pass
+itu-r-bt1702-3	broadcast_30fps_red01/a005f029m	pass
+itu-r-bt1702-3	broadcast_30fps_red01/a007f005m	pass
+itu-r-bt1702-3	broadcast_30fps_red01/f001f004m	fail	red flash (Annex 1, Guideline 1)
+itu-r-bt1702-3	broadcast_30fps_red01/f001f017m	fail	red flash (Annex 1, Guideline 1)
+itu-r-bt1702-3	broadcast_30fps_red01/f002f001m	fail	red flash (Annex 1, Guideline 1)
+itu-r-bt1702-3	broadcast_30fps_red01/f002f021m	fail	red flash (Annex 1, Guideline 1)
+itu-r-bt1702-3	broadcast_30fps_red01/f002s026m	pass
+itu-r-bt1702-3	broadcast_30fps_red01/f003c025m	pass
+itu-r-bt1702-3	broadcast_30fps_red01/f004c018m	pass
+itu-r-bt1702-3	broadcast_30fps_red01/f005c003m	pass
+itu-r-bt1702-3	broadcast_30fps_red01/f005d002m	pass
+itu-r-bt1702-3	broadcast_30fps_red01/f006f024m	fail	red flash (Annex 1, Guideline 1)
+itu-r-bt1702-3	broadcast_30fps_red01/f007s008m	pass
+itu-r-bt1702-3	broadcast_30fps_red01/f007s019m	pass
+itu-r-bt1702-3	broadcast_30fps_red01/f008d016m	pass
+itu-r-bt1702-3	broadcast_30fps_red01/f008d027m	pass
+itu-r-bt1702-3	broadcast_30fps_red01/f008f012m	fail	red flash (Annex 1, Guideline 1)
+itu-r-bt1702-3	broadcast_30fps_red02/a004fr004m	pass
+itu-r-bt1702-3	broadcast_30fps_red02/a005f024m	pass
+itu-r-bt1702-3	broadcast_30fps_red02/a006f014m	pass
+itu-r-bt1702-3	broadcast_30fps_red02/a007fr012m	pass
+itu-r-bt1702-3	broadcast_30fps_red02/a008f003m	pass
+itu-r-bt1702-3	broadcast_30fps_red02/f001c014m	pass
+itu-r-bt1702-3	broadcast_30fps_red02/f001cr005m	pass
+itu-r-bt1702-3	broadcast_30fps_red02/f001f022m	fail	red flash (Annex 1, Guideline 1)
+itu-r-bt1702-3	broadcast_30fps_red02/f001sr014m	pass
+itu-r-bt1702-3	broadcast_30fps_red02/f002d025m	pass
+itu-r-bt1702-3	broadcast_30fps_red02/f002f013m	fail	red flash (Annex 1, Guideline 1)
+itu-r-bt1702-3	broadcast_30fps_red02/f002f022m	fail	red flash (Annex 1, Guideline 1)
+itu-r-bt1702-3	broadcast_30fps_red02/f002fr011m	fail	red flash (Annex 1, Guideline 1)
+itu-r-bt1702-3	broadcast_30fps_red02/f003cr011m	pass
+itu-r-bt1702-3	broadcast_30fps_red02/f003f005m	fail	red flash (Annex 1, Guideline 1)
+itu-r-bt1702-3	broadcast_30fps_red02/f003s005m	pass
+itu-r-bt1702-3	broadcast_30fps_red02/f004c025m	pass
+itu-r-bt1702-3	broadcast_30fps_red02/f004f011m	fail	red flash (Annex 1, Guideline 1)
+itu-r-bt1702-3	broadcast_30fps_red02/f004fr011m	fail	red flash (Annex 1, Guideline 1)
+itu-r-bt1702-3	broadcast_30fps_red02/f005d014m	pass
+itu-r-bt1702-3	broadcast_30fps_red02/f005fr001m	fail	red flash (Annex 1, Guideline 1)
+itu-r-bt1702-3	broadcast_30fps_red02/f006dr003m	pass
+itu-r-bt1702-3	broadcast_30fps_red02/f006fr002m	fail	red flash (Annex 1, Guideline 1)
+itu-r-bt1702-3	broadcast_30fps_red02/f006s021m	pass
+itu-r-bt1702-3	broadcast_30fps_red02/f007d005m	pass
+itu-r-bt1702-3	broadcast_30fps_red02/f007s011m	pass
+itu-r-bt1702-3	broadcast_30fps_red02/f007sr002m	pass
+itu-r-bt1702-3	broadcast_30fps_red02/f008c002m	pass
+itu-r-bt1702-3	broadcast_30fps_red02/f008dr012m	pass
+itu-r-bt1702-3	broadcast_30fps_red02/f008f003m	fail	red flash (Annex 1, Guideline 1)
+ofcom-annex-1	30fps_alternating_01/f001c037	pass
+ofcom-annex-1	30fps_alternating_01/f001f037	fail	luminance flash (Annex 1, paragraph 3.1.1)
+ofcom-annex-1	30fps_alternating_01/f002c033	pass
+ofcom-annex-1	30fps_alternating_01/f002c037	pass
+ofcom-annex-1	30fps_alternating_01/f003c038	pass
+ofcom-annex-1	30fps_alternating_01/f003f033	fail	luminance flash (Annex 1, paragraph 3.1.1)
+ofcom-annex-1	30fps_alternating_01/f004c032	pass
+ofcom-annex-1	30fps_alternating_01/f004c034	pass
+ofcom-annex-1	30fps_alternating_01/f005c031	pass
+ofcom-annex-1	30fps_alternating_01/f005f034	fail	luminance flash (Annex 1, paragraph 3.1.1)
+ofcom-annex-1	30fps_alternating_01/f006c035	pass
+ofcom-annex-1	30fps_alternating_01/f006f031	fail	luminance flash (Annex 1, paragraph 3.1.1)
+ofcom-annex-1	30fps_alternating_01/f007c032	pass
+ofcom-annex-1	30fps_alternating_01/f007c038	pass
+ofcom-annex-1	30fps_alternating_01/f008c035	pass
+ofcom-annex-1	30fps_alternating_01/f008c036	pass
+ofcom-annex-1	broadcast_30fps_01/a001f008	pass
+ofcom-annex-1	broadcast_30fps_01/a002f002	pass
+ofcom-annex-1	broadcast_30fps_01/a003f031	pass
+ofcom-annex-1	broadcast_30fps_01/a004f026	pass
+ofcom-annex-1	broadcast_30fps_01/a005f015	pass
+ofcom-annex-1	broadcast_30fps_01/a006fr007	pass
+ofcom-annex-1	broadcast_30fps_01/a007fr014	pass
+ofcom-annex-1	broadcast_30fps_01/a008f013	pass
+ofcom-annex-1	broadcast_30fps_01/f001c001	pass
+ofcom-annex-1	broadcast_30fps_01/f001f005	fail	luminance flash (Annex 1, paragraph 3.1.1)
+ofcom-annex-1	broadcast_30fps_01/f001l012	pass
+ofcom-annex-1	broadcast_30fps_01/f001y033	fail	luminance flash (Annex 1, paragraph 3.1.1)
+ofcom-annex-1	broadcast_30fps_01/f002cr015	pass
+ofcom-annex-1	broadcast_30fps_01/f002f038	fail	luminance flash (Annex 1, paragraph 3.1.1)
+ofcom-annex-1	broadcast_30fps_01/f002l008	pass
+ofcom-annex-1	broadcast_30fps_01/f002y017	pass
+ofcom-annex-1	broadcast_30fps_01/f003c028	pass
+ofcom-annex-1	broadcast_30fps_01/f003f014	fail	luminance flash (Annex 1, paragraph 3.1.1)
+ofcom-annex-1	broadcast_30fps_01/f003lr013	pass
+ofcom-annex-1	broadcast_30fps_01/f003y012	pass
+ofcom-annex-1	broadcast_30fps_01/f004c012	pass
+ofcom-annex-1	broadcast_30fps_01/f004f013	fail	luminance flash (Annex 1, paragraph 3.1.1)
+ofcom-annex-1	broadcast_30fps_01/f004l025	pass
+ofcom-annex-1	broadcast_30fps_01/f004y024	pass
+ofcom-annex-1	broadcast_30fps_01/f005cr006	pass
+ofcom-annex-1	broadcast_30fps_01/f005f021	fail	luminance flash (Annex 1, paragraph 3.1.1)
+ofcom-annex-1	broadcast_30fps_01/f005l006	pass
+ofcom-annex-1	broadcast_30fps_01/f005y036	fail	luminance flash (Annex 1, paragraph 3.1.1)
+ofcom-annex-1	broadcast_30fps_01/f006c004	pass
+ofcom-annex-1	broadcast_30fps_01/f006fr002	fail	luminance flash (Annex 1, paragraph 3.1.1)
+ofcom-annex-1	broadcast_30fps_01/f006l034	fail	luminance flash (Annex 1, paragraph 3.1.1)
+ofcom-annex-1	broadcast_30fps_01/f006y001	pass
+ofcom-annex-1	broadcast_30fps_01/f007c033	pass
+ofcom-annex-1	broadcast_30fps_01/f007f007	fail	luminance flash (Annex 1, paragraph 3.1.1)
+ofcom-annex-1	broadcast_30fps_01/f007lr007	pass
+ofcom-annex-1	broadcast_30fps_01/f007y028	pass
+ofcom-annex-1	broadcast_30fps_01/f008c017	pass
+ofcom-annex-1	broadcast_30fps_01/f008fr016	fail	luminance flash (Annex 1, paragraph 3.1.1)
+ofcom-annex-1	broadcast_30fps_01/f008l011	pass
+ofcom-annex-1	broadcast_30fps_01/f008y005	pass
+ofcom-annex-1	broadcast_30fps_combo01/a001_001fr	pass
+ofcom-annex-1	broadcast_30fps_combo01/a003_002fl	pass
+ofcom-annex-1	broadcast_30fps_combo01/a007_001fb	pass
+ofcom-annex-1	broadcast_30fps_combo01/a008_002fr	pass
+ofcom-annex-1	broadcast_30fps_combo01/f001_001p	fail	red flash (Annex 1, paragraph 3)
+ofcom-annex-1	broadcast_30fps_combo01/f002_002p	pass
+ofcom-annex-1	broadcast_30fps_combo01/f003_001fb	fail	luminance flash (Annex 1, paragraph 3.1.1)	red flash (Annex 1, paragraph 3)
+ofcom-annex-1	broadcast_30fps_combo01/f004_001fr	fail	red flash (Annex 1, paragraph 3)
+ofcom-annex-1	broadcast_30fps_combo01/f004_002p	pass
+ofcom-annex-1	broadcast_30fps_combo01/f005_002fb	fail	luminance flash (Annex 1, paragraph 3.1.1)	red flash (Annex 1, paragraph 3)
+ofcom-annex-1	broadcast_30fps_combo01/f006_001fl	fail	luminance flash (Annex 1, paragraph 3.1.1)	red flash (Annex 1, paragraph 3)
+ofcom-annex-1	broadcast_30fps_combo01/f006_002fr	fail	red flash (Annex 1, paragraph 3)
+ofcom-annex-1	broadcast_30fps_combo01/f007_001p	fail	red flash (Annex 1, paragraph 3)
+ofcom-annex-1	broadcast_30fps_combo01/f008_002fl	fail	luminance flash (Annex 1, paragraph 3.1.1)	red flash (Annex 1, paragraph 3)
+ofcom-annex-1	broadcast_30fps_inf01/a006f026_f003co023	pass
+ofcom-annex-1	broadcast_30fps_inf01/a008f014_f005cs015	pass
+ofcom-annex-1	broadcast_30fps_inf01/f001c024_f002cs027	pass
+ofcom-annex-1	broadcast_30fps_inf01/f002c015_f001cs012	pass
+ofcom-annex-1	broadcast_30fps_inf01/f003y038_f005cs035	fail	luminance flash (Annex 1, paragraph 3.1.1)
+ofcom-annex-1	broadcast_30fps_inf01/f004f011_f003cs018	fail	luminance flash (Annex 1, paragraph 3.1.1)
+ofcom-annex-1	broadcast_30fps_inf01/f005f027_f007co026	fail	luminance flash (Annex 1, paragraph 3.1.1)
+ofcom-annex-1	broadcast_30fps_inf01/f006f029_f004co021	fail	luminance flash (Annex 1, paragraph 3.1.1)
+ofcom-annex-1	broadcast_30fps_inf01/f007y012_f006co013	pass
+ofcom-annex-1	broadcast_30fps_inf01/f008f036_f004cs034	fail	luminance flash (Annex 1, paragraph 3.1.1)
+ofcom-annex-1	broadcast_30fps_inf02/a002tf03_f006ics03	pass
+ofcom-annex-1	broadcast_30fps_inf02/a003tf01_f008ico01	pass
+ofcom-annex-1	broadcast_30fps_inf02/f001tf03_f003ico03	fail	luminance flash (Annex 1, paragraph 3.1.1)
+ofcom-annex-1	broadcast_30fps_inf02/f002tc03_f004ics03	pass
+ofcom-annex-1	broadcast_30fps_inf02/f003tf01_f005ico01	pass
+ofcom-annex-1	broadcast_30fps_inf02/f004tc01_f002ics01	pass
+ofcom-annex-1	broadcast_30fps_inf02/f005ty01_f007ico01	pass
+ofcom-annex-1	broadcast_30fps_inf02/f006tc03_f001ico03	pass
+ofcom-annex-1	broadcast_30fps_inf02/f007ty03_f006ics03	pass
+ofcom-annex-1	broadcast_30fps_inf02/f008tc01_f001ics01	pass
+ofcom-annex-1	broadcast_30fps_red01/a004f013m	pass
+ofcom-annex-1	broadcast_30fps_red01/a005f029m	pass
+ofcom-annex-1	broadcast_30fps_red01/a007f005m	pass
+ofcom-annex-1	broadcast_30fps_red01/f001f004m	fail	red flash (Annex 1, paragraph 3)
+ofcom-annex-1	broadcast_30fps_red01/f001f017m	fail	red flash (Annex 1, paragraph 3)
+ofcom-annex-1	broadcast_30fps_red01/f002f001m	fail	red flash (Annex 1, paragraph 3)
+ofcom-annex-1	broadcast_30fps_red01/f002f021m	fail	red flash (Annex 1, paragraph 3)
+ofcom-annex-1	broadcast_30fps_red01/f002s026m	pass
+ofcom-annex-1	broadcast_30fps_red01/f003c025m	pass
+ofcom-annex-1	broadcast_30fps_red01/f004c018m	pass
+ofcom-annex-1	broadcast_30fps_red01/f005c003m	pass
+ofcom-annex-1	broadcast_30fps_red01/f005d002m	pass
+ofcom-annex-1	broadcast_30fps_red01/f006f024m	fail	red flash (Annex 1, paragraph 3)
+ofcom-annex-1	broadcast_30fps_red01/f007s008m	pass
+ofcom-annex-1	broadcast_30fps_red01/f007s019m	pass
+ofcom-annex-1	broadcast_30fps_red01/f008d016m	pass
+ofcom-annex-1	broadcast_30fps_red01/f008d027m	pass
+ofcom-annex-1	broadcast_30fps_red01/f008f012m	fail	red flash (Annex 1, paragraph 3)
+ofcom-annex-1	broadcast_30fps_red02/a004fr004m	pass
+ofcom-annex-1	broadcast_30fps_red02/a005f024m	pass
+ofcom-annex-1	broadcast_30fps_red02/a006f014m	pass
+ofcom-annex-1	broadcast_30fps_red02/a007fr012m	pass
+ofcom-annex-1	broadcast_30fps_red02/a008f003m	pass
+ofcom-annex-1	broadcast_30fps_red02/f001c014m	pass
+ofcom-annex-1	broadcast_30fps_red02/f001cr005m	pass
+ofcom-annex-1	broadcast_30fps_red02/f001f022m	fail	red flash (Annex 1, paragraph 3)
+ofcom-annex-1	broadcast_30fps_red02/f001sr014m	pass
+ofcom-annex-1	broadcast_30fps_red02/f002d025m	pass
+ofcom-annex-1	broadcast_30fps_red02/f002f013m	fail	red flash (Annex 1, paragraph 3)
+ofcom-annex-1	broadcast_30fps_red02/f002f022m	fail	red flash (Annex 1, paragraph 3)
+ofcom-annex-1	broadcast_30fps_red02/f002fr011m	fail	red flash (Annex 1, paragraph 3)
+ofcom-annex-1	broadcast_30fps_red02/f003cr011m	pass
+ofcom-annex-1	broadcast_30fps_red02/f003f005m	fail	red flash (Annex 1, paragraph 3)
+ofcom-annex-1	broadcast_30fps_red02/f003s005m	pass
+ofcom-annex-1	broadcast_30fps_red02/f004c025m	pass
+ofcom-annex-1	broadcast_30fps_red02/f004f011m	fail	red flash (Annex 1, paragraph 3)
+ofcom-annex-1	broadcast_30fps_red02/f004fr011m	fail	red flash (Annex 1, paragraph 3)
+ofcom-annex-1	broadcast_30fps_red02/f005d014m	pass
+ofcom-annex-1	broadcast_30fps_red02/f005fr001m	fail	red flash (Annex 1, paragraph 3)
+ofcom-annex-1	broadcast_30fps_red02/f006dr003m	pass
+ofcom-annex-1	broadcast_30fps_red02/f006fr002m	fail	red flash (Annex 1, paragraph 3)
+ofcom-annex-1	broadcast_30fps_red02/f006s021m	pass
+ofcom-annex-1	broadcast_30fps_red02/f007d005m	pass
+ofcom-annex-1	broadcast_30fps_red02/f007s011m	pass
+ofcom-annex-1	broadcast_30fps_red02/f007sr002m	pass
+ofcom-annex-1	broadcast_30fps_red02/f008c002m	pass
+ofcom-annex-1	broadcast_30fps_red02/f008dr012m	pass
+ofcom-annex-1	broadcast_30fps_red02/f008f003m	fail	red flash (Annex 1, paragraph 3)
+wcag-2-3-1	30fps_alternating_01/f001c037	pass
+wcag-2-3-1	30fps_alternating_01/f001f037	fail	luminance flash (general flash and red flash thresholds)
+wcag-2-3-1	30fps_alternating_01/f002c033	pass
+wcag-2-3-1	30fps_alternating_01/f002c037	pass
+wcag-2-3-1	30fps_alternating_01/f003c038	pass
+wcag-2-3-1	30fps_alternating_01/f003f033	fail	luminance flash (general flash and red flash thresholds)
+wcag-2-3-1	30fps_alternating_01/f004c032	pass
+wcag-2-3-1	30fps_alternating_01/f004c034	pass
+wcag-2-3-1	30fps_alternating_01/f005c031	pass
+wcag-2-3-1	30fps_alternating_01/f005f034	fail	luminance flash (general flash and red flash thresholds)
+wcag-2-3-1	30fps_alternating_01/f006c035	pass
+wcag-2-3-1	30fps_alternating_01/f006f031	fail	luminance flash (general flash and red flash thresholds)
+wcag-2-3-1	30fps_alternating_01/f007c032	pass
+wcag-2-3-1	30fps_alternating_01/f007c038	pass
+wcag-2-3-1	30fps_alternating_01/f008c035	pass
+wcag-2-3-1	30fps_alternating_01/f008c036	pass
+wcag-2-3-1	wcagc_30fps_area01/a002f038	pass
+wcag-2-3-1	wcagc_30fps_area01/a005f026	pass
+wcag-2-3-1	wcagc_30fps_area01/a007fr001	pass
+wcag-2-3-1	wcagc_30fps_area01/a009fr013	pass
+wcag-2-3-1	wcagc_30fps_area01/a010f005	pass
+wcag-2-3-1	wcagc_30fps_area01/a011f014	pass
+wcag-2-3-1	wcagc_30fps_area01/f002f038	fail	luminance flash (general flash and red flash thresholds)
+wcag-2-3-1	wcagc_30fps_area01/f005f026	fail	luminance flash (general flash and red flash thresholds)
+wcag-2-3-1	wcagc_30fps_area01/f007fr001	fail	luminance flash (general flash and red flash thresholds)
+wcag-2-3-1	wcagc_30fps_area01/f009fr013	fail	luminance flash (general flash and red flash thresholds)
+wcag-2-3-1	wcagc_30fps_area01/f010f005	fail	luminance flash (general flash and red flash thresholds)
+wcag-2-3-1	wcagc_30fps_area01/f011f014	pass
+wcag-2-3-1	wcagc_30fps_area02/a001f011	pass
+wcag-2-3-1	wcagc_30fps_area02/a003f027	pass
+wcag-2-3-1	wcagc_30fps_area02/a004fr006	pass
+wcag-2-3-1	wcagc_30fps_area02/a006f038	pass
+wcag-2-3-1	wcagc_30fps_area02/a008f002	pass
+wcag-2-3-1	wcagc_30fps_area02/a012fr014	pass
+wcag-2-3-1	wcagc_30fps_area02/f001f011	fail	luminance flash (general flash and red flash thresholds)
+wcag-2-3-1	wcagc_30fps_area02/f003f027	fail	luminance flash (general flash and red flash thresholds)
+wcag-2-3-1	wcagc_30fps_area02/f004fr006	fail	luminance flash (general flash and red flash thresholds)
+wcag-2-3-1	wcagc_30fps_area02/f006f038	fail	luminance flash (general flash and red flash thresholds)
+wcag-2-3-1	wcagc_30fps_area02/f008f002	fail	luminance flash (general flash and red flash thresholds)
+wcag-2-3-1	wcagc_30fps_area02/f012fr014	pass
+wcag-2-3-1	wcagc_30fps_area03/a004f021	pass
+wcag-2-3-1	wcagc_30fps_area03/a006f012	pass
+wcag-2-3-1	wcagc_30fps_area03/a008f024	pass
+wcag-2-3-1	wcagc_30fps_area03/a009f019	pass
+wcag-2-3-1	wcagc_30fps_area03/a011f005	pass
+wcag-2-3-1	wcagc_30fps_area03/a012fr013	pass
+wcag-2-3-1	wcagc_30fps_area03/f004f021	fail	red flash (general flash and red flash thresholds)
+wcag-2-3-1	wcagc_30fps_area03/f006f012	fail	red flash (general flash and red flash thresholds)
+wcag-2-3-1	wcagc_30fps_area03/f008f024	fail	red flash (general flash and red flash thresholds)
+wcag-2-3-1	wcagc_30fps_area03/f009f019	fail	red flash (general flash and red flash thresholds)
+wcag-2-3-1	wcagc_30fps_area03/f011f005	pass
+wcag-2-3-1	wcagc_30fps_area03/f012fr013	pass
+iso-9241-391	30fps_alternating_01/f001c037	pass
+iso-9241-391	30fps_alternating_01/f001f037	fail	luminance flash (5.2.1)
+iso-9241-391	30fps_alternating_01/f002c033	pass
+iso-9241-391	30fps_alternating_01/f002c037	pass
+iso-9241-391	30fps_alternating_01/f003c038	pass
+iso-9241-391	30fps_alternating_01/f003f033	fail	luminance flash (5.2.1)
+iso-9241-391	30fps_alternating_01/f004c032	pass
+iso-9241-391	30fps_alternating_01/f004c034	pass
+iso-9241-391	30fps_alternating_01/f005c031	pass
+iso-9241-391	30fps_alternating_01/f005f034	fail	luminance flash (5.2.1)
+iso-9241-391	30fps_alternating_01/f006c035	pass
+iso-9241-391	30fps_alternating_01/f006f031	fail	luminance flash (5.2.1)
+iso-9241-391	30fps_alternating_01/f007c032	pass
+iso-9241-391	30fps_alternating_01/f007c038	pass
+iso-9241-391	30fps_alternating_01/f008c035	pass
+iso-9241-391	30fps_alternating_01/f008c036	pass
+iso-9241-391	broadcast_30fps_01/a001f008	pass
+iso-9241-391	broadcast_30fps_01/a002f002	pass
+iso-9241-391	broadcast_30fps_01/a003f031	pass
+iso-9241-391	broadcast_30fps_01/a004f026	pass
+iso-9241-391	broadcast_30fps_01/a005f015	pass
+iso-9241-391	broadcast_30fps_01/a006fr007	pass
+iso-9241-391	broadcast_30fps_01/a007fr014	pass
+iso-9241-391	broadcast_30fps_01/a008f013	pass
+iso-9241-391	broadcast_30fps_01/f001c001	pass
+iso-9241-391	broadcast_30fps_01/f001f005	fail	luminance flash (5.2.1)
+iso-9241-391	broadcast_30fps_01/f001l012	pass
+iso-9241-391	broadcast_30fps_01/f001y033	fail	luminance flash (5.2.1)
+iso-9241-391	broadcast_30fps_01/f002cr015	pass
+iso-9241-391	broadcast_30fps_01/f002f038	fail	luminance flash (5.2.1)
+iso-9241-391	broadcast_30fps_01/f002l008	pass
+iso-9241-391	broadcast_30fps_01/f002y017	pass
+iso-9241-391	broadcast_30fps_01/f003c028	pass
+iso-9241-391	broadcast_30fps_01/f003f014	fail	luminance flash (5.2.1)
+iso-9241-391	broadcast_30fps_01/f003lr013	pass
+iso-9241-391	broadcast_30fps_01/f003y012	pass
+iso-9241-391	broadcast_30fps_01/f004c012	pass
+iso-9241-391	broadcast_30fps_01/f004f013	fail	luminance flash (5.2.1)
+iso-9241-391	broadcast_30fps_01/f004l025	pass
+iso-9241-391	broadcast_30fps_01/f004y024	pass
+iso-9241-391	broadcast_30fps_01/f005cr006	pass
+iso-9241-391	broadcast_30fps_01/f005f021	fail	luminance flash (5.2.1)
+iso-9241-391	broadcast_30fps_01/f005l006	pass
+iso-9241-391	broadcast_30fps_01/f005y036	fail	luminance flash (5.2.1)
+iso-9241-391	broadcast_30fps_01/f006c004	pass
+iso-9241-391	broadcast_30fps_01/f006fr002	fail	luminance flash (5.2.1)
+iso-9241-391	broadcast_30fps_01/f006l034	fail	luminance flash (5.2.1)
+iso-9241-391	broadcast_30fps_01/f006y001	pass
+iso-9241-391	broadcast_30fps_01/f007c033	pass
+iso-9241-391	broadcast_30fps_01/f007f007	fail	luminance flash (5.2.1)
+iso-9241-391	broadcast_30fps_01/f007lr007	pass
+iso-9241-391	broadcast_30fps_01/f007y028	pass
+iso-9241-391	broadcast_30fps_01/f008c017	pass
+iso-9241-391	broadcast_30fps_01/f008fr016	fail	luminance flash (5.2.1)
+iso-9241-391	broadcast_30fps_01/f008l011	pass
+iso-9241-391	broadcast_30fps_01/f008y005	pass
+iso-9241-391	broadcast_30fps_combo01/a001_001fr	pass
+iso-9241-391	broadcast_30fps_combo01/a003_002fl	pass
+iso-9241-391	broadcast_30fps_combo01/a007_001fb	pass
+iso-9241-391	broadcast_30fps_combo01/a008_002fr	pass
+iso-9241-391	broadcast_30fps_combo01/f001_001p	fail	red flash (5.2.3)
+iso-9241-391	broadcast_30fps_combo01/f002_002p	pass
+iso-9241-391	broadcast_30fps_combo01/f003_001fb	fail	luminance flash (5.2.1)	red flash (5.2.3)
+iso-9241-391	broadcast_30fps_combo01/f004_001fr	fail	red flash (5.2.3)
+iso-9241-391	broadcast_30fps_combo01/f004_002p	pass
+iso-9241-391	broadcast_30fps_combo01/f005_002fb	fail	luminance flash (5.2.1)	red flash (5.2.3)
+iso-9241-391	broadcast_30fps_combo01/f006_001fl	fail	luminance flash (5.2.1)	red flash (5.2.3)
+iso-9241-391	broadcast_30fps_combo01/f006_002fr	fail	red flash (5.2.3)
+iso-9241-391	broadcast_30fps_combo01/f007_001p	fail	red flash (5.2.3)
+iso-9241-391	broadcast_30fps_combo01/f008_002fl	fail	luminance flash (5.2.1)	red flash (5.2.3)
+iso-9241-391	broadcast_30fps_inf01/a006f026_f003co023	pass
+iso-9241-391	broadcast_30fps_inf01/a008f014_f005cs015	pass
+iso-9241-391	broadcast_30fps_inf01/f001c024_f002cs027	pass
+iso-9241-391	broadcast_30fps_inf01/f002c015_f001cs012	pass
+iso-9241-391	broadcast_30fps_inf01/f003y038_f005cs035	fail	luminance flash (5.2.1)
+iso-9241-391	broadcast_30fps_inf01/f004f011_f003cs018	fail	luminance flash (5.2.1)
+iso-9241-391	broadcast_30fps_inf01/f005f027_f007co026	fail	luminance flash (5.2.1)
+iso-9241-391	broadcast_30fps_inf01/f006f029_f004co021	fail	luminance flash (5.2.1)
+iso-9241-391	broadcast_30fps_inf01/f007y012_f006co013	pass
+iso-9241-391	broadcast_30fps_inf01/f008f036_f004cs034	fail	luminance flash (5.2.1)
+iso-9241-391	broadcast_30fps_inf02/a002tf03_f006ics03	pass
+iso-9241-391	broadcast_30fps_inf02/a003tf01_f008ico01	pass
+iso-9241-391	broadcast_30fps_inf02/f001tf03_f003ico03	fail	luminance flash (5.2.1)
+iso-9241-391	broadcast_30fps_inf02/f002tc03_f004ics03	pass
+iso-9241-391	broadcast_30fps_inf02/f003tf01_f005ico01	pass
+iso-9241-391	broadcast_30fps_inf02/f004tc01_f002ics01	pass
+iso-9241-391	broadcast_30fps_inf02/f005ty01_f007ico01	pass
+iso-9241-391	broadcast_30fps_inf02/f006tc03_f001ico03	pass
+iso-9241-391	broadcast_30fps_inf02/f007ty03_f006ics03	pass
+iso-9241-391	broadcast_30fps_inf02/f008tc01_f001ics01	pass
+iso-9241-391	broadcast_30fps_red01/a004f013m	pass
+iso-9241-391	broadcast_30fps_red01/a005f029m	pass
+iso-9241-391	broadcast_30fps_red01/a007f005m	pass
+iso-9241-391	broadcast_30fps_red01/f001f004m	fail	red flash (5.2.3)
+iso-9241-391	broadcast_30fps_red01/f001f017m	fail	red flash (5.2.3)
+iso-9241-391	broadcast_30fps_red01/f002f001m	fail	red flash (5.2.3)
+iso-9241-391	broadcast_30fps_red01/f002f021m	fail	red flash (5.2.3)
+iso-9241-391	broadcast_30fps_red01/f002s026m	pass
+iso-9241-391	broadcast_30fps_red01/f003c025m	pass
+iso-9241-391	broadcast_30fps_red01/f004c018m	pass
+iso-9241-391	broadcast_30fps_red01/f005c003m	pass
+iso-9241-391	broadcast_30fps_red01/f005d002m	pass
+iso-9241-391	broadcast_30fps_red01/f006f024m	fail	red flash (5.2.3)
+iso-9241-391	broadcast_30fps_red01/f007s008m	pass
+iso-9241-391	broadcast_30fps_red01/f007s019m	pass
+iso-9241-391	broadcast_30fps_red01/f008d016m	pass
+iso-9241-391	broadcast_30fps_red01/f008d027m	pass
+iso-9241-391	broadcast_30fps_red01/f008f012m	fail	red flash (5.2.3)
+iso-9241-391	broadcast_30fps_red02/a004fr004m	pass
+iso-9241-391	broadcast_30fps_red02/a005f024m	pass
+iso-9241-391	broadcast_30fps_red02/a006f014m	pass
+iso-9241-391	broadcast_30fps_red02/a007fr012m	pass
+iso-9241-391	broadcast_30fps_red02/a008f003m	pass
+iso-9241-391	broadcast_30fps_red02/f001c014m	pass
+iso-9241-391	broadcast_30fps_red02/f001cr005m	pass
+iso-9241-391	broadcast_30fps_red02/f001f022m	fail	red flash (5.2.3)
+iso-9241-391	broadcast_30fps_red02/f001sr014m	pass
+iso-9241-391	broadcast_30fps_red02/f002d025m	pass
+iso-9241-391	broadcast_30fps_red02/f002f013m	fail	red flash (5.2.3)
+iso-9241-391	broadcast_30fps_red02/f002f022m	fail	red flash (5.2.3)
+iso-9241-391	broadcast_30fps_red02/f002fr011m	fail	red flash (5.2.3)
+iso-9241-391	broadcast_30fps_red02/f003cr011m	pass
+iso-9241-391	broadcast_30fps_red02/f003f005m	fail	red flash (5.2.3)
+iso-9241-391	broadcast_30fps_red02/f003s005m	pass
+iso-9241-391	broadcast_30fps_red02/f004c025m	pass
+iso-9241-391	broadcast_30fps_red02/f004f011m	fail	red flash (5.2.3)
+iso-9241-391	broadcast_30fps_red02/f004fr011m	fail	red flash (5.2.3)
+iso-9241-391	broadcast_30fps_red02/f005d014m	pass
+iso-9241-391	broadcast_30fps_red02/f005fr001m	fail	red flash (5.2.3)
+iso-9241-391	broadcast_30fps_red02/f006dr003m	pass
+iso-9241-391	broadcast_30fps_red02/f006fr002m	fail	red flash (5.2.3)
+iso-9241-391	broadcast_30fps_red02/f006s021m	pass
+iso-9241-391	broadcast_30fps_red02/f007d005m	pass
+iso-9241-391	broadcast_30fps_red02/f007s011m	pass
+iso-9241-391	broadcast_30fps_red02/f007sr002m	pass
+iso-9241-391	broadcast_30fps_red02/f008c002m	pass
+iso-9241-391	broadcast_30fps_red02/f008dr012m	pass
+iso-9241-391	broadcast_30fps_red02/f008f003m	fail	red flash (5.2.3)
+trace-2024	30fps_alternating_01/f001c037	pass
+trace-2024	30fps_alternating_01/f001f037	fail	luminance flash (main provision, luminance transitions)
+trace-2024	30fps_alternating_01/f002c033	pass
+trace-2024	30fps_alternating_01/f002c037	pass
+trace-2024	30fps_alternating_01/f003c038	pass
+trace-2024	30fps_alternating_01/f003f033	fail	luminance flash (main provision, luminance transitions)
+trace-2024	30fps_alternating_01/f004c032	pass
+trace-2024	30fps_alternating_01/f004c034	pass
+trace-2024	30fps_alternating_01/f005c031	pass
+trace-2024	30fps_alternating_01/f005f034	fail	luminance flash (main provision, luminance transitions)
+trace-2024	30fps_alternating_01/f006c035	pass
+trace-2024	30fps_alternating_01/f006f031	fail	luminance flash (main provision, luminance transitions)
+trace-2024	30fps_alternating_01/f007c032	pass
+trace-2024	30fps_alternating_01/f007c038	pass
+trace-2024	30fps_alternating_01/f008c035	pass
+trace-2024	30fps_alternating_01/f008c036	pass
+trace-2024	trace24_30fps_01/a001fr003	pass
+trace-2024	trace24_30fps_01/a002f036	pass
+trace-2024	trace24_30fps_01/a003f012	pass
+trace-2024	trace24_30fps_01/a004f002	pass
+trace-2024	trace24_30fps_01/a005fr008	pass
+trace-2024	trace24_30fps_01/a006fr011	pass
+trace-2024	trace24_30fps_01/a007f004	pass
+trace-2024	trace24_30fps_01/a008f021	pass
+trace-2024	trace24_30fps_01/a009fr015	pass
+trace-2024	trace24_30fps_01/a010f037	pass
+trace-2024	trace24_30fps_01/a011f023	pass
+trace-2024	trace24_30fps_01/a012f014	pass
+trace-2024	trace24_30fps_01/f001cr007	pass
+trace-2024	trace24_30fps_01/f001f034	fail	luminance flash (main provision, luminance transitions)
+trace-2024	trace24_30fps_01/f001l007	pass
+trace-2024	trace24_30fps_01/f002fr005	fail	luminance flash (main provision, luminance transitions)
+trace-2024	trace24_30fps_01/f002lr001	pass
+trace-2024	trace24_30fps_01/f003cr011	pass
+trace-2024	trace24_30fps_01/f003f024	fail	luminance flash (main provision, luminance transitions)
+trace-2024	trace24_30fps_01/f003l032	fail	luminance flash (main provision, luminance transitions)
+trace-2024	trace24_30fps_01/f003lr007	pass
+trace-2024	trace24_30fps_01/f003y017	pass
+trace-2024	trace24_30fps_01/f004c027	pass
+trace-2024	trace24_30fps_01/f004f001	fail	luminance flash (main provision, luminance transitions)
+trace-2024	trace24_30fps_01/f004y022	pass
+trace-2024	trace24_30fps_01/f005fr002	fail	luminance flash (main provision, luminance transitions)
+trace-2024	trace24_30fps_01/f005lr003	pass
+trace-2024	trace24_30fps_01/f005y031	fail	luminance flash (main provision, luminance transitions)
+trace-2024	trace24_30fps_01/f006c035	pass
+trace-2024	trace24_30fps_01/f006f017	fail	luminance flash (main provision, luminance transitions)
+trace-2024	trace24_30fps_01/f006lr018	pass
+trace-2024	trace24_30fps_01/f006y023	pass
+trace-2024	trace24_30fps_01/f007c023	pass
+trace-2024	trace24_30fps_01/f007cr014	pass
+trace-2024	trace24_30fps_01/f007f003	fail	luminance flash (main provision, luminance transitions)
+trace-2024	trace24_30fps_01/f008cr003	pass
+trace-2024	trace24_30fps_01/f008fr016	fail	luminance flash (main provision, luminance transitions)
+trace-2024	trace24_30fps_01/f008l024	pass
+trace-2024	trace24_30fps_01/f008lr014	pass
+trace-2024	trace24_30fps_01/f009c011	pass
+trace-2024	trace24_30fps_01/f009cr005	pass
+trace-2024	trace24_30fps_01/f009f013	fail	luminance flash (main provision, luminance transitions)
+trace-2024	trace24_30fps_01/f009lr016	pass
+trace-2024	trace24_30fps_01/f010c032	pass
+trace-2024	trace24_30fps_01/f010f038	fail	luminance flash (main provision, luminance transitions)
+trace-2024	trace24_30fps_01/f010l021	pass
+trace-2024	trace24_30fps_01/f010y004	pass
+trace-2024	trace24_30fps_01/f011cr016	pass
+trace-2024	trace24_30fps_01/f011fr011	fail	luminance flash (main provision, luminance transitions)
+trace-2024	trace24_30fps_01/f011l038	fail	luminance flash (main provision, luminance transitions)
+trace-2024	trace24_30fps_01/f012c004	pass
+trace-2024	trace24_30fps_01/f012f025	fail	luminance flash (main provision, luminance transitions)
+trace-2024	trace24_30fps_01/f012l013	pass
+trace-2024	trace24_30fps_01/f012y035	fail	luminance flash (main provision, luminance transitions)
+trace-2024	trace24_30fps_area_combo01/01m50c004_01n50f003	pass
+trace-2024	trace24_30fps_area_combo01/01m70f018_01n30f016	fail	luminance flash (main provision, luminance transitions)
+trace-2024	trace24_30fps_area_combo01/01m70f024_01n25f025	pass
+trace-2024	trace24_30fps_area_combo01/01m90f008_01n10y001	pass
+trace-2024	trace24_30fps_area_combo01/02m45f002_02n50f006	pass
+trace-2024	trace24_30fps_area_combo01/02m50f001_02n50f007	fail	luminance flash (main provision, luminance transitions)
+trace-2024	trace24_30fps_area_combo01/02m70f021_02n30c028	pass
+trace-2024	trace24_30fps_area_combo01/02m90f024_02n10f022	fail	luminance flash (main provision, luminance transitions)
+trace-2024	trace24_30fps_area_combo01/03m50f024_03n50y022	pass
+trace-2024	trace24_30fps_area_combo01/03m70f035_03n30f033	fail	luminance flash (main provision, luminance transitions)
+trace-2024	trace24_30fps_area_combo01/03m85f038_03n10f031	pass
+trace-2024	trace24_30fps_area_combo01/03m90f006_03n10f004	fail	luminance flash (main provision, luminance transitions)
+trace-2024	trace24_30fps_area_combo01/04m50fr013_04n50fr015	fail	luminance flash (main provision, luminance transitions)
+trace-2024	trace24_30fps_area_combo01/04m65fr003_04n30fr007	pass
+trace-2024	trace24_30fps_area_combo01/04m70f012_04n30f011	fail	luminance flash (main provision, luminance transitions)
+trace-2024	trace24_30fps_area_combo01/04m90c032_04n10f037	pass
+trace-2024	trace24_30fps_area_combo01/05m50y016_05n50f013	pass
+trace-2024	trace24_30fps_area_combo01/05m70f027_05n30f028	fail	luminance flash (main provision, luminance transitions)
+trace-2024	trace24_30fps_area_combo01/05m90f013_05n05f016	pass
+trace-2024	trace24_30fps_area_combo01/05m90fr007_05n10fr004	fail	luminance flash (main provision, luminance transitions)
+trace-2024	trace24_30fps_combo01/a001_002fl	pass
+trace-2024	trace24_30fps_combo01/a002_001fr	pass
+trace-2024	trace24_30fps_combo01/a004_001fb	pass
+trace-2024	trace24_30fps_combo01/a011_002fr	pass
+trace-2024	trace24_30fps_combo01/f001_001fb	fail	luminance flash (main provision, luminance transitions)	red flash (main provision, red transitions)
+trace-2024	trace24_30fps_combo01/f002_002fr	fail	red flash (main provision, red transitions)
+trace-2024	trace24_30fps_combo01/f003_001p	fail	red flash (main provision, red transitions)
+trace-2024	trace24_30fps_combo01/f005_001fl	fail	luminance flash (main provision, luminance transitions)	red flash (main provision, red transitions)
+trace-2024	trace24_30fps_combo01/f006_002fb	fail	luminance flash (main provision, luminance transitions)	red flash (main provision, red transitions)
+trace-2024	trace24_30fps_combo01/f007_001fr	fail	red flash (main provision, red transitions)
+trace-2024	trace24_30fps_combo01/f008_002p	pass
+trace-2024	trace24_30fps_combo01/f009_002p	pass
+trace-2024	trace24_30fps_combo01/f010_001p	fail	red flash (main provision, red transitions)
+trace-2024	trace24_30fps_combo01/f012_002fl	fail	luminance flash (main provision, luminance transitions)	red flash (main provision, red transitions)
+trace-2024	trace24_30fps_inf01/a003f017a_a008f017	pass
+trace-2024	trace24_30fps_inf01/a004f014a_f002f014	fail	luminance flash (main provision, luminance transitions)
+trace-2024	trace24_30fps_inf01/a004f017a_f006c017	pass
+trace-2024	trace24_30fps_inf01/a008f014a_f012y014	pass
+trace-2024	trace24_30fps_inf01/f002f014a_f005c014	fail	luminance flash (main provision, luminance transitions)
+trace-2024	trace24_30fps_inf01/f002y016a_f011cr016	pass
+trace-2024	trace24_30fps_inf01/f003cr013a_a004fr013	fail	luminance flash (main provision, luminance transitions)
+trace-2024	trace24_30fps_inf01/f003f011a_f008y011	fail	luminance flash (main provision, luminance transitions)
+trace-2024	trace24_30fps_inf01/f003y013a_f004fr013	fail	luminance flash (main provision, luminance transitions)
+trace-2024	trace24_30fps_inf01/f004cr016a_f010fr016	fail	luminance flash (main provision, luminance transitions)
+trace-2024	trace24_30fps_inf01/f007f011a_f009f011	fail	luminance flash (main provision, luminance transitions)
+trace-2024	trace24_30fps_inf01/f007fr016a_a001fr016	fail	luminance flash (main provision, luminance transitions)
+trace-2024	trace24_30fps_inf01/f007y011a_f001y011	pass
+trace-2024	trace24_30fps_inf01/f008c017a_f003y017	pass
+trace-2024	trace24_30fps_inf01/f008y011a_a012f011	pass
+trace-2024	trace24_30fps_inf01/f011cr013a_f007cr013	fail	luminance flash (main provision, luminance transitions)
+trace-2024	trace24_30fps_red01/a003f001s	pass
+trace-2024	trace24_30fps_red01/a007f027s	pass
+trace-2024	trace24_30fps_red01/a009f018s	pass
+trace-2024	trace24_30fps_red01/f001c006s	pass
+trace-2024	trace24_30fps_red01/f001f014s	fail	red flash (main provision, red transitions)
+trace-2024	trace24_30fps_red01/f002f009s	fail	red flash (main provision, red transitions)
+trace-2024	trace24_30fps_red01/f003f014s	fail	red flash (main provision, red transitions)
+trace-2024	trace24_30fps_red01/f004f005s	fail	red flash (main provision, red transitions)
+trace-2024	trace24_30fps_red01/f005f022s	fail	red flash (main provision, red transitions)
+trace-2024	trace24_30fps_red01/f006c011s	pass
+trace-2024	trace24_30fps_red01/f006d006s	pass
+trace-2024	trace24_30fps_red01/f007s003s	pass
+trace-2024	trace24_30fps_red01/f008d021s	pass
+trace-2024	trace24_30fps_red01/f009s027s	pass
+trace-2024	trace24_30fps_red01/f010d019s	pass
+trace-2024	trace24_30fps_red01/f010s012s	pass
+trace-2024	trace24_30fps_red01/f011f025s	fail	red flash (main provision, red transitions)
+trace-2024	trace24_30fps_red01/f012c028s	pass
+trace-2024	trace24_30fps_red02/a006f011m	pass
+trace-2024	trace24_30fps_red02/a007fr015m	pass
+trace-2024	trace24_30fps_red02/a009f002m	pass
+trace-2024	trace24_30fps_red02/a010f024m	pass
+trace-2024	trace24_30fps_red02/a012fr003m	pass
+trace-2024	trace24_30fps_red02/f001f002m	fail	red flash (main provision, red transitions)
+trace-2024	trace24_30fps_red02/f001f015m	fail	red flash (main provision, red transitions)
+trace-2024	trace24_30fps_red02/f002c013m	pass
+trace-2024	trace24_30fps_red02/f002d005m	pass
+trace-2024	trace24_30fps_red02/f003dr012m	pass
+trace-2024	trace24_30fps_red02/f003s012m	pass
+trace-2024	trace24_30fps_red02/f004f011m	fail	red flash (main provision, red transitions)
+trace-2024	trace24_30fps_red02/f004sr004m	pass
+trace-2024	trace24_30fps_red02/f005cr012m	pass
+trace-2024	trace24_30fps_red02/f005sr011m	pass
+trace-2024	trace24_30fps_red02/f006cr001m	pass
+trace-2024	trace24_30fps_red02/f006fr011m	fail	red flash (main provision, red transitions)
+trace-2024	trace24_30fps_red02/f007f004m	fail	red flash (main provision, red transitions)
+trace-2024	trace24_30fps_red02/f007s003m	pass
+trace-2024	trace24_30fps_red02/f008f025m	fail	red flash (main provision, red transitions)
+trace-2024	trace24_30fps_red02/f008fr003m	fail	red flash (main provision, red transitions)
+trace-2024	trace24_30fps_red02/f008fr013m	fail	red flash (main provision, red transitions)
+trace-2024	trace24_30fps_red02/f009d014m	pass
+trace-2024	trace24_30fps_red02/f009f024m	fail	red flash (main provision, red transitions)
+trace-2024	trace24_30fps_red02/f010c004m	pass
+trace-2024	trace24_30fps_red02/f010fr002m	fail	red flash (main provision, red transitions)
+trace-2024	trace24_30fps_red02/f011c025m	pass
+trace-2024	trace24_30fps_red02/f011s025m	pass
+trace-2024	trace24_30fps_red02/f012d021m	pass
+trace-2024	trace24_30fps_red02/f012dr003m	pass
+trace-2024	trace24_30fps_sync01/01m50ff032_01n50f032	pass
+trace-2024	trace24_30fps_sync01/01m70f018_01n30f018	fail	luminance flash (main provision, luminance transitions)
+trace-2024	trace24_30fps_sync01/02m50f024_02n50f024	fail	luminance flash (main provision, luminance transitions)
+trace-2024	trace24_30fps_sync01/02m90ff015_02n10f015	pass
+trace-2024	trace24_30fps_sync01/03m90f006_03n10f006	fail	luminance flash (main provision, luminance transitions)
+trace-2024	trace24_30fps_sync01/04m70f021_04n30ff021	pass
+trace-2024	trace24_30fps_sync01/05m70f007_05n30ff007	pass
+trace-2024	trace24_30fps_sync01/05m90f033_05n10f033	fail	luminance flash (main provision, luminance transitions)
+nhk-jba-2020	30fps_alternating_01/f001c037	pass
+nhk-jba-2020	30fps_alternating_01/f001f037	fail	relaxed tier, strength (rule 1 (3))
+nhk-jba-2020	30fps_alternating_01/f002c033	pass
+nhk-jba-2020	30fps_alternating_01/f002c037	pass
+nhk-jba-2020	30fps_alternating_01/f003c038	pass
+nhk-jba-2020	30fps_alternating_01/f003f033	fail	relaxed tier, strength (rule 1 (3))
+nhk-jba-2020	30fps_alternating_01/f004c032	pass
+nhk-jba-2020	30fps_alternating_01/f004c034	pass
+nhk-jba-2020	30fps_alternating_01/f005c031	pass
+nhk-jba-2020	30fps_alternating_01/f005f034	fail	relaxed tier, strength (rule 1 (3))
+nhk-jba-2020	30fps_alternating_01/f006c035	pass
+nhk-jba-2020	30fps_alternating_01/f006f031	fail	relaxed tier, strength (rule 1 (3))
+nhk-jba-2020	30fps_alternating_01/f007c032	pass
+nhk-jba-2020	30fps_alternating_01/f007c038	pass
+nhk-jba-2020	30fps_alternating_01/f008c035	pass
+nhk-jba-2020	30fps_alternating_01/f008c036	pass
+nhk-jba-2020	broadcast_30fps_01/a001f008	pass
+nhk-jba-2020	broadcast_30fps_01/a002f002	pass
+nhk-jba-2020	broadcast_30fps_01/a003f031	pass
+nhk-jba-2020	broadcast_30fps_01/a004f026	pass
+nhk-jba-2020	broadcast_30fps_01/a005f015	pass
+nhk-jba-2020	broadcast_30fps_01/a006fr007	pass
+nhk-jba-2020	broadcast_30fps_01/a007fr014	pass
+nhk-jba-2020	broadcast_30fps_01/a008f013	pass
+nhk-jba-2020	broadcast_30fps_01/f001c001	pass
+nhk-jba-2020	broadcast_30fps_01/f001f005	pass
+nhk-jba-2020	broadcast_30fps_01/f001l012	pass
+nhk-jba-2020	broadcast_30fps_01/f001y033	fail	relaxed tier, strength (rule 1 (3))
+nhk-jba-2020	broadcast_30fps_01/f002cr015	pass
+nhk-jba-2020	broadcast_30fps_01/f002f038	fail	relaxed tier, strength (rule 1 (3))
+nhk-jba-2020	broadcast_30fps_01/f002l008	pass
+nhk-jba-2020	broadcast_30fps_01/f002y017	pass
+nhk-jba-2020	broadcast_30fps_01/f003c028	pass
+nhk-jba-2020	broadcast_30fps_01/f003f014	pass
+nhk-jba-2020	broadcast_30fps_01/f003lr013	pass
+nhk-jba-2020	broadcast_30fps_01/f003y012	pass
+nhk-jba-2020	broadcast_30fps_01/f004c012	pass
+nhk-jba-2020	broadcast_30fps_01/f004f013	pass
+nhk-jba-2020	broadcast_30fps_01/f004l025	pass
+nhk-jba-2020	broadcast_30fps_01/f004y024	pass
+nhk-jba-2020	broadcast_30fps_01/f005cr006	pass
+nhk-jba-2020	broadcast_30fps_01/f005f021	pass
+nhk-jba-2020	broadcast_30fps_01/f005l006	pass
+nhk-jba-2020	broadcast_30fps_01/f005y036	fail	relaxed tier, strength (rule 1 (3))
+nhk-jba-2020	broadcast_30fps_01/f006c004	pass
+nhk-jba-2020	broadcast_30fps_01/f006fr002	pass
+nhk-jba-2020	broadcast_30fps_01/f006l034	pass
+nhk-jba-2020	broadcast_30fps_01/f006y001	pass
+nhk-jba-2020	broadcast_30fps_01/f007c033	pass
+nhk-jba-2020	broadcast_30fps_01/f007f007	pass
+nhk-jba-2020	broadcast_30fps_01/f007lr007	pass
+nhk-jba-2020	broadcast_30fps_01/f007y028	pass
+nhk-jba-2020	broadcast_30fps_01/f008c017	pass
+nhk-jba-2020	broadcast_30fps_01/f008fr016	pass
+nhk-jba-2020	broadcast_30fps_01/f008l011	pass
+nhk-jba-2020	broadcast_30fps_01/f008y005	pass
+nhk-jba-2020	broadcast_30fps_combo01/a001_001fr	pass
+nhk-jba-2020	broadcast_30fps_combo01/a003_002fl	pass
+nhk-jba-2020	broadcast_30fps_combo01/a007_001fb	pass
+nhk-jba-2020	broadcast_30fps_combo01/a008_002fr	pass
+nhk-jba-2020	broadcast_30fps_combo01/f001_001p	fail	red flash (rule 1 (1))
+nhk-jba-2020	broadcast_30fps_combo01/f002_002p	pass
+nhk-jba-2020	broadcast_30fps_combo01/f003_001fb	fail	red flash (rule 1 (1))
+nhk-jba-2020	broadcast_30fps_combo01/f004_001fr	fail	red flash (rule 1 (1))
+nhk-jba-2020	broadcast_30fps_combo01/f004_002p	pass
+nhk-jba-2020	broadcast_30fps_combo01/f005_002fb	fail	red flash (rule 1 (1))
+nhk-jba-2020	broadcast_30fps_combo01/f006_001fl	fail	red flash (rule 1 (1))
+nhk-jba-2020	broadcast_30fps_combo01/f006_002fr	fail	red flash (rule 1 (1))
+nhk-jba-2020	broadcast_30fps_combo01/f007_001p	fail	red flash (rule 1 (1))
+nhk-jba-2020	broadcast_30fps_combo01/f008_002fl	fail	red flash (rule 1 (1))
+nhk-jba-2020	broadcast_30fps_inf01/a006f026_f003co023	pass
+nhk-jba-2020	broadcast_30fps_inf01/a008f014_f005cs015	pass
+nhk-jba-2020	broadcast_30fps_inf01/f001c024_f002cs027	pass
+nhk-jba-2020	broadcast_30fps_inf01/f002c015_f001cs012	pass
+nhk-jba-2020	broadcast_30fps_inf01/f003y038_f005cs035	fail	relaxed tier, strength (rule 1 (3))
+nhk-jba-2020	broadcast_30fps_inf01/f004f011_f003cs018	pass
+nhk-jba-2020	broadcast_30fps_inf01/f005f027_f007co026	pass
+nhk-jba-2020	broadcast_30fps_inf01/f006f029_f004co021	pass
+nhk-jba-2020	broadcast_30fps_inf01/f007y012_f006co013	pass
+nhk-jba-2020	broadcast_30fps_inf01/f008f036_f004cs034	fail	relaxed tier, strength (rule 1 (3))
+nhk-jba-2020	broadcast_30fps_inf02/a002tf03_f006ics03	pass
+nhk-jba-2020	broadcast_30fps_inf02/a003tf01_f008ico01	pass
+nhk-jba-2020	broadcast_30fps_inf02/f001tf03_f003ico03	pass
+nhk-jba-2020	broadcast_30fps_inf02/f002tc03_f004ics03	pass
+nhk-jba-2020	broadcast_30fps_inf02/f003tf01_f005ico01	pass
+nhk-jba-2020	broadcast_30fps_inf02/f004tc01_f002ics01	pass
+nhk-jba-2020	broadcast_30fps_inf02/f005ty01_f007ico01	pass
+nhk-jba-2020	broadcast_30fps_inf02/f006tc03_f001ico03	pass
+nhk-jba-2020	broadcast_30fps_inf02/f007ty03_f006ics03	pass
+nhk-jba-2020	broadcast_30fps_inf02/f008tc01_f001ics01	pass
+nhk-jba-2020	broadcast_30fps_red01/a004f013m	pass
+nhk-jba-2020	broadcast_30fps_red01/a005f029m	pass
+nhk-jba-2020	broadcast_30fps_red01/a007f005m	pass
+nhk-jba-2020	broadcast_30fps_red01/f001f004m	fail	red flash (rule 1 (1))
+nhk-jba-2020	broadcast_30fps_red01/f001f017m	fail	red flash (rule 1 (1))
+nhk-jba-2020	broadcast_30fps_red01/f002f001m	fail	red flash (rule 1 (1))
+nhk-jba-2020	broadcast_30fps_red01/f002f021m	fail	red flash (rule 1 (1))
+nhk-jba-2020	broadcast_30fps_red01/f002s026m	pass
+nhk-jba-2020	broadcast_30fps_red01/f003c025m	pass
+nhk-jba-2020	broadcast_30fps_red01/f004c018m	pass
+nhk-jba-2020	broadcast_30fps_red01/f005c003m	pass
+nhk-jba-2020	broadcast_30fps_red01/f005d002m	pass
+nhk-jba-2020	broadcast_30fps_red01/f006f024m	fail	red flash (rule 1 (1))
+nhk-jba-2020	broadcast_30fps_red01/f007s008m	pass
+nhk-jba-2020	broadcast_30fps_red01/f007s019m	pass
+nhk-jba-2020	broadcast_30fps_red01/f008d016m	pass
+nhk-jba-2020	broadcast_30fps_red01/f008d027m	pass
+nhk-jba-2020	broadcast_30fps_red01/f008f012m	fail	red flash (rule 1 (1))
+nhk-jba-2020	broadcast_30fps_red02/a004fr004m	pass
+nhk-jba-2020	broadcast_30fps_red02/a005f024m	pass
+nhk-jba-2020	broadcast_30fps_red02/a006f014m	pass
+nhk-jba-2020	broadcast_30fps_red02/a007fr012m	pass
+nhk-jba-2020	broadcast_30fps_red02/a008f003m	pass
+nhk-jba-2020	broadcast_30fps_red02/f001c014m	pass
+nhk-jba-2020	broadcast_30fps_red02/f001cr005m	pass
+nhk-jba-2020	broadcast_30fps_red02/f001f022m	fail	red flash (rule 1 (1))
+nhk-jba-2020	broadcast_30fps_red02/f001sr014m	pass
+nhk-jba-2020	broadcast_30fps_red02/f002d025m	pass
+nhk-jba-2020	broadcast_30fps_red02/f002f013m	fail	red flash (rule 1 (1))
+nhk-jba-2020	broadcast_30fps_red02/f002f022m	fail	red flash (rule 1 (1))
+nhk-jba-2020	broadcast_30fps_red02/f002fr011m	fail	red flash (rule 1 (1))
+nhk-jba-2020	broadcast_30fps_red02/f003cr011m	pass
+nhk-jba-2020	broadcast_30fps_red02/f003f005m	fail	red flash (rule 1 (1))
+nhk-jba-2020	broadcast_30fps_red02/f003s005m	pass
+nhk-jba-2020	broadcast_30fps_red02/f004c025m	pass
+nhk-jba-2020	broadcast_30fps_red02/f004f011m	fail	red flash (rule 1 (1))
+nhk-jba-2020	broadcast_30fps_red02/f004fr011m	fail	red flash (rule 1 (1))
+nhk-jba-2020	broadcast_30fps_red02/f005d014m	pass
+nhk-jba-2020	broadcast_30fps_red02/f005fr001m	fail	red flash (rule 1 (1))
+nhk-jba-2020	broadcast_30fps_red02/f006dr003m	pass
+nhk-jba-2020	broadcast_30fps_red02/f006fr002m	fail	red flash (rule 1 (1))
+nhk-jba-2020	broadcast_30fps_red02/f006s021m	pass
+nhk-jba-2020	broadcast_30fps_red02/f007d005m	pass
+nhk-jba-2020	broadcast_30fps_red02/f007s011m	pass
+nhk-jba-2020	broadcast_30fps_red02/f007sr002m	pass
+nhk-jba-2020	broadcast_30fps_red02/f008c002m	pass
+nhk-jba-2020	broadcast_30fps_red02/f008dr012m	pass
+nhk-jba-2020	broadcast_30fps_red02/f008f003m	fail	red flash (rule 1 (1))
+nhk-jba-2020	scene_30fps_0p1rl/a02f008	pass
+nhk-jba-2020	scene_30fps_0p1rl/a04f021	pass
+nhk-jba-2020	scene_30fps_0p1rl/f01c022	pass
+nhk-jba-2020	scene_30fps_0p1rl/f01f026	pass
+nhk-jba-2020	scene_30fps_0p1rl/f02f013	pass
+nhk-jba-2020	scene_30fps_0p1rl/f03f009	pass
+nhk-jba-2020	scene_30fps_0p1rl/f03f012_a03add012	pass
+nhk-jba-2020	scene_30fps_0p1rl/f04f018_a04add018	pass
+nhk-jba-2020	scene_30fps_0p1rl/f04y014	pass
+nhk-jba-2020	scene_30fps_0p1rl/f05c005	pass
+nhk-jba-2020	scene_30fps_0p1rl/f05f024	pass
+nhk-jba-2020	scene_30fps_0p1rl/f05y027	pass

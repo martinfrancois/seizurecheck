@@ -48,10 +48,15 @@ are in [Specification and decision records](specification-and-decision-records.m
 ci/run
 ```
 
-It runs every check CI runs, in the CI container. Fix the cause of what it reports; never switch
-off, skip or loosen a check to get a pass. If the tree has an OpenSpec change, archive it now and
-run `ci/run` again. While the repository is private, hosted CI often can't run, so this local run
-is the verification; see [Local CI and platforms](local-ci.md).
+For a behavior change, first run the affected tests and validate the active OpenSpec change
+with `openspec validate <change> --strict`. Archive it before the full `ci/run`, so that run
+checks the code and the merged specifications together. Archiving alone needs no preceding full
+test run. [ADR 0240](../adr/0240-run-full-ci-after-archiving-the-specification.md) records why.
+
+`ci/run` runs every check CI runs, in the CI container. Fix the cause of what it reports; never
+switch off, skip or loosen a check to get a pass. A review fix still needs the affected checks,
+and the final commit must pass `ci/run` before merge. While the repository is private, hosted CI
+often can't run, so this local run is the verification; see [Local CI and platforms](local-ci.md).
 
 ## 7. Commit and open the pull request
 
@@ -72,6 +77,12 @@ these pages, another reads it against the OpenSpec change or the issue. Fix what
 the smallest change, decline a nit in one line, and answer a wrong finding with evidence. Agents
 that have a `code-review-loop` skill use it. The default is 3 rounds, and up to 5 for changes that
 touch security, data loss or concurrency.
+
+Codex agents use `codex review` as the review engine, covering both Standards and Spec. Keep
+the same round budget and a ledger of findings. The first round covers the whole change; later
+rounds cover changed code and unresolved findings. Stop early when only nits remain. A failed
+or empty review is not approval. Fix justified findings and rerun the affected checks before
+the next round. Record the engine, rounds and outcomes in the pull request.
 
 When the review ends in agreement and `ci/run` passes on the final commit, the agent that owns the
 pull request merges it. This is the owner's standing instruction for this repository, given on

@@ -306,28 +306,107 @@ pub fn result_text(set: &str, test: &str, frames: u64, result: &RuleSetResult) -
 fn digests(id: RuleSetId) -> (String, String) {
     let mut whole = Sha3_256::new();
     let mut flash = Sha3_256::new();
-    for trace in results() {
-        let Some(result) = trace.analysis.result(id) else {
-            continue;
-        };
-        let flash_lines = flash_text(&trace.set, &trace.test, trace.analysis.frames, result);
+    for (set, test, frames, result) in results_for(id) {
+        let flash_lines = flash_text(set, test, frames, result);
         whole.update(&flash_lines);
-        whole.update(pattern_text(&trace.set, &trace.test, result));
+        whole.update(pattern_text(set, test, result));
         flash.update(flash_lines);
     }
+    (hex(&whole.finalize()), hex(&flash.finalize()))
+}
+
+fn results_for(
+    id: RuleSetId,
+) -> impl Iterator<Item = (&'static str, &'static str, u64, &'static RuleSetResult)> {
+    let regular = results().iter().filter_map(move |trace| {
+        let result = trace.analysis.result(id)?;
+        Some((
+            trace.set.as_str(),
+            trace.test.as_str(),
+            trace.analysis.frames,
+            result,
+        ))
+    });
     // Trace's set for scene changes names no standard. Only the NHK/JBA
     // guideline has a rule for them, so only its digests cover the set.
-    if id == RuleSetId::NhkJba {
-        for scene in trace_scene::results() {
+    let scenes = (id == RuleSetId::NhkJba)
+        .then(trace_scene::results)
+        .into_iter()
+        .flatten()
+        .map(move |scene| {
             let result = scene.analysis.result(id).expect("a selected rule set");
-            let flash_lines =
-                flash_text(trace_scene::SET, &scene.test, scene.analysis.frames, result);
-            whole.update(&flash_lines);
-            whole.update(pattern_text(trace_scene::SET, &scene.test, result));
-            flash.update(flash_lines);
+            (
+                trace_scene::SET,
+                scene.test.as_str(),
+                scene.analysis.frames,
+                result,
+            )
+        });
+    regular.chain(scenes)
+}
+
+// The release copies these verdicts. Check them against the same results as the digests
+// so the published verdicts cannot drift. See docs/adr/0238-release-results-name-each-video.md.
+fn per_video_results() -> String {
+    let mut text = String::new();
+    for (id, _, _) in PINNED {
+        for (set, test, _, result) in results_for(id) {
+            let verdict = match result.verdict {
+                Verdict::Pass => "pass",
+                Verdict::Fail => "fail",
+            };
+            write!(text, "{}\t{set}/{test}\t{verdict}", id.as_str()).expect("writing to a string");
+            let flash = result.failures.iter().map(|failure| {
+                let limit = match failure.limit {
+                    Limit::Flashes => failure.kind.to_string(),
+                    Limit::RelaxedFlashes => "relaxed tier, flashes".to_owned(),
+                    Limit::RelaxedStrength => "relaxed tier, strength".to_owned(),
+                    Limit::RelaxedDuration { .. } => "relaxed tier, duration".to_owned(),
+                    Limit::SceneChanges => "scene changes".to_owned(),
+                };
+                format!("{limit} ({})", failure.clause)
+            });
+            let pattern = result
+                .pattern
+                .iter()
+                .flat_map(|pattern| &pattern.failures)
+                .map(|failure| format!("{:?} pattern ({})", failure.kind, failure.clause));
+            let failures: std::collections::BTreeSet<_> = flash.chain(pattern).collect();
+            for failure in failures {
+                write!(text, "\t{failure}").expect("writing to a string");
+            }
+            text.push('\n');
         }
     }
-    (hex(&whole.finalize()), hex(&flash.finalize()))
+    text
+}
+
+#[test]
+fn the_pinned_verdicts_match_the_results_on_the_trace_media() {
+    let found = per_video_results();
+    let pinned = include_str!("trace-reference-results.tsv").replace("\r\n", "\n");
+    let difference = found
+        .lines()
+        .zip(pinned.lines())
+        .find(|(found, pinned)| found != pinned);
+    assert!(
+        found == pinned,
+        "Trace verdicts differ from trace-reference-results.tsv. First differing row (found, pinned): \
+         {difference:?}. Found {} rows, pinned {}. See docs/releasing.md for how to record them.",
+        found.lines().count(),
+        pinned.lines().count()
+    );
+}
+
+#[test]
+#[ignore = "writes the checked-in Trace results"]
+fn record_the_verdicts_on_the_trace_media() {
+    the_results_on_the_trace_media_have_not_changed_without_a_new_analysis_version();
+    let path = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/tests/flash/trace-reference-results.tsv"
+    );
+    std::fs::write(path, per_video_results()).expect("write the Trace results");
 }
 
 /// A digest as lowercase hexadecimal.

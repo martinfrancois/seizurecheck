@@ -14,6 +14,8 @@ flate2 = { version = "=1.1.9", default-features = false, features = ["rust_backe
 png = { version = "=0.18.1", default-features = false }
 # The rule sets and their analysis versions, for the reference-set results.
 psecheck-core = { version = "=0.0.0", path = "../crates/psecheck-core" } # x-release-please-version
+# The checked expectations of the pattern tests and documented-case rebuilds.
+psecheck-testgen = { version = "=0.0.0", path = "../crates/psecheck-testgen" } # x-release-please-version
 pulldown-cmark = { version = "=0.13.6", default-features = false }
 regex = "=1.13.1"
 serde = { version = "=1.0.229", default-features = false, features = ["derive", "std"] }

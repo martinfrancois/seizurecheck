@@ -42,10 +42,11 @@ rules:
     - A requirement with a numeric limit has one scenario just inside the limit and one just outside it.
   adr:
     - Follow docs/adr/adr-template.md and the rules in docs/agents/specification-and-decision-records.md.
+  # Full CI follows archive; see docs/adr/0240-run-full-ci-after-archiving-the-specification.md.
   tasks:
     - Within a task group, the task that writes the failing test comes before the task that makes it pass.
-    - Include a task that runs `ci/run`.
-    - Archiving happens in the same pull request, after the tracked tasks. List it under `## Workflow follow-up`, not as a tracked task.
+    - Include tasks for affected tests and strict validation of the active OpenSpec change.
+    - Archiving happens in the same pull request after the tracked implementation and focused verification tasks. List archiving and the subsequent full `ci/run` under `## Workflow follow-up`, not as tracked tasks.
 
 operations:
   apply:
@@ -54,5 +55,5 @@ operations:
       - Run `ci/run` before reporting the work as done; it is what CI runs.
   archive:
     guidance:
-      - Archive in the pull request that implements the change, after the tasks are done and `ci/run` passes.
+      - Archive in the implementing pull request after implementation, affected tests and strict active-change validation pass. Run full `ci/run` on the archived final tree before merge, as docs/agents/default-workflow.md and ADR 0240 require.
       - Check that every record named in adr.md exists under docs/adr/ before archiving.

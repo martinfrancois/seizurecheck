@@ -1,30 +1,31 @@
-//! Writes the reference-set results of a release: per rule set, its analysis version and the
-//! digest of its detailed results on the Trace Center's test videos, and what changed since the
-//! release before.
+//! Writes the pinned reference-set results of a release and compares them with the release before.
 //!
-//! The digests come from the table that the test of
-//! `crates/psecheck-core/tests/flash/result_digest.rs` pins next to each analysis version. That
-//! test fails whenever a result changes without the table, so the table is the record of the
-//! results on every commit, and this task copies it rather than running the analysis again. The
-//! reasons are in
-//! `docs/adr/0139-each-release-publishes-the-reference-set-results-from-the-pinned-digests.md`.
+//! See `docs/adr/0238-release-results-name-each-video.md` for where each result comes from.
 
+use std::collections::BTreeMap;
 use std::fs;
 use std::path::Path;
 use std::sync::LazyLock;
 
-use psecheck_core::rule_set::{RULE_SETS, RuleSet};
+use psecheck_core::rule_set::{RULE_SETS, RuleSet, RuleSetId};
+use psecheck_testgen::documented::{Expected, Kind, REBUILDS};
+use psecheck_testgen::pattern::PatternSet;
+use psecheck_testgen::trace::{RuleSet as ReferenceRuleSet, Verdict as ReferenceVerdict};
 use regex::Regex;
 use serde_json::{Map, Value, json};
 
 use crate::ffmpeg::cannot;
+use crate::footage;
 
 /// The test file that pins the digests, from the repository root.
 pub const DIGEST_FILE: &str = "crates/psecheck-core/tests/flash/result_digest.rs";
 
+/// The per-video outcomes checked by the Trace result test.
+const TRACE_FILE: &str = "crates/psecheck-core/tests/flash/trace-reference-results.tsv";
+
 /// The version of the format of the file this task writes. It goes up with any change to the
 /// format, so that a comparison with an older file knows what it reads.
-const FORMAT_VERSION: u64 = 1;
+const FORMAT_VERSION: u64 = 2;
 
 /// The table in [`DIGEST_FILE`]: its declared length and its body.
 static TABLE: LazyLock<Regex> = LazyLock::new(|| {
@@ -80,13 +81,7 @@ fn variant(rule_set: &RuleSet) -> String {
     format!("{:?}", rule_set.id)
 }
 
-/// The reference-set results of version `version`, from the text of [`DIGEST_FILE`], with the
-/// changes since `previous` when the file of the release before is given.
-pub fn results(
-    version: &str,
-    digest_file: &str,
-    previous: Option<&Value>,
-) -> Result<Value, String> {
+fn rule_set_results(digest_file: &str) -> Result<Vec<Value>, String> {
     let pinned = pinned(digest_file)?;
     let mut rule_sets = Vec::new();
     for rule_set in &RULE_SETS {
@@ -120,14 +115,218 @@ pub fn results(
             row.variant
         ));
     }
+    Ok(rule_sets)
+}
+
+// The flash test checks the whole file against its results. Refuse a row we cannot publish
+// so a change to the pin's format cannot silently drop a verdict. See docs/adr/0238-release-results-name-each-video.md.
+fn trace_results(text: &str) -> Result<Value, String> {
+    let mut videos = BTreeMap::<&str, Map<String, Value>>::new();
+    for (index, line) in text.lines().enumerate() {
+        let mut columns = line.split('\t');
+        let (id, video, verdict) = match (columns.next(), columns.next(), columns.next()) {
+            (Some(id), Some(video), Some(verdict))
+                if RULE_SETS.iter().any(|rule_set| rule_set.id.as_str() == id)
+                    && video
+                        .split_once('/')
+                        .is_some_and(|(set, name)| !set.is_empty() && !name.is_empty()) =>
+            {
+                (id, video, verdict)
+            }
+            _ => {
+                return Err(trace_row_error(
+                    index,
+                    "expected a rule set, set/test and verdict",
+                ));
+            }
+        };
+        let failures: Vec<_> = columns.collect();
+        let result = match verdict {
+            "pass" if failures.is_empty() => json!({"verdict": verdict}),
+            "fail"
+                if !failures.is_empty() && failures.iter().all(|failure| !failure.is_empty()) =>
+            {
+                json!({"verdict": verdict, "failures": failures})
+            }
+            _ => {
+                return Err(trace_row_error(
+                    index,
+                    "expected a pass or a fail with broken limits",
+                ));
+            }
+        };
+        if videos
+            .entry(video)
+            .or_default()
+            .insert(id.to_owned(), result)
+            .is_some()
+        {
+            return Err(trace_row_error(
+                index,
+                "the video and rule set appear twice",
+            ));
+        }
+    }
+    if videos.is_empty() {
+        return Err(format!(
+            "cannot read Trace verdicts \"{TRACE_FILE}\": expected at least one row"
+        ));
+    }
+    Ok(json!(videos))
+}
+
+fn trace_row_error(index: usize, problem: &str) -> String {
+    format!(
+        "cannot read Trace verdict \"{TRACE_FILE} line {}\": {problem}",
+        index + 1
+    )
+}
+
+fn pattern_expectations() -> Result<Value, String> {
+    let patterns = PatternSet::synthetic().map_err(|error| {
+        format!("cannot read pattern expectations \"docs/research/data/pattern-synthetic-set.json\": {error}")
+    })?;
+    let videos: Map<String, Value> = patterns
+        .tests()
+        .iter()
+        .map(|test| {
+            let rule_sets: Map<String, Value> = [
+                (RuleSetId::ItuRBt1702, test.expect.itu),
+                (RuleSetId::OfcomAnnex1, test.expect.ofcom),
+                (RuleSetId::Iso9241_391, test.expect.iso),
+                (RuleSetId::NhkJba, test.expect.nhk),
+            ]
+            .into_iter()
+            .map(|(id, verdict)| {
+                let verdict = match verdict {
+                    ReferenceVerdict::Pass => "pass",
+                    ReferenceVerdict::Fail => "fail",
+                };
+                (
+                    id.as_str().to_owned(),
+                    json!({"expected_pattern_verdict": verdict}),
+                )
+            })
+            .collect();
+            (test.id.clone(), Value::Object(rule_sets))
+        })
+        .collect();
+    Ok(Value::Object(videos))
+}
+
+fn rebuild_expectations() -> Value {
+    let videos: Map<String, Value> = REBUILDS
+        .iter()
+        .map(|rebuild| {
+            let expected = match rebuild.expected {
+                Expected::Passes => json!({"expected_verdict": "pass"}),
+                Expected::Fails(kind) => {
+                    let kind = match kind {
+                        Kind::Luminance => "luminance flash",
+                        Kind::Red => "red flash",
+                    };
+                    json!({"expected_verdict": "fail", "failure_kind": kind})
+                }
+            };
+            let rule_sets: Map<String, Value> = rebuild
+                .rule_sets()
+                .iter()
+                .map(|id| {
+                    let id = match id {
+                        ReferenceRuleSet::ItuR => RuleSetId::ItuRBt1702,
+                        ReferenceRuleSet::Ofcom => RuleSetId::OfcomAnnex1,
+                        ReferenceRuleSet::Iso => RuleSetId::Iso9241_391,
+                        ReferenceRuleSet::Wcag => RuleSetId::Wcag2_3_1,
+                        ReferenceRuleSet::Trace2024 => RuleSetId::Trace2024,
+                        ReferenceRuleSet::NhkJba => RuleSetId::NhkJba,
+                    };
+                    (id.as_str().to_owned(), expected.clone())
+                })
+                .collect();
+            (rebuild.name.to_owned(), Value::Object(rule_sets))
+        })
+        .collect();
+    Value::Object(videos)
+}
+
+/// The pinned results and checked expectations of version `version`.
+fn results(repository: &Path, version: &str, previous: Option<&Value>) -> Result<Value, String> {
+    let digest_file = footage::read(&repository.join(DIGEST_FILE))?;
+    let rule_sets = rule_set_results(&digest_file)?;
+    let trace = trace_results(&footage::read(&repository.join(TRACE_FILE))?)?;
+    let footage = real_footage_results(&footage::read(&repository.join(footage::RESULTS_FILE))?)?;
     let mut file = Map::new();
     file.insert("format_version".into(), json!(FORMAT_VERSION));
     file.insert("tool_version".into(), json!(version));
     if let Some(previous) = previous {
         file.insert("changes".into(), changes(&rule_sets, previous)?);
+        match previous["format_version"].as_u64() {
+            Some(1) => {}
+            Some(FORMAT_VERSION) => {
+                let verdicts = video_verdict_changes(&trace, &footage, previous)?;
+                file.insert("video_verdict_changes".into(), verdicts);
+            }
+            _ => {
+                return Err(format!(
+                    "cannot compare previous results format \"{}\": expected version 1 or {FORMAT_VERSION}",
+                    previous["format_version"]
+                ));
+            }
+        }
     }
     file.insert("rule_sets".into(), Value::Array(rule_sets));
+    file.insert("trace".into(), trace);
+    file.insert("real_footage".into(), footage);
+    file.insert("pattern_tests".into(), pattern_expectations()?);
+    file.insert("documented_rebuilds".into(), rebuild_expectations());
     Ok(Value::Object(file))
+}
+
+fn real_footage_results(text: &str) -> Result<Value, String> {
+    let recorded = footage::Results::parse(text).map_err(|error| {
+        format!(
+            "cannot read real-footage results \"{}\": {error}",
+            footage::RESULTS_FILE
+        )
+    })?;
+    Ok(json!(recorded.clips))
+}
+
+fn video_verdict_changes(
+    trace: &Value,
+    footage: &Value,
+    previous: &Value,
+) -> Result<Value, String> {
+    let mut changes = Vec::new();
+    for (source, videos) in [("trace", trace), ("real_footage", footage)] {
+        let earlier_videos = previous[source].as_object().ok_or_else(|| {
+            format!("cannot compare previous results field \"{source}\": expected an object of video results")
+        })?;
+        for (video, rule_sets) in videos.as_object().expect("video results are objects") {
+            let Some(earlier) = earlier_videos.get(video) else {
+                continue;
+            };
+            for (id, outcome) in rule_sets
+                .as_object()
+                .expect("rule-set outcomes are objects")
+            {
+                let previous = &earlier[id];
+                if matches!(
+                    (previous["verdict"].as_str(), outcome["verdict"].as_str()),
+                    (Some("pass"), Some("fail")) | (Some("fail"), Some("pass"))
+                ) {
+                    changes.push(json!({
+                        "source": source,
+                        "video": video,
+                        "rule_set": id,
+                        "previous": previous,
+                        "current": outcome,
+                    }));
+                }
+            }
+        }
+    }
+    Ok(Value::Array(changes))
 }
 
 /// What changed per rule set since the file `previous`: a new rule set, a new analysis version,
@@ -161,9 +360,6 @@ fn changes(rule_sets: &[Value], previous: &Value) -> Result<Value, String> {
 
 /// Writes the reference-set results of this version of the workspace to `out`.
 pub fn write(repository: &Path, previous: Option<&Path>, out: &Path) -> Result<(), String> {
-    let digest_path = repository.join(DIGEST_FILE);
-    let digest_file =
-        fs::read_to_string(&digest_path).map_err(|error| cannot("read", &digest_path, &error))?;
     let previous = previous
         .map(|path| {
             let text = fs::read_to_string(path).map_err(|error| cannot("read", path, &error))?;
@@ -171,7 +367,7 @@ pub fn write(repository: &Path, previous: Option<&Path>, out: &Path) -> Result<(
                 .map_err(|error| format!("{} is not JSON: {error}", path.display()))
         })
         .transpose()?;
-    let results = results(env!("CARGO_PKG_VERSION"), &digest_file, previous.as_ref())?;
+    let results = results(repository, env!("CARGO_PKG_VERSION"), previous.as_ref())?;
     let text = serde_json::to_string_pretty(&results).expect("a JSON value can be written") + "\n";
     fs::write(out, text).map_err(|error| cannot("write", out, &error))
 }
@@ -227,8 +423,7 @@ const PINNED: [(RuleSetId, u32, &str); 2] = [
 
     #[test]
     fn reads_the_table_of_the_repository_for_every_rule_set_it_pins() {
-        let text = fs::read_to_string(repository().join(DIGEST_FILE)).expect("the digest file");
-        let results = results("9.9.9", &text, None).expect("the results");
+        let results = results(repository(), "9.9.9", None).expect("the results");
         let rule_sets = results["rule_sets"].as_array().expect("rule sets");
         assert_eq!(rule_sets.len(), RULE_SETS.len());
         assert_eq!(results["tool_version"], "9.9.9");
@@ -240,9 +435,141 @@ const PINNED: [(RuleSetId, u32, &str); 2] = [
     }
 
     #[test]
+    fn publishes_trace_and_real_footage_outcomes() {
+        let release = results(repository(), "9.9.9", None).expect("the results");
+        assert_eq!(release["format_version"], 2);
+        assert_eq!(
+            release["trace"]["broadcast_30fps_inf02/f003tf01_f005ico01"]["itu-r-bt1702-3"]["verdict"],
+            "pass",
+            "publish the verdict psecheck gave the Trace video"
+        );
+        let trace = release["trace"].as_object().expect("Trace results");
+        assert_eq!(trace.len(), 346);
+        assert_eq!(
+            trace
+                .iter()
+                .filter(|(video, outcomes)| {
+                    video.starts_with("scene_30fps_0p1rl/")
+                        && outcomes["nhk-jba-2020"]["verdict"].is_string()
+                })
+                .count(),
+            12
+        );
+        assert!(
+            release["real_footage"]["DOD_100849516-720x406-800k.mp4"]["wcag-2-3-1"]
+                ["analysis_version"].is_u64()
+        );
+        assert!(
+            release["real_footage"]["DOD_100849516-720x406-800k.mp4 from 1:00 to 1:10"]["wcag-2-3-1"]
+                ["analysis_version"].is_u64()
+        );
+    }
+
+    #[test]
+    fn copies_whole_file_and_time_range_versions_and_no_verdict() {
+        let footage = real_footage_results(
+            r#"
+[clips."meadow.mp4"]
+wcag-2-3-1 = { verdict = "fail", analysis_version = 3 }
+[clips."meadow.mp4 from 1:00 to 1:10"]
+wcag-2-3-1 = { verdict = "pass", analysis_version = 5 }
+[clips."dark.mkv"]
+no_verdict = "the file has no video"
+"#,
+        )
+        .expect("valid recordings");
+        assert_eq!(
+            footage,
+            json!({
+                "meadow.mp4": {"wcag-2-3-1": {"verdict": "fail", "analysis_version": 3}},
+                "meadow.mp4 from 1:00 to 1:10": {"wcag-2-3-1": {"verdict": "pass", "analysis_version": 5}},
+                "dark.mkv": {"no_verdict": "the file has no video"}
+            })
+        );
+    }
+
+    #[test]
+    fn lists_verdict_changes_only_for_matching_videos_and_rule_sets() {
+        let mut previous = results(repository(), "1.0.0", None).expect("the results");
+        previous["trace"]["broadcast_30fps_inf02/f003tf01_f005ico01"]["itu-r-bt1702-3"] =
+            json!({"verdict": "fail", "failures": ["luminance flash"]});
+        previous["real_footage"]["DOD_100849516-720x406-800k.mp4"]["wcag-2-3-1"]["analysis_version"] =
+            json!(8);
+        previous["real_footage"]["DOD_100849516-720x406-800k.mp4 from 1:00 to 1:10"] =
+            json!({"no_verdict": "the file has no video"});
+        previous["real_footage"]["removed.mp4"]["trace-2024"] = json!({"verdict": "pass"});
+        let now = results(repository(), "1.1.0", Some(&previous)).expect("the results");
+        assert_eq!(
+            now["video_verdict_changes"],
+            json!([{
+                "source": "trace",
+                "video": "broadcast_30fps_inf02/f003tf01_f005ico01",
+                "rule_set": "itu-r-bt1702-3",
+                "previous": {"verdict": "fail", "failures": ["luminance flash"]},
+                "current": {"verdict": "pass"},
+            }])
+        );
+    }
+
+    #[test]
+    fn lists_a_real_footage_verdict_flip_with_both_recorded_versions() {
+        let before = json!({
+            "trace": {},
+            "real_footage": {"meadow.mp4": {"wcag-2-3-1": {"verdict": "fail", "analysis_version": 3}}}
+        });
+        let trace = json!({});
+        let footage = json!({
+            "meadow.mp4": {"wcag-2-3-1": {"verdict": "pass", "analysis_version": 5}},
+            "new.mp4": {"wcag-2-3-1": {"verdict": "pass", "analysis_version": 5}},
+        });
+        assert_eq!(
+            video_verdict_changes(&trace, &footage, &before).expect("the comparison"),
+            json!([{
+                "source": "real_footage",
+                "video": "meadow.mp4",
+                "rule_set": "wcag-2-3-1",
+                "previous": {"verdict": "fail", "analysis_version": 3},
+                "current": {"verdict": "pass", "analysis_version": 5},
+            }])
+        );
+    }
+
+    #[test]
+    fn publishes_the_checked_pattern_and_rebuild_expectations() {
+        let release = results(repository(), "9.9.9", None).expect("the results");
+        assert_eq!(
+            release["pattern_tests"]["pairs-5"]["nhk-jba-2020"],
+            json!({"expected_pattern_verdict": "pass"})
+        );
+        assert_eq!(
+            release["documented_rebuilds"]["citroen-yes-large-word-2012"]["ofcom-annex-1"],
+            json!({"expected_verdict": "pass"})
+        );
+        assert_eq!(
+            release["documented_rebuilds"]["pokemon-episode-38"]["nhk-jba-2020"],
+            json!({"expected_verdict": "fail", "failure_kind": "red flash"})
+        );
+    }
+
+    #[test]
+    fn compares_digest_only_releases_without_claiming_no_video_verdict_changed() {
+        let mut previous = results(repository(), "1.0.0", None).expect("the results");
+        let fields = previous.as_object_mut().expect("results");
+        fields.insert("format_version".to_owned(), json!(1));
+        fields.remove("trace");
+        fields.remove("real_footage");
+        let now = results(repository(), "1.1.0", Some(&previous)).expect("the results");
+        assert_eq!(now["changes"], json!([]));
+        assert!(
+            !now.as_object()
+                .expect("results")
+                .contains_key("video_verdict_changes")
+        );
+    }
+
+    #[test]
     fn lists_the_rule_sets_whose_version_or_results_changed() {
-        let text = fs::read_to_string(repository().join(DIGEST_FILE)).expect("the digest file");
-        let mut previous = results("1.0.0", &text, None).expect("the results");
+        let mut previous = results(repository(), "1.0.0", None).expect("the results");
         let first = &mut previous["rule_sets"][0];
         let id = first["id"].clone();
         first["analysis_version"] =
@@ -252,7 +579,7 @@ const PINNED: [(RuleSetId, u32, &str); 2] = [
             .as_array_mut()
             .expect("rule sets")
             .pop();
-        let now = results("1.1.0", &text, Some(&previous)).expect("the results");
+        let now = results(repository(), "1.1.0", Some(&previous)).expect("the results");
         let changes = now["changes"].as_array().expect("changes");
         assert_eq!(changes.len(), 2, "{changes:?}");
         assert_eq!(changes[0]["id"], id);
@@ -260,9 +587,9 @@ const PINNED: [(RuleSetId, u32, &str); 2] = [
         assert_eq!(changes[0]["previous_tool_version"], "1.0.0");
         assert_eq!(changes[1]["previous_analysis_version"], Value::Null);
         let unchanged = results(
+            repository(),
             "1.1.0",
-            &text,
-            Some(&results("1.0.0", &text, None).expect("results")),
+            Some(&results(repository(), "1.0.0", None).expect("results")),
         )
         .expect("the results");
         assert_eq!(unchanged["changes"], json!([]));

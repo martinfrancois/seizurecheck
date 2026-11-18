@@ -431,7 +431,8 @@ Releases, with the steps in [Releasing](releasing.md):
 - [ADR 0138](adr/0138-every-release-archive-checks-a-generated-video-against-a-pinned-digest.md):
   every release archive checks a generated video against a pinned digest
 - [ADR 0139](adr/0139-each-release-publishes-the-reference-set-results-from-the-pinned-digests.md):
-  each release publishes the reference-set results from the pinned digests
+  each release publishes the reference-set results from the pinned digests, narrowed by ADR 0238
+- [ADR 0238](adr/0238-release-results-name-each-video.md): release results name each video
 
 How the work is run:
 
@@ -516,3 +517,5 @@ UNVERIFIED marks.
 
 [agents/](agents/) holds the working rules for people and coding agents: the default workflow, specs
 and records, testing, Rust style, dependencies, writing, local CI, and what must never be committed.
+
+- [ADR 0240](adr/0240-run-full-ci-after-archiving-the-specification.md): run full CI after archiving the specification

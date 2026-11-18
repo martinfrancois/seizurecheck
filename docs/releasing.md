@@ -3,7 +3,8 @@
 How a release of psecheck is made, how to rebuild its archives on another machine, and what is
 not verified yet. The decisions behind it are
 [ADR 0135](adr/0135-release-archives-are-built-by-an-xtask-not-by-dist.md) to
-[ADR 0139](adr/0139-each-release-publishes-the-reference-set-results-from-the-pinned-digests.md).
+[ADR 0139](adr/0139-each-release-publishes-the-reference-set-results-from-the-pinned-digests.md),
+with per-video results in [ADR 0238](adr/0238-release-results-name-each-video.md).
 
 No release exists yet, and none is published before the go-public bar is met
 ([ADR 0019](adr/0019-go-public-bar.md)). The release workflow has not run on GitHub: everything
@@ -23,7 +24,7 @@ A tag `v<version>` on `main` and a GitHub release with these files:
 | `psecheck-<version>-x86_64-apple-darwin.tar.gz` | macOS 11.0 or newer, Intel |
 | `psecheck-<version>-x86_64-pc-windows-msvc.tar.gz` | Windows x86-64, static C runtime |
 | `checksums.txt` | a SHA-256 and a SHA3-256 line for each of the files above and the next |
-| `reference-results.json` | the reference-set results: per rule set, its analysis version, its results digest and what changed since the release before |
+| `reference-results.json` | per-video reference-set results and expectations, with the analysis versions, Trace digests and changes since the release before |
 | `provenance.sigstore.json` | the build provenance attestation of the archives and both files |
 
 Each archive holds the program, `README.txt` (from `release/README.txt`), `LICENSE`, `NOTICE`,
@@ -135,6 +136,35 @@ ci/run cargo xtask reference-results [--previous old/reference-results.json] dis
 ci/run cargo xtask checksums dist
 ```
 
+### Reference-set results
+
+Format version 2 retains the tool version and the rule-set metadata and Trace digests under
+`rule_sets`. The per-video objects have these sources:
+
+| Field | What it records |
+| --- | --- |
+| `trace` | Psecheck's verdict and, for a fail, the broken limits for each rule set on each Trace video, keyed by `set/test`. Includes the NHK/JBA results on the scene-change set. |
+| `real_footage` | The observations in [real-footage-results.toml](reference-set/real-footage-results.toml), keyed by the whole-file or time-range name. Each verdict keeps the analysis version at which it was recorded. |
+| `pattern_tests` | The expected verdict of the pattern check for each rule set in the synthetic pattern test's definition. |
+| `documented_rebuilds` | The expected verdict for each rule set on each synthetic rebuild, with the kind of flash expected for a fail. |
+
+With `--previous`, `changes` lists changes to the rule sets' analysis versions and Trace digests.
+When both files have per-video results, `video_verdict_changes` lists flips between pass and fail
+for the same Trace or real-footage video key and rule set. Each entry includes the earlier and
+current outcomes. Trace entries show the broken limits. Real-footage recordings give the verdict
+and analysis version. See the release changelog for the code changes behind them. A predecessor
+in format version 1 supports only the rule-set comparison.
+
+When an intended change moves a Trace verdict or its broken limits, update the digest pins as
+the existing test directs. Then record the outcomes in the same change:
+
+```sh
+ci/run cargo test --locked -p psecheck-core --test flash record_the_verdicts_on_the_trace_media -- --ignored
+```
+
+The recorder checks the digests before writing `crates/psecheck-core/tests/flash/trace-reference-results.tsv`.
+The normal flash tests check the recorded outcomes against the analysis.
+
 ## Compare an archive with a published one
 
 For the Linux x86-64 archive, a rebuild of the same commit gives the same bytes: two builds of
@@ -189,5 +219,3 @@ fails until both are there.
 - [Issue 44](https://github.com/martinfrancois/psecheck/issues/44): signing and notarising the
   macOS programs needs the owner's Apple account. Until then `release/README.txt` says how to
   remove the quarantine mark.
-- [Issue 45](https://github.com/martinfrancois/psecheck/issues/45): the reference-set results
-  name the rule sets that changed, not yet the videos, and do not include the real footage.

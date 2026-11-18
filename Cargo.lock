@@ -921,6 +921,7 @@ dependencies = [
  "flate2",
  "png",
  "psecheck-core",
+ "psecheck-testgen",
  "pulldown-cmark",
  "regex",
  "serde",
