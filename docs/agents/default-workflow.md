@@ -55,8 +55,7 @@ test run. [ADR 0240](../adr/0240-run-full-ci-after-archiving-the-specification.m
 
 `ci/run` runs every check CI runs, in the CI container. Fix the cause of what it reports; never
 switch off, skip or loosen a check to get a pass. A review fix still needs the affected checks,
-and the final commit must pass `ci/run` before merge. While the repository is private, hosted CI
-often can't run, so this local run is the verification; see [Local CI and platforms](local-ci.md).
+and the final commit must pass the complete local `ci/run` before merge.
 
 ## 7. Commit and open the pull request
 
@@ -84,11 +83,11 @@ rounds cover changed code and unresolved findings. Stop early when only nits rem
 or empty review is not approval. Fix justified findings and rerun the affected checks before
 the next round. Record the engine, rounds and outcomes in the pull request.
 
-When the review ends in agreement and `ci/run` passes on the final commit, the agent that owns the
-pull request merges it. This is the owner's standing instruction for this repository, given on
-2026-11-13. Rebase onto `main` first if it moved, and rerun `ci/run`. Merge by rebase or squash,
-never with a merge commit. A review that ends without agreement leaves the pull request open, with
-a comment that states both sides.
+When the review ends in agreement and the complete local `ci/run` passes on the final commit,
+the pull request owner merges without waiting for hosted CI. Rebase onto `main` first if it moved,
+and rerun `ci/run`. Merge by rebase or squash. A review that ends without agreement leaves the
+pull request open, with a comment that states both sides. At the end of the batch, follow the
+[hosted audit](local-ci.md#hosted-audit).
 
 ## While the repository is private
 

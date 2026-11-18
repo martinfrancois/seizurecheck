@@ -16,6 +16,12 @@ ci/run cargo test -p psecheck-cli       # one command with the pinned tools
 ci/run openspec status --change <name>  # OpenSpec without a local install
 ```
 
+Focused container commands default to `RUSTFLAGS="-D warnings"`, so Cargo can reuse a CI build
+with the same inputs. To give a focused command other flags, use
+`ci/run env RUSTFLAGS='<flags>' cargo ...`. The full check sets its own warning flags, and
+plain Cargo on the host uses its normal configuration.
+[ADR 0241](../adr/0241-focused-container-checks-use-the-ci-warning-flags.md)
+
 `ci/run` alone fetches the FFmpeg libraries as one of its checks. A single command such as
 `ci/run cargo build` does not, and in a new checkout it fails in the build script of the
 `ffmpeg-sys-next` crate with a missing header, `libavutil/avutil.h`. `ci/in-container.sh`, which
@@ -48,8 +54,10 @@ variables into the container, and a test of `xtask` fails when a test program un
 
 The downloads go to `psecheck-ci-cargo`, which all checkouts share. The build output goes to a
 volume per checkout, `psecheck-ci-target-<checksum of the checkout's path>`, because two checkouts
-or worktrees that shared one could reuse each other's compiled code. After you remove a checkout,
-remove its volume: `podman volume ls --filter name=psecheck-ci-target` lists them.
+or worktrees that shared one could reuse each other's compiled code. For sequential tasks, reuse
+a clean checkout to retain its build cache. Use separate worktrees for concurrent edits. After
+you remove a checkout, remove its volume: `podman volume ls --filter name=psecheck-ci-target`
+lists them.
 
 A command that writes into the checkout, such as `ci/run cargo fmt`, creates files as the
 container's root user. Rootless podman and rootless docker map that to your own user. Under
@@ -106,16 +114,11 @@ x86-64, and `macos-15` is ARM64.
 While the repository is private, hosted minutes are scarce. GitHub gives an account a monthly
 allowance of minutes for its private repositories, and the owner's account often uses it up:
 
-- The Linux job starts on every pull request and every push to `main`. When the allowance is used
-  up, the job fails within seconds without running a single step. That failure says nothing about
-  the change: check with `gh run view <run-id>` that no step ran, and move on.
-- `ci/run` on the maintainer's machine is the verification, whether or not the hosted job ran. The
-  pull request says exactly what was run and with what result.
+- GitHub schedules the Linux job on every pull request and every push to `main`.
 - The macOS and Windows jobs start only by hand, when minutes are available:
   `gh workflow run ci.yml --ref <branch>`. They run `ci/check.sh platform`, which fetches the
   FFmpeg libraries of the platform and runs Clippy and the tests. The other checks read text that
   is the same everywhere and run in the Linux job only.
-- A pull request states that macOS and Windows were not run, unless they were.
 - The macOS job prints one linker warning: the file of the QTKit framework is ignored because it
   has no ARM64 part. `ffmpeg-sys-next` names that framework for every static macOS build, and
   nothing in psecheck uses it. The warning is expected until the crate stops naming it, which
@@ -132,6 +135,19 @@ requires the three jobs, at the time the repository becomes public. The reasons 
 Until then, treat anything that can differ by platform with extra care: file paths, line endings,
 floating-point functions, iteration order. [Rust style and determinism](rust-style.md) has the
 rules.
+
+### Hosted audit
+
+At the end of a batch of merged pull requests, inspect their hosted runs and the jobs on
+`main` with `gh run view <run-id>`. Use the steps and logs to identify the result.
+
+- Fix code or workflow failures through the normal review and local checks. Verify the
+  affected hosted job when a runner is available.
+- Record billing or queue failures that stopped a job before its checks ran as provider
+  failures. Record jobs still in the queue as pending.
+- State which platform checks ran and their results in the pull request or batch record.
+  The local container run covers Linux. Record macOS and Windows separately, including
+  when their checks have yet to run.
 
 ## The release workflow
 

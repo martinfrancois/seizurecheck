@@ -523,3 +523,5 @@ UNVERIFIED marks.
 and records, testing, Rust style, dependencies, writing, local CI, and what must never be committed.
 
 - [ADR 0240](adr/0240-run-full-ci-after-archiving-the-specification.md): run full CI after archiving the specification
+- [ADR 0241](adr/0241-focused-container-checks-use-the-ci-warning-flags.md): focused container
+  checks use CI's warning flags by default so they can reuse build artifacts

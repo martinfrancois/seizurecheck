@@ -7,6 +7,10 @@
 # it gets no hint.
 set -uo pipefail
 
+# Match the CI flags so focused builds can reuse its artifacts.
+# Why: docs/adr/0241-focused-container-checks-use-the-ci-warning-flags.md.
+export RUSTFLAGS="${RUSTFLAGS--D warnings}"
+
 status=0
 "$@" || status=$?
 
