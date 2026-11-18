@@ -21,6 +21,9 @@ in `crates/psecheck-core/tests/pattern/synthetic.rs` runs every test of the synt
 [real-footage-results.toml](../reference-set/real-footage-results.toml) pins the verdicts of the
 reference clips, and [Performance](../performance.md) has the cost of the pattern check in Rust.
 
+The prototype missed `dots-square-turned-12`. The current detector finds those rows and the
+synthetic set now expects four failures. [ADR 0237](../adr/0237-follow-the-rows-of-a-turned-dot-lattice.md)
+
 ## Results in short
 
 - 118 generated tests, each with an expected verdict per rule set: 118 right.

@@ -395,11 +395,12 @@ pattern model specifies them.
 
 ### Requirement: A stripe whose level steps one way and back within half a second pulses
 
-A pattern pixel SHALL follow the mean luminance of its stripe's samples between the sample at
-each end while it keeps its stripe, and its tile SHALL count it with the pixels that return after
-an absence when that level stepped by the critical difference one way and then the other within
-0.5 s. ADR 0226 records this interpretation; the section "Motion" of the pattern model specifies
-it.
+A pixel MUST use the mean of its stripe's interior. At width two, use the mean of both
+samples unless their difference reaches the critical difference. One sample or an edge
+out of reach gives no level. Keep a local match, else carry a unique exact two-sample
+match along the scan line below half the period, or reset. The tile MUST count a critical
+step one way and back within 0.5 s with returning pixels. ADR 0226 and ADR 0239 specify
+this interpretation.
 
 #### Scenario: Stripes whose light stripes pulse in place
 
@@ -407,6 +408,24 @@ it.
   cover the middle 1,440 by 720 pixels of a 1920 by 1080 frame at 30 frames per second, and the
   light stripes go to 195 and back along a triangle of 10 frames
 - **THEN** the whole pattern is changing under ITU-R BT.1702-3
+
+#### Scenario: Narrow stripes that pulse in place
+
+- **WHEN** still upright stripes with two samples of light and two samples of dark cover 588
+  columns of a 1920 by 1080 frame at 30 frames per second, and the light stripes go from code
+  value 255 to 195 and back along a triangle of 10 frames
+- **THEN** the video MUST fail as a changing pattern under the four pattern rule sets
+
+#### Scenario: Stripes that pulse while moving two pixels per frame
+
+- **WHEN** upright stripes of period 20 pixels cover the same columns and move by two pixels
+  per frame while the light stripes pulse the same way
+- **THEN** the video MUST fail as a changing pattern under the four pattern rule sets
+
+#### Scenario: The same motion without a pulse
+
+- **WHEN** the same stripes move by two pixels per frame with a constant level of each stripe
+- **THEN** the video MUST pass under the four pattern rule sets
 
 #### Scenario: Stripes that pulse in opposite phase or while they drift
 
@@ -442,3 +461,48 @@ it.
   level, or are 2 to 2.5 pixels wide with edges 2 pixels soft and drift by 0.02 to 0.1 pixels a
   frame
 - **THEN** the video passes under the four rule sets
+
+#### Scenario: A narrow stripe drifts across a one-pixel-soft edge
+
+- **WHEN** period-four upright stripes between code values 255 and 0 cover 588 columns of a
+  1920 by 1080 frame at 30 frames per second and drift by 51/1,024 pixel per frame with
+  one-pixel-soft edges
+- **THEN** the video MUST pass under the four rule sets
+
+### Requirement: A turned square lattice of separated dots forms rows
+
+The analysis core SHALL count discernible rows in the full-frame two-tone square dot lattices
+specified below under the applicable pattern rule. Ofcom Annex 1 (2017), paragraphs 5 and 5.1,
+and ITU-R BT.1702-3, Annex 1, Guideline 2, include rows of repeated elements. ADR 0237 records
+the detector's interpretation and limits. ADR 0093 supplies the NHK/JBA limits and the separate
+stationary pair count for provisional ISO 9241-391.
+
+#### Scenario: Stationary rows between the scan directions
+
+- **WHEN** round white dots 10 pixels wide repeat every 20 pixels on black in a 1920 by 1080
+  frame turned by 12 degrees for 16 frames at 30 frames per second
+- **THEN** ITU-R, Ofcom, provisional ISO and NHK/JBA each report a stationary pattern failure
+
+#### Scenario: Fine rows between the scan directions
+
+- **WHEN** dots of diameter 3.5 pixels repeat every 7 pixels along direction (1002, 213)
+  across a 640 by 360 frame for one second
+- **THEN** all four pattern rule sets MUST report a stationary pattern failure
+
+#### Scenario: Different pitches and phases
+
+- **WHEN** stationary rows fill a 640 by 360 frame at angles of -17, 22.5 and 32 degrees,
+  with respective pitches of 16, 24 and 28 pixels, dot diameters of half a pitch and offsets
+  along the row of 3, 9 and 15 pixels
+- **THEN** each of the four rule sets fails, including for dark dots on a light background
+
+#### Scenario: A smaller stationary pattern
+
+- **WHEN** the 12-degree arrangement covers a 320 by 216 rectangle in a 640 by 360 frame
+- **THEN** each rule set passes
+
+#### Scenario: A sparse grating
+
+- **WHEN** stationary slanted stripes repeat every 20 units of the coordinate twice the column
+  plus the row, with 5 light units per period, across a 640 by 360 frame
+- **THEN** all four rule sets report a pattern failure

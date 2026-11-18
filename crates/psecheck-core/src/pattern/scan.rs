@@ -514,11 +514,14 @@ pub(crate) struct Chains {
     lines: [StagedLines; 3],
 }
 
-/// The samples of one direction with its lines end to end, as the lines wrote them. Each
-/// direction is read back into its [`Chains`] before the next one is scanned, so the detectors,
-/// which scan one after the other, share one.
+/// Scratch planes shared by detectors, which scan one after the other.
 #[derive(Debug, Default)]
-pub(crate) struct Staging(Vec<ChainSample>);
+pub(crate) struct Staging {
+    /// One direction with its lines end to end, before the scan reads them into its chains.
+    pub(super) samples: Vec<ChainSample>,
+    /// Luminance of joined dot rows, allocated only for a matching lattice.
+    pub(super) dot_rows: Vec<u32>,
+}
 
 /// The lines of one direction, in the order of [`lines`], and where each one's samples lie when
 /// they lie end to end.
@@ -666,7 +669,7 @@ impl Chains {
         critical: CriticalDifference,
         band: &Band,
         bands: &Bands,
-        staging: &mut Staging,
+        staged: &mut Vec<ChainSample>,
     ) {
         let width = self.width;
         assert_eq!(bands.width(), width, "bands of this frame");
@@ -681,7 +684,6 @@ impl Chains {
                 }
             }
         });
-        let staged = &mut staging.0;
         staged.resize(luminance.len(), ChainSample::default());
         for (lines, samples) in self.lines.iter_mut().zip(others) {
             let limits = ChainLimits::new(lines.direction, band);

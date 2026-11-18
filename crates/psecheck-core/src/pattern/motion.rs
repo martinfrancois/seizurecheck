@@ -7,6 +7,7 @@
 
 use std::collections::VecDeque;
 
+use super::band::{CHAIN_PERIOD_UNITS, PERIOD_UNITS};
 use super::frame_map::{BandTiles, MapPixel, Tiles};
 use super::level::{Levels, NO_LEVEL};
 use super::scan::{DIRECTIONS, OUT_OF_REACH};
@@ -327,12 +328,54 @@ impl Default for Track {
     }
 }
 
+/// The additional shift the pulse track follows, in samples along the primary direction.
+const PULSE_SHIFT: i16 = 2;
+
+/// The previous location of a pixel at the same place of its stripe after a two-sample shift.
+/// Matching both ends avoids borrowing a track from a stripe that changed width. The
+/// half-period guard and the unique match keep the track from jumping to a nearby stripe.
+/// See `docs/adr/0239-follow-pulsing-stripes-two-samples.md`.
+fn carried_from(
+    before: &[MapPixel],
+    map: MapPixel,
+    (column, row): (usize, usize),
+    (width, height): (usize, usize),
+) -> Option<usize> {
+    if map.pairs == 0 || map.to_start == OUT_OF_REACH || map.to_end == OUT_OF_REACH {
+        return None;
+    }
+    let direction = DIRECTIONS[map.primary()];
+    let period = u64::from(map.period) * (PERIOD_UNITS / u64::from(CHAIN_PERIOD_UNITS));
+    if period <= 2 * u64::from(PULSE_SHIFT.unsigned_abs()) * direction.step() {
+        return None;
+    }
+    let [back, ahead] = [-PULSE_SHIFT, PULSE_SHIFT].map(|shift| {
+        let (column, row) = step(
+            column,
+            row,
+            direction.along(),
+            isize::from(shift),
+            width,
+            height,
+        )?;
+        let source = row * width + column;
+        let then = before[source];
+        (comparable(then, map)
+            && then.light() == map.light()
+            && then.to_start == map.to_start
+            && then.to_end == map.to_end)
+            .then_some(source)
+    });
+    match (back, ahead) {
+        (Some(source), None) | (None, Some(source)) => Some(source),
+        _ => None,
+    }
+}
+
 /// Follows the level of a pixel's stripe to `level` at frame `number`, whose window starts at
 /// frame `oldest`, and whether the stripe stepped back: by the critical difference one way after
-/// a step the other way within the window. `level` is `None` when the pixel did not keep its
-/// stripe since the frame before: its polarity, its direction, and both ends within a sample.
-/// The pixel then forgets the level and its last step, and takes the level again at the next
-/// frame that keeps the stripe, so a pattern that moves faster reads no level.
+/// a step the other way within the window. `level` is `None` when the pixel has no matching
+/// stripe in the frame before. The pixel then forgets its level and last step.
 ///
 /// A stripe that gets lighter and darker in place moves no edge and flips no pixel. Its level
 /// steps one way and back. One step is a change of exposure or a fade, and a stripe whose level
@@ -390,7 +433,7 @@ fn count_band(
     planes: Planes<'_>,
     marks: Marks<'_>,
     first_row: usize,
-    (pending, tracks): (&mut [Pending], &mut [Track]),
+    (pending, tracks, carried): (&mut [Pending], &mut [Track], &[Track]),
     tiles: Tiles,
     tile_of: &TileOf,
     (number, oldest): (u32, u32),
@@ -404,7 +447,7 @@ fn count_band(
         critical,
     } = planes;
     let height = now.len() / width;
-    let mut levels = Levels::new(width, height, first_row);
+    let mut levels = Levels::new(width, height, first_row, critical);
     let rows = pending.len() / width;
     let mut counters: BandTiles<Counters> = BandTiles::new(tiles, first_row, rows);
     let mut present = BandTiles::new(tiles, first_row, rows);
@@ -427,7 +470,13 @@ fn count_band(
                 before.to_start.abs_diff(map.to_start) <= 1
                     && before.to_end.abs_diff(map.to_end) <= 1
             });
-            let level = if held {
+            let source = if held {
+                Some(pixel)
+            } else {
+                before.and_then(|before| carried_from(before, map, (column, row), (width, height)))
+            };
+            let level = if let Some(source) = source {
+                *track = carried[source];
                 Some(levels.of(luminance, now, map, column, row))
             } else {
                 levels.skip(column, row);
@@ -660,6 +709,8 @@ pub(crate) struct MotionWindow {
     pending: Vec<Pending>,
     /// Per pixel, what it follows of its stripe's level.
     tracks: Vec<Track>,
+    /// The tracks from the frame before. Bands may read a track across a band boundary.
+    carried: Vec<Track>,
     /// Per tile and direction, the way the rising and the falling edges of its neighbourhood
     /// last agreed on along that direction: 1 forward, -1 back, 0 for none since the tile last
     /// held no pattern pixel.
@@ -689,6 +740,7 @@ impl MotionWindow {
             spare: Vec::new(),
             pending: vec![[0; 2]; pixels],
             tracks: vec![Track::default(); pixels],
+            carried: vec![Track::default(); pixels],
             way: vec![[[0; KINDS]; DIRECTIONS.len()]; tiles.count()],
             window_ways: vec![WindowWays::default(); tiles.count()],
             marked: vec![[0; MARKS]; tiles.count()],
@@ -733,17 +785,19 @@ impl MotionWindow {
             any: self.readable.iter().fold(0, |any, tile| any | tile),
         };
         let tile_of = &self.tile_of;
+        core::mem::swap(&mut self.tracks, &mut self.carried);
+        let carried = &self.carried;
         let jobs = bands
             .of_mut(&mut self.pending)
             .zip(bands.of_mut(&mut self.tracks))
             .enumerate()
             .collect();
-        let of_bands = bands.run(jobs, |(band, of_band)| {
+        let of_bands = bands.run(jobs, |(band, (pending, tracks))| {
             count_band(
                 planes,
                 marks,
                 Bands::first_row(band),
-                of_band,
+                (pending, tracks, carried),
                 tiles,
                 tile_of,
                 (number, oldest),

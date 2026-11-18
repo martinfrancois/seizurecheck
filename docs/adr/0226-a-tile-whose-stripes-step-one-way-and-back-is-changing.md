@@ -8,6 +8,9 @@ informed: [martinfrancois, Future maintainers and coding agents working on this 
 
 # A tile whose stripes step one way and back is changing
 
+Narrowed by [ADR 0239](0239-follow-pulsing-stripes-two-samples.md), which gives two-sample stripes
+a level and lets the pulse track follow a two-sample shift.
+
 ## Context and Problem Statement
 
 The motion stage sorts a tile by the pixels that change between light and dark, by the moves of

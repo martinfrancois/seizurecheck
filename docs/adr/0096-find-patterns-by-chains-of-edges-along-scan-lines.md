@@ -17,6 +17,9 @@ to the first sample past the middle between the extremes of its two stripes. Nar
 chain takes one stripe that the side of a pattern cuts at each end, whatever the tolerance says
 of its period, when it is no wider than its neighbour of the same sense.
 
+Narrowed by [ADR 0237](0237-follow-the-rows-of-a-turned-dot-lattice.md) for a frame of separated
+dots whose rows follow a turned square lattice.
+
 ## Context and Problem Statement
 
 The pattern rules count light-dark pairs of stripes, compare the luminance of dark and light

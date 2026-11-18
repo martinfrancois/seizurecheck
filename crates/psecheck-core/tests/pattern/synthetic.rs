@@ -5,10 +5,10 @@ use std::num::NonZeroUsize;
 
 use psecheck_core::analysis::{Analysis, RuleSetResult};
 use psecheck_core::frame::Frame;
-use psecheck_core::pattern::PatternWarningKind;
+use psecheck_core::pattern::{PatternKind, PatternWarningKind};
 use psecheck_core::viewing_condition::ViewingCondition;
 use psecheck_testgen::ColourEncoding;
-use psecheck_testgen::pattern::{ExpectedWarning, PatternSet, PatternTest};
+use psecheck_testgen::pattern::{ExpectedWarning, Motion, Pattern, PatternSet, PatternTest};
 use psecheck_testgen::trace::Verdict;
 
 use crate::support::{
@@ -130,6 +130,65 @@ pub fn mismatch_in(test: &PatternTest, encoding: ColourEncoding, bit_depth: u8) 
 }
 
 #[test]
+fn full_frame_dot_rows_turned_twelve_degrees_fail() {
+    let set = PatternSet::synthetic().expect("the set reads");
+    let test = test_of(&set, "dots-square-turned-12");
+    let analysis = analyse_frames(viewing_condition(test), frames(test), &WITH_A_PATTERN_RULE);
+    for result in analysis.results {
+        let failures = result.pattern.expect("a pattern rule").failures;
+        assert_eq!(failures.len(), 1, "{}", result.rule_set.standard);
+        let failure = &failures[0];
+        assert_eq!(failure.kind, PatternKind::Stationary);
+        assert!(5 * failure.area_pixels > 2 * failure.region_pixels);
+    }
+}
+
+#[test]
+fn turned_dot_rows_at_other_pitches_and_phases_fail() {
+    let set = PatternSet::synthetic().expect("the set reads");
+    for (a, b, pitch, phase, light, dark) in [
+        (1002, 213, 7, 0, 255, 0),  // 12 degrees, dots 3.5 pixels wide
+        (979, -299, 16, 3, 0, 255), // -17 degrees, dark dots
+        (946, 392, 24, 9, 255, 0),  // 22.5 degrees
+        (869, 543, 28, 15, 255, 0), // 32 degrees
+    ] {
+        let mut test = test_of(&set, "dots-square-turned-12").clone();
+        test.width = 640;
+        test.height = 360;
+        test.frames = 2;
+        test.fps = [2, 1];
+        test.layers[0].pattern = Pattern::Dots {
+            a,
+            b,
+            pitch_u: pitch * 1024,
+            pitch_v: pitch * 1024,
+            diam: pitch * 512,
+            light,
+            dark,
+            square: false,
+            hex: false,
+        };
+        test.layers[0].motion = Some(Motion::Drift {
+            num: phase * 1024,
+            den: 1,
+        });
+        // Hold the second frame, whose dots have moved to the requested phase.
+        let picture = test.frames().unwrap().nth(1).unwrap();
+        let frames = (0..2).map(|timestamp| {
+            let mut frame = picture.clone();
+            frame.timestamp = timestamp;
+            core_frame(frame)
+        });
+        let analysis = analyse_frames(ViewingCondition::Default, frames, &WITH_A_PATTERN_RULE);
+        assert_eq!(
+            crate::support::found(&analysis).verdicts,
+            crate::support::ALL_FAIL,
+            "direction ({a}, {b}), pitch {pitch}, phase {phase}"
+        );
+    }
+}
+
+#[test]
 fn every_test_of_the_set_gives_its_expected_verdicts_and_warnings() {
     let set = PatternSet::synthetic().expect("the set reads");
     let mismatches: Vec<String> = on_four_threads(set.tests(), mismatch)
@@ -192,11 +251,12 @@ fn the_limits_of_a_stationary_pattern_hold_at_25_frames_per_second() {
 
 /// Tests of the set whose chains run along all four directions of the scan, cross the bands of
 /// rows at an angle, move, or cover only part of the frame.
-const ON_SEVERAL_THREADS: [&str; 6] = [
+const ON_SEVERAL_THREADS: [&str; 7] = [
     "angle-22.5",
     "angle-135",
     "concentric",
     "dots-hex-10-of-20",
+    "dots-square-turned-12",
     "area-changing-25.04",
     "checker-3",
 ];

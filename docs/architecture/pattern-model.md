@@ -218,6 +218,31 @@ bottom (V), diagonals down and right (D1), and diagonals down and left (D2). One
 row or a column is 256 units of 1/256 pixel, one step along a diagonal 362. Every pixel lies on
 exactly one line of each direction.
 
+### Rows of separated dots
+
+Before the scan, the detector looks for a turned square lattice in a 64 by 64 center patch.
+The patch must have two luminances, with the less common one on less than a third of its pixels.
+The detector tests integer displacements up to 32 pixels long. It shifts the patch by one pitch
+along each lattice axis and counts foreground pixels in the overlapping parts of both copies.
+For a shift whose larger absolute component is `s`, the allowed mismatch fraction is
+`max(1/6, min(1/2, 2/s))`. This allows for rounding the pitch to whole pixels. At half a
+pitch along either axis and at either diagonal midpoint, at least seven eighths must differ
+at one of the equally near integer samples. A sparse grating also repeats along two
+directions, but fails the diagonal gap test.
+
+Among candidates within two pixels of the first matching component magnitudes, choose the
+lowest combined mismatch on both axes, checking both slope signs. When the major-axis
+component is at most ten pixels, fit a quarter-pixel displacement against one through four
+periods. The estimated pitch must lie in the viewing band's limits. Every 64 by 64 patch
+covering the frame must agree on the displacement and both luminances. An axis or diagonal
+estimate skips projection only if its integer shift repeats the center patch exactly.
+
+For a match between scan directions, a pixel takes the dot luminance if any of four samples
+a quarter pitch apart along its row has that luminance. Each sample chooses the nearest pixel
+center among equivalent sites up to two pitches away in either direction, breaking ties by
+the shortest displacement. Otherwise it takes the background luminance. The scan and motion
+stages read those rows on the original grid. ADR 0237 records the choice.
+
 ### Edges
 
 Along a line with samples `v[0..n]`, edges come from tracking the extreme of the current stripe.
@@ -537,19 +562,21 @@ its start, so its move counts as back, with the sense of a flip.
 A pixel follows the level of its stripe:
 
 ```text
-level   = the mean luminance of the samples of the pixel's stripe along its primary direction,
-          without the one at each end; none when the stripe has fewer than 3 samples or an end
-          out of reach
-held    = same, and dl and dr each changed by at most one sample   # it kept its stripe
-step    = held, and the level differs by the critical difference from the level the pixel keeps
-pulsed  = step, the other way than the pixel's last step, and that step lies in the window
+level   = the mean luminance of the interior samples along the primary scan line;
+          at width two, the mean of both unless their difference reaches the critical difference;
+          none for one sample, a critically different pair or an end out of reach
+held    = same, and dl and dr each changed by at most one sample
+source  = the pixel at the same position if held; otherwise a unique match in the frame before
+          two samples away along the same scan line, below half the period, with the same
+          edge distances, primary direction and polarity
+step    = the level reaches the critical difference from the level the source's track keeps
+pulsed  = step, the other way than the source's last step, and that step lies in the window
 ```
 
-The pixel keeps the level of its last step. When a frame is not `held`, it forgets its level and
-its last step, and takes the level again at the next frame that is `held`, with no step; so does
-a pixel whose stripe has no level in either frame. A frame that is `held` and makes no step keeps
-both. A pattern that moves by more than a sample a frame reads no level, which keeps a pan as
-cheap as before.
+The pixel keeps the level and frame of its last step and the way it stepped. With a source and
+a level in each frame, it takes the source's track and updates it when the level steps. A match
+whose previous level is missing starts a new track at the current level, with no step. If there
+is no source or no current level, the pixel clears the track.
 
 `back` and `forward` are counted per tile and primary direction, `flip`, `deep`, `returned` and
 `pulsed` per tile, and the same for `moved back`, `moved forward`, `both` and `resized`.
@@ -740,11 +767,18 @@ nothing.
   half of its pattern pixels is flashing. The level is that of one stripe and not of a place, so a stripe of another level
   that drifts into a tile, or a cut to another pattern, starts the pixel over, and neighbouring
   stripes that pulse in opposite phase each pulse. One step, as at a change of exposure, and a
-  fade in and out whose two steps lie more than 0.5 s apart do not pulse. The mean over the
-  stripe's samples keeps noise from stepping, and leaving out the sample at each end keeps the
-  slope of a soft edge out of it: in stripes 2 or 2.5 pixels wide with edges 2 pixels soft no
-  sample stays at the stripe's level, and those stripes have none
-  ([ADR 0226](../adr/0226-a-tile-whose-stripes-step-one-way-and-back-is-changing.md)).
+  fade in and out whose two steps lie more than 0.5 s apart do not pulse. For stripes of at least
+  three samples, the mean leaves out the sample at each end to avoid the slopes of soft edges.
+  A stripe of two samples uses their mean unless their difference reaches the rule set's
+  critical difference. A moving soft edge can change one sample enough to give a false pulse.
+  A critically different pair or a single sample has no level and clears the pulse track.
+  [ADR 0226](../adr/0226-a-tile-whose-stripes-step-one-way-and-back-is-changing.md)
+  and [ADR 0239](../adr/0239-follow-pulsing-stripes-two-samples.md)
+- A pixel keeps its pulse track when both edges of the same stripe move by at most one sample.
+  Otherwise it tries the previous frame two samples in each direction along its scan line. One
+  candidate must match both edge distances, the polarity and the primary direction, and the
+  shift must be less than half the stripe period. The matched pixel supplies the earlier track.
+  [ADR 0239](../adr/0239-follow-pulsing-stripes-two-samples.md)
 - A tile whose pulses within the window reach half of its pattern pixels marks a turn, so the pixels whose stripes end
   there read it: a tile inside a stripe wider than a tile is changing with its stripe.
 - The scan puts an end at the middle between its two stripes, so compression that makes the
@@ -1005,11 +1039,12 @@ frame map, time on screen, motion and area, as the median of 5 frames.
 - Memory per detector, from the types of its fields: 24 bytes per pixel for the chains of the
   four directions, six per direction; 6 for the frame map and 6 for the map of the frame before;
   8 for `first` and `last`; 1 for `returned`; 2 for the moves of its stripe's ends; and 12 for
-  the level it follows, the frame of its last step and that step's way. That is 59 bytes per
+  the level it follows, the frame of its last step and that step's way. The previous frame's
+  tracks add 12 bytes per pixel. That is 71 bytes per
   pixel. Per tile and frame of the window it keeps 22 counters and 16 edge moves of 4 bytes each,
   152 bytes. The readings, ways and marks per tile are kept for the newest frame only. At
   1920 x 1080 and 30 frames per second, with 8,160 tiles and 15 frames in the window, that is
-  122 MB for the pixels and 19 MB for the tiles. The detectors share one staging plane of six
+  147 MB for the pixels and 19 MB for the tiles. The detectors share one staging plane of six
   bytes per pixel, 12 MB at that size. These figures come from the types, and only the 12 bytes
   of the level were measured: 24 MiB more at that size
   ([ADR 0226](../adr/0226-a-tile-whose-stripes-step-one-way-and-back-is-changing.md)).
@@ -1049,7 +1084,7 @@ Analysis         failures of kind stationary pattern and changing pattern, and t
 
 | Limit | What happens | Test |
 | --- | --- | --- |
-| Rows of repeated elements between the scan directions | A square arrangement of dots is found when its rows run within about 4 degrees of horizontal, vertical or a diagonal. Turned by 12 degrees it passes. Ofcom and ITU-R count such rows in any orientation | `dots-square-turned-12`, expected to pass and marked as a limit |
+| Rows of repeated elements between the scan directions | The lattice test searches pitches up to 32 pixels in full-frame two-tone square arrangements on frames at least 64 pixels each way. At 640 by 360, both tested phases of 1.5-pixel dots spaced 3 pixels apart at -23 degrees still miss under all four pattern rule sets. Partial patterns, extra luminances or other lattices still rely on the four scan directions; issue 246 tracks the remaining cases | `dots-square-turned-12` now fails under all four pattern rule sets |
 | Checkerboards turned by 10 to 30 degrees | They pass, as upright ones do. With squares of 4 to 40 pixels at most 2.1% of the frame counts: the checkerboard test or the coherence test drops the other tiles | none |
 | Band ends | Stripes up to 8.2% past the coarse end and 8.6% past the fine end can count, depending on their angle. At the fine end a chain counts from a mean period of 3.25 pixels at 1920 x 1080, 0.4% below the band end, before the angle | `band-period-159`, `band-period-23-over-7` |
 | The frame's edge | A strip of surround between a pattern and the frame's edge counts as one more stripe when it is no wider along the scan line than the next stripe of its sense and its period is similar to the next one | `pairs-6-from-frame-edge`, `pairs-6-to-frame-edge` |
@@ -1062,7 +1097,8 @@ Analysis         failures of kind stationary pattern and changing pattern, and t
 | Oscillating slanted stripes at the ends of their scan lines | Where a rectangle cuts slanted stripes, a few end tiles of an oscillating pattern stay out of the changing area. A tile that holds the last 2 columns sees few flips in one scan direction and is stationary, and a tile whose primary direction differs from that of the tile ahead is judged by the flips of its own direction and can flow. With stripes at 45 degrees both sides together lost up to 0.021% of a 1920 x 1080 frame and 0.70% of a 640 x 360 frame. The moves of their stripes' ends now make those tiles changing: from the floor up, at most 8 pixels of a 640 x 360 frame stay out, and none at 1920 x 1080 or 3840 x 2160 ([ADR 0179](../adr/0179-a-tile-whose-stripes-move-to-and-fro-is-changing.md)). Reversing and flashing patterns lose nothing ([ADR 0177](../adr/0177-an-end-tile-of-a-pattern-is-judged-with-the-tile-its-stripes-continue-into.md)) | the oscillating patterns in `tile_edges.rs` test slanted stripes on tile edges only |
 | Oscillations by less than half a pixel each way | An edge moves by whole samples along the scan line its stripes are found on. Stripes that move to and fro by less than half a pixel each way leave the edges on some lines where they are. Upright and level stripes are found along rows and columns and are changing from half a pixel each way. Stripes at 45 degrees are found along a diagonal, whose samples are 1.41 pixels apart: half a pixel moves the edge on some of those lines, and the edges that moved agree on a way, so with a cycle of up to a second they are changing from half a pixel each way too, where they lost up to 37.5% of their area ([issue 132](https://github.com/martinfrancois/psecheck/issues/132), [ADR 0167](../adr/0167-a-tile-is-changing-when-the-edges-of-its-neighbourhood-turn.md)) | `a_pattern_whose_edges_move_by_one_pixel_over_a_quarter_fails` and the two tests of every tile in the core's pattern tests sit on the floor |
 | Slow moves of slanted stripes by half a pixel | A tile turns when the edges of its neighbourhood, in one frame or over the window of 0.5 s, agree on a way and later on the other, more than three standard deviations of chance each time, and over the window with at most a quarter of them against the way. Half a pixel across stripes at 45 degrees is a quarter of a diagonal sample across them and moves a quarter of their edges once in each half of the cycle. Stripes of 120 pixels at 45 degrees that move by 0.5 pixels each way with a cycle of 2 and of 3 seconds are changing in 87% and 65% of their area ([issue 137](https://github.com/martinfrancois/psecheck/issues/137), [ADR 0220](../adr/0220-a-tile-turns-when-the-way-its-edges-went-over-the-window-turns.md)) | `slanted_stripes_that_move_too_few_edges_in_a_frame_are_changing` holds stripes at 30 degrees |
-| Stripes that pulse in place and are narrow or move fast | A pixel follows the level of its stripe only where the stripe has 3 samples or more along the line it is found on and each end moved by a sample at most since the frame before. Still stripes with a period of 4 pixels whose light stripes go between code values 255 and 195 three times a second pass over 30.6% of the frame; with a period of 6 pixels they fail. Stripes that pulse while they move by more than a sample a frame are judged by their flips alone: moving by 2 or 3 pixels a frame, they pass over 30.6% of the frame ([issue 234](https://github.com/martinfrancois/psecheck/issues/234)). Leaving out no sample at the ends would fail 5 of the 12 slow drifts of narrow stripes with soft edges of [issue 180](https://github.com/martinfrancois/psecheck/issues/180) ([ADR 0226](../adr/0226-a-tile-whose-stripes-step-one-way-and-back-is-changing.md)) | `light_stripes_of_two_pixels_that_pulse_stay_stationary_and_of_three_are_changing` in the core's pattern tests |
+| Single-sample light lines that pulse in place | A stripe one sample wide has no level. Light lines one pixel wide at spacings of 4, 6, 8, 12 and 20 pixels pass over 30.6% of the frame as they dim and brighten. [Issue 241](https://github.com/martinfrancois/psecheck/issues/241) | none |
+| Stripes that pulse while moving faster than two samples per frame | The pulse track follows a shift of two samples when the previous frame has an exact match. Faster shifts can break that track. [ADR 0239](../adr/0239-follow-pulsing-stripes-two-samples.md) | `issue_234_stripes_pulsing_at_two_pixels_per_frame_are_changing` covers the two-sample case |
 | Still patterns in compressed video | The scan puts the end of a stripe at the first sample past the middle between its two stripes. Where a sample of the edge lies close to that middle, compression that steps the samples at each I-frame moves it across, on many lines at once, and the pattern reads as one that moves to and fro. Of 250 encoded still patterns over 30.6% of the frame, 4 that passed before ADR 0207 fail by it, upright black and white stripes with a period of 20 pixels as MPEG-2 at 3 Mb/s at noise strengths 2 to 16 ([issue 205](https://github.com/martinfrancois/psecheck/issues/205), [ADR 0207](../adr/0207-an-edge-lies-at-the-middle-between-its-two-stripes.md)) | none |
 | Stripes with fine texture or grain on them | Texture that crosses the critical difference inside a stripe makes extra edges and breaks the chain, so a noisy pattern can pass where a clean one fails | none |
 | Interlaced video | Frames are analysed as decoded. Combing on moving edges is a pattern with a period of 2 lines. At the default viewing condition that is inside the band for frames of fewer than about 660 lines, such as standard definition, and outside it for larger ones. The interlaced clip of the reference media passes | the reference clip |

@@ -117,12 +117,13 @@ impl PatternDetector {
         bands: &Bands,
         staging: &mut Staging,
     ) {
+        let luminance = super::dot_rows::plane(luminance, &self.band, bands, &mut staging.dot_rows);
         self.chains.scan(
             luminance,
             self.key.critical_difference,
             &self.band,
             bands,
-            staging,
+            &mut staging.samples,
         );
         let has_before = number > 1;
         if has_before {

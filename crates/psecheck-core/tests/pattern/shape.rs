@@ -95,3 +95,33 @@ fn the_area_limit_is_a_share_of_a_portrait_frame() {
         ALL_FAIL
     );
 }
+
+#[test]
+fn sparse_slanted_stripes_keep_their_gaps() {
+    let stripes = Pattern::Stripes {
+        a: 2,
+        b: 1,
+        period: 20,
+        duty: 5,
+        light: 255,
+        dark: 0,
+        wave: None,
+    };
+    assert_eq!(verdicts(640, 360, stripes, Shape::Full), ALL_FAIL);
+}
+
+#[test]
+fn a_patch_of_turned_dots_under_the_stationary_area_limit_passes() {
+    let dots = Pattern::Dots {
+        a: 1002,
+        b: 213,
+        pitch_u: 20480,
+        pitch_v: 20480,
+        diam: 10240,
+        light: 255,
+        dark: 0,
+        square: false,
+        hex: false,
+    };
+    assert_eq!(verdicts(640, 360, dots, rect(160, 72, 320, 216)), ALL_PASS);
+}

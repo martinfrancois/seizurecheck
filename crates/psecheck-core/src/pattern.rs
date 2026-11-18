@@ -13,6 +13,7 @@
 mod area;
 mod band;
 mod detector;
+mod dot_rows;
 mod events;
 mod frame_map;
 mod level;

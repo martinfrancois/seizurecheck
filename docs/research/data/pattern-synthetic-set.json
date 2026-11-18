@@ -1980,7 +1980,7 @@
   },
   {
    "id": "dots-square-turned-12",
-   "note": "square arrangement turned by 12 degrees: a known limit, the lines of the analysis miss the rows",
+   "note": "round dots 10 pixels wide on a square lattice of pitch 20 pixels turned by 12 degrees",
    "width": 1920,
    "height": 1080,
    "fps": [
@@ -2007,12 +2007,11 @@
     }
    ],
    "expect": {
-    "itu": "pass",
-    "ofcom": "pass",
-    "iso": "pass",
-    "nhk": "pass"
-   },
-   "limit": "Ofcom paragraph 5 counts rows of repeated elements in any orientation"
+    "itu": "fail",
+    "ofcom": "fail",
+    "iso": "fail",
+    "nhk": "fail"
+   }
   },
   {
    "id": "grid-3-of-24",

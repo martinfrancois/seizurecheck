@@ -1,13 +1,13 @@
-//! The level of each pattern pixel's stripe: the mean luminance of the stripe's samples along the
-//! pixel's primary direction, without the samples next to its two edges. The motion stage follows
-//! it from frame to frame to see a stripe that gets lighter and darker in place, see
-//! `docs/adr/0226-a-tile-whose-stripes-step-one-way-and-back-is-changing.md`.
+//! The level of each pattern pixel's stripe along its primary direction. A stripe of two samples
+//! uses their mean unless their difference reaches the rule set's critical difference.
+//! Wider stripes average their interior.
+//! See `docs/adr/0239-follow-pulsing-stripes-two-samples.md`.
 
 use super::frame_map::MapPixel;
 use super::scan::{DIRECTIONS, OUT_OF_REACH};
+use crate::rule_set::CriticalDifference;
 
-/// The level of a pixel whose stripe has no sample far enough from both its edges, or an end out
-/// of reach.
+/// The level of a stripe with one sample, an end out of reach or two critically different samples.
 pub(crate) const NO_LEVEL: u32 = u32::MAX;
 
 /// The samples left out at each end of a stripe. An edge lies at the middle between its two
@@ -29,18 +29,25 @@ pub(crate) struct Levels {
     width: usize,
     height: usize,
     first_row: usize,
+    critical: CriticalDifference,
 }
 
 impl Levels {
     /// The levels of the band from row `first_row` of a frame of `width` by `height` pixels,
     /// none taken yet.
-    pub(crate) fn new(width: usize, height: usize, first_row: usize) -> Self {
+    pub(crate) fn new(
+        width: usize,
+        height: usize,
+        first_row: usize,
+        critical: CriticalDifference,
+    ) -> Self {
         Self {
             rows: [vec![NO_LEVEL; width], vec![NO_LEVEL; width]],
             row: first_row,
             width,
             height,
             first_row,
+            critical,
         }
     }
 
@@ -88,7 +95,7 @@ impl Levels {
         if here.pairs == 0
             || here.to_start == OUT_OF_REACH
             || here.to_end == OUT_OF_REACH
-            || here.stripe_width() < 2 * u32::from(TRIM)
+            || here.stripe_width() == 0
         {
             return NO_LEVEL;
         }
@@ -119,19 +126,30 @@ impl Levels {
             let at_row = row.checked_add_signed(down * steps)?;
             (at_column < width && at_row < height).then_some(at_row * width + at_column)
         };
-        let (Some(first), Some(_)) = (
+        let (Some(first), Some(last)) = (
             end(-isize::from(here.to_start)),
             end(isize::from(here.to_end)),
         ) else {
             return NO_LEVEL;
         };
+        // As a soft edge drifts through a sample, a critically different pair does not
+        // give one level for the stripe (ADR 0239).
+        if here.stripe_width() == 1 {
+            let a = luminance[first];
+            let b = luminance[last];
+            return if self.critical.is_reached(a.min(b), a.max(b)) {
+                NO_LEVEL
+            } else {
+                a.midpoint(b)
+            };
+        }
         let stride = isize::try_from(width).expect("a frame width") * down + across;
-        let from = isize::from(TRIM);
-        let to = isize::from(here.to_start) + isize::from(here.to_end) - isize::from(TRIM);
-        let sum: u64 = (from..=to)
+        let trim = isize::from(TRIM);
+        let to = isize::from(here.to_start) + isize::from(here.to_end) - trim;
+        let sum: u64 = (trim..=to)
             .map(|steps| u64::from(luminance[sample_at(first, stride, steps)]))
             .sum();
-        let samples = u64::try_from(to - from + 1).expect("a stripe's samples");
+        let samples = u64::try_from(to - trim + 1).expect("a stripe's samples");
         u32::try_from(sum / samples).expect("a mean of u32 values")
     }
 }
@@ -148,18 +166,19 @@ fn sample_at(pixel: usize, stride: isize, steps: isize) -> usize {
 mod tests {
     use super::{Levels, NO_LEVEL};
     use crate::pattern::frame_map::MapPixel;
-    use crate::pattern::scan::Direction;
+    use crate::pattern::scan::{Direction, tests::CRITICAL};
+    use crate::photometry::LUMINANCE_UNITS_PER_CD_M2;
 
     /// The level of every pixel of a frame `width` pixels wide, as one band.
     fn levels(luminance: &[u32], map: &[MapPixel], width: usize) -> Vec<u32> {
-        let mut levels = Levels::new(width, map.len() / width, 0);
+        let mut levels = Levels::new(width, map.len() / width, 0, CRITICAL);
         (0..map.len())
             .map(|pixel| levels.of(luminance, map, map[pixel], pixel % width, pixel / width))
             .collect()
     }
 
     #[test]
-    fn a_stripe_has_the_mean_of_its_samples_but_the_one_at_each_edge() {
+    fn a_stripe_uses_its_interior_or_both_samples_when_they_agree() {
         // One row of 8 pixels: a stripe from column 1 to column 6, whose samples next to its
         // edges are lighter than the four between them.
         let luminance = [0, 90, 10, 20, 30, 40, 90, 0];
@@ -176,15 +195,33 @@ mod tests {
             levels(&luminance, &map, 8),
             [NO_LEVEL, 25, 25, 25, 25, 25, 25, NO_LEVEL]
         );
-        // A stripe of two samples has none left.
+        // The light pair differs by exactly the critical 20 cd/m2 and has no level.
+        // The dark pair differs by 10 cd/m2 and uses its mean.
+        let cd = LUMINANCE_UNITS_PER_CD_M2;
+        let luminance = [0, 90, 70, 0, 30, 40, 90, 0].map(|value| value * cd);
         let narrow: Vec<_> = (0..8)
             .map(|column: u8| match column {
                 1 => MapPixel::on_stripe(true, 0, 1),
                 2 => MapPixel::on_stripe(true, 1, 0),
+                4 => MapPixel::on_stripe(false, 0, 1),
+                5 => MapPixel::on_stripe(false, 1, 0),
+                6 => MapPixel::on_stripe(true, 0, 0),
                 _ => MapPixel::default(),
             })
             .collect();
-        assert_eq!(levels(&luminance, &narrow, 8), [NO_LEVEL; 8]);
+        assert_eq!(
+            levels(&luminance, &narrow, 8),
+            [
+                NO_LEVEL,
+                NO_LEVEL,
+                NO_LEVEL,
+                NO_LEVEL,
+                35 * cd,
+                35 * cd,
+                NO_LEVEL,
+                NO_LEVEL
+            ]
+        );
     }
 
     #[test]

@@ -12,7 +12,7 @@ use psecheck_core::pattern::PatternKind;
 use psecheck_testgen::{FRAME_RATES, variable_frame_times};
 
 use crate::support::{
-    ALL_FAIL, ALL_PASS, Verdicts, WITH_A_PATTERN_RULE, drawn, drawn_analysis, drawn_at, largest,
+    ALL_FAIL, ALL_PASS, WITH_A_PATTERN_RULE, drawn, drawn_analysis, drawn_at, found, largest,
     on_four_threads,
 };
 
@@ -78,11 +78,6 @@ fn pulsing_over_columns(
     }
 }
 
-/// What the rule sets find in [`pulsing_over_columns`].
-fn pulsing_verdicts(period: i64, pulse: Pulse, every: Option<u32>) -> Verdicts {
-    drawn(1_920, 1_080, 45, pulsing_over_columns(period, pulse, every)).verdicts
-}
-
 #[test]
 fn stripes_that_pulse_in_place_are_changing() {
     // The issue's scene: the middle 1,440 x 720 pixels, half of the frame. The light stripes
@@ -141,13 +136,48 @@ fn stripes_that_pulse_in_opposite_phase_or_while_they_drift_and_dark_ones_are_ch
 }
 
 #[test]
-fn light_stripes_of_two_pixels_that_pulse_stay_stationary_and_of_three_are_changing() {
-    // A stripe of 2 samples has none left between the samples at its ends, and no level. Those
-    // with 3 samples have one (known limits).
-    let found = on_four_threads(&[4, 6], |&period| {
-        pulsing_verdicts(period, Pulse::Light, None)
+fn issue_234_light_stripes_of_two_and_three_pixels_that_pulse_are_changing() {
+    // The pattern covers 30.6% of the frame. The stationary limit passes it and the
+    // changing limit fails it.
+    let analyses = on_four_threads(&[4, 6], |&period| {
+        drawn_analysis(
+            1_920,
+            1_080,
+            45,
+            pulsing_over_columns(period, Pulse::Light, None),
+            &WITH_A_PATTERN_RULE,
+        )
     });
-    assert_eq!(found, [ALL_PASS, ALL_FAIL]);
+    for analysis in analyses {
+        assert_eq!(found(&analysis).verdicts, ALL_FAIL);
+        assert!(largest(&analysis, PatternKind::Changing) > 1_920 * 1_080 / 4);
+    }
+}
+
+#[test]
+fn issue_234_stripes_pulsing_at_two_pixels_per_frame_are_changing() {
+    let scenes = [(2, true), (-2, true), (2, false)];
+    let analyses = on_four_threads(&scenes, |&(speed, pulses)| {
+        let grey = move |frame, x, _| {
+            if !COLUMNS.contains(&x) {
+                128
+            } else if stripe_at(x, 20, i64::from(frame) * speed * PIXEL) % 2 != 0 {
+                20
+            } else if pulses {
+                255 - dip(frame)
+            } else {
+                255
+            }
+        };
+        drawn_analysis(1_920, 1_080, 45, grey, &WITH_A_PATTERN_RULE)
+    });
+    for ((speed, pulses), analysis) in scenes.into_iter().zip(analyses) {
+        let expected = if pulses { ALL_FAIL } else { ALL_PASS };
+        assert_eq!(found(&analysis).verdicts, expected, "speed {speed}");
+        if pulses {
+            assert!(largest(&analysis, PatternKind::Changing) > 1_920 * 1_080 / 4);
+        }
+    }
 }
 
 /// The code value at column `x` of upright stripes with a period of 20 pixels, code values 255
@@ -253,7 +283,7 @@ fn passing(scene: Scene, frame: u32, x: u32, y: u32) -> u16 {
             light,
             dark,
             drift,
-        } => narrow(frame, x, period, light, dark, drift),
+        } => narrow(frame, x, period, light, dark, drift, 2 * PIXEL),
     }
 }
 
@@ -275,9 +305,16 @@ enum Scene {
 
 /// The code value at column `x` of frame `frame` of upright stripes of `period` pixels between
 /// code values `light` and `dark` that move `drift` 1,024ths of a pixel to the right a frame,
-/// each pixel the mean of the stripes over 2 pixels around its centre: each edge is 2 pixels
-/// soft, and in stripes 2 or 2.5 pixels wide no sample stays at the stripe's level.
-fn narrow(frame: u32, x: u32, period: i64, light: u16, dark: u16, drift: i64) -> u16 {
+/// averaging the stripes over `sample_width` 1,024ths of a pixel at each column.
+fn narrow(
+    frame: u32,
+    x: u32,
+    period: i64,
+    light: u16,
+    dark: u16,
+    drift: i64,
+    sample_width: i64,
+) -> u16 {
     let half = period * PIXEL / 2;
     // How much of [0, to) the light stripes cover.
     let light_up_to = |to: i64| {
@@ -285,9 +322,32 @@ fn narrow(frame: u32, x: u32, period: i64, light: u16, dark: u16, drift: i64) ->
         periods * half + (to - periods * period * PIXEL).min(half)
     };
     let from = i64::from(x) * PIXEL - PIXEL / 2 - i64::from(frame) * drift;
-    let cover = light_up_to(from + 2 * PIXEL) - light_up_to(from);
-    let grey = i64::from(dark) + (i64::from(light) - i64::from(dark)) * cover / (2 * PIXEL);
+    let cover = light_up_to(from + sample_width) - light_up_to(from);
+    let grey = i64::from(dark) + (i64::from(light) - i64::from(dark)) * cover / sample_width;
     u16::try_from(grey).expect("a code value")
+}
+
+#[test]
+fn narrow_stripes_with_one_pixel_soft_edges_can_drift_without_pulsing() {
+    let analysis = drawn_analysis(
+        1_920,
+        1_080,
+        60,
+        |frame, x, _| {
+            if COLUMNS.contains(&x) {
+                narrow(frame, x, 4, 255, 0, 51, PIXEL)
+            } else {
+                128
+            }
+        },
+        &WITH_A_PATTERN_RULE,
+    );
+    assert_eq!(
+        found(&analysis).verdicts,
+        ALL_PASS,
+        "largest changing area in pixels: {}",
+        largest(&analysis, PatternKind::Changing)
+    );
 }
 
 #[test]
