@@ -405,6 +405,9 @@ Platform, language and decoding:
   unverified length note even with a movie-wide duration, and a box whose size exceeds the
   bytes it has makes the file damaged
 
+- [ADR 0242](adr/0242-mxf-stated-footers-must-fit-the-file.md): an MXF header's stated
+  footer must fit the file, and a zero header footer offset gets the unstated-length note
+
 Evidence and publication:
 
 - [ADR 0019](adr/0019-go-public-bar.md): the bar for making the repository public

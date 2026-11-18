@@ -87,6 +87,7 @@ refused  damaged-missing-frame-after-new-parameter-sets.flv
 refused  damaged-missing-frame-without-idr.h264
 refused  damaged-missing-frame.h264
 refused  damaged-missing-frame.mp4
+refused  damaged-mxf-cut-in-fill.mxf
 refused  damaged-not-a-video.mp4
 refused  damaged-sequence-end-code-in-a-slice.m1v
 refused  damaged-sequence-end-code-in-a-slice.m2v
@@ -197,6 +198,7 @@ edf170a54ac55ee16920bdf1016b817b0d4ef58ec7fd6de53665ceb0e301ce88  mpeg2-interlac
 387cebf48bc5e32c95a57007d53c6a86497efb59f4a34028baa0ce4dfefeb101  mpeg2-joined-with-a-sequence-end-code.m2v
 00939bf89df10d266b11c224b2ad5de17513903428ed9b37d90e6fa3c09fe2cf  mpeg2-joined-with-other-quantiser-matrices.m2v
 387cebf48bc5e32c95a57007d53c6a86497efb59f4a34028baa0ce4dfefeb101  mpeg2-joined.m2v
+ae22b2654225bb58435d837fffbdd976aaf3bdbec26d2aef342f2ec659c0c007  mpeg2-long.mxf
 refused  mpeg2-primaries-number-200.m2v
 eb613f79ff91f4defb229fc8c868d81bc9103f732a456e85b4ca30bc4eb4ca55  mpeg2-program-stream.mpg
 79c72a775cef4bdfafa98edf60dcb1b165bfc70f4fdfb2a9be5cb8c24ca708aa  mpeg2-starting-with-an-open-group.m2v
@@ -211,6 +213,7 @@ a1b85fbe810b4f3f7f2fbac2f1f3a37873457d1d083f0c9b466d38cc7f0a878b  mpeg2.mxf
 7b25ed648586933cef5f0a1789e55c649cd03be394c92917d7c5ba7ba4e0ecf9  mpeg4-at-30000-over-1001.m4v
 3b83470b5510a2c54de0b731d39cfc5b2f2afea39785ce616411d6875a1fa2c4  mpeg4-bare.m4v
 6417c331fcad1b3da2c8ffd902da49f0d054e55e2dde4c68288ee7e74a0c7109  mpeg4-bframes.avi
+a1b85fbe810b4f3f7f2fbac2f1f3a37873457d1d083f0c9b466d38cc7f0a878b  mxf-unstated-footer.mxf
 refused  pixel-format-changes.h264
 refused  pixel-format-changes.m2v
 refused  playlist.ffconcat

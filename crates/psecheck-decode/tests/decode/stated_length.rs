@@ -10,6 +10,27 @@ use crate::{decoded, error_of};
 use psecheck_decode::{DecodeError, UnstatedLength};
 
 #[test]
+fn mxf_cut_in_fill_before_its_stated_footer_is_damaged() {
+    let (frames, error) = error_of("damaged-mxf-cut-in-fill.mxf");
+    let DecodeError::Damaged { message, .. } = error else {
+        panic!("{error:?}");
+    };
+    assert_eq!(frames, 8);
+    assert_eq!(
+        message,
+        "cannot read MXF footer at offset \"54784\": expected a whole footer partition \
+         after the 0-byte run-in within the 14602-byte file"
+    );
+}
+
+#[test]
+fn mxf_without_a_header_footer_location_notes_unstated_length() {
+    let (frames, notes) = decoded("mxf-unstated-footer.mxf");
+    assert_eq!(frames.len(), 3);
+    assert_eq!(notes.unstated_length, Some(UnstatedLength::default()));
+}
+
+#[test]
 fn a_file_that_falls_short_of_what_its_container_states_is_damaged() {
     for (name, decoded, message) in [
         (
@@ -68,6 +89,8 @@ fn a_complete_file_of_a_container_that_states_its_length_reads_to_its_end_withou
         // The last two frames repeat the first as packets without data.
         ("theora-repeated-frames.ogv", 1),
         ("raw-yuv420p.nut", 3),
+        ("mpeg2.mxf", 3),
+        ("mpeg2-long.mxf", 48),
     ] {
         let (frames, notes) = decoded(name);
         assert_eq!(frames.len(), count, "{name}");

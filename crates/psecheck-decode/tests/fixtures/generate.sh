@@ -543,6 +543,16 @@ for name in mjpeg-420-full-range.avi av1.ivf h264.flv wmv2-small-packets.asf the
   packet "$media/$name" 2
   truncated "$media/$name" "$offset" "damaged-cut-at-a-frame-boundary.${name##*.}"
 done
+# A longer MXF puts its footer beyond FFmpeg's buffered input. A cut in fill after the ninth
+# item then reaches EOF without an error, unlike a cut of the three-frame fixture.
+mapfile -t mxf_input < <(raw yuv420p 64x32)
+ff -stream_loop 5 "${mxf_input[@]}" -frames:v 48 -an -threads 1 \
+  -map_metadata -1 -fflags +bitexact -flags:v +bitexact \
+  -c:v mpeg2video -g 12 -bf 2 -q:v 4 -f mxf "$media/mpeg2-long.mxf"
+# The ninth item ends at 14572 and its fill ends at 14848. The footer starts at 54784.
+truncated "$media/mpeg2-long.mxf" 14602 damaged-mxf-cut-in-fill.mxf
+cp "$media/mpeg2.mxf" "$media/mxf-unstated-footer.mxf"
+head -c 8 /dev/zero | dd of="$media/mxf-unstated-footer.mxf" bs=1 seek=44 conv=notrunc 2>/dev/null
 # Written to a pipe, the writer cannot go back to fill in the length, and the file states none.
 # Arguments: name of the file, pixel format, size, then the options after the input.
 piped() {

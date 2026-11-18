@@ -40,6 +40,7 @@ mod mp4;
 mod mpeg4;
 mod mpeg_start_codes;
 mod mpeg_video;
+mod mxf;
 mod picture;
 mod plays;
 mod png;

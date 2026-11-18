@@ -15,6 +15,7 @@
 //! - ASF: the data packets count of the File Properties Object.
 //! - Ogg: the end-of-stream flag on the last page of the video stream.
 //! - Fragmented MP4: the size of each top-level box.
+//! - MXF: the footer location stated by the header partition.
 //!
 //! An AVI, IVF, FLV or ASF file whose writer left the statement out, as one that writes to a pipe
 //! does, states no length. A fragmented MP4 gets the same note because its selected video
@@ -27,7 +28,7 @@ use std::io::{self, BufReader, ErrorKind, Read, Seek, SeekFrom};
 use std::path::Path;
 
 use crate::file_bytes::{bytes_at, le32, le64};
-use crate::{asf, mp4};
+use crate::{asf, mp4, mxf};
 
 /// FFmpeg's names for the containers this module reads.
 const AVI: &str = "avi";
@@ -171,6 +172,7 @@ pub(crate) fn statement(path: &Path, opened: Opened<'_>) -> Statement {
         IVF => ivf,
         asf::NAME => asf,
         OGG => ogg,
+        "mxf" => mxf::statement,
         name if name.split(',').next() == Some("mov") => mp4::statement,
         FLV => {
             let length = std::fs::metadata(path).map(|metadata| metadata.len()).ok();
