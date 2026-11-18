@@ -105,8 +105,11 @@ pub(crate) struct FrameNumbers {
     /// keeps the two apart (`is_avc` and `nal_length_size`), and so does this reader.
     length_size: usize,
     sequences: BTreeMap<u32, Sequence>,
-    /// The sequence parameter set each picture parameter set names.
-    pictures: BTreeMap<u32, u32>,
+    /// The SPS identifier and description each picture parameter set bound when it was read.
+    /// The identifier preserves the count reset when a PPS switches between equal descriptions.
+    /// Replacing an SPS must not change an existing PPS: FFmpeg retains its SPS object.
+    /// See docs/adr/0258-h264-picture-sets-retain-their-sequence-description.md.
+    pictures: BTreeMap<u32, (u32, Sequence)>,
     /// The number of the last frame that others depend on.
     previous: Option<u32>,
     /// How the sequence parameter sets describe the colours.
@@ -305,7 +308,13 @@ impl FrameNumbers {
                 let Some(id) = id else {
                     return;
                 };
-                replace(&mut self.pictures, id, bits.small())
+                let sequence = bits.small().and_then(|id| {
+                    self.sequences
+                        .get(&id)
+                        .copied()
+                        .map(|sequence| (id, sequence))
+                });
+                replace(&mut self.pictures, id, sequence)
             }
             _ => false,
         };
@@ -390,7 +399,7 @@ impl FrameNumbers {
         let _first_macroblock = bits.unsigned()?;
         let _slice_type = bits.small()?;
         let picture = bits.unsigned()?;
-        let sequence = *self.sequences.get(self.pictures.get(&picture)?)?;
+        let (_, sequence) = *self.pictures.get(&picture)?;
         Some((bits.take(sequence.frame_number_bits)?, sequence))
     }
 
@@ -865,7 +874,11 @@ mod tests {
 
     /// A sequence parameter set with the number 0 and frame numbers of `bits` bits.
     fn sequence_set(profile: u32, bits: u32, gaps_allowed: bool) -> Vec<u8> {
-        let mut set = Writer::default().put(profile, 8).put(0, 16).unsigned(0);
+        sequence_set_named(0, profile, bits, gaps_allowed)
+    }
+
+    fn sequence_set_named(id: u32, profile: u32, bits: u32, gaps_allowed: bool) -> Vec<u8> {
+        let mut set = Writer::default().put(profile, 8).put(0, 16).unsigned(id);
         if profile == HIGH {
             // 4:2:0, 8 bits, no transform bypass, no scaling lists.
             set = set.unsigned(1).unsigned(0).unsigned(0).put(0, 1).put(0, 1);
@@ -881,11 +894,24 @@ mod tests {
 
     /// A picture parameter set with the number 0 that names the sequence parameter set 0.
     fn picture_set() -> Vec<u8> {
+        picture_set_naming(0, 0)
+    }
+
+    fn picture_set_naming(id: u32, sequence: u32) -> Vec<u8> {
         [
             vec![0x68],
-            Writer::default().unsigned(0).unsigned(0).bytes(),
+            Writer::default().unsigned(id).unsigned(sequence).bytes(),
         ]
         .concat()
+    }
+
+    fn slice_naming(header: u8, picture: u32, number: u32, bits: u32) -> Vec<u8> {
+        let head = Writer::default()
+            .unsigned(0)
+            .unsigned(5)
+            .unsigned(picture)
+            .put(number, bits);
+        [vec![header], head.bytes()].concat()
     }
 
     /// A slice with a frame number of `bits` bits. `header` is the unit's header byte: 0x65
@@ -939,6 +965,124 @@ mod tests {
         slices.iter().try_for_each(|&(header, number)| {
             numbers.packet(&with_start_codes(&[slice(header, number, 4)]))
         })
+    }
+
+    #[test]
+    fn an_existing_picture_set_keeps_its_sequence_when_that_number_is_replaced() {
+        let mut numbers = started(BASELINE, false);
+        let replacement = sequence_set(BASELINE, 8, false);
+        assert_eq!(numbers.packet(&with_start_codes(&[replacement])), Ok(()));
+        // PPS 0 still names the earlier SPS object with four-bit frame numbers.
+        assert_eq!(
+            feed(&mut numbers, &[(IDR, 0), (REFERENCE, 1), (REFERENCE, 2)]),
+            Ok(())
+        );
+        assert_eq!(
+            feed(&mut numbers, &[(REFERENCE, 4)]),
+            Err(Gap {
+                previous: 2,
+                found: 4
+            })
+        );
+    }
+
+    #[test]
+    fn a_replaced_picture_set_binds_the_new_eight_bit_sequence() {
+        let mut numbers = started(BASELINE, false);
+        let replacement = [sequence_set(BASELINE, 8, false), picture_set()];
+        assert_eq!(numbers.packet(&with_start_codes(&replacement)), Ok(()));
+        for number in [17, 18, 19] {
+            assert_eq!(
+                numbers.packet(&with_start_codes(&[slice(REFERENCE, number, 8)])),
+                Ok(())
+            );
+        }
+        assert_eq!(
+            numbers.packet(&with_start_codes(&[slice(REFERENCE, 21, 8)])),
+            Err(Gap {
+                previous: 19,
+                found: 21
+            })
+        );
+    }
+
+    #[test]
+    fn picture_set_ids_keep_their_own_sequence_bindings() {
+        let mut numbers = started(BASELINE, false);
+        let sets = [
+            sequence_set_named(1, BASELINE, 6, false),
+            picture_set_naming(1, 1),
+            sequence_set(BASELINE, 8, false),
+            picture_set_naming(2, 0),
+        ];
+        assert_eq!(numbers.packet(&with_start_codes(&sets)), Ok(()));
+        // Old PPS 0 retains four bits; PPS 1 has its own SPS; new PPS 2 binds eight bits.
+        for (picture, bits) in [(0, 4), (1, 6), (2, 8)] {
+            for (header, number) in [(IDR, 0), (REFERENCE, 1), (REFERENCE, 2)] {
+                assert_eq!(
+                    numbers.packet(&with_start_codes(&[slice_naming(
+                        header, picture, number, bits
+                    )])),
+                    Ok(())
+                );
+            }
+            assert_eq!(
+                numbers.packet(&with_start_codes(&[slice_naming(
+                    REFERENCE, picture, 4, bits
+                )])),
+                Err(Gap {
+                    previous: 2,
+                    found: 4
+                })
+            );
+        }
+    }
+
+    #[test]
+    fn changing_the_named_sequence_still_restarts_the_count_with_equal_fields() {
+        let mut numbers = started(BASELINE, false);
+        assert_eq!(
+            numbers.packet(&with_start_codes(&[sequence_set_named(
+                1, BASELINE, 4, false
+            )])),
+            Ok(())
+        );
+        assert_eq!(feed(&mut numbers, &[(REFERENCE, 2)]), Ok(()));
+        assert_eq!(
+            numbers.packet(&with_start_codes(&[picture_set_naming(0, 1)])),
+            Ok(())
+        );
+        // A different SPS identifier still changes the PPS under the existing reset policy.
+        assert_eq!(
+            feed(&mut numbers, &[(REFERENCE, 4), (REFERENCE, 5)]),
+            Ok(())
+        );
+        assert_eq!(
+            feed(&mut numbers, &[(REFERENCE, 7)]),
+            Err(Gap {
+                previous: 5,
+                found: 7
+            })
+        );
+    }
+
+    #[test]
+    fn a_picture_set_without_its_sequence_does_not_bind_a_later_sequence() {
+        let mut numbers = FrameNumbers::new(&[]);
+        let sets = [picture_set(), sequence_set(BASELINE, 4, false)];
+        assert_eq!(numbers.packet(&with_start_codes(&sets)), Ok(()));
+        assert_eq!(
+            feed(&mut numbers, &[(REFERENCE, 2), (REFERENCE, 4)]),
+            Ok(())
+        );
+        assert_eq!(numbers.packet(&with_start_codes(&[picture_set()])), Ok(()));
+        assert_eq!(
+            feed(&mut numbers, &[(REFERENCE, 2), (REFERENCE, 4)]),
+            Err(Gap {
+                previous: 2,
+                found: 4
+            })
+        );
     }
 
     #[test]
@@ -1304,7 +1448,7 @@ mod tests {
     }
 
     #[test]
-    fn a_set_that_cannot_be_read_takes_the_older_set_of_its_number_away() {
+    fn an_unreadable_sequence_replacement_leaves_existing_picture_bindings_intact() {
         let mut numbers = started(BASELINE, false);
         assert_eq!(feed(&mut numbers, &[(IDR, 0), (REFERENCE, 1)]), Ok(()));
         // The same number, with a picture order count type that does not exist.
@@ -1318,10 +1462,13 @@ mod tests {
             .put(0, 1);
         let unreadable = [vec![0x67], unreadable.bytes()].concat();
         assert_eq!(numbers.packet(&with_start_codes(&[unreadable])), Ok(()));
-        // The slices are passed over, whatever their numbers.
+        // The existing PPS keeps the readable description, even though the SPS map forgets it.
         assert_eq!(
             feed(&mut numbers, &[(REFERENCE, 5), (REFERENCE, 9)]),
-            Ok(())
+            Err(Gap {
+                previous: 5,
+                found: 9
+            })
         );
         // With the set back, the count starts at the next slice and not at the number 1.
         let readable = sequence_set(BASELINE, 4, false);
@@ -1347,9 +1494,9 @@ mod tests {
             found: 3,
         };
         assert_eq!(feed(&mut numbers, &[(REFERENCE, 3)]), Err(gap));
-        // The same number now stands for a set with frame numbers of five bits.
-        let changed = sequence_set(BASELINE, 5, false);
-        assert_eq!(numbers.packet(&with_start_codes(&[changed])), Ok(()));
+        // A new PPS binds the replacement SPS with five-bit frame numbers.
+        let changed = [sequence_set(BASELINE, 5, false), picture_set()];
+        assert_eq!(numbers.packet(&with_start_codes(&changed)), Ok(()));
         let packet = |number| with_start_codes(&[slice(REFERENCE, number, 5)]);
         assert_eq!(numbers.packet(&packet(20)), Ok(()));
         assert_eq!(numbers.packet(&packet(21)), Ok(()));

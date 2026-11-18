@@ -8,6 +8,9 @@ informed: [martinfrancois, Future maintainers and coding agents working on this 
 
 # A frame missing from an H.264 stream is found by its frame numbers
 
+Narrowed by [ADR 0258](0258-h264-picture-sets-retain-their-sequence-description.md): picture parameter sets retain the
+sequence description they resolved when read, independently of later sequence-set replacements.
+
 ## Context and Problem Statement
 
 [ADR 0080](0080-an-error-in-ffmpegs-log-ends-the-decoding.md) ends the decoding at every sign of
