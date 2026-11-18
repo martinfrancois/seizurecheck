@@ -1,5 +1,5 @@
 ---
-status: accepted
+status: superseded by [ADR 0256](0256-evidence-backed-reference-acceptance.md)
 date: 2026-11-13
 decision-makers: [martinfrancois]
 consulted: [implementing coding agent]
@@ -7,6 +7,8 @@ informed: [Future maintainers and coding agents working on this repository]
 ---
 
 # The bar for making the repository public
+
+Superseded by [ADR 0256](0256-evidence-backed-reference-acceptance.md), which requires evidence-backed reference resolution and retains the other three gates.
 
 ## Context and Problem Statement
 

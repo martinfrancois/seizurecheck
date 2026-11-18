@@ -14,6 +14,11 @@ results, where they contradict themselves, and how far a prototype of psecheck's
   ([ADR 0040](../adr/0040-vendor-the-trace-center-test-definitions.md)) and renders them in Rust
   ([ADR 0041](../adr/0041-render-trace-definitions-in-rust-and-check-them-against-traces-generator.md)).
 
+The current [case dispositions](../reference-set/trace-disagreements.md) distinguish accepted
+source conflicts from unresolved interpretation questions under
+[ADR 0256](../adr/0256-evidence-backed-reference-acceptance.md). The original CSV expectations
+remain unchanged; this research page's prototype comparisons are historical evidence.
+
 ## What the repository holds
 
 The repository holds no video. It holds a Python and OpenCV generator and 346 definitions, each of
@@ -153,7 +158,8 @@ Other defects in the objects: the key `itu_r1702_4` matches no published edition
   `f003_001fb, TRUE, TRUE, fail_both`.
 - **`trace24_30fps_sync01`, two rows swapped.** The list marks `05m70f007_05n30ff007` as failing
   and `05m90f033_05n10f033` as passing on area. The first has one transition a frame late, so its
-  sub-areas never add up. The second has both sub-areas in step. The set's README, the file names
+  sub-areas cannot add up for the needed seventh transition. Earlier transitions do add up.
+  The second has both sub-areas in step. The set's README, the file names
   and the `expected_result` objects all say the opposite of the list.
 
 ### Definitions that can't produce their listed result
@@ -179,6 +185,14 @@ Other defects in the objects: the key `itu_r1702_4` matches no published edition
   pixels as `f011`, spread over a box of 383 x 257.
 
 ### Lists that pass a change over two frames
+
+These timing cases remain unresolved for release acceptance. The proposal and its paper support
+the applied reading for six Trace-rule videos; they do not supply a publisher-confirmed erratum.
+Applying that reading to the other six videos under ITU-R, Ofcom and provisional ISO remains a
+rule-specific interpretation. Listing ADR 0194 does not itself resolve that applicability question.
+The four additional kind-only disagreements below also remain open. See the
+[case ledger](../reference-set/trace-disagreements.md#timing-and-kind-disagreements) for the
+required decision evidence.
 
 Twelve videos are listed as passing and hold changes over two frames at 30 frames per second
 that reach the critical difference only with both steps, and four more are listed as passing for

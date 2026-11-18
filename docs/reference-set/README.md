@@ -15,10 +15,19 @@ Openly licensed footage that flashes stays at its original sources. [real-footag
 names each file by address and digest, and [Real footage](real-footage.md) has the method, the
 results and what they show about the analysis.
 
+## Reference disagreements
+
+Keep the original expectation even when its source contradicts it. [ADR 0256](../adr/0256-evidence-backed-reference-acceptance.md)
+sets the evidence required to resolve such a disagreement for release acceptance. The
+[Trace case ledger](trace-disagreements.md) separates nine accepted source-conflict videos from
+twelve unresolved timing videos and four additional unresolved kind-only videos. Literal
+agreement remains 607 of 642 published expectations, or 313 of 334 videos under all their
+applicable rules. An accepted source conflict does not increase those counts.
+
 ## Synthetic threshold tests
 
 Every limit has a test just inside it and one just outside it
-([ADR 0019](../adr/0019-go-public-bar.md)). Trace's media are all 30 frames per second and
+([ADR 0256](../adr/0256-evidence-backed-reference-acceptance.md)). Trace's media are all 30 frames per second and
 8-bit sRGB, so the tests in `crates/psecheck-core/tests/flash` and
 `crates/psecheck-core/tests/pattern` add the other frame rates and kinds of content. Each test
 runs over the shared tables in `psecheck_testgen::frame_rates` and the flash tests' `CONTENTS`,
@@ -134,8 +143,7 @@ time the regulator described gets the regulator's verdict, with luminance levels
 waveform that psecheck chose: for an expected fail the weakest the finding allows, for an
 expected pass the strongest ([ADR 0103](../adr/0103-rebuilds-of-documented-broadcasts-take-the-weakest-stimulus-the-finding-allows.md)).
 It says nothing about the broadcast's motion, its real levels or its real area. The go-public bar
-([ADR 0019](../adr/0019-go-public-bar.md)) asks for the real broadcasts; the rebuilds stand in
-until the owner holds them.
+([ADR 0256](../adr/0256-evidence-backed-reference-acceptance.md)) asks for real broadcasts; rebuilds do not satisfy that gate.
 
 | Rebuild | Finding | Checked under | Expected | psecheck |
 | --- | --- | --- | --- | --- |

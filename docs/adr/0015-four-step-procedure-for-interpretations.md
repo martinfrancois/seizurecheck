@@ -8,6 +8,8 @@ informed: [Future maintainers and coding agents working on this repository]
 
 # Every interpretation is decided by a four-step procedure
 
+Narrowed by [ADR 0256](0256-evidence-backed-reference-acceptance.md): a demonstrably inconsistent reference answer cannot override reproducible source evidence.
+
 ## Context and Problem Statement
 
 [ADR 0014](0014-fill-gaps-with-named-interpretations.md) fills each gap in a standard with a named interpretation.

@@ -89,6 +89,21 @@ through the limit. Leave it unset on a machine with little memory and on hosted 
 has the time and peak memory of both programs at several limits, and the value it chose for a
 machine with 24 processors and 30 GB.
 
+## Reference disagreements
+
+When an actual result differs from a reference expectation, preserve the original expected data
+and record the exact video, rule set, kind and actual result. Apply
+[ADR 0256](../adr/0256-evidence-backed-reference-acceptance.md): a source-conflict resolution
+requires pinned inputs, reproducible evidence and a regression protecting the demonstrated
+result. Keep accepted conflicts in literal disagreement totals. Keep uncertain interpretations
+open until a source-backed decision with distinguishing tests or a correction resolves them;
+a named interpretation or an exception entry alone is not acceptance evidence. A no-verdict
+result or incomplete analysis is not a complete pass.
+
+For Trace, maintain the exact overall and kind ledgers in `tests/flash/trace.rs` and the
+[case dispositions](../reference-set/trace-disagreements.md). Existing tests reject missing and
+stale entries. Use those behavioral checks, rather than tests that assert documentation strings.
+
 ## The reference set
 
 The reference set has three parts, and each is stored differently.

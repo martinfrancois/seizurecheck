@@ -7,10 +7,29 @@ not verified yet. The decisions behind it are
 with per-video results in [ADR 0238](adr/0238-release-results-name-each-video.md).
 
 No release exists yet, and none is published before the go-public bar is met
-([ADR 0019](adr/0019-go-public-bar.md)). The release workflow has not run on GitHub: everything
+([ADR 0256](adr/0256-evidence-backed-reference-acceptance.md)). The release workflow has not run on GitHub: everything
 below was run locally on Linux x86-64, and
 [issue 43](https://github.com/martinfrancois/psecheck/issues/43) lists what its first run must
 confirm.
+
+## Evidence required before the first release
+
+[ADR 0256](adr/0256-evidence-backed-reference-acceptance.md) defines four mandatory gates.
+Keep the evidence against the exact candidate revision:
+
+| Gate | Required evidence | Current limit |
+| --- | --- | --- |
+| Reference expectations | Original expectations, actual outcomes and a reviewed resolution for every overall or kind disagreement, with reproducible source evidence and regression protection | [Trace dispositions](reference-set/trace-disagreements.md) accept nine source-conflict videos; twelve timing videos and four additional kind-only videos remain unresolved |
+| Own numeric thresholds | Passing generated tests just inside and outside each claimed limit, including patterns, HDR, NHK/JBA and rates other than 30 | The [threshold matrix](reference-set/README.md#synthetic-threshold-tests) records coverage; verify it on the candidate |
+| Documented broadcasts | Expected verdicts on identified real copies, their independent findings and the evidence linking the copies to the broadcasts | Privately held recordings of two documented broadcasts are not shown to be exact broadcast masters; whole-file failures do not verify the regulator's exact timing |
+| Identical platforms | Green Linux, macOS and Windows runs on the candidate, with identical whole-reference-set verdicts and matching fingerprints | Local Linux evidence does not replace missing current macOS and Windows runs; see [platform status](agents/local-ci.md) |
+
+The reference gate is not met. A passing exception-ledger test only establishes that every
+observed disagreement is accounted for. It does not resolve an uncertain interpretation.
+Keep literal agreement totals separate from accepted source-conflict resolutions. The release's
+`reference-results.json` preserves original expectations and actual outcomes; its presence alone
+proves none of the four gates. A run with no verdict or incomplete coverage cannot be recorded
+as a complete pass. Review all four gates before the owner changes repository visibility.
 
 ## What a release is
 

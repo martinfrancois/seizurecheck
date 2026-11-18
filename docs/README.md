@@ -61,7 +61,7 @@ What psecheck claims and checks:
 How gaps in the standards are filled:
 
 - [ADR 0014](adr/0014-fill-gaps-with-named-interpretations.md): named, documented interpretations
-- [ADR 0015](adr/0015-four-step-procedure-for-interpretations.md): the four-step procedure that decides each one
+- [ADR 0015](adr/0015-four-step-procedure-for-interpretations.md): the four-step procedure that decides each one, narrowed by ADR 0256
 - [ADR 0016](adr/0016-iso-red-flash-definition-for-broadcast-standards.md): the ISO red flash definition for ITU-R,
   Ofcom and NHK/JBA
 - [ADR 0017](adr/0017-each-rule-set-keeps-its-own-boundaries.md): each rule set keeps its own boundaries
@@ -431,7 +431,8 @@ Platform, language and decoding:
 
 Evidence and publication:
 
-- [ADR 0019](adr/0019-go-public-bar.md): the bar for making the repository public
+- [ADR 0019](adr/0019-go-public-bar.md): the bar for making the repository public, superseded by ADR 0256
+- [ADR 0256](adr/0256-evidence-backed-reference-acceptance.md): evidence-backed reference acceptance within four release gates
 - [ADR 0031](adr/0031-reference-set-storage.md): where each part of the reference set lives
 - [ADR 0103](adr/0103-rebuilds-of-documented-broadcasts-take-the-weakest-stimulus-the-finding-allows.md):
   rebuilds of documented broadcasts take the weakest stimulus the finding allows
