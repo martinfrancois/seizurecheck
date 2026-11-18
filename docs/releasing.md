@@ -188,6 +188,17 @@ later can link with a newer patch release of clang, which may change the program
 digests differ, compare the files inside the two archives first: the texts must be equal, and
 only `psecheck` may differ. macOS and Windows archives have not been compared yet.
 
+For Windows, `cargo xtask dist` passes `-C link-arg=/Brepro` together with the existing
+`-C target-feature=+crt-static`. It retains caller `CARGO_ENCODED_RUSTFLAGS`, or whitespace-separated
+`RUSTFLAGS` when the encoded variable is absent, before appending the release flags.
+[ADR 0254](adr/0254-windows-release-linking-requests-reproducible-output.md) records the sources
+and the scope of this setting. Local command-construction tests check the arguments, caller-flag
+preservation and unchanged non-Windows targets. They do not run MSVC or prove equal Windows
+binaries. Two clean Windows builds of the same commit, using the same toolchain and pinned
+FFmpeg build, still need executable and archive hash comparisons and the archive smoke test.
+Those checks remain open in [issue 43](https://github.com/martinfrancois/psecheck/issues/43).
+
+
 ## Third-party licences
 
 `release/THIRD-PARTY.txt` lists the licence of every crate in the program. `cargo-about`, pinned

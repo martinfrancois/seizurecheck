@@ -463,6 +463,8 @@ Releases, with the steps in [Releasing](releasing.md):
 - [ADR 0139](adr/0139-each-release-publishes-the-reference-set-results-from-the-pinned-digests.md):
   each release publishes the reference-set results from the pinned digests, narrowed by ADR 0238
 - [ADR 0238](adr/0238-release-results-name-each-video.md): release results name each video
+- [ADR 0254](adr/0254-windows-release-linking-requests-reproducible-output.md): Windows release
+  linking requests reproducible output; Windows binary comparisons remain outstanding.
 
 How the work is run:
 

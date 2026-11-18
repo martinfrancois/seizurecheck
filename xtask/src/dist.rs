@@ -61,7 +61,8 @@ pub const TARGETS: [ReleaseTarget; 5] = [
     ReleaseTarget {
         rust: "x86_64-pc-windows-msvc",
         ffmpeg: "x86_64-pc-windows-msvc-crt-static",
-        rustflags: &["-C", "target-feature=+crt-static"],
+        // Request deterministic MSVC output: docs/adr/0254-windows-release-linking-requests-reproducible-output.md.
+        rustflags: &["-C", "target-feature=+crt-static", "-C", "link-arg=/Brepro"],
     },
 ];
 
@@ -380,6 +381,45 @@ fn rustflags(repository: &Path, target: &ReleaseTarget) -> Vec<String> {
     flags
 }
 
+/// Cargo gives the encoded environment variable precedence, even when it is empty.
+fn inherited_rustflags(encoded: Option<&str>, plain: Option<&str>) -> String {
+    encoded.map_or_else(
+        || {
+            plain
+                .unwrap_or_default()
+                .split_whitespace()
+                .collect::<Vec<_>>()
+                .join("\x1f")
+        },
+        str::to_owned,
+    )
+}
+
+/// The Cargo command used to build the program that goes into a release archive.
+fn build_command(
+    repository: &Path,
+    target: &ReleaseTarget,
+    libraries: &Path,
+    inherited_flags: &str,
+) -> Command {
+    let release_flags = rustflags(repository, target).join("\x1f");
+    let flags = if inherited_flags.is_empty() {
+        release_flags
+    } else {
+        format!("{inherited_flags}\x1f{release_flags}")
+    };
+    let mut command = ffmpeg::cargo();
+    command
+        .args(["build", "--locked", "--release", "--package", PACKAGE])
+        .args(["--target", target.rust])
+        .env(ffmpeg::DIRECTORY_VARIABLE, libraries)
+        .env(RECORDS_AT, release_tag(env!("CARGO_PKG_VERSION")))
+        // The encoded form, separated by 0x1F, keeps a path with a space in one flag.
+        .env("CARGO_ENCODED_RUSTFLAGS", flags)
+        .current_dir(repository);
+    command
+}
+
 /// Builds the release archive for `target` into `out` and returns its path.
 pub fn build(repository: &Path, target: &ReleaseTarget, out: &Path) -> Result<PathBuf, String> {
     let pin_file = repository.join(ffmpeg::PIN_FILE);
@@ -403,19 +443,14 @@ pub fn build(repository: &Path, target: &ReleaseTarget, out: &Path) -> Result<Pa
         .map_err(|error| cannot("read", &build_info_path, &error))?;
     check_ffmpeg_licence(&build_info)?;
 
-    ffmpeg::run(
-        ffmpeg::cargo()
-            .args(["build", "--locked", "--release", "--package", PACKAGE])
-            .args(["--target", target.rust])
-            .env(ffmpeg::DIRECTORY_VARIABLE, &libraries)
-            .env(RECORDS_AT, release_tag(env!("CARGO_PKG_VERSION")))
-            // The encoded form, separated by 0x1F, keeps a path with a space in one flag.
-            .env(
-                "CARGO_ENCODED_RUSTFLAGS",
-                rustflags(repository, target).join("\x1f"),
-            )
-            .current_dir(repository),
-    )?;
+    let encoded = env::var("CARGO_ENCODED_RUSTFLAGS").ok();
+    let plain = env::var("RUSTFLAGS").ok();
+    ffmpeg::run(&mut build_command(
+        repository,
+        target,
+        &libraries,
+        &inherited_rustflags(encoded.as_deref(), plain.as_deref()),
+    ))?;
     let program = target_directory(repository)
         .join(target.rust)
         .join("release")
@@ -437,6 +472,83 @@ pub fn build(repository: &Path, target: &ReleaseTarget, out: &Path) -> Result<Pa
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn caller_flags_follow_cargo_environment_precedence() {
+        assert_eq!(inherited_rustflags(None, None), "");
+        assert_eq!(
+            inherited_rustflags(None, Some(" -D warnings\t-C opt-level=2 ")),
+            "-D\x1fwarnings\x1f-C\x1fopt-level=2"
+        );
+        assert_eq!(inherited_rustflags(Some(""), Some("-D warnings")), "");
+        assert_eq!(
+            inherited_rustflags(Some("-Lnative=library path\x1f-Dwarnings"), Some("ignored")),
+            "-Lnative=library path\x1f-Dwarnings"
+        );
+    }
+
+    #[test]
+    fn release_command_retains_caller_flags_before_release_settings() {
+        for target in &TARGETS {
+            let command = build_command(
+                Path::new("checkout"),
+                target,
+                Path::new("ffmpeg"),
+                "-D\x1fwarnings\x1f-Lnative=caller library path",
+            );
+            let encoded = command
+                .get_envs()
+                .find(|(name, _)| *name == "CARGO_ENCODED_RUSTFLAGS")
+                .and_then(|(_, value)| value)
+                .and_then(|value| value.to_str())
+                .expect("the command sets encoded Rust flags");
+            assert!(encoded.starts_with("-D\x1fwarnings\x1f-Lnative=caller library path\x1f--remap-path-prefix=checkout=/psecheck"));
+            assert_eq!(
+                encoded.contains("link-arg=/Brepro"),
+                target.rust == "x86_64-pc-windows-msvc"
+            );
+        }
+    }
+
+    #[test]
+    fn windows_release_command_requests_deterministic_linking_and_static_crt() {
+        let command = build_command(
+            Path::new("checkout with spaces"),
+            target("x86_64-pc-windows-msvc").expect("a release target"),
+            Path::new("ffmpeg static"),
+            "",
+        );
+        assert_eq!(
+            command.get_args().collect::<Vec<_>>(),
+            [
+                "build",
+                "--locked",
+                "--release",
+                "--package",
+                "psecheck-cli",
+                "--target",
+                "x86_64-pc-windows-msvc"
+            ]
+        );
+        let encoded = command
+            .get_envs()
+            .find(|(name, _)| *name == "CARGO_ENCODED_RUSTFLAGS")
+            .and_then(|(_, value)| value)
+            .and_then(|value| value.to_str())
+            .expect("the command sets encoded Rust flags");
+        let flags: Vec<_> = encoded.split('\x1f').collect();
+        assert!(flags.contains(&"--remap-path-prefix=checkout with spaces=/psecheck"));
+        assert!(
+            flags
+                .windows(2)
+                .any(|pair| pair == ["-C", "target-feature=+crt-static"])
+        );
+        assert!(
+            flags
+                .windows(2)
+                .any(|pair| pair == ["-C", "link-arg=/Brepro"])
+        );
+    }
 
     #[test]
     fn a_release_links_the_records_at_its_tag_through_the_variable_the_report_reads() {
