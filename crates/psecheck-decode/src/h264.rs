@@ -105,13 +105,12 @@ pub(crate) struct FrameNumbers {
     /// keeps the two apart (`is_avc` and `nal_length_size`), and so does this reader.
     length_size: usize,
     sequences: BTreeMap<u32, Sequence>,
-    /// The SPS identifier and description each picture parameter set bound when it was read.
-    /// The identifier preserves the count reset when a PPS switches between equal descriptions.
+    /// The description each picture parameter set bound when it was read.
     /// Replacing an SPS must not change an existing PPS: FFmpeg retains its SPS object.
     /// See docs/adr/0258-h264-picture-sets-retain-their-sequence-description.md.
-    pictures: BTreeMap<u32, (u32, Sequence)>,
-    /// The number of the last frame that others depend on.
-    previous: Option<u32>,
+    pictures: BTreeMap<u32, Sequence>,
+    /// The last reference-frame number and the description used to read it.
+    previous: Option<(u32, Sequence)>,
     /// How the sequence parameter sets describe the colours.
     colours: Descriptions,
     /// Whether every sequence parameter set states a frame rate.
@@ -282,14 +281,14 @@ impl FrameNumbers {
     /// the same number. FFmpeg may hold another set than the reader then, and a slice read
     /// with the wrong set could show a gap where none is.
     ///
-    /// A set that is new or differs from the one before it starts the count again, because the
-    /// numbers before and after it may not be of one kind. Streams repeat their sets unchanged
-    /// before key frames, and that leaves the count as it is.
+    /// Receiving a set does not change the preceding frame number: it can be unused. The
+    /// slice reader restarts the count when the active number properties change. Why:
+    /// `docs/adr/0265-h264-counts-follow-the-active-sequence.md`.
     fn parameter_set(&mut self, unit: &[u8]) {
         let Some((&header, payload)) = unit.split_first() else {
             return;
         };
-        let changed = match header & TYPE_BITS {
+        match header & TYPE_BITS {
             unit_type::SEQUENCE_PARAMETER_SET => {
                 let payload = without_emulation_prevention(payload);
                 let Some((id, sequence, Usability { colours, rate })) = sequence(&payload) else {
@@ -299,7 +298,7 @@ impl FrameNumbers {
                 };
                 self.colours.take(colours);
                 self.rates.take(rate);
-                replace(&mut self.sequences, id, sequence)
+                replace(&mut self.sequences, id, sequence);
             }
             unit_type::PICTURE_PARAMETER_SET => {
                 let payload = without_emulation_prevention(payload);
@@ -308,18 +307,10 @@ impl FrameNumbers {
                 let Some(id) = id else {
                     return;
                 };
-                let sequence = bits.small().and_then(|id| {
-                    self.sequences
-                        .get(&id)
-                        .copied()
-                        .map(|sequence| (id, sequence))
-                });
-                replace(&mut self.pictures, id, sequence)
+                let sequence = bits.small().and_then(|id| self.sequences.get(&id).copied());
+                replace(&mut self.pictures, id, sequence);
             }
-            _ => false,
-        };
-        if changed {
-            self.previous = None;
+            _ => {}
         }
     }
 
@@ -355,9 +346,15 @@ impl FrameNumbers {
         if starts_picture(&head) {
             self.take_place(&head, sequence, is_idr, reference);
         }
+        if self.previous.is_some_and(|(_, previous)| {
+            previous.frame_number_bits != sequence.frame_number_bits
+                || previous.gaps_allowed != sequence.gaps_allowed
+        }) {
+            self.previous = None;
+        }
         let gap = self.gap(number, sequence).filter(|_| !is_idr);
         if reference {
-            self.previous = Some(number);
+            self.previous = Some((number, sequence));
         }
         gap.map_or(Ok(()), Err)
     }
@@ -399,7 +396,7 @@ impl FrameNumbers {
         let _first_macroblock = bits.unsigned()?;
         let _slice_type = bits.small()?;
         let picture = bits.unsigned()?;
-        let (_, sequence) = *self.pictures.get(&picture)?;
+        let sequence = *self.pictures.get(&picture)?;
         Some((bits.take(sequence.frame_number_bits)?, sequence))
     }
 
@@ -410,7 +407,7 @@ impl FrameNumbers {
     /// marks every earlier frame as unused the count starts again, and that mark lies deep in
     /// the slice header, where this module does not read.
     fn gap(&self, number: u32, sequence: Sequence) -> Option<Gap> {
-        let previous = self.previous?;
+        let (previous, _) = self.previous?;
         let after = (previous + 1) % (1 << sequence.frame_number_bits);
         let follows = number == previous || number == after || number <= 1;
         (!follows && !sequence.gaps_allowed).then_some(Gap {
@@ -420,18 +417,12 @@ impl FrameNumbers {
     }
 }
 
-/// Puts a parameter set in the place of the one with its number, or takes that one away when
-/// `set` is `None`. True when the place holds something else than before, also when it held
-/// nothing.
-fn replace<Set: PartialEq>(sets: &mut BTreeMap<u32, Set>, id: u32, set: Option<Set>) -> bool {
-    let Some(set) = set else {
-        return sets.remove(&id).is_some();
+/// Puts a parameter set in the place of the one with its number, or forgets it when unreadable.
+fn replace<Set>(sets: &mut BTreeMap<u32, Set>, id: u32, set: Option<Set>) {
+    match set {
+        Some(set) => sets.insert(id, set),
+        None => sets.remove(&id),
     };
-    if sets.get(&id) == Some(&set) {
-        return false;
-    }
-    sets.insert(id, set);
-    true
 }
 
 /// The units of a packet, which `split` finds one after the other.
@@ -1039,7 +1030,7 @@ mod tests {
     }
 
     #[test]
-    fn changing_the_named_sequence_still_restarts_the_count_with_equal_fields() {
+    fn changing_the_named_sequence_keeps_the_count_with_equal_number_fields() {
         let mut numbers = started(BASELINE, false);
         assert_eq!(
             numbers.packet(&with_start_codes(&[sequence_set_named(
@@ -1052,16 +1043,79 @@ mod tests {
             numbers.packet(&with_start_codes(&[picture_set_naming(0, 1)])),
             Ok(())
         );
-        // A different SPS identifier still changes the PPS under the existing reset policy.
+        // The active frame-number width and gaps flag have not changed.
         assert_eq!(
-            feed(&mut numbers, &[(REFERENCE, 4), (REFERENCE, 5)]),
-            Ok(())
+            feed(&mut numbers, &[(REFERENCE, 4)]),
+            Err(Gap {
+                previous: 2,
+                found: 4
+            })
         );
+        assert_eq!(feed(&mut numbers, &[(REFERENCE, 5)]), Ok(()));
         assert_eq!(
             feed(&mut numbers, &[(REFERENCE, 7)]),
             Err(Gap {
                 previous: 5,
                 found: 7
+            })
+        );
+    }
+
+    #[test]
+    fn unused_sets_keep_the_count_until_a_slice_changes_number_properties() {
+        let mut numbers = started(BASELINE, false);
+        assert_eq!(feed(&mut numbers, &[(REFERENCE, 2)]), Ok(()));
+        let sets = [
+            sequence_set_named(1, BASELINE, 8, false),
+            picture_set_naming(1, 1),
+        ];
+        assert_eq!(numbers.packet(&with_start_codes(&sets)), Ok(()));
+        assert_eq!(
+            feed(&mut numbers, &[(REFERENCE, 4)]),
+            Err(Gap {
+                previous: 2,
+                found: 4
+            })
+        );
+        // Selecting the eight-bit PPS starts a new count only at this slice.
+        for number in [17, 18] {
+            assert_eq!(
+                numbers.packet(&with_start_codes(&[slice_naming(REFERENCE, 1, number, 8)])),
+                Ok(())
+            );
+        }
+        assert_eq!(
+            numbers.packet(&with_start_codes(&[slice_naming(REFERENCE, 1, 20, 8)])),
+            Err(Gap {
+                previous: 18,
+                found: 20
+            })
+        );
+    }
+
+    #[test]
+    fn switching_the_active_gaps_flag_starts_a_new_count() {
+        let mut numbers = started(BASELINE, false);
+        assert_eq!(feed(&mut numbers, &[(REFERENCE, 2)]), Ok(()));
+        let sets = [
+            sequence_set_named(1, BASELINE, 4, true),
+            picture_set_naming(1, 1),
+        ];
+        assert_eq!(numbers.packet(&with_start_codes(&sets)), Ok(()));
+        assert_eq!(
+            numbers.packet(&with_start_codes(&[slice_naming(REFERENCE, 1, 9, 4)])),
+            Ok(())
+        );
+        // Returning to gaps-forbidden numbers starts there, then detects a later hole.
+        assert_eq!(
+            feed(&mut numbers, &[(REFERENCE, 5), (REFERENCE, 6)]),
+            Ok(())
+        );
+        assert_eq!(
+            feed(&mut numbers, &[(REFERENCE, 8)]),
+            Err(Gap {
+                previous: 6,
+                found: 8
             })
         );
     }
@@ -1464,26 +1518,26 @@ mod tests {
         assert_eq!(numbers.packet(&with_start_codes(&[unreadable])), Ok(()));
         // The existing PPS keeps the readable description, even though the SPS map forgets it.
         assert_eq!(
-            feed(&mut numbers, &[(REFERENCE, 5), (REFERENCE, 9)]),
+            feed(&mut numbers, &[(REFERENCE, 5)]),
             Err(Gap {
-                previous: 5,
-                found: 9
+                previous: 1,
+                found: 5
             })
         );
-        // With the set back, the count starts at the next slice and not at the number 1.
+        // Restoring the SPS map leaves the retained binding and its count unchanged.
         let readable = sequence_set(BASELINE, 4, false);
         assert_eq!(numbers.packet(&with_start_codes(&[readable])), Ok(()));
-        let slices = [(REFERENCE, 10), (REFERENCE, 11)];
+        let slices = [(REFERENCE, 6), (REFERENCE, 7)];
         assert_eq!(feed(&mut numbers, &slices), Ok(()));
         let gap = Gap {
-            previous: 11,
-            found: 13,
+            previous: 7,
+            found: 9,
         };
-        assert_eq!(feed(&mut numbers, &[(REFERENCE, 13)]), Err(gap));
+        assert_eq!(feed(&mut numbers, &[(REFERENCE, 9)]), Err(gap));
     }
 
     #[test]
-    fn a_set_that_changes_starts_the_count_again_and_a_repeated_set_does_not() {
+    fn selecting_a_new_number_width_starts_the_count_again_and_repeated_sets_do_not() {
         let mut numbers = started(BASELINE, false);
         assert_eq!(feed(&mut numbers, &[(IDR, 0), (REFERENCE, 1)]), Ok(()));
         // Streams repeat their sets before key frames.

@@ -8,6 +8,9 @@ informed: [martinfrancois]
 
 # H.264 picture sets retain their sequence description
 
+Narrowed by [ADR 0265](0265-h264-counts-follow-the-active-sequence.md): counts follow the active slice number properties,
+not parameter-set map updates.
+
 ## Context and Problem Statement
 
 The frame-number reader resolves a picture parameter set's sequence number at each slice.

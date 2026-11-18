@@ -109,6 +109,7 @@ refused  damaged-last-slice-missing.m1v
 refused  damaged-lost-packet.ts
 refused  damaged-missing-frame-after-b-frames.h264
 refused  damaged-missing-frame-after-new-parameter-sets.flv
+refused  damaged-missing-frame-after-unused-pps.h264
 refused  damaged-missing-frame-without-idr.h264
 refused  damaged-missing-frame.h264
 refused  damaged-missing-frame.mp4
@@ -179,6 +180,7 @@ bdd89e3686c4afd51246480dff72ffd9410ca91210604e139a90eff1bb4429a2  h264-open-grou
 5cbdbf5ec5fb837871e7f09ddbdf9f1988b0eaf58e5f92ff2f34b53e483065c9  h264-rotated-90-sar-4-3.mp4
 6a16d123351532d46487b6ad42e8c7f6543cf1e25755bf569d4ba47dae769422  h264-starts-without-idr.h264
 2f136a2f50f1ac247414ee4ede53cc6da863ec895d98d24057a1cd33e30d5969  h264-transfer-message-twice.h264
+bbda0f1ca0197e85328bfa1bfb7c51996a7a55ec00c1a6b356cdab33edc7fd6e  h264-unused-pps.h264
 9838882d7f8aaafe9f92f7a7a05188f6f2963c2e33ab915a21d8f552ae80ea19  h264-vfr.mkv
 d0d95c9971afd3353c5f5b48fc356eb69aaa6920453d3628d032d2dc32c35824  h264.flv
 3f1dd385246fbb8770ef8ac19e04edf9965195ced6e7068c6c138ac8e273d6fd  hevc-420-10-bt2020-pq.mkv

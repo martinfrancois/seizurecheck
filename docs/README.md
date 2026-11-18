@@ -295,9 +295,10 @@ Platform, language and decoding:
 - [ADR 0084](adr/0084-the-wtfpl-of-the-ffmpeg-bindings-is-accepted.md): the licence of the FFmpeg
   bindings
 - [ADR 0085](adr/0085-a-frame-missing-from-an-h264-stream-is-found-by-its-frame-numbers.md): a
-  frame missing from an H.264 stream ends the decoding; narrowed by ADR 0258
+  frame missing from an H.264 stream ends the decoding; narrowed by ADR 0258 and ADR 0265
 - [ADR 0258](adr/0258-h264-picture-sets-retain-their-sequence-description.md): H.264 picture sets retain their
-  sequence description
+  sequence description; narrowed by ADR 0265
+- [ADR 0265](adr/0265-h264-counts-follow-the-active-sequence.md): H.264 counts follow the active sequence
 - [ADR 0168](adr/0168-the-frame-after-a-placed-repeated-time-may-take-its-decoding-time-too.md):
   the frame after a placed repeated time takes its decoding time too when it stores the repeat's
   place and its decoding time is one frame on, and the frame after it confirms the place

@@ -246,6 +246,29 @@ fn a_frame_missing_from_an_h264_stream_is_damage() {
 }
 
 #[test]
+fn an_unused_picture_set_does_not_hide_a_missing_h264_frame() {
+    let (decoded, error) = error_of("damaged-missing-frame-after-unused-pps.h264");
+    let DecodeError::Damaged { position, message } = error else {
+        panic!("expected missing-frame damage, got {error:?}");
+    };
+    assert_eq!(decoded, 4);
+    assert_eq!(position.frame, 4);
+    assert_eq!(position.byte, Some(2060));
+    assert_eq!(
+        message,
+        "the H.264 stream goes from frame number 3 to 5, so at least one frame is missing"
+    );
+}
+
+#[test]
+fn an_unused_picture_set_preserves_every_frame_of_a_complete_h264_file() {
+    let original = frames("h264-no-timestamps.h264", &once());
+    let with_unused_set = frames("h264-unused-pps.h264", &once());
+    assert_eq!(original.len(), 9);
+    assert_eq!(with_unused_set, original);
+}
+
+#[test]
 fn a_frame_missing_between_frames_nothing_depends_on_is_damage() {
     // I P b b P b b P b without the second P. The b frames around the hole carry the numbers
     // 2 and 3, which follow each other, and the last frame others depend on had the number 1.

@@ -486,12 +486,11 @@ the last symbol of each tile and ends the decoding with an error where they are 
 
 ### Requirement: A frame number an H.264 stream skips
 
-The decoder SHALL follow the frame numbers of an H.264 stream with the parameter sets the
-decoding library holds, and SHALL end with an error at a picture, other than an IDR picture,
-whose number is neither that of the last frame others depend on nor the next one. It SHALL NOT
-report the numbers 0 and 1, a stream that states its frame numbers may have gaps, or a slice
-whose parameter sets it does not hold, and SHALL start its count again after such a slice or a
-new or changed parameter set.
+The decoder SHALL follow H.264 frame numbers with the decoding library's parameter sets. It
+SHALL reject a non-IDR picture whose number is neither that of the last frame others depend on
+nor its successor. Numbers 0 and 1 and sequences permitting gaps SHALL NOT be reported. A slice
+without readable sets SHALL clear the count without reporting a gap. Active number-property
+changes SHALL restart the count under ADR 0265.
 
 #### Scenario: A frame missing from an MP4 file
 
@@ -537,7 +536,7 @@ new or changed parameter set.
 Each picture parameter set SHALL retain the readable sequence description resolved when parsed,
 independently of later changes to that sequence number. A newly read picture set SHALL resolve
 the current description. An unbound picture set SHALL NOT bind to a sequence that arrives later
-unless the picture set is read again. ADR 0258 preserves the remaining validation and reset policy.
+unless the picture set is read again. ADR 0258 preserves the remaining validation policy; ADR 0265 governs count resets.
 
 #### Scenario: An existing picture set retains four-bit frame numbers
 
@@ -560,8 +559,8 @@ unless the picture set is read again. ADR 0258 preserves the remaining validatio
 
 #### Scenario: A different sequence identifier still resets the count
 
-- **WHEN** a PPS switches between two SPS identifiers whose readable descriptions are equal
-- **THEN** the existing conservative count reset still occurs
+- **WHEN** a PPS switches between two SPS identifiers with different frame-number widths
+- **THEN** the count restarts when a slice selects the new description
 - **AND** a subsequent gap within the new count is still reported
 
 #### Scenario: An initially unreadable sequence does not bind later
@@ -2376,3 +2375,38 @@ a file from these checks. Why: `docs/adr/0251-flv-tags-must-fit-and-agree-with-t
 
 - **WHEN** an intact FLV written to a pipe has coherent tag framing but no stated total size
 - **THEN** it decodes with the unstated-length note
+
+### Requirement: H.264 counts follow active frame-number properties
+
+Receiving an H.264 parameter set SHALL NOT clear the preceding reference-frame number.
+A slice whose resolved frame-number width or gaps flag differs from that of the preceding
+count SHALL start a new count. IDR pictures, unreadable slice descriptions and the existing
+zero/one restart allowance SHALL retain their handling. ADR 0265 records this reset policy.
+
+#### Scenario: An unused PPS before a missing frame
+
+- **WHEN** a valid unused PPS is inserted before the 3-to-5 gap of the generated H.264 fixture
+- **THEN** decoding ends with damage identifying frame numbers 3 and 5
+- **AND** no frames are returned after that error
+
+#### Scenario: An unused PPS in a complete file
+
+- **WHEN** the same unused PPS is inserted into the complete nine-frame control
+- **THEN** every decoded frame and timestamp equals the original file's output
+
+#### Scenario: Equivalent descriptions under different identifiers
+
+- **WHEN** a PPS switches SPS identifiers without changing the active number width or gaps flag
+- **THEN** a subsequent 2-to-4 gap is still detected
+
+#### Scenario: A new width is selected by a slice
+
+- **WHEN** a new eight-bit SPS/PPS arrives while slices still use four-bit numbers
+- **THEN** the four-bit count continues
+- **AND** selecting the eight-bit PPS starts a new count whose later gaps are still detected
+
+#### Scenario: The active gaps flag changes
+
+- **WHEN** a slice switches to or from a PPS that permits gaps
+- **THEN** the count restarts at that slice
+- **AND** subsequent gaps under a gaps-forbidden PPS are still detected

@@ -6,6 +6,12 @@ decodes to.
 
 ## Where the files come from
 
+`damaged-missing-frame-after-unused-pps.h264` adds PPS 1 before packet 4 of the
+existing missing-frame fixture. No slice names it. The original 3-to-5 gap must still be
+refused after four decoded frames. `h264-unused-pps.h264` adds the same complete PPS to
+`h264-no-timestamps.h264`; every frame and timestamp must equal the original nine-frame file.
+The generator states the exact nine inserted bytes. All original bytes remain unchanged.
+
 `mpeg2-long.mxf` repeats the generated source to make 48 frames. Its copy
 `damaged-mxf-cut-in-fill.mxf` ends in padding after the ninth item, before the stated footer.
 `mxf-unstated-footer.mxf` clears only the header's footer offset in the three-frame MXF.

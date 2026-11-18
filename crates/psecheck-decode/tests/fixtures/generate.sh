@@ -660,6 +660,23 @@ encode damaged-missing-frame.mp4 yuv420p 64x32 9 "${only_p_frames[@]}" \
 encode damaged-missing-frame.h264 yuv420p 64x32 9 "${only_p_frames[@]}" \
   "${without_fifth_packet[@]}" -f h264
 
+# PPS 1 names SPS 0 but no slice uses it. Its bytes are the complete PPS 0 from
+# damaged-missing-frame.h264 (68 ef 01 af 2c), with the first ue(v) changed from 0 to 1
+# and trailing alignment adjusted: 68 5b c0 6b cb. No original byte is removed.
+# Inserting it before packet 4 must not erase the missing 3-to-5 frame-number step.
+for entry in \
+  "damaged-missing-frame.h264 damaged-missing-frame-after-unused-pps.h264" \
+  "h264-no-timestamps.h264 h264-unused-pps.h264"; do
+  read -r original with_unused <<<"$entry"
+  packet "$media/$original" 4
+  log "$with_unused"
+  {
+    head -c "$offset" "$media/$original"
+    printf '\000\000\000\001\150\133\300\153\313'
+    tail -c "+$((offset + 1))" "$media/$original"
+  } >"$media/$with_unused"
+done
+
 # Frames that nothing depends on stand between the others here: I P b b P b b P b in the order
 # of the stream. The encoder writes such frames for this source only when it may lose detail,
 # hence no "${x264[@]}".
