@@ -5,6 +5,8 @@
 //! `docs/adr/0100-pattern-motion-classes-from-polarity-flips.md` the decision. The shares and
 //! the window are psecheck's own: no source gives a speed or a measure of smoothness.
 
+mod support;
+
 use std::collections::VecDeque;
 
 use super::band::{CHAIN_PERIOD_UNITS, PERIOD_UNITS};
@@ -956,7 +958,7 @@ impl MotionWindow {
         self.present.fill(0);
         self.seen.fill(Seen::default());
         let tiles = self.tiles;
-        self.advance_support(planes);
+        self.advance_support(planes, bands);
         self.readable.clear();
         self.readable.extend(
             self.marked
@@ -1056,7 +1058,7 @@ impl MotionWindow {
 
     /// End extra eligibility when either side of the selected support loses correspondence.
     /// Clearing observations before new votes also checks the history preceding a reversal.
-    fn advance_support(&mut self, planes: Planes<'_>) {
+    fn advance_support(&mut self, planes: Planes<'_>, bands: &Bands) {
         let mut needed = vec![0_u8; self.tiles.count()];
         for tile in 0..self.tiles.count() {
             for direction in 0..DIRECTIONS.len() {
@@ -1077,37 +1079,17 @@ impl MotionWindow {
                 }
             }
         }
-        let mut failed = vec![0_u8; self.tiles.count()];
-        let mut present_directions = vec![0_u8; self.tiles.count()];
-        if let Some(before) = planes.before {
-            for (origin, other) in [(before, planes.now), (planes.now, before)] {
-                for (pixel, &map) in origin.iter().enumerate() {
-                    if map.pairs == 0 {
-                        continue;
-                    }
-                    let point = (pixel % planes.width, pixel / planes.width);
-                    let tile = self.tile_of.of(point.0, point.1);
-                    let flag = bit(map.primary());
-                    present_directions[tile] |= flag;
-                    if needed[tile] & flag != 0
-                        && failed[tile] & flag == 0
-                        && !corresponds(map, point, origin, other, planes.width)
-                    {
-                        failed[tile] |= flag;
-                    }
-                }
-            }
-        } else {
-            failed.fill(u8::MAX);
-        }
+        let masks = support::scan(planes, &needed, self.tiles, &self.tile_of, bands);
         for tile in 0..self.tiles.count() {
             let around = self
                 .tiles
                 .neighbours(tile)
-                .fold(failed[tile], |mask, (_, near)| mask | failed[near]);
+                .fold(masks[tile].failed, |mask, (_, near)| {
+                    mask | masks[near].failed
+                });
             for direction in 0..DIRECTIONS.len() {
-                let own_bad = failed[tile] & bit(direction) != 0
-                    || present_directions[tile] & bit(direction) == 0;
+                let own_bad = masks[tile].failed & bit(direction) != 0
+                    || masks[tile].present & bit(direction) == 0;
                 for (scope, bad) in [own_bad, around & bit(direction) != 0]
                     .into_iter()
                     .enumerate()
