@@ -57,6 +57,12 @@ if [ -n "${PSECHECK_FOOTAGE:-}" ]; then
   footage=(--volume "$PSECHECK_FOOTAGE:/footage:z" --env PSECHECK_FOOTAGE=/footage)
 fi
 
+# Optional pinned filter-probe outputs for the presentation comparison, outside the checkout.
+bwdif_output=()
+if [ -n "${PSECHECK_BWDIF_OUTPUT:-}" ]; then
+  bwdif_output=(--volume "$PSECHECK_BWDIF_OUTPUT:/bwdif-output:ro,z" --env PSECHECK_BWDIF_OUTPUT=/bwdif-output)
+fi
+
 # ci/in-container.sh runs the command and, when a single command fails in a checkout whose FFmpeg
 # libraries were never fetched, says how to fetch them.
 # SOURCE_DATE_EPOCH, when set, is the time `cargo xtask dist` gives every file of a release
@@ -67,10 +73,11 @@ fi
 # make the report crate's tests write the pinned schema and example reports again
 # (docs/agents/testing.md).
 # :z relabels the checkout so a host with SELinux lets the container read it.
-# The expansions of `terminal`, `broadcasts` and `footage` are written for bash 3.2, which
+# The array expansions below are written for bash 3.2, which
 # macOS ships and which treats an empty array as unset.
 exec "$engine" run --rm ${terminal[@]+"${terminal[@]}"} ${broadcasts[@]+"${broadcasts[@]}"} \
   ${footage[@]+"${footage[@]}"} \
+  ${bwdif_output[@]+"${bwdif_output[@]}"} \
   --volume "$repo_root:/work:z" \
   --volume psecheck-ci-cargo:/var/cache/psecheck/cargo \
   --volume "$target_volume:/var/cache/psecheck/target" \

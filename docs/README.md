@@ -536,6 +536,7 @@ UNVERIFIED marks.
   and FFmpeg facts
 - [Existing tools](research/existing-tools.md): Harding FPA, PEAT, IRIS and others, and how psecheck
   differs from IRIS
+- [Interlaced presentation controls](research/interlaced-presentation/README.md): public repeat-bob controls and a pinned BWDIF counterexample
 - [Trace test media](research/trace-test-media.md): what the Trace Center's test definitions
   contain, where they contradict themselves, and how far a prototype of the analysis model agrees
   with them
