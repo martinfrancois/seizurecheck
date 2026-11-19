@@ -142,9 +142,9 @@ fn own_scope_turn_survives_a_later_neighbourhood_turn_and_neighbour_loss() {
     );
     assert_eq!(window.retained[tile][ROWS][0].at, 3);
     assert_eq!(window.retained[tile][ROWS][1].at, 0);
-    read_after_legacy_expiry(&mut window, &now, &now, &luminance, 21, 4);
+    read_after_legacy_expiry(&mut window, &now, &now, &luminance, 21, 3);
     assert_eq!(window.extended_turns[tile] & bit(ROWS), 1);
-    read_after_legacy_expiry(&mut window, &now, &now, &luminance, 22, 5);
+    read_after_legacy_expiry(&mut window, &now, &now, &luminance, 22, 4);
     assert_eq!(
         window.extended_turns[tile] & bit(ROWS),
         0,

@@ -344,13 +344,23 @@ fn at_variable_frame_times_a_slow_pan_across_slanted_stripes_flows() {
 fn a_supported_turn_expires_at_one_second_with_variable_frame_times() {
     // Only the observed-turn lifetime is extended; the count and pulse windows remain 0.5 s.
     // These unchanged stripes preserve the support required by ADR 0269.
-    // The left half moves at 300 ms and back in the frame before the one at 1,500 ms, the right
-    // half at 800 ms and back in the frame before the one 999 or 1000 ms after that.
+    // The actual returns occur at 1,500 ms and 999 or 1000 ms after it.
+    // Observation age, rather than the following frame, determines concurrent eligibility.
     let found = |apart: i64| {
         let times = variable_frame_times(&[300, 800, 1_500, 1_500 + apart], 3_300);
         let frame_at = |time: i64| times.iter().position(|&at| at == time).expect("a frame");
         let moved =
-            |frame: usize, from: i64, to: i64| (frame_at(from)..frame_at(to) - 1).contains(&frame);
+            |frame: usize, from: i64, to: i64| (frame_at(from)..frame_at(to)).contains(&frame);
+        for (from, to, x) in [(300, 1_500, 50), (800, 1_500 + apart, 200)] {
+            let at = frame_at(to);
+            assert_eq!(times[at], to);
+            assert!(moved(at - 1, from, to));
+            assert!(!moved(at, from, to));
+            let side = usize::from(x >= 200);
+            let mut before = [false; 2];
+            before[side] = true;
+            assert_ne!(halves(x, before), halves(x, [false; 2]));
+        }
         drawn_at(960, 540, [1, 1_000], &times, |frame, x, _| {
             let frame = usize::try_from(frame).expect("a small count");
             halves(
@@ -370,8 +380,9 @@ fn a_supported_turn_expires_at_one_second_at_every_rate() {
     // These unchanged stripes preserve the support required by ADR 0269.
     // The stripes of each half move a pixel and, more than 0.5 s later, move back: a turn. One
     // half alone is changing over 15.6% of the frame and passes. The right half does the same
-    // `apart` frames after the left. While the frame after the left half's move back lies in
-    // the window of the frame after the right half's, both are changing, over the limit of 25%.
+    // `apart` frames after the left. Each return is consumed on its observation frame.
+    // Both halves are changing when the first return is less than one second old at the
+    // second return, so their combined area exceeds 25%.
     for frame_rate in FRAME_RATES {
         let half_second = i64::try_from(frame_rate.half_second).expect("a small count");
         let one_second = i64::try_from(frame_rate.one_second).expect("a small count");
@@ -388,4 +399,27 @@ fn a_supported_turn_expires_at_one_second_at_every_rate() {
         assert_eq!(found(one_second - 1), ALL_FAIL, "{frame_rate:?}");
         assert_eq!(found(one_second), ALL_PASS, "{frame_rate:?}");
     }
+}
+
+#[test]
+fn duplicate_frames_do_not_revive_turns_across_a_timestamp_gap() {
+    let sparse = [0, 100, 200, 300, 1500, 1600, 1700, 2000, 2500, 2600];
+    let dense: Vec<i64> = (0..=2600).step_by(100).collect();
+    let sample =
+        |time: i64, x: u32| halves(x, [(100..300).contains(&time), (200..1600).contains(&time)]);
+    for &time in &dense {
+        let held = *sparse.iter().rev().find(|&&at| at <= time).unwrap();
+        for x in 0..960 {
+            assert_eq!(sample(time, x), sample(held, x));
+        }
+    }
+    let check = |times: &[i64]| {
+        drawn_at(960, 540, [1, 1000], times, |frame, x, _| {
+            sample(times[usize::try_from(frame).unwrap()], x)
+        })
+        .verdicts
+    };
+    let expected = check(&dense);
+    assert_eq!(expected, ALL_PASS);
+    assert_eq!(check(&sparse), expected);
 }

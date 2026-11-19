@@ -8,6 +8,9 @@ informed: [martinfrancois, Future maintainers and coding agents working on this 
 
 # A tile is changing when the edges of its neighbourhood turn
 
+Narrowed by [ADR 0274](0274-read-motion-evidence-in-its-observation-frame.md): read completed motion evidence in its observation
+frame and date expiry from that observation, with the existing retention durations.
+
 Narrowed by [ADR 0269](0269-retain-observed-turns-only-while-their-support-corresponds.md):
 instantaneous turns retain their original date for up to one second only while their support
 corresponds continuously from the earlier opposing observation.

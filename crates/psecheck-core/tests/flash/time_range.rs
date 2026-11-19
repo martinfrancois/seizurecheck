@@ -1394,3 +1394,73 @@ fn retained_pattern_turn_range_matches_variable_pts_endpoints() {
     let times = psecheck_testgen::variable_frame_times(&[1_800, 2_300, 3_000, 3_150], 4_500);
     check_retained_turn_range(&times);
 }
+
+#[test]
+fn retained_turn_range_expires_from_observation_across_a_pts_gap() {
+    use psecheck_core::analysis::Verdict;
+    use psecheck_core::pattern::PatternKind;
+
+    // Both opposing observations, 1800 and 2300 ms, are inside finite context.
+    // Holding the returned picture until 3150 must not move its observation date.
+    let mut times: Vec<i64> = (0..=46).map(|frame| frame * 50).collect();
+    times.extend([3150, 3200, 3299, 3300, 3500, 4000, 4500]);
+    let frames = retained_turn_frames(&times);
+    let rule = without_extended_flashing(ITU_R_BT1702_3);
+    let margins = Margins::for_rule_sets(&[rule]);
+    assert!(!margins.from_start);
+    let requested = range(3150, Some(3500));
+    let whole = analyse_whole(&frames, &[rule]);
+    let Checked {
+        limited,
+        offers,
+        read_alone,
+    } = check_against_the_frames_read(
+        "observed expiry after gap",
+        &frames,
+        &[rule],
+        requested,
+        margins,
+    );
+    assert!(offers.skipped > 0);
+    assert!(times[offers.skipped] < 1800);
+    let limited = limited.expect("frames in range");
+    for (reference, kind) in [
+        (&whole, Reference::WholeVideo),
+        (&read_alone, Reference::FramesRead),
+    ] {
+        assert_reports_what_reaches_in(
+            "observed expiry after gap",
+            &limited,
+            reference,
+            (47, 51),
+            kind,
+        );
+    }
+    assert_eq!(limited.results[0].verdict, Verdict::Fail);
+    let changing: Vec<_> = limited.results[0]
+        .pattern
+        .as_ref()
+        .unwrap()
+        .failures
+        .iter()
+        .filter(|failure| failure.kind == PatternKind::Changing)
+        .collect();
+    assert_eq!(changing.len(), 1, "{changing:?}");
+    // Age is strictly less than one second: 3299 is included, 3300 is excluded.
+    assert_eq!(
+        changing[0].start,
+        FrameTime {
+            frame: 47,
+            timestamp: frames[47].timestamp()
+        }
+    );
+    assert_eq!(
+        changing[0].end,
+        FrameTime {
+            frame: 49,
+            timestamp: frames[49].timestamp()
+        }
+    );
+    assert_eq!(frames[47].timestamp().pts, 3150);
+    assert_eq!(frames[49].timestamp().pts, 3299);
+}

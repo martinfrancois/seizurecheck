@@ -643,7 +643,7 @@ window way  = per direction, forward or back where one way holds for the edges o
               together summed over the window, over N(T), else for T alone, else none
 turned[T]   = f     also when the window way along a direction is the opposite of the one T
                     remembers for it, unless the edges of one frame g turned to that way along
-                    that direction and g + 1 lies in the window
+                    that direction and g lies in the window
 T remembers the window way along each direction and forgets it with the others; while the window
 holds a frame from before T forgot, T takes no window way.
 ```
@@ -657,22 +657,24 @@ support must have unique complete-interval counterparts and unique inverse count
 Lookup may cross the vote boundary; the vote region stays the same. Lost support clears the
 affected observations before the current frame votes, so replacement cannot inherit a turn.
 
-The retained turn keeps its original observed date. It becomes readable on the following frame
-and remains readable while that frame lies less than one second before the current frame.
-This is an implementation
+The retained turn keeps its original observed date. It becomes readable in that frame, after
+all current observations and marks are complete, and remains readable while its observation
+is less than one second old. [ADR 0274](../adr/0274-read-motion-evidence-in-its-observation-frame.md)
+records this ordering and observation-time expiry. This is an implementation
 interpretation, not a duration from a standard. Aggregate turns and pulses still expire on the
 half-second window above and cannot refresh the retained date. A pattern pixel reads this extra
 turn only along its own primary direction. The finite context before a requested range includes
 this longer retention plus the pattern exposure time. An earlier opposing observation can be
 older still, so finite margins do not promise whole-video pattern equivalence at range edges.
 
-Per pattern pixel and frame, from the marks up to the frame before:
+After updating movement and pulse history once and completing the current marks, a separate
+read pass counts these marks per pattern pixel. It does not update history:
 
 ```text
 ends        = the tiles of the first sample of its stripe, the sample before it, its last
               sample and the sample after it, where dl and dr are in reach
-reads turn  = turned[E] + 1 lies in the window for a tile E of ends
-reads agree = agreed[E] is the frame before, for a tile E of ends
+reads turn  = turned[E] lies in the window for a tile E of ends
+reads agree = agreed[E] is the current frame, for a tile E of ends
 ```
 
 These are counted per tile, with `endless`.

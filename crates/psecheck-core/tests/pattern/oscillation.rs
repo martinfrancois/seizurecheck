@@ -665,6 +665,7 @@ fn half_pixel_diagonal_oscillation_over_a_quarter_is_changing() {
         ..oscillating(45, 120, PIXEL / 2, 60, rect(96, 96, 1008, 720))
     }
     .analysis(&WITH_A_PATTERN_RULE);
+
     assert_eq!(found(&analysis).verdicts, ALL_FAIL);
     for result in &analysis.results {
         let pattern = result.pattern.as_ref().expect("a pattern rule");
@@ -694,6 +695,7 @@ fn turn_memory_does_not_extend_into_rotated_still_stripes() {
         },
         &WITH_A_PATTERN_RULE,
     );
+
     for result in &analysis.results {
         let pattern = result.pattern.as_ref().expect("a pattern rule");
         assert!(
@@ -748,11 +750,14 @@ fn retained_turns_preserve_exact_spans_across_support_changes() {
             },
             &WITH_A_PATTERN_RULE,
         );
+        // Turns are consumed at returns 30/80, not at the following sample. Replacement
+        // at 45 or 30 ends the original support before that frame reads its marks.
+        // A retained turn at 80 expires at 110; the last eligible sample is 109.
         let expected: &[(u64, u64)] = match case {
-            "new_turn_after_replacement" => &[(31, 45), (81, 110)],
-            "boundary_crossing" => &[(46, 134)],
-            "pulse_replacement" => &[(26, 29)],
-            "mixed_replacement" => &[(31, 44)],
+            "new_turn_after_replacement" => &[(30, 44), (80, 109)],
+            "boundary_crossing" => &[(45, 134)],
+            "pulse_replacement" => &[(25, 29)],
+            "mixed_replacement" => &[(30, 44)],
             _ => unreachable!("the four generated controls"),
         };
         for result in &analysis.results {
@@ -763,7 +768,7 @@ fn retained_turns_preserve_exact_spans_across_support_changes() {
                 .filter(|failure| failure.kind == PatternKind::Changing)
                 .map(|failure| (failure.start.frame, failure.end.frame))
                 .collect();
-            assert_eq!(spans, expected, "{case}");
+            assert_eq!(spans, expected, "{case}: {}", result.rule_set.id.as_str());
         }
     }
 }
@@ -790,6 +795,7 @@ fn observed_turns_expire_after_diagonal_oscillation_stops() {
         },
         &WITH_A_PATTERN_RULE,
     );
+
     assert_eq!(found(&analysis).verdicts, ALL_FAIL);
     for result in &analysis.results {
         let pattern = result.pattern.as_ref().expect("a pattern rule");
@@ -799,11 +805,27 @@ fn observed_turns_expire_after_diagonal_oscillation_stops() {
             .filter(|failure| failure.kind == PatternKind::Changing)
             .map(|failure| (failure.start.frame, failure.end.frame))
             .collect();
+        // No failure reaches one second after motion stops at 120. This suffix
+        // assertion protects expiry independently of the moving-prefix span pins.
+        assert!(spans.iter().all(|&(_, end)| end < 150), "{spans:?}");
+        // The same observed moving-prefix episodes are read on their observation frames,
+        // shifting both endpoints one sample earlier than the former delayed reading.
         assert_eq!(
             spans,
-            [(90, 93), (96, 97), (100, 100), (102, 105)],
+            [(89, 92), (95, 96), (99, 99), (101, 104)],
             "{}",
             result.rule_set.id.as_str()
         );
     }
+}
+
+#[test]
+fn three_second_half_pixel_diagonal_oscillation_remains_changing() {
+    let analysis = Layered {
+        frames: 225,
+        ..oscillating(45, 120, PIXEL / 2, 90, rect(96, 96, 1008, 720))
+    }
+    .analysis(&WITH_A_PATTERN_RULE);
+
+    assert_eq!(found(&analysis).verdicts, ALL_FAIL);
 }

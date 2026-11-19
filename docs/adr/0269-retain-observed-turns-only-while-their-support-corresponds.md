@@ -8,6 +8,9 @@ informed: [martinfrancois, Future maintainers]
 
 # Retain observed turns only while their support corresponds
 
+Narrowed by [ADR 0274](0274-read-motion-evidence-in-its-observation-frame.md): read completed motion evidence in its observation
+frame and date expiry from that observation, with the existing retention durations.
+
 ## Context and Problem Statement
 
 [Issue 137](https://github.com/martinfrancois/psecheck/issues/137) includes coarse diagonal

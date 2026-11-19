@@ -158,7 +158,7 @@ pub(crate) struct Planes<'a> {
     pub(crate) critical: CriticalDifference,
 }
 
-/// What the tiles did up to the frame before, as the pixels of a frame read it.
+/// Completed current-frame marks, read without changing motion history.
 #[derive(Clone, Copy, Debug)]
 struct Marks<'a> {
     /// Per tile, what [`readable`] gives.
@@ -186,11 +186,8 @@ const fn bit(kind: usize) -> u8 {
     1 << kind
 }
 
-/// What the pixels of frame `number`, whose window starts at frame `from`, read from a tile with
-/// the marks `marked`, as a bit per entry. The edges of a frame are counted with its pixels, so
-/// a pixel reads what the tiles did up to the frame before: a turn whose next frame lies in the
-/// window, and an agreement over the window of the frame before, which has its window in it
-/// already.
+/// What the current frame reads after its motion counts and window marks are complete.
+/// Turns age from their observation; an agreement describes this frame's completed window.
 fn readable(marked: [u32; MARKS], number: u32, from: u32) -> u8 {
     let recent = |kind: usize| {
         let from = if kind == AGREED { number } else { from };
@@ -203,9 +200,9 @@ fn readable(marked: [u32; MARKS], number: u32, from: u32) -> u8 {
 }
 
 /// Whether a mark made at frame `at`, 0 for never, is read in a window that starts at frame
-/// `from`: the frame after it lies in the window.
+/// `from`: the observation itself lies in the window.
 const fn read_from(at: u32, from: u32) -> bool {
-    at != 0 && at + 1 >= from
+    at != 0 && at >= from
 }
 
 /// The tile of a pixel from two tables, so that the pixels of a frame look up tiles without a
@@ -466,7 +463,6 @@ type OfBand = (BandTiles<Counters>, BandTiles<u32>, BandTiles<Seen>);
 /// `pending`, as [`MotionWindow::push`] does for the frame.
 fn count_band(
     planes: Planes<'_>,
-    marks: Marks<'_>,
     first_row: usize,
     (pending, tracks, carried): (&mut [Pending], &mut [Track], &[Track]),
     tiles: Tiles,
@@ -527,13 +523,12 @@ fn count_band(
             let along = DIRECTIONS[direction].along();
             let beside = |steps: isize| step(column, row, along, steps, width, height);
             let at = |steps: isize| beside(steps).map(|(column, row)| row * width + column);
-            let tile_at = |steps: isize| beside(steps).map(|(column, row)| tile_of.of(column, row));
             let left_behind = |steps: isize| {
                 at(steps).is_some_and(|other| {
                     before.is_some_and(|before| turned_across(before[other], now[other], direction))
                 })
             };
-            see(map, marks, kept, tile_at, left_behind, seen.of_tile(own));
+            see(map, kept, left_behind, seen.of_tile(own));
             let tile = counters.of_tile(own);
             if returned[pixel] {
                 tile[RETURNED] += 1;
@@ -569,25 +564,13 @@ fn count_band(
     (counters, present, seen)
 }
 
-/// Adds what a pattern pixel saw and reads to `seen`, the counts of its tile. `map` is the
-/// pixel's entry of the frame map in this frame, `kept` the entry in the frame before when it
-/// kept its polarity and direction, and `tile_at(steps)` the tile of the pixel `steps` samples
-/// along its line, if inside the frame. `left_behind(steps)` tells whether the pixel `steps`
-/// samples along the line turned across it, as [`turned_across`] reads it.
-///
-/// A pixel that was the first or the last of its stripe and no longer is saw the edge there
-/// move away from it. A pixel that became the first or the last of its stripe saw the edge
-/// arrive, and counts the move only when the pixel the edge left was left behind, which then
-/// counts nothing, so a move counts once.
-///
-/// The pixel reads the tiles that hold the two ends of its stripe and the sample past each,
-/// because an edge is counted in the tile of the stripe that grew, or of the one that shrank
-/// when it counts where it arrived.
+/// Count edge moves and unreachable stripe ends without reading temporal marks.
+/// `kept` is the prior entry with matching polarity and direction. An edge leaving
+/// a pixel counts there; an arriving edge counts only when the pixel it left turned
+/// across the scanner line, so each move counts once. `left_behind` checks that case.
 fn see(
     map: MapPixel,
-    marks: Marks<'_>,
     kept: Option<MapPixel>,
-    tile_at: impl Fn(isize) -> Option<usize>,
     left_behind: impl Fn(isize) -> bool,
     seen: &mut Seen,
 ) {
@@ -607,24 +590,26 @@ fn see(
             seen.moves[edge_move(direction, !map.light(), false)] += 1;
         }
     }
+    seen.read[ENDLESS] += u32::from(map.to_start == OUT_OF_REACH && map.to_end == OUT_OF_REACH);
+}
+
+/// Read the two stripe ends and the sample past each, where either side can count an edge.
+fn endpoint_marks(map: MapPixel, marks: Marks<'_>, tile_at: impl Fn(isize) -> Option<usize>) -> u8 {
+    if marks.any == 0 {
+        return 0;
+    }
     let start = (map.to_start != OUT_OF_REACH).then(|| -isize::from(map.to_start));
     let end = (map.to_end != OUT_OF_REACH).then(|| isize::from(map.to_end));
-    let ends = [
+    [
         start,
         start.map(|start| start - 1),
         end,
         end.map(|end| end + 1),
-    ];
-    if marks.any != 0 {
-        let read = ends
-            .into_iter()
-            .flatten()
-            .filter_map(&tile_at)
-            .fold(0, |read, tile| read | marks.at(tile, map.primary()));
-        seen.read[TURNED] += u32::from(read & bit(TURNED) != 0);
-        seen.read[AGREED] += u32::from(read & bit(AGREED) != 0);
-    }
-    seen.read[ENDLESS] += u32::from(start.is_none() && end.is_none());
+    ]
+    .into_iter()
+    .flatten()
+    .filter_map(tile_at)
+    .fold(0, |read, tile| read | marks.at(tile, map.primary()))
 }
 
 /// Whether an end of a stripe moved onto a pixel that kept its polarity: it was `before` samples
@@ -959,32 +944,6 @@ impl MotionWindow {
         self.seen.fill(Seen::default());
         let tiles = self.tiles;
         self.advance_support(planes, bands);
-        self.readable.clear();
-        self.readable.extend(
-            self.marked
-                .iter()
-                .map(|&marked| readable(marked, number, oldest)),
-        );
-        for (tile, extended) in self.extended_turns.iter_mut().enumerate() {
-            *extended = 0;
-            for direction in 0..DIRECTIONS.len() {
-                if self.retained[tile][direction].iter().any(|event| {
-                    event.earlier > 0 && event.kind < KINDS && read_from(event.at, turn_from)
-                }) {
-                    *extended |= bit(direction);
-                }
-            }
-        }
-        let marks = Marks {
-            tiles: &self.readable,
-            extended: &self.extended_turns,
-            any: self.readable.iter().fold(0, |any, tile| any | tile)
-                | if self.extended_turns.iter().any(|&bits| bits != 0) {
-                    bit(TURNED)
-                } else {
-                    0
-                },
-        };
         let tile_of = &self.tile_of;
         core::mem::swap(&mut self.tracks, &mut self.carried);
         let carried = &self.carried;
@@ -996,7 +955,6 @@ impl MotionWindow {
         let of_bands = bands.run(jobs, |(band, (pending, tracks))| {
             count_band(
                 planes,
-                marks,
                 Bands::first_row(band),
                 (pending, tracks, carried),
                 tiles,
@@ -1026,7 +984,84 @@ impl MotionWindow {
             }
         }
         self.mark_edges(number, oldest);
+        self.read_completed(planes, number, oldest, turn_from, bands);
         self.frames.push_back(frame);
+    }
+
+    /// Read completed marks in private band counts. This pass cannot change tracks,
+    /// pending movement, observations or retained history.
+    fn read_completed(
+        &mut self,
+        planes: Planes<'_>,
+        number: u32,
+        oldest: u32,
+        turn_from: u32,
+        bands: &Bands,
+    ) {
+        self.readable.clear();
+        self.readable.extend(
+            self.marked
+                .iter()
+                .map(|&marked| readable(marked, number, oldest)),
+        );
+        for (tile, extended) in self.extended_turns.iter_mut().enumerate() {
+            *extended = 0;
+            for direction in 0..DIRECTIONS.len() {
+                if self.retained[tile][direction].iter().any(|event| {
+                    event.earlier > 0 && event.kind < KINDS && read_from(event.at, turn_from)
+                }) {
+                    *extended |= bit(direction);
+                }
+            }
+        }
+        let marks = Marks {
+            tiles: &self.readable,
+            extended: &self.extended_turns,
+            any: self.readable.iter().fold(0, |any, tile| any | tile)
+                | if self.extended_turns.iter().any(|&bits| bits != 0) {
+                    bit(TURNED)
+                } else {
+                    0
+                },
+        };
+        if marks.any == 0 {
+            return;
+        }
+        let tile_of = &self.tile_of;
+        let tiles = self.tiles;
+        let width = planes.width;
+        let height = planes.now.len() / width;
+        let jobs = bands.of(planes.now).enumerate().collect();
+        let of_bands = bands.run(jobs, |(band, pixels)| {
+            let first_row = Bands::first_row(band);
+            let mut reads = BandTiles::<Seen>::new(tiles, first_row, pixels.len() / width);
+            for (row, line) in (first_row..).zip(pixels.chunks_exact(width)) {
+                for (column, &map) in line.iter().enumerate() {
+                    if map.pairs == 0 {
+                        continue;
+                    }
+                    let tile_at = |distance| {
+                        step(
+                            column,
+                            row,
+                            DIRECTIONS[map.primary()].along(),
+                            distance,
+                            width,
+                            height,
+                        )
+                        .map(|(x, y)| tile_of.of(x, y))
+                    };
+                    let marked = endpoint_marks(map, marks, tile_at);
+                    let read = &mut reads.of_tile(tile_of.of(column, row)).read;
+                    read[TURNED] += u32::from(marked & bit(TURNED) != 0);
+                    read[AGREED] += u32::from(marked & bit(AGREED) != 0);
+                }
+            }
+            reads
+        });
+        for reads in of_bands {
+            reads.add_into(&mut self.seen, Seen::add);
+        }
     }
 
     /// Adds up, per tile, what the tile and its neighbours inside the frame saw at the newest
@@ -1745,6 +1780,27 @@ mod tests {
     }
 
     #[test]
+    fn current_frame_agreement_is_read_from_completed_window() {
+        let forward = shown(&[STILL, moved(1)], 14);
+        assert_eq!(forward.marked[4][AGREED], 2);
+        assert_eq!(forward.seen[4].moves[edge_move(ROWS, true, true)], 16);
+        assert_eq!(forward.seen[4].read[AGREED], 256);
+    }
+
+    #[test]
+    fn current_frame_reversal_is_read_without_a_duplicate_frame() {
+        let back = shown(&[STILL, moved(1), STILL], 14);
+        assert_eq!(back.marked[4][TURNED], 3);
+        assert_eq!(back.seen[4].moves[edge_move(ROWS, true, false)], 16);
+        assert_eq!(back.seen[4].read[TURNED], 256);
+        assert_eq!(classes(&back), vec![Class::Changing; 9]);
+        assert_eq!(
+            back.seen[4].read[AGREED], 0,
+            "the completed window cancels the two moves"
+        );
+    }
+
+    #[test]
     fn edges_that_move_one_way_agree_and_those_that_move_back_turn() {
         // Every edge moves forward by a pixel: the tile in the middle holds a rising and a
         // falling edge on each of its 16 rows.
@@ -1797,15 +1853,15 @@ mod tests {
     }
 
     #[test]
-    fn a_turn_is_read_while_the_frame_after_it_lies_in_the_window() {
+    fn a_turn_is_read_while_its_observation_lies_in_the_window() {
         let frames = |rest: usize| {
             let mut frames = vec![STILL, moved(1), STILL];
             frames.extend(vec![STILL; rest]);
             frames
         };
-        // The turn is at frame 3. With a window of 15 frames, frame 18 starts at frame 4.
-        assert_eq!(classes(&shown(&frames(15), 14)), vec![Class::Changing; 9]);
-        assert_eq!(classes(&shown(&frames(16), 14)), vec![Class::Stationary; 9]);
+        // The turn is at frame 3. Frame 17 still includes it; frame 18 starts at frame 4.
+        assert_eq!(classes(&shown(&frames(14), 14)), vec![Class::Changing; 9]);
+        assert_eq!(classes(&shown(&frames(15), 14)), vec![Class::Stationary; 9]);
     }
 
     #[test]

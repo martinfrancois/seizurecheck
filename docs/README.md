@@ -180,9 +180,10 @@ How regular patterns are measured, summed up in the [pattern model](architecture
 - [ADR 0167](adr/0167-a-tile-is-changing-when-the-edges-of-its-neighbourhood-turn.md): a tile
   is changing when the edges of its neighbourhood turn, and flows only with edges that agree,
   so slow oscillations, zooms and stripes that change width are changing, narrowed by ADR 0207,
-  ADR 0218, ADR 0220, ADR 0226 and ADR 0269
+  ADR 0218, ADR 0220, ADR 0226, ADR 0269 and ADR 0274
 - [ADR 0269](adr/0269-retain-observed-turns-only-while-their-support-corresponds.md): retain
-  observed turns only while their support corresponds, with a separate finite range lookback
+  observed turns only while their support corresponds, with a separate finite range lookback,
+  narrowed by ADR 0274
 - [ADR 0270](adr/0270-unbounded-retained-turns-extend-failures-into-still-patterns.md): unbounded
   retained turns extend changing failures into a stationary suffix
 - [ADR 0207](adr/0207-an-edge-lies-at-the-middle-between-its-two-stripes.md): an edge lies at
@@ -207,6 +208,7 @@ How regular patterns are measured, summed up in the [pattern model](architecture
 - [ADR 0239](adr/0239-follow-pulsing-stripes-two-samples.md): follow a pulse two samples along its stripe, narrowed by ADR 0244
 - [ADR 0244](adr/0244-count-single-sample-pulses.md): count single-sample pulses with agreeing neighbours
 - [ADR 0273](adr/0273-scan-retained-pattern-support-on-bands.md): scan retained pattern support on independent bands
+- [ADR 0274](adr/0274-read-motion-evidence-in-its-observation-frame.md): read completed motion evidence in its observation frame and date expiry from that observation
 - [ADR 0272](adr/0272-rotate-stripe-level-rows-before-reading.md): rotate stripe-level rows before reading the predecessor
 - [ADR 0245](adr/0245-follow-the-verified-dot-row-for-coherence.md): use the verified dot-row pitch for coherence
 - [ADR 0247](adr/0247-check-coherence-on-adjacent-diagonal-lines.md): check coherence on adjacent diagonal scan lines
