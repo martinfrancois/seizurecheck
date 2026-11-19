@@ -25,8 +25,11 @@ plain Cargo on the host uses its normal configuration.
 `ci/run` alone fetches the FFmpeg libraries as one of its checks. A single command such as
 `ci/run cargo build` does not, and in a new checkout it fails in the build script of the
 `ffmpeg-sys-next` crate with a missing header, `libavutil/avutil.h`. `ci/in-container.sh`, which
-runs every command `ci/run` is given, then prints the command that fetches them. It prints nothing
-when `ci/run` alone fails, since that fetches them in its own step.
+runs every command `ci/run` is given, offers fetch advice after a failed command when
+`FFMPEG_DIR` is nonempty and its `include/libavutil/avutil.h` file is absent. The advice applies
+only if the command failed because an FFmpeg header is missing; the absent file alone does not
+establish the cause. The wrapper preserves the command's output and exit code. It prints no
+advice when `ci/run` alone fails, since that fetches the libraries in its own step.
 
 `PSECHECK_BROADCASTS=/path/to/directory ci/run` also mounts the owner's copies of real
 broadcasts read-only, for the test that checks them; see
