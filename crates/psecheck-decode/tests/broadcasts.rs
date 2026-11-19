@@ -13,9 +13,11 @@ use std::env;
 use std::fmt::Write as _;
 use std::fs::{self, File};
 use std::io::{self, Read, Write};
+use std::num::NonZeroUsize;
 use std::path::{Path, PathBuf};
+use std::thread;
 
-use psecheck_core::analysis::{Analyzer, Verdict as CoreVerdict};
+use psecheck_core::analysis::{Analysis, Analyzer, Verdict as CoreVerdict};
 use psecheck_core::rule_set::{
     FlashKind, ISO_9241_391, ITU_R_BT1702_3, NHK_JBA_2020, OFCOM_ANNEX_1, RuleSet, TRACE_2024,
     WCAG_2_3_1,
@@ -154,29 +156,28 @@ fn check(entry: &Broadcast, directory: Option<&Path>) -> Outcome {
     analyse(entry, path, &expected)
 }
 
+/// Files run sequentially; cap their analysis at four workers to leave capacity for other tests.
+fn broadcast_threads(available: NonZeroUsize) -> NonZeroUsize {
+    available.min(NonZeroUsize::new(4).unwrap())
+}
+
+#[test]
+fn sequential_broadcasts_use_up_to_four_available_workers() {
+    for (available, expected) in [(1, 1), (2, 2), (4, 4), (24, 4)] {
+        assert_eq!(
+            broadcast_threads(NonZeroUsize::new(available).unwrap()).get(),
+            expected,
+        );
+    }
+}
+
 /// Decodes the file, analyses it and compares each verdict with the list.
 fn analyse(entry: &Broadcast, path: &Path, expected: &[(RuleSet, Verdict)]) -> Outcome {
-    let video = match VideoFile::open(path) {
-        Ok(video) => video,
-        Err(error) => return Outcome::Wrong(format!("can't decode {}: {error}", path.display())),
-    };
     let rule_sets: Vec<RuleSet> = expected.iter().map(|(rule_set, _)| *rule_set).collect();
-    let mut analyzer =
-        match Analyzer::new(&rule_sets, ViewingCondition::Default, video.info().format) {
-            Ok(analyzer) => analyzer,
-            Err(error) => return Outcome::Wrong(format!("can't analyse: {error}")),
-        };
-    for frame in video {
-        let pushed = frame
-            .map_err(|error| error.to_string())
-            .and_then(|frame| analyzer.push(&frame).map_err(|error| error.to_string()));
-        if let Err(error) = pushed {
-            return Outcome::Wrong(format!("can't analyse {}: {error}", path.display()));
-        }
-    }
-    let analysis = match analyzer.finish() {
+    let threads = broadcast_threads(thread::available_parallelism().unwrap_or(NonZeroUsize::MIN));
+    let analysis = match analyse_file(path, &rule_sets, threads) {
         Ok(analysis) => analysis,
-        Err(error) => return Outcome::Wrong(format!("can't analyse: {error}")),
+        Err(error) => return Outcome::Wrong(error),
     };
     let mut wrong = Vec::new();
     for ((rule_set, verdict), result) in expected.iter().zip(&analysis.results) {
@@ -206,6 +207,61 @@ fn analyse(entry: &Broadcast, path: &Path, expected: &[(RuleSet, Verdict)]) -> O
         Outcome::Checked
     } else {
         Outcome::Wrong(wrong.join("; "))
+    }
+}
+
+/// Analyses every decoded frame with the caller's worker budget.
+fn analyse_file(
+    path: &Path,
+    rule_sets: &[RuleSet],
+    threads: NonZeroUsize,
+) -> Result<Analysis, String> {
+    let video = VideoFile::open(path)
+        .map_err(|error| format!("can't decode {}: {error}", path.display()))?;
+    let mut analyzer = Analyzer::new(rule_sets, ViewingCondition::Default, video.info().format)
+        .and_then(|analyzer| analyzer.with_threads(threads))
+        .map_err(|error| format!("can't analyse: {error}"))?;
+    for frame in video {
+        frame
+            .map_err(|error| error.to_string())
+            .and_then(|frame| analyzer.push(&frame).map_err(|error| error.to_string()))
+            .map_err(|error| format!("can't analyse {}: {error}", path.display()))?;
+    }
+    analyzer
+        .finish()
+        .map_err(|error| format!("can't analyse: {error}"))
+}
+
+#[test]
+fn broadcast_workers_preserve_complete_public_fixture_analyses() {
+    let rule_sets = [
+        OFCOM_ANNEX_1,
+        ITU_R_BT1702_3,
+        ISO_9241_391,
+        WCAG_2_3_1,
+        TRACE_2024,
+        NHK_JBA_2020,
+    ];
+    // Exercise both a luminance failure and a passing file through the decoder.
+    for (name, verdict) in [
+        ("flashing-border.mkv", CoreVerdict::Fail),
+        (STAND_IN, CoreVerdict::Pass),
+    ] {
+        let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/fixtures/media")
+            .join(name);
+        let serial = analyse_file(&path, &rule_sets, NonZeroUsize::MIN).unwrap();
+        assert_eq!(serial.results[0].verdict, verdict, "{name}: Ofcom");
+        let parallel = analyse_file(
+            &path,
+            &rule_sets,
+            broadcast_threads(NonZeroUsize::new(4).unwrap()),
+        )
+        .unwrap();
+        assert_eq!(
+            serial, parallel,
+            "{name}: complete analysis at one and four workers"
+        );
     }
 }
 

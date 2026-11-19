@@ -973,7 +973,14 @@ impl Source {
 
     /// A failed call, in the words of the log when it has some.
     fn failed(&self, error: ffmpeg::Error) -> Fault {
-        self.fault(what_failed(&self.sink, error))
+        let message = what_failed(&self.sink, error);
+        // An unimplemented decoding operation does not make a legal stream damaged.
+        // Keep the typed distinction even when FFmpeg supplies a more specific log.
+        if error == ffmpeg::Error::PatchWelcome {
+            self.not_read(message)
+        } else {
+            self.fault(message)
+        }
     }
 
     /// Decodes the next picture in presentation order. `None` is the end of the file.

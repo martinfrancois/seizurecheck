@@ -46,35 +46,26 @@ fn a_layout_outside_the_set_is_refused_by_name() {
             "the container marks the video with the code VCR2, and FFmpeg decodes video with \
              that mark in another way than the standards say",
         ),
-        (
-            "unproven-start-code-in-the-data-of-a-slice.m2v",
-            "FFmpeg did not find the start codes psecheck read in a packet. It read one as the \
-             data of a slice, where the standards allow none, and so decodes another picture \
-             than a decoder that follows them",
-        ),
     ] {
         assert_eq!(not_read(name), expected, "{name}");
     }
 }
 
 #[test]
-fn a_start_code_ffmpeg_reads_as_data_is_refused_at_its_packet() {
-    // The first of the fixture's two pictures holds the start code. The refusal names its
-    // packet, at the start of the file, and comes before a frame.
+fn a_zero_coefficient_escape_is_damaged_at_its_packet() {
+    // The forbidden zero escape forms an embedded start code in the first picture.
+    // Coefficient validation rejects it before the start-code comparison, without a frame.
     let (decoded, error) = error_of("unproven-start-code-in-the-data-of-a-slice.m2v");
     assert_eq!(decoded, 0);
-    assert!(
-        matches!(
-            error,
-            DecodeError::NotRead {
-                position: Position {
-                    frame: 0,
-                    byte: Some(0),
-                },
-                ..
-            }
-        ),
-        "{error:?}"
+    assert_eq!(
+        error,
+        DecodeError::Damaged {
+            position: Position {
+                frame: 0,
+                byte: Some(0),
+            },
+            message: "Invalid data found when processing input".to_owned(),
+        }
     );
 }
 

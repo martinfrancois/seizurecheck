@@ -574,6 +574,40 @@ fn a_file_damaged_in_its_last_frame_gets_no_verdict() {
 }
 
 #[test]
+fn invalid_motion_codes_get_no_verdict_or_fresh_report() {
+    let directory = scratch("invalid_motion_codes_get_no_verdict_or_fresh_report");
+    for name in [
+        "damaged-invalid-motion-code.m1v",
+        "damaged-invalid-motion-code.m2v",
+    ] {
+        let json = directory.join(format!("{name}.json"));
+        let html = directory.join(format!("{name}.html"));
+        let output = psecheck([
+            "--standard".as_ref(),
+            "wcag-2-3-1".as_ref(),
+            "--json".as_ref(),
+            json.as_os_str(),
+            "--html".as_ref(),
+            html.as_os_str(),
+            fixture(name).as_os_str(),
+        ]);
+        assert_no_verdict(&output);
+        assert!(
+            stderr(&output).contains("the file is damaged"),
+            "{}",
+            stderr(&output)
+        );
+        assert!(
+            stderr(&output).contains("Invalid data found when processing input"),
+            "{}",
+            stderr(&output)
+        );
+        assert!(!json.exists(), "{name} wrote a JSON report");
+        assert!(!html.exists(), "{name} wrote an HTML report");
+    }
+}
+
+#[test]
 fn a_frame_time_that_steps_back_with_no_other_time_gets_no_verdict() {
     let output = psecheck([fixture("times-step-back-at-a-join.mkv").as_os_str()]);
 
@@ -1054,4 +1088,75 @@ fn ycgco_without_primaries_gets_no_verdict() {
     let output = psecheck([fixture("ffv1-ycgco-no-primaries.mkv").as_os_str()]);
     assert_no_verdict(&output);
     assert!(stderr(&output).contains("unsupported primaries not stated for the YCgCo matrix"));
+}
+
+#[test]
+fn zero_macroblock_quantisers_get_no_verdict_or_report() {
+    let directory = scratch("zero_macroblock_quantisers_get_no_verdict_or_report");
+    for name in [
+        "damaged-zero-quantiser-intra.m2v",
+        "damaged-zero-quantiser-zero-mv.m2v",
+        "damaged-zero-quantiser-motion.m2v",
+    ] {
+        let json = directory.join(format!("{name}.json"));
+        let html = directory.join(format!("{name}.html"));
+        let output = psecheck([
+            "--standard".as_ref(),
+            "wcag-2-3-1".as_ref(),
+            "--json".as_ref(),
+            json.as_os_str(),
+            "--html".as_ref(),
+            html.as_os_str(),
+            fixture(name).as_os_str(),
+        ]);
+        assert_no_verdict(&output);
+        assert!(
+            stderr(&output).contains("the file is damaged"),
+            "{}",
+            stderr(&output)
+        );
+        assert!(!json.exists(), "{name} wrote a JSON report");
+        assert!(!html.exists(), "{name} wrote an HTML report");
+    }
+}
+
+#[test]
+fn coefficient_refusals_get_no_verdict_or_report_with_the_right_kind() {
+    let directory = scratch("coefficient_refusals_get_no_verdict_or_report_with_the_right_kind");
+    for (name, damaged) in [
+        ("not-read-coefficient-saturation.m2v", false),
+        ("not-read-idct-arithmetic.m2v", false),
+        ("damaged-coefficient-escape.m2v", true),
+    ] {
+        let json = directory.join(format!("{name}.json"));
+        let html = directory.join(format!("{name}.html"));
+        let output = psecheck([
+            "--json".as_ref(),
+            json.as_os_str(),
+            "--html".as_ref(),
+            html.as_os_str(),
+            fixture(name).as_os_str(),
+        ]);
+        assert_no_verdict(&output);
+        assert_eq!(
+            stderr(&output).contains("the file is damaged"),
+            damaged,
+            "{}",
+            stderr(&output)
+        );
+        if !damaged {
+            assert!(
+                stderr(&output).contains("psecheck does not read"),
+                "{}",
+                stderr(&output)
+            );
+            assert!(
+                stderr(&output).contains("Not yet implemented in FFmpeg, patches welcome"),
+                "{}",
+                stderr(&output)
+            );
+        }
+        assert!(!json.exists(), "{name} wrote a JSON report");
+        assert!(!html.exists(), "{name} wrote an HTML report");
+    }
 }

@@ -244,6 +244,31 @@ decision.
 pictures](https://github.com/martinfrancois/psecheck/issues/166) has the measurement and the
 ways to close it.
 
+The [helper at 4dbdfb0](https://github.com/martinfrancois/ffmpeg-decode-static/commit/4dbdfb0ad84c0266583d39d8234d3522a1f5855d)
+for issues 166 and 145 changes the decoder boundary, not the stuffing proof. Its
+motion patch checks all ten `mpeg_decode_motion` callers. Its coefficient patch
+refuses unsupported inverse-quantisation and simple-IDCT arithmetic without
+calling a legal stream damaged. Invalid motion codes and forbidden coefficient
+escapes remain damage. The third patch rejects zero macroblock quantiser updates
+in the intra, implicit-zero-motion and explicit-motion branches under `explode`.
+Nonzero values, non-strict decoding and VCR2 retain their existing policy.
+
+The 35 direct motion checks are now maintained in the helper, covering field,
+16x8, dual-prime and concealment paths as well as frame prediction. Complete
+motion streams cover frame-coded MPEG-1/2 B pictures. The quantiser correction has
+36 packet/frame checks and 48 direct policy cases; consumer API and CLI tests
+cover all three MPEG-2 branches with nonzero controls. Direct tests do not establish
+complete-stream coverage of every mode. The forbidden zero coefficient escape in
+the embedded-start-code fixture is now rejected before the start-code comparison;
+that comparison remains for other mismatches.
+
+The consumer now pins the verified release containing these patches through
+`crates/psecheck-decode/ffmpeg-pin.toml`. Neither the patches nor these regressions
+establish complete macroblock conformance or close issue 166. The [macroblock inventory](../research/mpeg-macroblock-checks.md)
+separates the historical audit at 33c4bb04, the corrected quantiser branches,
+ignored syntax and context restrictions still awaiting evidence. The stuffing
+proof still cannot identify a macroblock's end independently of FFmpeg.
+
 FFmpeg does not look at the bits after the last macroblock at all in three cases
 (`mpeg_decode_slice`): an I picture with the shape of D-10 (4:2:2, intra DC precision 10 bits,
 the non-linear quantiser scale, level 5 of profile 0), a picture whose next whole bytes are

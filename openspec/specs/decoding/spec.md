@@ -1169,10 +1169,10 @@ packet's place in the file when the container gives one. Why:
 
 ### Requirement: A refusal says whether the file is damaged or its layout is not read
 
-For an MPEG-1 or MPEG-2 video stream outside the set, the decoder's error SHALL say that psecheck
-does not read the layout of the video and what the stream has. It SHALL say that the file is
-damaged only for a sequence error code, an element that ends before its last field, a picture
-with a part that no slice codes, and what FFmpeg reports. Why:
+For MPEG-1/2 outside the supported set, the error SHALL name the layout not read. It SHALL
+report damage for a sequence error code, an incomplete element, missing coded picture area,
+or a decoding error other than typed unsupported decoding. Typed unsupported decoding SHALL
+be not read, not damage. Why:
 `docs/adr/0186-mpeg-video-gets-a-verdict-only-inside-a-set-psecheck-reads-itself.md`.
 
 #### Scenario: A layout that is not read
@@ -2463,3 +2463,51 @@ be distinguished from a positive decoder duration. Unproved facts SHALL remain u
 - **THEN** it converts the declaration exactly into resolved timestamp ticks
 - **AND** the last picture retains that independent duration
 - **AND** missing declarations or a nonintegral conversion remain unknown
+
+### Requirement: A typed unsupported decoding operation is not file damage
+
+When FFmpeg returns `AVERROR_PATCHWELCOME` while decoding, psecheck SHALL return the existing
+`NotRead` error with the decoding position. It SHALL retain the diagnostic logged for that
+file, or the error-code text if there is no diagnostic. Classification SHALL use the typed
+return value, not the diagnostic's wording. `AVERROR_INVALIDDATA` SHALL retain its damaged-file
+classification. Why: `docs/adr/0255-typed-unsupported-decoding-is-not-damage.md`.
+
+#### Scenario: Legal coefficients beyond the selected decoder's arithmetic
+
+- **WHEN** the decoder returns `AVERROR_PATCHWELCOME` for legal MPEG coefficients requiring
+  unsupported saturation or IDCT arithmetic
+- **THEN** the public API returns `NotRead`, not `Damaged`
+- **AND** the command exits with code 2, gives no verdict and writes neither JSON nor HTML
+- **AND** the diagnostic is preserved without describing the file as damaged
+
+#### Scenario: A malformed coefficient escape
+
+- **WHEN** an MPEG coefficient escape has the forbidden encoded level zero and decoding
+  returns `AVERROR_INVALIDDATA`
+- **THEN** the public API returns `Damaged` and the command gives no verdict or report
+
+#### Scenario: A supported boundary coefficient
+
+- **WHEN** a legal MPEG-2 escape reconstructs to coefficient 2047 with supported IDCT arithmetic
+- **THEN** decoding yields every frame and preserves the pinned decoded samples
+
+### Requirement: Zero MPEG-2 macroblock quantiser updates are damage
+
+The decoder SHALL end with a Damaged error when an MPEG-2 macroblock updates its
+quantiser scale code to zero. This applies to intra macroblocks, P macroblocks
+with implicit zero motion and P macroblocks with explicit motion. H.262, February
+2000, sections 6.2.5, 6.3.16, 6.3.17 and 7.4.2.2, Table 7-6, define the update
+and forbid zero. The command SHALL return exit 2 without a verdict or a fresh
+JSON or HTML report.
+
+#### Scenario: Each macroblock quantiser-update branch receives zero
+
+- **WHEN** the first macroblock of a tiny MPEG-2 picture updates the code to zero
+  in any of the three branches
+- **THEN** the public decoder ends with Damaged
+- **AND** the command gives no verdict or fresh report
+
+#### Scenario: Nonzero controls remain readable
+
+- **WHEN** the otherwise identical three-picture streams use quantiser code 2
+- **THEN** all three frames decode with the pinned samples

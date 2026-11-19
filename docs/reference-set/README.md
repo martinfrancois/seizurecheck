@@ -107,6 +107,12 @@ the directory the variable `PSECHECK_BROADCASTS` names, and prints one line per 
 or "skipped" with the reason. Without the variable every entry is skipped, which is the normal
 case on every machine but the owner's.
 
+Files run sequentially. Each analysis uses up to four workers, capped by the available CPU count,
+with one worker if that count cannot be read. This bounds the catalog's CPU budget when other
+tests run alongside it. It does not shorten the files or change the digest, verdict or failure-kind
+checks. Public decoder fixtures check complete analysis equality at one and four workers; those
+small fixtures do not establish the speedup on whole broadcasts.
+
 To add a broadcast:
 
 1. Put the file in the directory, named after its `id` with any extension, for example

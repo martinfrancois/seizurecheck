@@ -120,10 +120,11 @@ fn damage_around_a_sequence_end_code_is_refused() {
         ("damaged-sequence-end-code-in-a-slice.m1v", "ac-tex damaged"),
         ("damaged-sequence-end-code-in-a-slice.m2v", "ac-tex damaged"),
         // With the code left out, the slice ends before the picture does, and FFmpeg reads
-        // zeros where its data should go on.
+        // zeros where its data should go on. MPEG-1 stops at the invalid motion code before
+        // reaching the coded block pattern.
         (
             "damaged-cut-in-the-last-slice-before-a-sequence-end-code.m1v",
-            "invalid cbp",
+            "Invalid data found when processing input",
         ),
         (
             "damaged-cut-in-the-last-slice-before-a-sequence-end-code.m2v",

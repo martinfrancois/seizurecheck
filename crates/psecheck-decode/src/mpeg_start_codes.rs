@@ -1,12 +1,13 @@
 //! Checks that FFmpeg's MPEG-1 and MPEG-2 video decoder found every start code psecheck read.
 //!
 //! psecheck takes every `00 00 01` on a byte boundary for a start code, as the standards do: no
-//! other part of a stream may hold those bytes. FFmpeg looks for the next start code only after
+//! other part of a stream may hold those bytes. Unpatched FFmpeg looks for the next start code only after
 //! the bytes its slice decoder used, and that decoder reads through what the standards forbid,
 //! such as a coefficient escape with the level 0, whose zero bits can form a start code. A
 //! stream can so hold a start code that psecheck reads as the start of a slice and FFmpeg as
 //! coefficients. FFmpeg then shows another picture than a decoder that follows the standards,
-//! and it reports no error.
+//! and it reports no error. Strict coefficient validation rejects that zero-escape example
+//! before this comparison; the comparison remains for other start-code mismatches.
 //!
 //! With `startcode` in its `debug` option, FFmpeg logs every start code it finds in a packet
 //! (`decode_chunks` in `libavcodec/mpeg12dec.c`). psecheck compares them with the ones it read

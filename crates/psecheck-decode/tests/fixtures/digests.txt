@@ -79,6 +79,7 @@ refused  damaged-bit-in-the-stuffing-after-the-last-slice.m1v
 refused  damaged-bit-late-in-the-stuffing-after-the-last-slice.m1v
 refused  damaged-bits-after-the-last-slice.m1v
 refused  damaged-block-header.mkv
+refused  damaged-coefficient-escape.m2v
 refused  damaged-cut-at-a-frame-boundary.asf
 refused  damaged-cut-at-a-frame-boundary.avi
 refused  damaged-cut-at-a-frame-boundary.flv
@@ -104,6 +105,8 @@ refused  damaged-fragmented-large-moov.mp4
 refused  damaged-fragmented-large-mvex.mp4
 refused  damaged-fragmented-small-mdat.mp4
 refused  damaged-frame-length.mp4
+refused  damaged-invalid-motion-code.m1v
+refused  damaged-invalid-motion-code.m2v
 refused  damaged-last-row-missing-before-a-sequence-end-code.m2v
 refused  damaged-last-slice-missing.m1v
 refused  damaged-lost-packet.ts
@@ -121,6 +124,9 @@ refused  damaged-truncated-before-last-frame.mp4
 refused  damaged-truncated-in-first-frame.mp4
 refused  damaged-truncated-in-last-frame.mp4
 refused  damaged-truncated.mkv
+refused  damaged-zero-quantiser-intra.m2v
+refused  damaged-zero-quantiser-motion.m2v
+refused  damaged-zero-quantiser-zero-mv.m2v
 refused  damaged-zeros-and-a-matching-time-code-before-a-b-picture.m1v
 refused  damaged-zeros-for-a-picture-in-the-middle-of-a-group.m1v
 refused  damaged-zeros-for-a-picture-in-the-middle-of-a-group.m2v
@@ -228,6 +234,7 @@ e623814130b048007c4ebb906feef04ace4299796abd7f2a1fa9b13a6be1be47  mpeg1.m1v
 7a2204c74b846b9cda1dde91e642be1a12be845532b6e982c2485891092bb903  mpeg2-at-24000-over-1001.m2v
 b24adfd13548e8bbf8d8fee18e84ebd286f6636eadc2f5a311d50b0e23eef418  mpeg2-b-picture-first-in-a-group-marked-closed.m2v
 4ea502bc0f5804fb07531b4d4d78c2c410b9169bae8c8df0d049886a43647de8  mpeg2-b-pictures.m2v
+6a58f9f2c5ff065f6381f6cd29fcbf90f315eafa0186e44f9b5d8f2676724a86  mpeg2-coefficient-boundary.m2v
 d469717d9689858cbf75fa1c5ead4f8c5425347b236b6dda1ecfb40f5a39e988  mpeg2-constant-bit-rate.m2v
 5ce3f09f92242af36ed87e675bdbc67dca233fcd0f4738f548cc51ac0d2a9da7  mpeg2-ending-with-a-sequence-end-code.m2v
 8fa35b2535ab41423c7be5f7d3878b0182486a80b30656d0fe1adec4ba3ecdbb  mpeg2-field-patch-b-pictures.ts
@@ -243,6 +250,9 @@ edf170a54ac55ee16920bdf1016b817b0d4ef58ec7fd6de53665ceb0e301ce88  mpeg2-interlac
 ae22b2654225bb58435d837fffbdd976aaf3bdbec26d2aef342f2ec659c0c007  mpeg2-long.mxf
 refused  mpeg2-primaries-number-200.m2v
 eb613f79ff91f4defb229fc8c868d81bc9103f732a456e85b4ca30bc4eb4ca55  mpeg2-program-stream.mpg
+200b3113e99c70fb520d1d257250297f50fa9d693a8bd274deb263bacebee7f3  mpeg2-quantiser-intra.m2v
+51b6f9584dee0b160876a528820f654492c13b5e6fbba4692b8bc2d505830d3f  mpeg2-quantiser-motion.m2v
+51b6f9584dee0b160876a528820f654492c13b5e6fbba4692b8bc2d505830d3f  mpeg2-quantiser-zero-mv.m2v
 79c72a775cef4bdfafa98edf60dcb1b165bfc70f4fdfb2a9be5cb8c24ca708aa  mpeg2-starting-with-an-open-group.m2v
 f819d870faddca813d0e29e8a14522c9d64cb7b87132d7f43b2b429072996b59  mpeg2-without-b-pictures.m2v
 5ce3f09f92242af36ed87e675bdbc67dca233fcd0f4738f548cc51ac0d2a9da7  mpeg2-zero-bytes-before-the-first-group-header.m2v
@@ -256,6 +266,8 @@ a1b85fbe810b4f3f7f2fbac2f1f3a37873457d1d083f0c9b466d38cc7f0a878b  mpeg2.mxf
 3b83470b5510a2c54de0b731d39cfc5b2f2afea39785ce616411d6875a1fa2c4  mpeg4-bare.m4v
 6417c331fcad1b3da2c8ffd902da49f0d054e55e2dde4c68288ee7e74a0c7109  mpeg4-bframes.avi
 a1b85fbe810b4f3f7f2fbac2f1f3a37873457d1d083f0c9b466d38cc7f0a878b  mxf-unstated-footer.mxf
+refused  not-read-coefficient-saturation.m2v
+refused  not-read-idct-arithmetic.m2v
 refused  pixel-format-changes.h264
 refused  pixel-format-changes.m2v
 refused  playlist.ffconcat

@@ -583,3 +583,6 @@ and records, testing, Rust style, dependencies, writing, local CI, and what must
 
 - [ADR 0248](adr/0248-whole-video-counts-require-the-rules-area.md): whole-video counts require
   the rule's area and disclose saturated history
+
+- [ADR 0255](adr/0255-typed-unsupported-decoding-is-not-damage.md): preserve typed unsupported
+  decoding as not read, separate from damage

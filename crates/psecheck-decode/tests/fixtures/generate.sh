@@ -1583,8 +1583,8 @@ ff -i "$mpeg2" -c copy -tag:v VCR2 -map_metadata -1 -fflags +bitexact \
 # which M2 7.2.2.3 forbids, and then a second escape. The zero bits of the first and the 1 that
 # starts the second are the bytes 00 00 01, and the byte 01 after them makes a slice start code.
 # Read as a slice header, the bits that follow give the quantiser scale 2 and the second
-# macroblock of the row. FFmpeg reads all of it as coefficients of the first slice and decodes
-# both macroblocks from there.
+# macroblock of the row. Unpatched FFmpeg reads all of it as coefficients of the first slice
+# and decodes both macroblocks. Strict coefficient checks instead reject the zero escape.
 # In bits: the quantiser scale code 00010 and extra_bit_slice 0; the address increment 1, the
 # macroblock type 1 (intra), the DC size 110 and difference 1000, the DC size 110 of the block
 # after; the escape 000001 with run 000000 and level 000000000000; the escape 000001 with run
@@ -2470,6 +2470,71 @@ for flv_writer in flvmux ffmpeg; do
       conv=notrunc 2>/dev/null
     offset=$((offset + flv_count))
   done
+done
+
+# --- Invalid MPEG motion codes ---------------------------------------------------------------
+# Zero the last byte of the first slice of the first B picture. The third start of slice 2
+# follows it in both canonical nine-picture streams. This changes motion data, not stuffing:
+# FFmpeg 9.0.2 without the motion-code patch accepts it without reporting an error.
+for source in "$mpeg1" "$mpeg2"; do
+  slice=$(offsets_of "$source" '00 00 01 02' | sed -n '3p')
+  extension=${source##*.}
+  byte=$(od -An -tu1 -j"$((slice - 1))" -N1 "$source" | tr -d ' ')
+  case "$extension:$byte" in
+    m1v:248|m2v:128) ;;
+    *) log "unexpected MPEG motion-code source byte: $extension:$byte"; exit 1 ;;
+  esac
+  zeroed "$source" "damaged-invalid-motion-code.$extension" "$((slice - 1))" 1
+done
+
+# --- Typed MPEG coefficient refusals --------------------------------------------------------
+# Replace only the first slice of the canonical 64x32 MPEG-2 stream. Each replacement
+# holds four intra macroblocks. The first luma block has DC difference +8, then the
+# escape run/level pairs below; every other block has zero DC difference and EOB.
+# The slice uses linear quantization and the default intra matrix already in the stream.
+# scale code 2, run 5/level 2047: inverse quantization needs saturation (11258).
+# scale code 2, run 0/level 511 and run 3/level 430: coefficients fit, simple IDCT does not.
+# scale code 2, run 0/level 0: a forbidden escape, not a supported zero run.
+# scale code 1, run 4/level 862: reconstructs the supported upper endpoint 2047.
+first_slice=$(offsets_of "$mpeg2" '00 00 01 01' | head -n1)
+second_slice=$(offsets_of "$mpeg2" '00 00 01 02' | head -n1)
+for variant in not-read-coefficient-saturation not-read-idct-arithmetic \
+  damaged-coefficient-escape mpeg2-coefficient-boundary; do
+  case "$variant" in
+    not-read-coefficient-saturation) slice='\000\000\001\001\023\320\010\257\377\112\122\042\345\051\110\213\224\245\042\056\122\224\210\200' ;;
+    not-read-idct-arithmetic) slice='\000\000\001\001\023\320\010\003\376\010\143\135\112\122\042\345\051\110\213\224\245\042\056\122\224\210\200' ;;
+    damaged-coefficient-escape) slice='\000\000\001\001\023\320\010\000\001\112\122\042\345\051\110\213\224\245\042\056\122\224\210\200' ;;
+    mpeg2-coefficient-boundary) slice='\000\000\001\001\013\320\010\206\275\112\122\042\345\051\110\213\224\245\042\056\122\224\210\200' ;;
+  esac
+  log "$variant.m2v"
+  {
+    head -c "$first_slice" "$mpeg2"
+    printf '%b' "$slice"
+    tail -c "+$((second_slice + 1))" "$mpeg2"
+  } >"$media/$variant.m2v"
+done
+
+# --- MPEG macroblock quantiser updates -----------------------------------------------------
+# Literal 32x16, 25 fps MPEG-2 streams: three pictures, one slice per picture.
+# Slice scale code stays 2. The first macroblock updates it to 2 in each control.
+# Intra MB type 01, implicit-zero-motion P type 00001, explicit-motion P type 00010.
+# The P pictures use CBP 32 and vectors (0,0). The first coded block has escape
+# run 0/level 16; intra DC difference +8. See README.md for the bit positions.
+# The damaged twins change only each five-bit macroblock update from 00010 to 00000.
+printf '%b' '\000\000\001\263\002\000\020\023\377\377\340\030\000\000\001\265\024\212\000\001\000\000\000\000\001\000\000\017\377\370\000\000\001\265\201\021\023\101\200\000\000\001\001\022\213\100\040\000\205\051\110\213\224\245\042\040\000\000\001\000\000\117\377\370\000\000\001\265\201\021\023\101\200\000\000\001\001\022\213\100\040\000\205\051\110\213\224\245\042\040\000\000\001\000\000\217\377\370\000\000\001\265\201\021\023\101\200\000\000\001\001\022\213\100\040\000\205\051\110\213\224\245\042\040\000\000\001\267' >"$media/mpeg2-quantiser-intra.m2v"
+cp "$media/mpeg2-quantiser-intra.m2v" "$media/damaged-zero-quantiser-intra.m2v"
+for offset in 44 78 112; do
+  printf '\203' | dd of="$media/damaged-zero-quantiser-intra.m2v" bs=1 seek="$offset" conv=notrunc 2>/dev/null
+done
+printf '%b' '\000\000\001\263\002\000\020\023\377\377\340\030\000\000\001\265\024\212\000\001\000\000\000\000\001\000\000\017\377\370\000\000\001\265\201\021\023\101\200\000\000\001\001\023\320\010\000\041\112\122\042\345\051\110\210\000\000\001\000\000\127\377\373\200\000\000\001\265\201\021\023\101\200\000\000\001\001\022\021\120\040\000\205\070\000\000\001\000\000\227\377\373\200\000\000\001\265\201\021\023\101\200\000\000\001\001\022\021\120\040\000\205\070\000\000\001\267' >"$media/mpeg2-quantiser-zero-mv.m2v"
+cp "$media/mpeg2-quantiser-zero-mv.m2v" "$media/damaged-zero-quantiser-zero-mv.m2v"
+for offset in 78 107; do
+  printf '\020' | dd of="$media/damaged-zero-quantiser-zero-mv.m2v" bs=1 seek="$offset" conv=notrunc 2>/dev/null
+done
+printf '%b' '\000\000\001\263\002\000\020\023\377\377\340\030\000\000\001\265\024\212\000\001\000\000\000\000\001\000\000\017\377\370\000\000\001\265\201\021\023\101\200\000\000\001\001\023\320\010\000\041\112\122\042\345\051\110\210\000\000\001\000\000\127\377\373\200\000\000\001\265\201\021\023\101\200\000\000\001\001\022\041\164\010\000\041\116\000\000\001\000\000\227\377\373\200\000\000\001\265\201\021\023\101\200\000\000\001\001\022\041\164\010\000\041\116\000\000\001\267' >"$media/mpeg2-quantiser-motion.m2v"
+cp "$media/mpeg2-quantiser-motion.m2v" "$media/damaged-zero-quantiser-motion.m2v"
+for offset in 78 107; do
+  printf '\040' | dd of="$media/damaged-zero-quantiser-motion.m2v" bs=1 seek="$offset" conv=notrunc 2>/dev/null
 done
 
 rm -r "$scratch"

@@ -226,7 +226,9 @@ It works in three steps:
    top field. `unproven-codec-tag-vcr2.avi` is `mpeg2.m2v` in an AVI file under the code `VCR2`,
    for which FFmpeg swaps the chroma planes. `unproven-start-code-in-the-data-of-a-slice.m2v`
    is two pictures, and the slice of the first is written by hand: a coefficient escape with
-   the level 0 forms a slice start code that FFmpeg reads as coefficients. The four `mpeg2-`
+   the level 0 forms a slice start code that unpatched FFmpeg reads as coefficients.
+   Strict coefficient validation now refuses the zero escape as damage before the start-code
+   comparison. The fixture keeps its original name and bytes. The four `mpeg2-`
    files of the section decode.
    `mpeg2-zero-bytes-before-the-first-start-code.m2v` and
    `mpeg2-zero-bytes-before-the-first-group-header.m2v` pin the digest of `mpeg2.m2v`. The
@@ -356,6 +358,26 @@ R'G'B' 217, 0, 18 and their neutral sample to 63, 63, 63.
 Their alternating byte steps cannot be read through the constant-step descriptor, so this
 packing keeps its refusal while planar 4:1:1 becomes readable.
 
+## Invalid MPEG motion codes
+
+`damaged-invalid-motion-code.m1v` and `damaged-invalid-motion-code.m2v` come from the
+existing nine-picture `mpeg1.m1v` and `mpeg2.m2v` controls. The generator finds the
+third start of slice 2 and zeros the preceding byte, the last byte of slice 1 in
+the first B picture. It checks the original byte before changing it. The changes
+are byte 543 from 248 to 0 and byte 599 from 128 to 0 respectively; lengths,
+headers and all other bytes stay unchanged.
+
+The all-zero motion VLC is invalid. Unpatched FFmpeg 9.0.2 accepts both files,
+while the motion-code correction returns invalid data. The public decoder tests
+require damage rather than a successful decode, and the command test requires
+exit code 2, empty standard output and no fresh JSON or HTML report. The existing
+control fixtures retain their decoded-frame digests.
+
+These fixtures cover frame-coded MPEG-1/2 B pictures, the motion-code subset of
+[issue 166](https://github.com/martinfrancois/psecheck/issues/166). They do not test
+every field, 16x8, dual-prime or concealment-vector path, or complete the issue's
+inventory of other unchecked macroblock values.
+
 ## What the tests do with them
 
 - The lossless files are compared sample for sample with the frames `psecheck-testgen` and the
@@ -415,3 +437,59 @@ presentation refuses the missing timestamp instead of accepting a synthesized on
 These MPEG-2 fixtures have neutral chroma. They establish packet association, timing and the
 field-flash discriminator; the core's literal non-neutral chroma test checks same-field chroma
 row selection independently.
+
+## MPEG coefficient error categories
+
+Four fixtures replace the first slice of the canonical `mpeg2.m2v`, retaining all headers
+and the remaining slices and pictures. The replacement holds four intra macroblocks with
+the default matrix, linear quantization and a first luma DC difference of +8. All other
+blocks have zero DC difference and end-of-block. `generate.sh` stores the short slice
+payloads as octal bytes; it does not parse macroblocks or copy external media.
+
+| Fixture | First block's AC escape pairs | Quantizer code | Expected result |
+| --- | --- | --- | --- |
+| `not-read-coefficient-saturation.m2v` | run 5, level 2047 | 2 | Not read: reconstruction needs saturation of 11258 |
+| `not-read-idct-arithmetic.m2v` | run 0, level 511; run 3, level 430 | 2 | Not read: in-range coefficients exceed the selected IDCT's arithmetic |
+| `damaged-coefficient-escape.m2v` | run 0, level 0 | 2 | Damaged: the escape representation forbids zero |
+| `mpeg2-coefficient-boundary.m2v` | run 4, level 862 | 1 | Nine decoded frames: coefficient 2047 is supported |
+
+Encoded zero is distinct from legal zero coefficients represented by runs or end-of-block.
+The not-read cases require the helper's typed `AVERROR_PATCHWELCOME`; malformed escapes
+return `AVERROR_INVALIDDATA`. The public API and command tests preserve that distinction.
+
+## MPEG macroblock quantiser updates
+
+The six `*-quantiser-{intra,zero-mv,motion}.m2v` fixtures are deterministic literal
+streams written by `generate.sh`, under this repository's licence. They contain
+three 32x16 MPEG-2 pictures at 25 fps, one slice per picture, with linear
+quantisation, default matrices and the normal scan. They cover the three
+macroblock quantiser-update branches in FFmpeg's `mpeg_decode_mb`, separately
+from the slice quantiser check. [Issue 166](https://github.com/martinfrancois/psecheck/issues/166)
+tracks this macroblock validation gap.
+
+The slice quantiser code stays 2. In each control the first macroblock updates it
+to 2; its damaged twin changes only that five-bit update from `00010` to `00000`.
+Offsets are zero-based; bit positions count from the most significant bit.
+
+| Branch | Macroblock type and pictures | Update starts | Control byte -> damaged byte |
+| --- | --- | --- | --- |
+| intra | `01`, quantiser plus intra, in three I pictures | byte 44, 78, 112, bit 1 | `8b` -> `83` |
+| zero-mv | `00001`, quantiser plus pattern with implicit zero motion, in two P pictures after an I picture | byte 78, 107, bit 4 | `11` -> `10` |
+| motion | `00010`, quantiser plus forward motion plus pattern, in two P pictures after an I picture | byte 78, 107, bit 4 | `21` -> `20` |
+
+The first intra DC difference is +8. The first coded block has an escape with run
+0 and level 16, followed by end-of-block. Each P macroblock codes only the first
+luma block, CBP 32, and explicit motion components are zero. The second macroblock
+is intact. P picture headers carry the fixed MPEG-2 forward range code 7; the
+picture coding extension supplies the actual range code 1.
+
+The controls decode three frames. The zero-update twins must be `Damaged` through
+the public decoder and must give exit 2 without a verdict, JSON or HTML report.
+The decoder before the zero-update helper correction accepts all three twins
+without a diagnostic. These fixtures cover that correction only; they do not
+establish that issue 166's other macroblock constraints have been checked.
+
+H.262, February 2000, sections 6.2.5, 6.3.16 and 6.3.17 define the macroblock
+update; section 7.4.2.2 and Table 7-6 mark zero forbidden. The controls' code 2
+is permitted. The refusal requirement follows those clauses, not an assumption
+that every value rejected at slice level must also be rejected in a macroblock.

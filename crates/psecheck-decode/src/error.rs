@@ -193,8 +193,8 @@ pub enum DecodeError {
         /// What FFmpeg reported.
         message: String,
     },
-    /// The video is written in a layout this crate does not read, so nothing shows that FFmpeg
-    /// decodes it to the pictures another decoder shows. The file need not be damaged.
+    /// The video's layout or reconstruction arithmetic is not supported by this crate, so
+    /// nothing shows that FFmpeg decodes the pictures correctly. The file need not be damaged.
     NotRead {
         /// Where reading stopped.
         position: Position,
