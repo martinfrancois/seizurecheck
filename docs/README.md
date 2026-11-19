@@ -454,7 +454,9 @@ Evidence and publication:
 - [ADR 0155](adr/0155-the-real-footage-check-reads-time-ranges-side-by-side.md): the real-footage
   check reads time ranges of the long files, several files side by side, narrowed by ADR 0157
 - [ADR 0229](adr/0229-the-real-footage-check-starts-the-longest-runs-first.md): the real-footage
-  check starts the files it checks alone first, then the longest runs
+  check starts the files it checks alone first, then the longest runs, narrowed by ADR 0271
+- [ADR 0271](adr/0271-order-footage-ranges-by-estimated-prefix-work.md): order real-footage
+  ranges by estimated prefix work, keeping time estimates separate from whole-file frame counts
 - [ADR 0011](adr/0011-standards-texts-stay-out-of-the-repository.md): standards texts stay out of the repository
 - [ADR 0034](adr/0034-longevity-measures.md): measures against decay
 - [ADR 0040](adr/0040-vendor-the-trace-center-test-definitions.md): the Trace Center's test

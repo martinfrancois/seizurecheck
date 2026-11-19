@@ -8,6 +8,8 @@ informed: [martinfrancois, Future maintainers and coding agents working on this 
 
 # The real-footage check starts the longest runs first
 
+Narrowed by [ADR 0271](0271-order-footage-ranges-by-estimated-prefix-work.md), which orders ranges with usable prefix estimates separately from unknown work.
+
 ## Context and Problem Statement
 
 The full check runs `cargo xtask real-footage --offline harmless` whenever `PSECHECK_FOOTAGE` names

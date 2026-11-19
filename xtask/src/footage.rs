@@ -320,14 +320,58 @@ impl Part<'_> {
         }
     }
 
-    /// Where the part comes in the order the runs beside others start in: from the most pixels
-    /// to analyse to the fewest, with the parts whose pixels are not known first. A long run
-    /// started last would keep the others' processors idle at the end. See
-    /// `docs/adr/0229-the-real-footage-check-starts-the-longest-runs-first.md`.
+    /// Unknown work first, then ranges by estimated prefix pixels times time, then whole
+    /// clips by pixels times frames. Categories keep time and frame counts incomparable.
+    /// The scheduler applies alone-first and stable list order around this hint.
+    /// Duration misses WCAG prefix work; see `docs/adr/0271-order-footage-ranges-by-estimated-prefix-work.md`.
     #[must_use]
-    pub fn start_order(&self) -> Reverse<u64> {
-        Reverse(self.pixels_to_analyse().unwrap_or(u64::MAX))
+    pub fn start_order(&self) -> (u8, Reverse<u128>) {
+        if let Some(range) = self.range {
+            let prefix = self
+                .clip
+                .pixels
+                .filter(|&pixels| pixels > 0)
+                .and_then(|pixels| time_hint(&range.to)?.checked_mul(u128::from(pixels)));
+            return prefix.map_or((0, Reverse(0)), |cost| (1, Reverse(cost)));
+        }
+        self.pixels_to_analyse()
+            .map_or((0, Reverse(0)), |cost| (2, Reverse(u128::from(cost))))
     }
+}
+
+/// A scheduling hint in nanoseconds for the CLI's decimal and clock time forms. The CLI
+/// remains responsible for accepting the input; an unreadable or overflowing hint is unknown.
+fn time_hint(text: &str) -> Option<u128> {
+    let digits = |field: &str| -> Option<u64> {
+        (!field.is_empty() && field.bytes().all(|byte| byte.is_ascii_digit()))
+            .then(|| field.parse().ok())
+            .flatten()
+    };
+    let (clock, fraction) = text
+        .split_once('.')
+        .map_or((text, None), |(clock, fraction)| (clock, Some(fraction)));
+    let mut whole = 0_u64;
+    for (index, field) in clock.split(':').enumerate() {
+        let value = digits(field)?;
+        if index > 2 || (index > 0 && (field.len() != 2 || value >= 60)) {
+            return None;
+        }
+        whole = whole.checked_mul(60)?.checked_add(value)?;
+    }
+    let (ticks, scale) = if let Some(fraction) = fraction {
+        let places = u32::try_from(fraction.len()).ok()?;
+        if places > 9 {
+            return None;
+        }
+        let scale = 10_u64.pow(places);
+        (
+            whole.checked_mul(scale)?.checked_add(digits(fraction)?)?,
+            scale,
+        )
+    } else {
+        (whole, 1)
+    };
+    Some(u128::from(ticks) * (1_000_000_000 / u128::from(scale)))
 }
 
 impl Clip {
@@ -1683,5 +1727,143 @@ time_ranges = [
             executable(messages),
             Some(PathBuf::from("/target/release/psecheck"))
         );
+    }
+
+    #[test]
+    fn range_queue_starts_the_longest_prefix_not_the_longest_requested_range() {
+        use std::sync::Mutex;
+        let clip = Clip {
+            name: "prefix.mp4".to_owned(),
+            kind: Kind::Flashing,
+            url: String::new(),
+            sha3_256: String::new(),
+            pixels: Some(1280 * 720),
+            frames: None,
+            time_ranges: [("0", "60"), ("1:59", "2:00.5"), ("120", "120.500")]
+                .into_iter()
+                .map(|(from, to)| TimeRange {
+                    from: from.to_owned(),
+                    to: to.to_owned(),
+                    what: String::new(),
+                })
+                .collect(),
+        };
+        let parts = clip.parts(false);
+        let started = Mutex::new(Vec::new());
+        let mut reported = Vec::new();
+        side_by_side(
+            &parts,
+            NonZeroUsize::MIN,
+            Part::alone,
+            Part::start_order,
+            |part| {
+                let name = part.name();
+                started.lock().expect("no task panicked").push(name.clone());
+                name
+            },
+            |_, name| reported.push(name),
+        );
+        assert_eq!(
+            started.into_inner().expect("no task panicked"),
+            [parts[1].name(), parts[2].name(), parts[0].name()]
+        );
+        assert_eq!(reported, parts.iter().map(Part::name).collect::<Vec<_>>());
+        assert!(
+            psecheck_core::time_range::Margins::for_rule_sets(&psecheck_core::rule_set::RULE_SETS)
+                .from_start
+        );
+    }
+
+    #[test]
+    fn prefix_time_hints_cover_cli_clock_and_decimal_forms_without_rejecting_inputs() {
+        for (text, nanos) in [
+            ("60", 60_000_000_000),
+            ("60.5", 60_500_000_000),
+            ("1:00.500", 60_500_000_000),
+            ("0:01:00.000000001", 60_000_000_001),
+            ("1:02:03.04", 3_723_040_000_000),
+            ("000", 0),
+        ] {
+            assert_eq!(time_hint(text), Some(nanos), "{text}");
+        }
+        for text in [
+            "",
+            "1:",
+            "1:1",
+            "1:60",
+            "0:00:00:00",
+            "1.",
+            "1.0000000001",
+            "-1",
+            " 1",
+            "1e3",
+            "18446744073709551616",
+            "18446744073709551615.1",
+        ] {
+            assert_eq!(time_hint(text), None, "{text}");
+        }
+        // The list still accepts this spelling for the CLI to judge; the hint is not validation.
+        let text = list_text("").replace("\"45.5\"", "\"1:60\"");
+        assert!(List::parse(&text).is_ok());
+    }
+
+    #[test]
+    fn range_prefix_cost_weights_pixels_and_keeps_unknown_work_first() {
+        let range = TimeRange {
+            from: "0".into(),
+            to: "60".into(),
+            what: String::new(),
+        };
+        let clip = Clip {
+            name: "prefix.mp4".into(),
+            kind: Kind::Flashing,
+            url: String::new(),
+            sha3_256: String::new(),
+            pixels: Some(3),
+            frames: Some(1),
+            time_ranges: vec![range.clone()],
+        };
+        let later = Clip {
+            pixels: Some(1),
+            time_ranges: vec![TimeRange {
+                to: "120".into(),
+                ..range.clone()
+            }],
+            ..clip.clone()
+        };
+        assert!(clip.parts(false)[0].start_order() < later.parts(false)[0].start_order());
+        for unknown in [
+            Clip {
+                pixels: None,
+                ..clip.clone()
+            },
+            Clip {
+                pixels: Some(0),
+                ..clip.clone()
+            },
+            Clip {
+                time_ranges: vec![TimeRange {
+                    to: "1:60".into(),
+                    ..range.clone()
+                }],
+                ..clip.clone()
+            },
+            Clip {
+                pixels: Some(u64::MAX),
+                time_ranges: vec![TimeRange {
+                    to: u64::MAX.to_string(),
+                    ..range.clone()
+                }],
+                ..clip.clone()
+            },
+        ] {
+            assert_eq!(unknown.parts(false)[0].start_order(), (0, Reverse(0)));
+        }
+        let unknown_whole = Clip {
+            frames: None,
+            ..clip.clone()
+        };
+        assert!(unknown_whole.parts(true)[0].start_order() < clip.parts(false)[0].start_order());
+        assert!(clip.parts(false)[0].start_order() < clip.parts(true)[0].start_order());
     }
 }

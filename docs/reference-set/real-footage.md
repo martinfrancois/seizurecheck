@@ -38,9 +38,14 @@ files on 24 processors. A file that runs alone gets every processor
 ([ADR 0128](../adr/0128-commands-that-run-side-by-side-share-the-processors-equally.md)). The
 thread count changes no result. The task starts the files it checks alone first, one after the
 other, so that it never waits for every running file to end before one of them. It then starts
-the others from the most pixels to analyse to the fewest, width times height times the frames
-the manifest gives, with a part of unknown frames first, so that the longest run does not start
-last ([ADR 0229](../adr/0229-the-real-footage-check-starts-the-longest-runs-first.md)). The output
+the others in three groups: unknown work first, ranges with an estimate next, and known whole
+files last. Ranges use frame pixels times absolute end time, descending, because the selected
+rules read from the start. Whole files keep width times height times frame count, descending
+([ADR 0229](../adr/0229-the-real-footage-check-starts-the-longest-runs-first.md)). Time and frame
+counts are not compared across groups. An unreadable or overflowing range estimate falls back
+to unknown work without changing CLI validation. Equal estimates retain list order. This is a
+scheduling heuristic, not a measured speedup
+([ADR 0271](../adr/0271-order-footage-ranges-by-estimated-prefix-work.md)). The output
 and the results come in the order of the lists whatever the number and the start order. Each line
 of its output says `checked` with the time and the verdicts, `skipped` with the reason, `changed`
 for a verdict or analysis version that differs from the results file, or `finding` for a
