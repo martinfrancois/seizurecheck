@@ -991,3 +991,40 @@ fn fcc_without_primaries_gets_no_verdict() {
     assert_no_verdict(&output);
     assert!(stderr(&output).contains("unsupported primaries not stated for the FCC matrix"));
 }
+
+#[test]
+fn explicit_field_presentation_measures_the_encoded_field_flash() {
+    for (name, origin) in [
+        ("ffv1-field-patch-tff.avi", "avi-stream-header"),
+        ("ffv1-field-patch-bff.avi", "avi-stream-header"),
+        ("mpeg2-field-patch-tff.ts", "mpeg2-sequence"),
+        ("mpeg2-field-patch-bff.ts", "mpeg2-sequence"),
+        ("mpeg2-field-patch-b-pictures.ts", "mpeg2-sequence"),
+    ] {
+        let file = fixture(name);
+        let raw = psecheck([
+            file.as_os_str(),
+            "--standard".as_ref(),
+            "wcag-2-3-1".as_ref(),
+            "--json".as_ref(),
+            "-".as_ref(),
+        ]);
+        assert_eq!(raw.status.code(), Some(0), "{}", stderr(&raw));
+        let shown = psecheck([
+            file.as_os_str(),
+            "--standard".as_ref(),
+            "wcag-2-3-1".as_ref(),
+            "--presentation".as_ref(),
+            "spatial-bob-repeat".as_ref(),
+            "--json".as_ref(),
+            "-".as_ref(),
+        ]);
+        assert_eq!(shown.status.code(), Some(1), "{}", stderr(&shown));
+        let report = support::json(&shown);
+        assert_eq!(report["presentation"]["model"], "spatial-bob-repeat");
+        assert_eq!(report["presentation"]["source_pictures"], 25);
+        assert_eq!(report["presentation"]["samples"], 50);
+        assert_eq!(report["presentation"]["interval_origin"], origin);
+        assert_eq!(support::rule_set(&report, "wcag-2-3-1")["verdict"], "fail");
+    }
+}

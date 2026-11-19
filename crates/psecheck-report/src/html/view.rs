@@ -48,11 +48,13 @@ const MIN_BAR_WIDTH: f64 = 3.0;
 pub(crate) struct EncodedStill<'report> {
     pub(crate) still: &'report Still,
     pub(crate) data_uri: String,
+    pub(crate) source: Option<&'report crate::SourceSample>,
 }
 
 #[derive(Template)]
 #[template(path = "report.html")]
 pub(crate) struct Page {
+    presentation: Option<String>,
     title: String,
     counts: String,
     time_range: Option<String>,
@@ -197,11 +199,25 @@ struct Fact {
     value: String,
 }
 
+fn presentation_note(presentation: &crate::model::PresentationReport) -> String {
+    use crate::model::PresentationIntervalOrigin;
+    let origin = match presentation.interval_origin {
+        PresentationIntervalOrigin::AviStreamHeader => "AVI stream header",
+        PresentationIntervalOrigin::Mpeg2Sequence => "MPEG-2 sequence",
+        PresentationIntervalOrigin::CallerDeclared => "caller declaration",
+    };
+    format!(
+        "{} {} source pictures; {} presentation samples. Duration provenance: {}.",
+        presentation.assumption, presentation.source_pictures, presentation.samples, origin
+    )
+}
+
 impl Page {
     pub(crate) fn new(report: &Report, stills: &[EncodedStill<'_>]) -> Self {
         let drawn = Drawn::of(report);
         Self {
             title: format!("psecheck report: {}", report.input.name),
+            presentation: report.presentation.as_ref().map(presentation_note),
             counts: counts(&report.rule_sets),
             time_range: report.time_range.map(time_range_note),
             empty_frame_slots: report
@@ -979,11 +995,20 @@ fn still_view(encoded: &EncodedStill<'_>, failure: &Failure) -> StillView {
             FailureKind::StationaryPattern | FailureKind::ChangingPattern => "pattern",
         }
     };
-    let caption = if outline.is_some() {
+    let mut caption = if outline.is_some() {
         format!("Frame at {}, {outlined} outlined", format::time(still.time))
     } else {
         format!("Frame at {}", format::time(still.time))
     };
+    if let Some(source) = encoded.source {
+        use std::fmt::Write as _;
+        write!(
+            &mut caption,
+            "; source picture {}, {} field, presentation sample {}; indices start at 0",
+            source.picture, source.field, source.sample
+        )
+        .expect("writing into a string succeeds");
+    }
     StillView {
         data_uri: encoded.data_uri.clone(),
         width: still.image.width.get(),

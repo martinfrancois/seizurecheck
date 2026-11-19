@@ -91,6 +91,27 @@ example because the file is damaged.
 [docs/reading-the-output.md](docs/reading-the-output.md) explains the exit codes, the reports and
 what a verdict does and does not mean.
 
+### Explicit field presentation
+
+The default measures stored pictures. Select `--presentation spatial-bob-repeat` to measure
+an explicit field reconstruction. Each field repeats its own rows to full height, in the
+stated field order. A 25-picture-per-second interlaced source produces 50 samples per second.
+This is a chosen measurement assumption, not a claim about an unknown player's output.
+
+The supported encoded domain includes FFV1 in indexed AVI with exact stream timing and
+MPEG-2 frame pictures in MPEG transport streams with explicit, unique presentation timestamps.
+Picture intervals must agree exactly with the declared source cadence, including the final
+picture. Reordered B pictures are supported when their timestamps and picture metadata match.
+Missing timestamps, repeated fields, cadence gaps, changing field order or format, unproved
+crop parity, unsupported chroma assignment and HDR return no verdict in this mode.
+MPEG-2 field-coded pictures remain unsupported.
+
+Flash and pattern analysis, time-range selection and HTML still replay use the same prepared
+samples. Reports name the assumption and timing provenance, distinguish source pictures from
+samples, and identify the source picture and field of each reported failure and still.
+Library callers use `PresentedVideo` for this model. Raw `VideoFile` iteration retains its
+stored-picture behavior. Explicit presentation requires a source that has not already been read.
+
 ## Standards it checks
 
 | Standard | Edition | Note |

@@ -144,6 +144,75 @@ encode ffv1-fcc-narrow.mkv yuv420p 16x8 1 -vf "$(tags tv bt470bg bt470bg fcc)" "
 encode ffv1-fcc-full.mkv yuv444p 16x8 1 -vf "$(tags pc smpte432 iec61966-2-1 fcc)" \
   -color_range pc "${ffv1[@]}"
 encode ffv1-fcc-no-primaries.mkv yuv420p 16x8 1 -vf "$(tags tv unknown bt709 fcc)" "${ffv1[@]}"
+# A static woven comb becomes a 40%-area field flash under spatial-bob-repeat.
+# AVI states an exact 25 Hz chunk clock; FFV1 v3 retains each picture's field flags.
+for order in tff bff; do
+  log "ffv1-field-patch-$order.avi"
+  ff -f rawvideo -pixel_format rgb24 -video_size 100x64 -framerate 25 \
+    -i "$sources/field-patch-rgb24-100x64.raw" -frames:v 25 -an -threads 1 \
+    -map_metadata -1 -fflags +bitexact -flags:v +bitexact \
+    -vf "format=bgr0,setfield=$order" "${ffv1[@]}" \
+    "$media/ffv1-field-patch-$order.avi"
+done
+# Equal fields preserve a stationary vertical pattern, independently of field flashes.
+log ffv1-field-stripes-tff.avi
+ff -f rawvideo -pixel_format rgb24 -video_size 100x64 -framerate 25 \
+  -i "$sources/field-stripes-rgb24-100x64.raw" -frames:v 25 -an -threads 1 \
+  -map_metadata -1 -fflags +bitexact -flags:v +bitexact \
+  -vf "format=bgr0,setfield=tff" "${ffv1[@]}" "$media/ffv1-field-stripes-tff.avi"
+# The same field discriminator in common frame-coded MPEG-2 transport streams.
+for order in tff bff; do
+  log "mpeg2-field-patch-$order.ts"
+  ff -f rawvideo -pixel_format rgb24 -video_size 100x64 -framerate 25 \
+    -i "$sources/field-patch-rgb24-100x64.raw" -frames:v 25 -an -threads 1 \
+    -map_metadata -1 -fflags +bitexact -flags:v +bitexact \
+    -vf "format=yuv420p,setfield=$order,$bt709" -c:v mpeg2video \
+    -flags:v +ilme+ildct+bitexact -q:v 2 -g 25 -bf 0 \
+    "$media/mpeg2-field-patch-$order.ts"
+done
+log mpeg2-field-patch-b-pictures.ts
+ff -f rawvideo -pixel_format rgb24 -video_size 100x64 -framerate 25 \
+  -i "$sources/field-patch-rgb24-100x64.raw" -frames:v 25 -an -threads 1 \
+  -map_metadata -1 -fflags +bitexact -flags:v +bitexact \
+  -vf "format=yuv420p,setfield=tff,$bt709" -c:v mpeg2video \
+  -flags:v +ilme+ildct+bitexact -q:v 2 -g 25 -bf 2 \
+  "$media/mpeg2-field-patch-b-pictures.ts"
+
+# PES timestamps are optional on an individual picture. Leave the second video PES without
+# PTS/DTS, using its existing optional-header space as stuffing. No picture bytes move.
+log mpeg2-field-patch-missing-pts.ts
+missing_pts="$media/mpeg2-field-patch-missing-pts.ts"
+cp "$media/mpeg2-field-patch-tff.ts" "$missing_pts"
+pes_count=0
+for ((offset = 0; offset < $(stat -c %s "$missing_pts"); offset += 188)); do
+  read -r -a transport < <(od -An -v -tu1 -j "$offset" -N 188 "$missing_pts" | xargs)
+  [ "${transport[0]}" = 71 ] || exit 1
+  if (( (transport[1] & 64) == 0 )); then continue; fi
+  adaptation=$(((transport[3] >> 4) & 3))
+  if (( adaptation == 1 )); then payload=4
+  elif (( adaptation == 3 )); then payload=$((5 + transport[4]))
+  else continue
+  fi
+  if (( payload + 19 > 188 )); then continue; fi
+  if (( transport[payload] != 0 || transport[payload+1] != 0 || \
+        transport[payload+2] != 1 || transport[payload+3] != 224 )); then continue; fi
+  pes_count=$((pes_count + 1))
+  if (( pes_count != 2 )); then continue; fi
+  timestamp_flags=$((transport[payload+7] & 192))
+  if (( timestamp_flags == 192 )); then timestamp_bytes=10
+  elif (( timestamp_flags == 128 )); then timestamp_bytes=5
+  else exit 1
+  fi
+  flags=$((transport[payload+7] & 63))
+  printf '%b' "\\$(printf '%03o' "$flags")" | \
+    dd of="$missing_pts" bs=1 seek=$((offset + payload + 7)) conv=notrunc status=none
+  for ((i = 0; i < timestamp_bytes; i++)); do
+    printf '\377'
+  done | dd of="$missing_pts" bs=1 seek=$((offset + payload + 9)) conv=notrunc status=none
+  break
+done
+[ "$pes_count" = 2 ] || exit 1
+
 encode ffv1-420-8-bt601-625.mkv yuv420p 16x8 3 -vf "$(tags tv bt470bg bt470bg bt470bg)" "${ffv1[@]}"
 encode ffv1-420-8-bt601-525.mkv yuv420p 16x8 3 -vf "$(tags tv smpte170m smpte170m smpte170m)" "${ffv1[@]}"
 encode ffv1-422-10-bt2020-sdr.mkv yuv422p10le 16x8 3 -vf "$(tags tv bt2020 bt2020-10 bt2020nc)" "${ffv1[@]}"

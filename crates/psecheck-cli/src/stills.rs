@@ -14,7 +14,7 @@ use psecheck_core::analysis::{Bounds, FrameTime};
 use psecheck_core::colour::Range;
 use psecheck_core::conversion::rgb_row;
 use psecheck_core::frame::{BitDepth, Frame};
-use psecheck_decode::{Options, VideoFile};
+use psecheck_decode::{Options, Presentation, PresentationState, PresentedVideo};
 use psecheck_report::{Still, StillImage, Time, Window};
 
 use crate::no_verdict::NoVerdict;
@@ -39,18 +39,30 @@ pub struct Wanted {
 
 /// Reads the file again, with the options of the first reading, and gives a still frame for
 /// each wanted one.
-pub fn read(path: &Path, options: &Options, wanted: &[Wanted]) -> Result<Vec<Still>, NoVerdict> {
+pub fn read(
+    path: &Path,
+    options: &Options,
+    presentation: Presentation,
+    expected: Option<PresentationState>,
+    wanted: &[Wanted],
+) -> Result<Vec<Still>, NoVerdict> {
     let Some(last) = wanted.iter().map(|still| still.frame.frame).max() else {
         return Ok(Vec::new());
     };
     let mut images: BTreeMap<u64, Scaled> = BTreeMap::new();
-    let video =
-        VideoFile::open_with(path, options).map_err(|error| NoVerdict::file(path, error))?;
-    for (index, frame) in (0..=last).zip(video) {
+    let mut video = PresentedVideo::open_with(path, options, presentation)
+        .map_err(|error| NoVerdict::file(path, error))?;
+    for index in 0..=last {
+        let Some(frame) = video.next() else {
+            break;
+        };
         let frame = frame.map_err(|error| NoVerdict::file(path, error))?;
         let mut needed = wanted.iter().filter(|still| still.frame.frame == index);
         if let Some(first) = needed.next() {
-            if frame.timestamp() != first.frame.timestamp {
+            if frame.timestamp() != first.frame.timestamp
+                || expected.and_then(|state| state.source_at(index))
+                    != video.state().and_then(|state| state.source_at(index))
+            {
                 return Err(NoVerdict::file(
                     path,
                     "the second reading of the file, for the still frames, gave another frame \

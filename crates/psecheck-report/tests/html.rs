@@ -588,7 +588,7 @@ fn shows_the_versions_and_the_fingerprint() {
     let html = html();
 
     assert!(html.contains("psecheck 0.1.0"));
-    assert!(html.contains("JSON schema version 2.8"));
+    assert!(html.contains("JSON schema version 2.9"));
     assert!(html.contains("analysis version 3"));
     assert!(html.contains("000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f"));
     assert!(html.contains("1,048,576 bytes"));

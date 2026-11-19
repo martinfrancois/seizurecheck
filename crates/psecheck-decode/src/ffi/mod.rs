@@ -28,6 +28,7 @@ use ffmpeg::packet::{Mut as _, Ref as _};
 use ffmpeg::util::frame::video::Video;
 use ffmpeg::{Dictionary, Packet, codec, color, decoder, format, media};
 use psecheck_core::frame::FieldOrder;
+use psecheck_core::presentation::{ChromaFieldLayout, IntervalOrigin};
 
 use crate::asf;
 use crate::colour::{Tag, Tags};
@@ -36,7 +37,7 @@ use crate::h264::FrameNumbers;
 use crate::info::{Crop, Rational, ZeroStuffing};
 use crate::mjpeg::RangeComments;
 use crate::mpeg_start_codes::{self, NotFound, Sent};
-use crate::mpeg_video::{Outside, tag_decoded_another_way};
+use crate::mpeg_video::{MpegPresentation, Outside, tag_decoded_another_way};
 use crate::png::ColourChunks;
 use crate::stated_length::{self, Opened, Reached, Statement};
 use crate::stated_rates::Unstated;
@@ -271,6 +272,8 @@ pub(crate) struct FrameFacts {
     pub(crate) interlaced: bool,
     /// Whether the top field of an interlaced frame is first in time.
     pub(crate) top_field_first: bool,
+    /// Extra field periods reported by `AVFrame.repeat_pict`.
+    pub(crate) repeated_fields: i32,
     /// The width of a pixel over its height, when the file states it.
     pub(crate) sample_aspect_ratio: Option<Rational>,
     /// Whether the colour components are already multiplied by the opacity.
@@ -430,6 +433,105 @@ fn initialise() {
     });
 }
 
+/// Source declarations corroborated by the selected chunk and decoded picture.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct SourcePresentationProof {
+    /// Seconds per picture, without rate or duration fallbacks.
+    pub(crate) period: Rational,
+    /// The expected picture time in the source stream's time base.
+    pub(crate) timestamp: i64,
+    /// The declaration that establishes the period.
+    pub(crate) origin: IntervalOrigin,
+    /// Whether output row zero is the uncropped source row zero.
+    pub(crate) known_row_parity: bool,
+    /// Source-parsed order, when available independently of decoder output flags.
+    pub(crate) source_field_order: Option<FieldOrder>,
+    /// Source-parsed assignment of vertically subsampled chroma rows.
+    pub(crate) chroma_field_layout: ChromaFieldLayout,
+}
+
+/// Joins source declarations to decoded pictures by unfilled PES-derived PTS.
+#[derive(Default)]
+struct MpegTimestamps {
+    invalid: bool,
+    pending: Vec<(i64, MpegPresentation)>,
+    next_output: u64,
+    previous: Option<i64>,
+    latest: Option<(u64, FrameFacts, SourcePresentationProof)>,
+}
+
+impl MpegTimestamps {
+    fn invalidate(&mut self) {
+        self.invalid = true;
+        self.pending.clear();
+        self.latest = None;
+    }
+
+    fn sent(&mut self, pts: Option<i64>, presentation: Option<MpegPresentation>) {
+        // This is a bound on supported delayed output, not a guessed timing interval.
+        // Exceeding it removes presentation proof and leaves raw decoding unchanged.
+        const MAX_PENDING: usize = 16;
+        let (Some(pts), Some(presentation)) = (pts, presentation) else {
+            self.invalidate();
+            return;
+        };
+        if self.invalid
+            || self.pending.len() == MAX_PENDING
+            || self.pending.iter().any(|(known, _)| *known == pts)
+            || self.previous.is_some_and(|previous| pts <= previous)
+        {
+            self.invalidate();
+            return;
+        }
+        self.pending.push((pts, presentation));
+    }
+
+    fn output(&mut self, facts: FrameFacts) {
+        let index = self.next_output;
+        self.next_output += 1;
+        self.latest = None;
+        let Some((pts, position)) = facts.pts.and_then(|pts| {
+            self.pending
+                .iter()
+                .position(|(known, _)| *known == pts)
+                .map(|position| (pts, position))
+        }) else {
+            self.invalidate();
+            return;
+        };
+        let (_, presentation) = self.pending.remove(position);
+        let order = if !facts.interlaced {
+            FieldOrder::Progressive
+        } else if facts.top_field_first {
+            FieldOrder::TopFieldFirst
+        } else {
+            FieldOrder::BottomFieldFirst
+        };
+        if self.invalid
+            || (facts.width, facts.height) != presentation.raster
+            || facts.repeated_fields != 0
+            || order != presentation.field_order
+            || self.previous.is_some_and(|previous| pts <= previous)
+        {
+            self.invalidate();
+            return;
+        }
+        self.previous = Some(pts);
+        self.latest = Some((
+            index,
+            facts,
+            SourcePresentationProof {
+                period: presentation.period,
+                timestamp: pts,
+                origin: IntervalOrigin::Mpeg2Sequence,
+                known_row_parity: true,
+                source_field_order: Some(presentation.field_order),
+                chroma_field_layout: presentation.chroma_field_layout,
+            },
+        ));
+    }
+}
+
 /// An open file with a decoder for one of its video streams.
 pub(crate) struct Source {
     // The decoder is declared first so that it is dropped first: its context and the contexts of
@@ -471,6 +573,9 @@ pub(crate) struct Source {
     /// How many frames of the video the data packets of an ASF file hold, `None` for another
     /// container or an ASF file whose packets psecheck cannot count.
     asf_frames: Option<asf::Frames>,
+    /// Raw AVI timing and raster declarations, kept separate from FFmpeg's fallbacks.
+    avi_presentation: Option<stated_length::AviPresentation>,
+    mpeg_timestamps: Option<MpegTimestamps>,
 }
 
 /// How the packets of one codec are read beyond FFmpeg's own checks.
@@ -500,8 +605,28 @@ enum PacketRule {
 }
 
 impl Source {
+    /// Opens with source timestamp provenance required for explicit MPEG-TS presentation.
+    pub(crate) fn open_for_presentation(
+        path: &Path,
+        wanted: Option<usize>,
+    ) -> Result<Self, OpenFault> {
+        Self::open_mode(path, wanted, true)
+    }
+
     /// Opens `path` and a decoder for the video stream `wanted`, or for the one FFmpeg picks.
     pub(crate) fn open(path: &Path, wanted: Option<usize>) -> Result<Self, OpenFault> {
+        Self::open_mode(path, wanted, false)
+    }
+
+    #[expect(
+        clippy::too_many_lines,
+        reason = "keeps stream selection, decoder setup and source-proof setup in opening order"
+    )]
+    fn open_mode(
+        path: &Path,
+        wanted: Option<usize>,
+        presentation: bool,
+    ) -> Result<Self, OpenFault> {
         initialise();
         let length = std::fs::metadata(path)
             .map_err(|error| OpenFault::Unreadable(error.to_string()))?
@@ -510,7 +635,7 @@ impl Source {
         let strays = log::strays();
         let (mut input, decoder, facts, configured_by_the_container, indexed, stated) = {
             let _entered = sink.enter();
-            let (input, mut header) = open_input(path, &sink)?;
+            let (input, mut header) = open_input(path, &sink, presentation)?;
             let stream = pick_stream(&input, wanted)?;
             let mut facts = stream_facts(&input, &stream);
             if let Some((start, size)) = packet_beyond(&stream, length) {
@@ -557,7 +682,17 @@ impl Source {
             codec::Id::MJPEG => PacketRule::Mjpeg(RangeComments::default()),
             _ => PacketRule::Plain,
         };
+        let avi_presentation = (facts.container == AVI && codec == codec::Id::FFV1)
+            .then(|| stated_length::avi_presentation(path, facts.stream))
+            .flatten();
+        let mpeg_timestamps = (presentation
+            && facts.container == "mpegts"
+            && codec == codec::Id::MPEG2VIDEO
+            && tag == 2)
+            .then(MpegTimestamps::default);
         let mut source = Self {
+            mpeg_timestamps,
+            avi_presentation,
             asf_frames: asf_frames_of(path, &input, facts.stream, codec),
             decoder,
             input,
@@ -592,19 +727,7 @@ impl Source {
         if mpeg_video && let Some(outside) = tag_decoded_another_way(tag) {
             return Err(OpenFault::Stopped(source.outside(outside)));
         }
-        if source.facts.container == AVI {
-            // A reader that goes by an index of the file takes the chunks it lists for the
-            // video, which can be other chunks than FFmpeg takes. Why:
-            // `docs/adr/0221-an-avi-file-gets-a-verdict-only-where-its-indexes-agree-with-ffmpeg.md`.
-            let chunks: Vec<i64> = indexed.iter().map(|listed| listed.chunk).collect();
-            avi_indexes::read(path, source.stream)
-                .map_err(|error| OpenFault::Unreadable(error.to_string()))?
-                .check(&chunks)
-                .map_err(|disagreement| {
-                    OpenFault::Stopped(source.not_read(disagreement.to_string()))
-                })?;
-            source.index = Index::of(indexed);
-        }
+        source.check_avi_index(path, indexed)?;
         // FFmpeg's reader of elementary streams states 25 frames per second for every stream
         // (`ff_raw_video_read_header` in `libavformat/rawdec.c`), and the first sequence header
         // states the stream's own rate. Why:
@@ -616,6 +739,23 @@ impl Source {
         }
         source.check_the_opening().map_err(OpenFault::Stopped)?;
         Ok(source)
+    }
+
+    fn check_avi_index(&mut self, path: &Path, indexed: Vec<Listed>) -> Result<(), OpenFault> {
+        if self.facts.container == AVI {
+            // A reader that goes by an index of the file takes the chunks it lists for the
+            // video, which can be other chunks than FFmpeg takes. Why:
+            // `docs/adr/0221-an-avi-file-gets-a-verdict-only-where-its-indexes-agree-with-ffmpeg.md`.
+            let chunks: Vec<i64> = indexed.iter().map(|listed| listed.chunk).collect();
+            avi_indexes::read(path, self.stream)
+                .map_err(|error| OpenFault::Unreadable(error.to_string()))?
+                .check(&chunks)
+                .map_err(|disagreement| {
+                    OpenFault::Stopped(self.not_read(disagreement.to_string()))
+                })?;
+            self.index = Index::of(indexed);
+        }
+        Ok(())
     }
 
     /// Fails when FFmpeg logged an error while it opened the file. psecheck then reads the first
@@ -646,6 +786,53 @@ impl Source {
     /// What FFmpeg says about the container and the stream.
     pub(crate) fn facts(&self) -> &StreamFacts {
         &self.facts
+    }
+
+    /// Independent timing and raster evidence for the last delivered source picture.
+    pub(crate) fn presentation_proof(
+        &self,
+        facts: &FrameFacts,
+        index: u64,
+    ) -> Option<SourcePresentationProof> {
+        if let Some(timestamps) = &self.mpeg_timestamps {
+            let (output, recorded, proof) = timestamps.latest?;
+            return (output == index && recorded == *facts).then_some(proof);
+        }
+        let declaration = self.avi_presentation?;
+        let base = self.facts.time_base?;
+        let listed = self.index.as_ref()?;
+        let index = usize::try_from(index).ok()?;
+        // FFV1 emits one picture per packet without reordering (FFmpeg 9.0.2,
+        // libavcodec/ffv1dec.c, decode_frame). Require that correspondence here as well.
+        if listed.next != index.checked_add(1)?
+            || self.packets_without_data != 0
+            || facts.repeated_fields != 0
+            || (facts.width, facts.height) != declaration.raster
+            || u64::from(base.numerator) * u64::from(declaration.period.denominator)
+                != u64::from(base.denominator) * u64::from(declaration.period.numerator)
+        {
+            return None;
+        }
+        let timestamp = i64::from(declaration.start).checked_add(i64::try_from(index).ok()?)?;
+        // send_next has already matched this index entry to the packet's file position and
+        // DTS. AVI's raw start and chunk ordinal establish time independently of best effort.
+        if listed.entries.get(index)?.time != timestamp
+            || facts.pts.or(facts.best_effort) != Some(timestamp)
+        {
+            return None;
+        }
+        let stream = self.input.stream(self.stream)?;
+        if has_display_transform(&stream.parameters()) {
+            return None;
+        }
+        Some(SourcePresentationProof {
+            period: declaration.period,
+            timestamp,
+            origin: IntervalOrigin::AviStreamHeader,
+            known_row_parity: true,
+            source_field_order: None,
+            chroma_field_layout: ChromaFieldLayout::Unknown,
+        })
     }
 
     /// The byte offset of the last packet read.
@@ -804,6 +991,15 @@ impl Source {
                 }
                 Err(ffmpeg::Error::Eof) => {
                     self.check()?;
+                    if let Some((pts, _)) = self
+                        .mpeg_timestamps
+                        .as_ref()
+                        .and_then(|times| times.pending.first())
+                    {
+                        return Err(self.not_read(format!(
+                            "cannot present MPEG-2 timestamp \"{pts}\": expected a corresponding decoded picture before end of stream"
+                        )));
+                    }
                     return Ok(None);
                 }
                 Err(ffmpeg::Error::Other { errno }) if errno == ffmpeg::util::error::EAGAIN => {
@@ -866,6 +1062,9 @@ impl Source {
                          times"
                             .to_owned(),
                     ));
+                }
+                if let Some(timestamps) = &mut self.mpeg_timestamps {
+                    timestamps.sent(held.packet.pts(), self.held.released_presentation());
                 }
                 let sent = self.decoder.send_packet(&held.packet);
                 return sent
@@ -1053,17 +1252,18 @@ impl Source {
     /// Checks a decoded frame and wraps it for reading.
     fn picture(&mut self, frame: Video) -> Result<Picture, Fault> {
         // SAFETY: `frame` holds a frame the decoder just filled, so the pointer is valid.
-        // `decode_error_flags` and `duration` are plain integers. `alpha_mode` and the four
+        // `decode_error_flags`, `duration` and `repeat_pict` are plain integers. `alpha_mode` and the four
         // colour tags are C enums that the bindings declare as Rust enums. Several decoders
         // and demuxers copy a colour tag from the file without a check, and a number that is
         // no enumerator must never be read as the Rust enum. A C enum with these values is
         // stored as an `int` or an `unsigned int` on every platform the bindings are built
         // for, so each field is read as the `c_int` it has the size of.
-        let (error_flags, duration, alpha_mode, primaries, transfer, space, range) = unsafe {
+        let (error_flags, duration, repeated_fields, alpha_mode, primaries, transfer, space, range) = unsafe {
             let raw = frame.as_ptr();
             (
                 (*raw).decode_error_flags,
                 (*raw).duration,
+                (*raw).repeat_pict,
                 (&raw const (*raw).alpha_mode).cast::<c_int>().read(),
                 (&raw const (*raw).color_primaries).cast::<c_int>().read(),
                 (&raw const (*raw).color_trc).cast::<c_int>().read(),
@@ -1109,12 +1309,23 @@ impl Source {
             tags,
             interlaced: frame.is_interlaced(),
             top_field_first: frame.is_top_first(),
+            repeated_fields,
             sample_aspect_ratio: Rational::new((
                 frame.aspect_ratio().numerator(),
                 frame.aspect_ratio().denominator(),
             )),
             premultiplied: alpha_mode == sys::AVAlphaMode::AVALPHA_MODE_PREMULTIPLIED as c_int,
         };
+        if let Some(timestamps) = &mut self.mpeg_timestamps {
+            let transformed = self
+                .input
+                .stream(self.stream)
+                .is_none_or(|stream| has_display_transform(&stream.parameters()));
+            if transformed {
+                timestamps.invalidate();
+            }
+            timestamps.output(facts);
+        }
         Picture::new(frame, facts, layout).map_err(|message| self.fault(message))
     }
 }
@@ -1149,7 +1360,11 @@ struct Header {
 
 /// Opens the container at `path` and reads what it says about its streams, and what it said
 /// before FFmpeg read ahead into the packets.
-fn open_input(path: &Path, sink: &Sink) -> Result<(format::context::Input, Header), OpenFault> {
+fn open_input(
+    path: &Path,
+    sink: &Sink,
+    presentation: bool,
+) -> Result<(format::context::Input, Header), OpenFault> {
     let Some(path) = path.to_str() else {
         return Err(OpenFault::Unreadable(
             "the path is not valid UTF-8, which FFmpeg needs".to_owned(),
@@ -1197,6 +1412,15 @@ fn open_input(path: &Path, sink: &Sink) -> Result<(format::context::Input, Heade
             return Err(unreadable(opened));
         }
         let mut input = format::context::Input::wrap(context);
+        if presentation && input.format().name() == "mpegts" {
+            // Set before find_stream_info: its buffered packets must use the same timestamp
+            // policy as later reads. NOFILLIN keeps parser-associated PES PTS; GENPTS would
+            // synthesize missing values. Raw/default opening keeps FFmpeg's defaults.
+            (*context).flags =
+                ((*context).flags | sys::AVFMT_FLAG_NOFILLIN) & !sys::AVFMT_FLAG_GENPTS;
+            (*context).correct_ts_overflow = 0;
+            (*context).use_wallclock_as_timestamps = 0;
+        }
         let configured = input
             .streams()
             .filter(|stream| !extradata(&stream.parameters()).is_empty())
@@ -1663,6 +1887,24 @@ fn stream_side_data(
     }
 }
 
+/// Presence is distinct from a transform whose angle or crop cannot be represented.
+fn has_display_transform(parameters: &codec::Parameters) -> bool {
+    // SAFETY: parameters owns the side-data array for this call; only the returned pointer's
+    // nullness is inspected, so its contents and size need not be interpreted.
+    unsafe {
+        let raw = parameters.as_ptr();
+        [
+            sys::AVPacketSideDataType::AV_PKT_DATA_DISPLAYMATRIX,
+            sys::AVPacketSideDataType::AV_PKT_DATA_FRAME_CROPPING,
+        ]
+        .into_iter()
+        .any(|kind| {
+            !sys::av_packet_side_data_get((*raw).coded_side_data, (*raw).nb_coded_side_data, kind)
+                .is_null()
+        })
+    }
+}
+
 /// The angle of the stream's display matrix, when it has one that is a rotation.
 fn rotation(parameters: &codec::Parameters) -> Option<i32> {
     /// A display matrix is nine 32-bit numbers.
@@ -1901,6 +2143,211 @@ pub(crate) fn version() -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn mpeg_test_facts() -> FrameFacts {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/fixtures/media/mpeg2-interlaced-tff.ts");
+        let mut source = Source::open(&path, None).unwrap();
+        *source.next_picture().unwrap().unwrap().facts()
+    }
+
+    fn mpeg_test_declaration() -> MpegPresentation {
+        MpegPresentation {
+            raster: (64, 32),
+            period: Rational {
+                numerator: 1,
+                denominator: 25,
+            },
+            field_order: FieldOrder::TopFieldFirst,
+            chroma_field_layout: ChromaFieldLayout::Mpeg2Interlaced420,
+        }
+    }
+
+    #[test]
+    fn mpeg_presentation_matches_reordered_output_to_its_own_packet() {
+        let facts = mpeg_test_facts();
+        let top = mpeg_test_declaration();
+        let bottom = MpegPresentation {
+            field_order: FieldOrder::BottomFieldFirst,
+            ..top
+        };
+        let mut times = MpegTimestamps::default();
+        times.sent(Some(129_600), Some(top));
+        times.sent(Some(140_400), Some(bottom));
+        times.output(FrameFacts {
+            pts: Some(129_600),
+            ..facts
+        });
+        assert_eq!(
+            times.latest.unwrap().2.source_field_order,
+            Some(FieldOrder::TopFieldFirst)
+        );
+        times.sent(Some(133_200), Some(top));
+        times.output(FrameFacts {
+            pts: Some(133_200),
+            ..facts
+        });
+        assert_eq!(times.latest.unwrap().2.timestamp, 133_200);
+        times.sent(Some(136_800), Some(top));
+        times.output(FrameFacts {
+            pts: Some(136_800),
+            ..facts
+        });
+        assert_eq!(times.latest.unwrap().2.timestamp, 136_800);
+        times.output(FrameFacts {
+            pts: Some(140_400),
+            top_field_first: false,
+            ..facts
+        });
+        let (index, _, last) = times.latest.unwrap();
+        assert_eq!(index, 3);
+        assert_eq!(last.timestamp, 140_400);
+        assert_eq!(last.source_field_order, Some(FieldOrder::BottomFieldFirst));
+        assert_eq!(times.pending, []);
+    }
+
+    #[test]
+    fn mpeg_presentation_does_not_replace_missing_or_ambiguous_source_pts() {
+        let facts = mpeg_test_facts();
+        let declaration = mpeg_test_declaration();
+        for (first, duplicate) in [(None, false), (Some(129_600), true)] {
+            let mut times = MpegTimestamps::default();
+            times.sent(first, Some(declaration));
+            if duplicate {
+                times.sent(first, Some(declaration));
+            }
+            times.output(facts);
+            assert!(times.latest.is_none());
+            assert!(times.invalid);
+        }
+        for changed in [
+            FrameFacts {
+                pts: None,
+                best_effort: Some(129_600),
+                ..facts
+            },
+            FrameFacts {
+                pts: Some(133_200),
+                ..facts
+            },
+            FrameFacts { width: 63, ..facts },
+            FrameFacts {
+                repeated_fields: 1,
+                ..facts
+            },
+            FrameFacts {
+                top_field_first: false,
+                ..facts
+            },
+        ] {
+            let mut times = MpegTimestamps::default();
+            times.sent(Some(129_600), Some(declaration));
+            times.output(changed);
+            assert!(times.latest.is_none());
+        }
+        let mut times = MpegTimestamps::default();
+        times.sent(Some(129_600), Some(declaration));
+        times.output(facts);
+        times.sent(Some(129_600), Some(declaration));
+        assert!(times.invalid);
+        assert!(times.latest.is_none());
+    }
+
+    #[test]
+    fn mpeg_ts_presentation_has_pes_times_and_sequence_intervals_through_flush() {
+        for (name, order) in [
+            ("mpeg2-interlaced-tff.ts", FieldOrder::TopFieldFirst),
+            ("mpeg2-interlaced-bff.ts", FieldOrder::BottomFieldFirst),
+        ] {
+            let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("tests/fixtures/media")
+                .join(name);
+            let mut source = Source::open_for_presentation(&path, None).unwrap();
+            let mut count = 0;
+            for expected in [
+                129_600, 133_200, 136_800, 140_400, 144_000, 147_600, 151_200, 154_800, 158_400,
+            ] {
+                let picture = source.next_picture().unwrap().unwrap();
+                assert_eq!(picture.facts().pts, Some(expected));
+                let proof = source
+                    .presentation_proof(picture.facts(), count)
+                    .expect("source proof");
+                assert_eq!(proof.timestamp, expected);
+                assert_eq!(
+                    proof.period,
+                    Rational {
+                        numerator: 1,
+                        denominator: 25
+                    }
+                );
+                assert_eq!(proof.origin, IntervalOrigin::Mpeg2Sequence);
+                assert_eq!(proof.source_field_order, Some(order));
+                assert_eq!(
+                    proof.chroma_field_layout,
+                    ChromaFieldLayout::Mpeg2Interlaced420
+                );
+                assert!(proof.known_row_parity);
+                count += 1;
+            }
+            assert_eq!(count, 9);
+            assert!(source.next_picture().unwrap().is_none());
+        }
+    }
+
+    #[test]
+    fn avi_source_proof_requires_the_current_picture_time_and_full_raster() {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/fixtures/media/ffv1-field-patch-tff.avi");
+        let mut source = Source::open(&path, None).unwrap();
+        let mut count = 0;
+        while let Some(picture) = source.next_picture().unwrap() {
+            let facts = picture.facts();
+            let proof = source.presentation_proof(facts, count).unwrap();
+            assert_eq!(
+                proof.period,
+                Rational {
+                    numerator: 1,
+                    denominator: 25
+                }
+            );
+            assert_eq!(proof.origin, IntervalOrigin::AviStreamHeader);
+            assert!(proof.known_row_parity);
+            if count == 0 {
+                assert_eq!(proof.timestamp, 0);
+            }
+            if count == 24 {
+                assert_eq!(proof.timestamp, 24);
+            }
+            assert_eq!(source.presentation_proof(facts, count + 1), None);
+            for changed in [
+                FrameFacts {
+                    pts: Some(99),
+                    ..*facts
+                },
+                FrameFacts {
+                    pts: None,
+                    best_effort: None,
+                    ..*facts
+                },
+                FrameFacts {
+                    width: 99,
+                    ..*facts
+                },
+                FrameFacts {
+                    height: 63,
+                    ..*facts
+                },
+                FrameFacts {
+                    repeated_fields: 1,
+                    ..*facts
+                },
+            ] {
+                assert_eq!(source.presentation_proof(&changed, count), None);
+            }
+            count += 1;
+        }
+        assert_eq!(count, 25);
+    }
 
     #[test]
     fn ffmpegs_pick_is_taken_when_it_is_a_real_video_stream() {

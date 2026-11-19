@@ -75,9 +75,27 @@ impl Report {
                     failure: still.failure,
                 });
             }
+            let source = self.presentation.as_ref().and_then(|presentation| {
+                presentation
+                    .failures
+                    .iter()
+                    .find(|failure| {
+                        failure.rule_set == still.rule_set
+                            && failure.failure == still.failure as u64
+                    })
+                    .map(|failure| &failure.still)
+            });
+            if source.is_some_and(|source| {
+                source.time.cmp_exact(still.time) != std::cmp::Ordering::Equal
+            }) {
+                return Err(ReportError::Presentation {
+                    reason: "the HTML still must have its reported presentation time",
+                });
+            }
             encoded.push(view::EncodedStill {
                 still,
                 data_uri: png_data_uri(still)?,
+                source,
             });
         }
         let page = view::Page::new(self, &encoded);

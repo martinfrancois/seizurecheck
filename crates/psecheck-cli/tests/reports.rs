@@ -163,7 +163,7 @@ fn json_to_standard_output_replaces_the_summary() {
     assert_eq!(output.status.code(), Some(1), "{}", stderr(&output));
     assert_eq!(stderr(&output), "");
     let report = json(&output);
-    assert_eq!(report["schema_version"], "2.8");
+    assert_eq!(report["schema_version"], "2.9");
     assert_eq!(schema_errors(&report), Vec::<String>::new());
     assert_eq!(report["video"]["width"], 64);
     assert_eq!(report["video"]["height"], 36);
@@ -1106,4 +1106,162 @@ fn the_test_inputs_decode_to_the_samples_they_were_written_with() {
         decoded += 1;
     }
     assert_eq!(decoded, 3);
+}
+
+#[test]
+fn field_presentation_replays_the_reported_source_field() {
+    for (name, field, inside) in [
+        ("ffv1-field-patch-tff.avi", "bottom", BLACK),
+        ("ffv1-field-patch-bff.avi", "top", WHITE),
+    ] {
+        let directory = scratch(&format!("field-presentation-{field}"));
+        let html_path = directory.join("report.html");
+        let file = fixture(name);
+        let output = psecheck([
+            file.as_os_str(),
+            "--standard".as_ref(),
+            "wcag-2-3-1".as_ref(),
+            "--presentation".as_ref(),
+            "spatial-bob-repeat".as_ref(),
+            "--json".as_ref(),
+            "-".as_ref(),
+            "--html".as_ref(),
+            html_path.as_os_str(),
+        ]);
+        assert_eq!(output.status.code(), Some(1), "{}", stderr(&output));
+        let report = support::json(&output);
+        let failure = &report["presentation"]["failures"][0];
+        assert_eq!(failure["first"]["sample"], 7);
+        assert_eq!(failure["first"]["picture"], 3);
+        assert_eq!(failure["first"]["field"], field);
+        assert_eq!(failure["first"]["time"]["numerator"], 7);
+        assert_eq!(failure["first"]["time"]["denominator"], 50);
+        assert_eq!(failure["last"]["sample"], 49);
+        assert_eq!(failure["still"], failure["first"]);
+        assert_eq!(
+            report["not_checked"],
+            serde_json::json!(["flashes on a moving object"])
+        );
+        let html = std::fs::read_to_string(html_path).unwrap();
+        assert!(html.contains("spatial-bob-repeat"));
+        assert!(html.contains("25 source pictures; 50 presentation samples"));
+        assert!(html.contains("Duration provenance: AVI stream header"));
+        assert!(html.contains(&format!("source picture 3, {field} field")));
+        let still = decode_still(&html);
+        assert_eq!((still.width, still.height), (100, 64));
+        for row in 0..64 {
+            assert_eq!(still.pixel(50, row), inside);
+            assert_eq!(still.pixel(5, row), BLACK);
+        }
+    }
+}
+
+#[test]
+fn field_presentation_refuses_unknown_source_without_fresh_reports() {
+    let directory = scratch("field-presentation-unknown");
+    let json_path = directory.join("report.json");
+    let html_path = directory.join("report.html");
+    for name in ["raw-rgb24.nut", "mpeg2-field-patch-missing-pts.ts"] {
+        let file = fixture(name);
+        let output = psecheck([
+            file.as_os_str(),
+            "--presentation".as_ref(),
+            "spatial-bob-repeat".as_ref(),
+            "--json".as_ref(),
+            json_path.as_os_str(),
+            "--html".as_ref(),
+            html_path.as_os_str(),
+        ]);
+        support::assert_no_verdict(&output);
+        assert!(stderr(&output).contains("exact source timing"));
+        assert!(!json_path.exists());
+        assert!(!html_path.exists());
+    }
+}
+
+#[test]
+fn field_presentation_clips_at_field_boundaries_without_counting_prefetch() {
+    let file = fixture("ffv1-field-patch-tff.avi");
+    for (from, to, first, picture, field, samples, pictures) in [
+        ("0.14", "0.15", 7, 3, "bottom", 8, 4),
+        ("0.16", "0.17", 8, 4, "top", 9, 5),
+    ] {
+        let output = psecheck([
+            file.as_os_str(),
+            "--standard".as_ref(),
+            "wcag-2-3-1".as_ref(),
+            "--presentation".as_ref(),
+            "spatial-bob-repeat".as_ref(),
+            "--from".as_ref(),
+            from.as_ref(),
+            "--to".as_ref(),
+            to.as_ref(),
+            "--json".as_ref(),
+            "-".as_ref(),
+        ]);
+        assert_eq!(output.status.code(), Some(1), "{}", stderr(&output));
+        let report = json(&output);
+        let failure = &report["presentation"]["failures"][0];
+        assert_eq!(failure["first"]["sample"], first);
+        assert_eq!(failure["last"]["sample"], first);
+        assert_eq!(failure["first"]["picture"], picture);
+        assert_eq!(failure["first"]["field"], field);
+        // The Ended sample and peeked next sample have both been decoded by now.
+        // Neither contributes to the offered prefix represented by these counts.
+        assert_eq!(report["presentation"]["samples"], samples);
+        assert_eq!(report["presentation"]["source_pictures"], pictures);
+        assert!(report["video"]["duration"].is_null());
+    }
+}
+
+#[test]
+fn field_presentation_maps_every_reported_pattern_failure() {
+    let directory = scratch("field-presentation-pattern");
+    let html_path = directory.join("report.html");
+    let file = fixture("ffv1-field-stripes-tff.avi");
+    let output = psecheck([
+        file.as_os_str(),
+        "--standard".as_ref(),
+        "itu-r-bt1702-3".as_ref(),
+        "--screen-mm".as_ref(),
+        "100x64".as_ref(),
+        "--viewing-distance-mm".as_ref(),
+        "1000".as_ref(),
+        "--presentation".as_ref(),
+        "spatial-bob-repeat".as_ref(),
+        "--json".as_ref(),
+        "-".as_ref(),
+        "--html".as_ref(),
+        html_path.as_os_str(),
+    ]);
+    assert_eq!(output.status.code(), Some(1), "{}", stderr(&output));
+    let report = json(&output);
+    let result = rule_set(&report, "itu-r-bt1702-3");
+    let failures = result["failures"].as_array().unwrap();
+    assert_ne!(failures.as_slice(), [] as [serde_json::Value; 0]);
+    assert!(
+        failures
+            .iter()
+            .all(|failure| failure["kind"] == "stationary_pattern")
+    );
+    let identities = report["presentation"]["failures"].as_array().unwrap();
+    assert_eq!(identities.len(), failures.len());
+    for (index, (failure, identity)) in failures.iter().zip(identities).enumerate() {
+        assert_eq!(identity["rule_set"], "itu-r-bt1702-3");
+        assert_eq!(identity["failure"], index);
+        assert_eq!(identity["first"]["time"], failure["start"]);
+        assert_eq!(identity["last"]["time"], failure["end"]);
+        assert_eq!(identity["still"], identity["first"]);
+    }
+    let html = fs::read_to_string(html_path).unwrap();
+    assert_eq!(
+        html.matches("data:image/png;base64,").count(),
+        failures.len()
+    );
+    assert!(html.contains("source picture"));
+    let still = decode_still(&html);
+    for row in 0..64 {
+        assert_eq!(still.pixel(2, row), WHITE);
+        assert_eq!(still.pixel(7, row), BLACK);
+    }
 }

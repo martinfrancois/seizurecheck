@@ -13,6 +13,7 @@ use crate::ffi::{Fault, FrameFacts, Layout, OpenFault, Picture, Source, StreamFa
 use crate::frame_slots::FrameSlots;
 use crate::info::{Notes, PlacedFrames, PlayCount, UnstatedLength, VideoInfo};
 use crate::picture::{Backdrop, BackdropLevels, Plan, Reading};
+use crate::picture_metadata::{DecodedPicture, PictureFlags, PictureTiming, matches_decoder_time};
 use crate::plays;
 use crate::shown_delays::{self, ShownDelays};
 use crate::timing::{Clock, StoredTime};
@@ -97,6 +98,7 @@ struct Loop {
 /// # Ok::<(), psecheck_decode::DecodeError>(())
 /// ```
 pub struct VideoFile {
+    exact_source_timestamps: bool,
     path: PathBuf,
     options: Options,
     info: VideoInfo,
@@ -105,7 +107,9 @@ pub struct VideoFile {
     /// `None` after the last frame or an error.
     source: Option<Source>,
     /// The frame decoded while opening.
-    first: Option<Frame>,
+    first: Option<DecodedPicture>,
+    /// Ordinal of the next raw picture, across animated-image passes too.
+    decoded_pictures: u64,
     /// How many frames of the current pass were decoded.
     pass_frames: u64,
     looping: Option<Loop>,
@@ -120,11 +124,7 @@ pub struct VideoFile {
 }
 
 fn field_order(facts: &FrameFacts) -> FieldOrder {
-    match (facts.interlaced, facts.top_field_first) {
-        (false, _) => FieldOrder::Progressive,
-        (true, true) => FieldOrder::TopFieldFirst,
-        (true, false) => FieldOrder::BottomFieldFirst,
-    }
+    PictureFlags::of(facts).field_order()
 }
 
 fn stopped(frame: u64, fault: Fault) -> DecodeError {
@@ -145,8 +145,13 @@ fn stopped(frame: u64, fault: Fault) -> DecodeError {
     }
 }
 
-fn open_source(path: &Path, stream: Option<usize>) -> Result<Source, DecodeError> {
-    Source::open(path, stream).map_err(|fault| match fault {
+fn open_source(path: &Path, stream: Option<usize>, exact: bool) -> Result<Source, DecodeError> {
+    let opened = if exact {
+        Source::open_for_presentation(path, stream)
+    } else {
+        Source::open(path, stream)
+    };
+    opened.map_err(|fault| match fault {
         OpenFault::Unreadable(message) => DecodeError::Open {
             path: path.to_path_buf(),
             message,
@@ -257,8 +262,20 @@ impl VideoFile {
     /// codec, a pixel format or a colour tag this crate has no reading for, or is damaged before
     /// the end of its first frame.
     pub fn open_with(path: impl AsRef<Path>, options: &Options) -> Result<Self, DecodeError> {
+        Self::open_with_source_clock(path, options, false)
+    }
+
+    #[expect(
+        clippy::too_many_lines,
+        reason = "keeps first-picture format, clock and source-proof initialization together"
+    )]
+    pub(crate) fn open_with_source_clock(
+        path: impl AsRef<Path>,
+        options: &Options,
+        exact_source_timestamps: bool,
+    ) -> Result<Self, DecodeError> {
         let path = path.as_ref().to_path_buf();
-        let mut source = open_source(&path, options.stream)?;
+        let mut source = open_source(&path, options.stream, exact_source_timestamps)?;
         let facts = source.facts().clone();
         let start = Position {
             frame: 0,
@@ -327,6 +344,7 @@ impl VideoFile {
         let packets_without_data = source.packets_without_data();
         let length_unstated = facts.length_unstated;
         let mut file = Self {
+            exact_source_timestamps,
             path,
             options: options.clone(),
             fixed: Fixed {
@@ -343,6 +361,7 @@ impl VideoFile {
             clock,
             source: Some(source),
             first: None,
+            decoded_pictures: 0,
             pass_frames: 0,
             looping: None,
             notes: opening_notes(packets_without_data, &timing, zero_delays, length_unstated),
@@ -484,7 +503,7 @@ impl VideoFile {
 
     /// Turns a decoded picture into a frame. `None` means the picture starts after the end of
     /// the loop tail.
-    fn frame(&mut self, picture: &Picture) -> Result<Option<Frame>, DecodeError> {
+    fn frame(&mut self, picture: &Picture) -> Result<Option<DecodedPicture>, DecodeError> {
         self.check_unchanged(picture)?;
         let facts = picture.facts();
         let position = self.here();
@@ -505,6 +524,9 @@ impl VideoFile {
         if self.looping.is_some_and(|looping| pts >= looping.stop) {
             return Ok(None);
         }
+        let clock_estimated = clock.estimated() > self.clock.estimated();
+        let clock_repaired = clock.placed().map_or(0, |placed| placed.count)
+            > self.clock.placed().map_or(0, |placed| placed.count);
         self.clock = clock;
         self.shown = shown;
         if let Some(slots) = self.slots.as_mut() {
@@ -521,7 +543,47 @@ impl VideoFile {
         self.notes.frames_with_other_field_order +=
             u64::from(field_order(facts) != self.info.format.field_order);
         self.pass_frames += 1;
-        Ok(Some(frame))
+        let decoder_time_base = self
+            .source
+            .as_ref()
+            .and_then(|source| source.facts().time_base);
+        let flags = PictureFlags::of(facts);
+        let metadata = self
+            .source
+            .as_ref()
+            .and_then(|source| source.presentation_proof(facts, self.decoded_pictures))
+            .and_then(|proof| {
+                crate::picture_metadata::source_metadata(
+                    proof,
+                    flags,
+                    decoder_time_base,
+                    timestamp,
+                    !clock_estimated && !clock_repaired,
+                )
+            });
+        let decoded = DecodedPicture {
+            index: self.decoded_pictures,
+            frame,
+            flags: PictureFlags::of(facts),
+            timing: PictureTiming {
+                decoder_pts: facts.pts,
+                decoder_best_effort: facts.best_effort,
+                decoder_duration: facts.duration,
+                decoder_time_base,
+                clock_estimated,
+                clock_repaired,
+                ticks_per_decoder_tick: self.clock.stored_tick(),
+                matches_decoder_timestamp: matches_decoder_time(
+                    facts,
+                    decoder_time_base,
+                    timestamp,
+                ),
+            },
+            source_interval: metadata.and_then(|metadata| metadata.interval),
+            presentation_metadata: metadata,
+        };
+        self.decoded_pictures += 1;
+        Ok(Some(decoded))
     }
 
     /// At the end of a pass: opens the file again when it is a looping image whose tail has not
@@ -568,13 +630,17 @@ impl VideoFile {
             shown.next_pass();
         }
         self.looping = Some(looping);
-        self.source = Some(open_source(&self.path, Some(self.info.stream))?);
+        self.source = Some(open_source(
+            &self.path,
+            Some(self.info.stream),
+            self.exact_source_timestamps,
+        )?);
         self.pass_frames = 0;
         self.notes.repeated_passes += 1;
         Ok(true)
     }
 
-    fn advance(&mut self) -> Result<Option<Frame>, DecodeError> {
+    fn advance(&mut self) -> Result<Option<DecodedPicture>, DecodeError> {
         loop {
             let Some(source) = self.source.as_mut() else {
                 return Ok(None);
@@ -611,10 +677,13 @@ impl VideoFile {
     }
 }
 
-impl Iterator for VideoFile {
-    type Item = Result<Frame, DecodeError>;
-
-    fn next(&mut self) -> Option<Self::Item> {
+impl VideoFile {
+    /// Reads the next raw picture together with its individual decoder facts.
+    ///
+    /// This advances the same iterator as [`Iterator::next`]. Raw frame formats stay fixed;
+    /// `flags` retains each picture's actual decoder flags. After an error, neither method
+    /// yields another picture. Decoder facts alone do not establish presentation admission.
+    pub fn next_picture(&mut self) -> Option<Result<DecodedPicture, DecodeError>> {
         if let Some(frame) = self.first.take() {
             return Some(Ok(frame));
         }
@@ -624,6 +693,15 @@ impl Iterator for VideoFile {
             self.source = None;
         }
         next
+    }
+}
+
+impl Iterator for VideoFile {
+    type Item = Result<Frame, DecodeError>;
+
+    fn next(&mut self) -> Option<Self::Item> {
+        self.next_picture()
+            .map(|picture| picture.map(|picture| picture.frame))
     }
 }
 

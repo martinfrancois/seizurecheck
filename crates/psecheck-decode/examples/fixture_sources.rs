@@ -98,5 +98,34 @@ fn main() -> ExitCode {
             return ExitCode::FAILURE;
         }
     }
+    // The stored comb is identical in every picture. Its two fields form alternating
+    // full-height patches only under the explicitly selected spatial-bob presentation.
+    let mut field_patch = Vec::with_capacity(25 * 100 * 64 * 3);
+    let mut field_stripes = Vec::with_capacity(25 * 100 * 64 * 3);
+    for _ in 0..25 {
+        for row in 0..64 {
+            for column in 0..100 {
+                let value = if row % 2 == 0 && (30..70).contains(&column) {
+                    255
+                } else {
+                    0
+                };
+                field_patch.extend_from_slice(&[value; 3]);
+                let stripe = if (column / 5) % 2 == 0 { 255 } else { 0 };
+                field_stripes.extend_from_slice(&[stripe; 3]);
+            }
+        }
+    }
+    if let Err(error) = fs::write(directory.join("field-patch-rgb24-100x64.raw"), field_patch) {
+        eprintln!("cannot write the field-patch source: {error}");
+        return ExitCode::FAILURE;
+    }
+    if let Err(error) = fs::write(
+        directory.join("field-stripes-rgb24-100x64.raw"),
+        field_stripes,
+    ) {
+        eprintln!("cannot write the field-stripes source: {error}");
+        return ExitCode::FAILURE;
+    }
     ExitCode::SUCCESS
 }

@@ -14,6 +14,17 @@
         "type": "string"
       }
     },
+    "presentation": {
+      "description": "Explicit presentation assumption and source correspondence, absent for stored pictures.\nAdded in schema version 2.9.",
+      "anyOf": [
+        {
+          "$ref": "#/$defs/PresentationReport"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
     "rule_sets": {
       "description": "One entry per analysed rule set, in the order they were analysed.",
       "type": "array",
@@ -24,7 +35,7 @@
     "schema_version": {
       "description": "The version of this schema, MAJOR.MINOR. The major number goes up with a breaking change, the minor number with an addition.",
       "type": "string",
-      "const": "2.8"
+      "const": "2.9"
     },
     "time_range": {
       "description": "The part of the file the verdicts cover, or null when they cover the whole file. Added in\nschema version 2.0.",
@@ -533,6 +544,16 @@
         }
       ]
     },
+    "FieldOrderOrigin": {
+      "description": "Evidence behind each source picture's reported field order.",
+      "oneOf": [
+        {
+          "description": "The decoder's retained per-picture flags.",
+          "type": "string",
+          "const": "decoder-output"
+        }
+      ]
+    },
     "FrameRate": {
       "description": "Frames per second, exact as a fraction and also as a number.",
       "type": "object",
@@ -842,6 +863,187 @@
         "peak_cd_m2"
       ]
     },
+    "PresentationFailure": {
+      "description": "Identities of a failure's endpoints and still frame under the explicit model.",
+      "type": "object",
+      "properties": {
+        "failure": {
+          "description": "Zero-based failure index within that rule set.",
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "first": {
+          "description": "First failing sample.",
+          "$ref": "#/$defs/SourceSample"
+        },
+        "focus": {
+          "description": "Sample whose display focus is shown, when that failure has a focus.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SourceSample"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "last": {
+          "description": "Last failing sample.",
+          "$ref": "#/$defs/SourceSample"
+        },
+        "rule_set": {
+          "description": "Rule-set identifier.",
+          "type": "string"
+        },
+        "still": {
+          "description": "Sample used for the HTML still.",
+          "$ref": "#/$defs/SourceSample"
+        }
+      },
+      "required": [
+        "rule_set",
+        "failure",
+        "first",
+        "last",
+        "still"
+      ]
+    },
+    "PresentationField": {
+      "description": "Part of the stored picture used by one sample.",
+      "oneOf": [
+        {
+          "description": "Even stored rows, starting at row 0.",
+          "type": "string",
+          "const": "top"
+        },
+        {
+          "description": "Odd stored rows, starting at row 1.",
+          "type": "string",
+          "const": "bottom"
+        },
+        {
+          "description": "An unchanged progressive picture.",
+          "type": "string",
+          "const": "whole-picture"
+        }
+      ]
+    },
+    "PresentationIntervalOrigin": {
+      "description": "Independent declaration establishing picture duration.",
+      "oneOf": [
+        {
+          "description": "Exact scale/rate from the selected AVI stream header.",
+          "type": "string",
+          "const": "avi-stream-header"
+        },
+        {
+          "description": "Exact MPEG-2 sequence rate.",
+          "type": "string",
+          "const": "mpeg2-sequence"
+        },
+        {
+          "description": "Explicit contract supplied by a library caller.",
+          "type": "string",
+          "const": "caller-declared"
+        }
+      ]
+    },
+    "PresentationModel": {
+      "description": "Supported explicit reconstruction models.",
+      "oneOf": [
+        {
+          "description": "Repeat rows from the selected field at exact half-picture intervals.",
+          "type": "string",
+          "const": "spatial-bob-repeat"
+        }
+      ]
+    },
+    "PresentationOrder": {
+      "description": "Fixed order of a source or analysis sequence.",
+      "oneOf": [
+        {
+          "description": "One progressive picture per sample.",
+          "type": "string",
+          "const": "progressive"
+        },
+        {
+          "description": "Top then bottom field.",
+          "type": "string",
+          "const": "top-field-first"
+        },
+        {
+          "description": "Bottom then top field.",
+          "type": "string",
+          "const": "bottom-field-first"
+        }
+      ]
+    },
+    "PresentationReport": {
+      "description": "The explicit presentation measured instead of stored pictures.",
+      "type": "object",
+      "properties": {
+        "analysis_field_order": {
+          "description": "Prepared sample field order.",
+          "$ref": "#/$defs/PresentationOrder"
+        },
+        "assumption": {
+          "description": "What the reconstruction assumes about presentation, without identifying a player.",
+          "type": "string"
+        },
+        "failures": {
+          "description": "Source correspondence for each reported failure.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/PresentationFailure"
+          }
+        },
+        "field_order_origin": {
+          "description": "Provenance of the retained per-picture field flags.",
+          "$ref": "#/$defs/FieldOrderOrigin"
+        },
+        "interval_origin": {
+          "description": "Independent source of picture durations, including the final picture.",
+          "$ref": "#/$defs/PresentationIntervalOrigin"
+        },
+        "model": {
+          "description": "Name of the selected reconstruction.",
+          "$ref": "#/$defs/PresentationModel"
+        },
+        "samples": {
+          "description": "Number of samples offered, including time-range warm-up and trailing margin.",
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "source_field_order": {
+          "description": "Source field order used by this fixed-order model.",
+          "$ref": "#/$defs/PresentationOrder"
+        },
+        "source_pictures": {
+          "description": "Number of source pictures represented through the last sample offered to analysis.",
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "source_video": {
+          "description": "Stored-picture format before reconstruction.",
+          "$ref": "#/$defs/Video"
+        }
+      },
+      "required": [
+        "model",
+        "assumption",
+        "source_video",
+        "source_field_order",
+        "field_order_origin",
+        "analysis_field_order",
+        "source_pictures",
+        "samples",
+        "interval_origin",
+        "failures"
+      ]
+    },
     "Quantity": {
       "description": "A measured quantity.",
       "oneOf": [
@@ -1037,6 +1239,38 @@
       "description": "A SHA3-256 digest as 64 lowercase hexadecimal digits.",
       "type": "string",
       "pattern": "^[0-9a-f]{64}$"
+    },
+    "SourceSample": {
+      "description": "Source identity of one reported presentation sample.",
+      "type": "object",
+      "properties": {
+        "field": {
+          "description": "Top field, bottom field, or whole progressive picture.",
+          "$ref": "#/$defs/PresentationField"
+        },
+        "picture": {
+          "description": "Zero-based source picture index.",
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "sample": {
+          "description": "Zero-based presentation index from the beginning of the file.",
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "time": {
+          "description": "Exact time relative to the first presentation sample.",
+          "$ref": "#/$defs/Time"
+        }
+      },
+      "required": [
+        "sample",
+        "picture",
+        "field",
+        "time"
+      ]
     },
     "StripePeriod": {
       "description": "The period of a light and a dark stripe.",

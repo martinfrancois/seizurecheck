@@ -6,6 +6,11 @@ use crate::model::FailureKind;
 /// report would mislead a reader if it were written.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ReportError {
+    /// Explicit presentation metadata contradicts the report or its source mapping.
+    Presentation {
+        /// The consistency requirement that failed.
+        reason: &'static str,
+    },
     /// The input file's name holds a directory. The report names the file without its location,
     /// so that it holds no path of the machine that ran the analysis.
     NameHoldsDirectory {
@@ -114,6 +119,10 @@ pub enum ReportError {
 impl fmt::Display for ReportError {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
+            Self::Presentation { reason } => write!(
+                formatter,
+                "cannot report presentation \"spatial-bob-repeat\": {reason}"
+            ),
             Self::NameHoldsDirectory { name } => {
                 write!(formatter, "the input file name {name:?} holds a directory")
             }

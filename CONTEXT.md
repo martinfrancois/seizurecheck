@@ -5,6 +5,17 @@ words the project uses for what it measures and what it reports.
 
 ## Language
 
+**Source picture**:
+One stored picture delivered by the decoder before a presentation model separates its fields.
+
+**Presentation sample**:
+One full-height picture measured at an exact time under a named presentation model. It identifies
+the source picture and either its top field, bottom field or whole picture.
+
+**Spatial-bob-repeat**:
+An explicit presentation assumption that reconstructs each field by repeating rows from that
+field. It describes the pictures being measured, not the display used by an unknown player.
+
 **Standard**:
 A published photosensitive epilepsy guideline identified by name and version, for example ITU-R
 BT.1702-3 or WCAG 2.2 Success Criterion 2.3.1.

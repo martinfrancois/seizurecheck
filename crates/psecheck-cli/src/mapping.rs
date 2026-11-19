@@ -146,6 +146,8 @@ pub struct Entry {
 pub struct StillOf {
     /// The failure's first frame.
     pub frame: FrameTime,
+    /// The last failing sample, retained with the mapped failure's identity.
+    pub end: FrameTime,
     /// The window or the area to outline.
     pub outline: Bounds,
 }
@@ -200,6 +202,7 @@ fn entry(
         failures.push(mapping.failure(found)?);
         stills.push(StillOf {
             frame: found.start,
+            end: found.end,
             outline: found.focus.or(found.window).unwrap_or(found.bounds),
         });
     }
@@ -417,6 +420,7 @@ impl Mapping<'_> {
     ) -> Result<(report::Failure, StillOf), MappingError> {
         let still = StillOf {
             frame: found.start,
+            end: found.end,
             outline: found.bounds,
         };
         Ok((self.pattern_failure(rule, found)?, still))

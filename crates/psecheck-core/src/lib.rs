@@ -52,6 +52,7 @@ mod flash;
 pub mod frame;
 pub mod pattern;
 pub mod photometry;
+pub mod presentation;
 pub mod rule_set;
 pub mod time_range;
 pub mod viewing_condition;

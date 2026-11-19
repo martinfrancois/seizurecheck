@@ -15,7 +15,9 @@ use std::thread;
 use psecheck_core::analysis::{Analysis, AnalysisError, Analyzer, Offered, not_checked};
 use psecheck_core::frame::{Frame, Timestamp};
 use psecheck_core::time_range::{Margins, Seconds, TimeRange};
-use psecheck_decode::{DecodeError, Notes, Options, VideoFile, VideoInfo};
+use psecheck_decode::{
+    Notes, Options, PresentationDecodeError, PresentationState, PresentedVideo, VideoInfo,
+};
 use psecheck_report::{self as report, InputFile, Report, Sha3Digest, Verdict};
 use sha3::{Digest as _, Sha3_256};
 
@@ -88,19 +90,23 @@ fn check(check: &Check) -> Result<u8, NoVerdict> {
     refuse_clashing_report_paths(check)?;
     let input = input_file(path)?;
     let options = decoder_options();
-    let video =
-        VideoFile::open_with(path, &options).map_err(|error| NoVerdict::file(path, error))?;
+    let mut video = PresentedVideo::open_with(path, &options, check.presentation)
+        .map_err(|error| NoVerdict::file(path, error))?;
     let info = video.info().clone();
     // Without this, a verdict could rest on a picture that a player crops before showing it.
     if let Some(refusal) = decoder::container_crop_refusal(&info) {
         return Err(NoVerdict::file(path, refusal));
     }
+    let first = video
+        .next()
+        .ok_or_else(|| NoVerdict::file(path, "the file has no frames"))?
+        .map_err(|error| NoVerdict::file(path, error))?;
     // An animated image is read as a loop, so its frame count is not the count analysed.
     let mut progress = Progress::new(
         &input.name,
         info.frame_count.filter(|_| !info.animated_image),
     );
-    let mut analyzer = Analyzer::new(&check.rule_sets, check.viewing_condition, info.format)
+    let mut analyzer = Analyzer::new(&check.rule_sets, check.viewing_condition, *first.format())
         .and_then(|analyzer| analyzer.with_threads(check.threads))
         .map_err(|error| NoVerdict::file(path, error))?;
     let limited = check
@@ -111,7 +117,8 @@ fn check(check: &Check) -> Result<u8, NoVerdict> {
         })
         .transpose()
         .map_err(NoVerdict::run)?;
-    let (file_read, notes) = decode(video, &mut analyzer, &mut progress, path)?;
+    let (file_read, notes, presentation) =
+        decode(video, first, &mut analyzer, &mut progress, path)?;
     let end = file_read.end;
     if let (Some((range, _)), Some(end)) = (limited, end)
         && let Some(beyond) = time_range::beyond_the_file(range, end)
@@ -136,7 +143,11 @@ fn check(check: &Check) -> Result<u8, NoVerdict> {
         .map_err(NoVerdict::run)?;
     let empty_frame_slots = video.empty_frame_slots;
     let unstated_length = video.unstated_length;
-    let unchecked = unchecked(&info, &notes);
+    let unchecked = if presentation.is_some() {
+        not_checked(false).into_iter().map(str::to_owned).collect()
+    } else {
+        unchecked(&info, &notes)
+    };
     let inconsistent = |error| NoVerdict::run(format!("the report is inconsistent: {error}"));
     let mut report = Report::new(
         env!("CARGO_PKG_VERSION"),
@@ -147,6 +158,14 @@ fn check(check: &Check) -> Result<u8, NoVerdict> {
         entries.iter().map(|entry| entry.result.clone()).collect(),
     )
     .map_err(inconsistent)?;
+    if let Some(presentation) = presentation {
+        report = report
+            .with_presentation(
+                crate::presentation::report(presentation, &entries, file_read.clock, &notes)
+                    .map_err(NoVerdict::run)?,
+            )
+            .map_err(inconsistent)?;
+    }
     let stated = limited.map(|(range, margins)| file_read.stated(range, margins));
     if let Some(stated) = stated {
         report = report.of_time_range(stated).map_err(inconsistent)?;
@@ -162,7 +181,7 @@ fn check(check: &Check) -> Result<u8, NoVerdict> {
     if let Some(html) = &check.html {
         progress.step("reading the still frames");
         let wanted = wanted_stills(&entries, file_read.clock).map_err(NoVerdict::run)?;
-        let stills = stills::read(path, &options, &wanted)?;
+        let stills = stills::read(path, &options, check.presentation, presentation, &wanted)?;
         let page = report
             .to_html(&stills)
             .map_err(|error| NoVerdict::run(format!("the HTML report can't be built: {error}")))?;
@@ -175,7 +194,10 @@ fn check(check: &Check) -> Result<u8, NoVerdict> {
             &entries,
             &summary::Context {
                 viewing_condition: &viewing_condition,
-                notices: notices(&info, empty_frame_slots, unstated_length),
+                notices: notices(&info, empty_frame_slots, unstated_length)
+                    .into_iter()
+                    .chain(presentation.map(|_| crate::presentation::ASSUMPTION.to_owned()))
+                    .collect(),
                 not_checked: &unchecked,
                 time_range: stated,
             },
@@ -258,26 +280,30 @@ impl Decoded {
 /// what the decoder had to decide for the frames it read. When the analysis stops early, the
 /// decoder stops at its next frame.
 fn decode(
-    mut video: VideoFile,
+    mut video: PresentedVideo,
+    first: Frame,
     analyzer: &mut Analyzer,
     progress: &mut Progress,
     path: &Path,
-) -> Result<(Decoded, Notes), NoVerdict> {
+) -> Result<(Decoded, Notes, Option<PresentationState>), NoVerdict> {
     let mut notes_so_far = Notes::default();
+    let mut presentation = video.state();
     let (offered, decoding) = thread::scope(|scope| {
         let (sender, decoded) = mpsc::sync_channel(FRAMES_AHEAD);
         let decoding = scope.spawn(move || {
             while let Some(frame) = video.next() {
-                if sender.send((frame, video.notes())).is_err() {
+                if sender.send((frame, video.notes(), video.state())).is_err() {
                     break;
                 }
             }
             video
         });
-        let frames = decoded.iter().map(|(frame, notes)| {
-            notes_so_far = notes;
-            frame
-        });
+        let frames =
+            std::iter::once(Ok(first)).chain(decoded.iter().map(|(frame, notes, state)| {
+                notes_so_far = notes;
+                presentation = state;
+                frame
+            }));
         let offered = offer(frames, analyzer, progress, path);
         drop(decoded);
         (offered, decoding.join())
@@ -293,11 +319,19 @@ fn decode(
     } else {
         video.notes()
     };
-    Ok((offers.decoded(video.end())?, notes))
+    if let Some(state) = presentation.as_mut() {
+        state.samples = offers.frames_offered;
+        state.source_pictures = match state.field_order {
+            psecheck_core::frame::FieldOrder::Progressive => state.samples,
+            _ => state.samples.div_ceil(2),
+        };
+    }
+    Ok((offers.decoded(video.end())?, notes, presentation))
 }
 
 /// What offering the frames of the file to the analysis found.
 struct Offers {
+    frames_offered: u64,
     first: Timestamp,
     /// The first frame the analysis read, unless a time range skipped every frame.
     first_read: Option<Timestamp>,
@@ -334,7 +368,7 @@ impl Offers {
 /// Offers each of `frames` to `analyzer`, with the timestamp of the frame after it, until the
 /// frames end or the analysis has read the margin after its time range.
 fn offer(
-    frames: impl Iterator<Item = Result<Frame, DecodeError>>,
+    frames: impl Iterator<Item = Result<Frame, PresentationDecodeError>>,
     analyzer: &mut Analyzer,
     progress: &mut Progress,
     path: &Path,
@@ -374,6 +408,7 @@ fn offer(
         return Err(NoVerdict::still(path));
     }
     Ok(Offers {
+        frames_offered,
         first,
         first_read,
         last,

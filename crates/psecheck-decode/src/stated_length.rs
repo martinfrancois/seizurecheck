@@ -36,6 +36,9 @@ const AVI: &str = "avi";
 const IVF: &str = "ivf";
 const OGG: &str = "ogg";
 
+/// The latest AVI start, in seconds, retained by FFmpeg's `avi_read_header`.
+const AVI_LATEST_START_SECONDS: u64 = 3600;
+
 /// What a container states that the file's end is held against.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Statement {
@@ -206,24 +209,49 @@ fn avi<R: Read + Seek>(
     length: u64,
     stream: usize,
 ) -> io::Result<Statement> {
+    Ok(avi_headers(file)?.map_or(Statement::Unchecked, |headers| {
+        headers.statement(stream, length)
+    }))
+}
+
+/// The selected AVI stream's complete timing and full-raster declarations, without fallbacks.
+pub(crate) fn avi_presentation(path: &Path, stream: usize) -> Option<AviPresentation> {
+    let file = File::open(path).ok()?;
+    avi_headers(&mut BufReader::new(file))
+        .ok()??
+        .presentation(stream)
+}
+
+fn avi_headers<R: Read + Seek>(file: &mut BufReader<R>) -> io::Result<Option<AviHeaders>> {
     /// The most bytes of the header list read: its stream headers and the `OpenDML` super
     /// indexes come long before this.
     const MOST_HEADER_BYTES: usize = 1 << 20;
     let start = bytes_at(file, 0, 24)?;
     if start.get(0..4) != Some(b"RIFF") || start.get(12..16) != Some(b"LIST") {
-        return Ok(Statement::Unchecked);
+        return Ok(None);
     }
     let Some(list_length) = le32(&start, 16) else {
-        return Ok(Statement::Unchecked);
+        return Ok(None);
     };
     if start.get(20..24) != Some(b"hdrl") {
-        return Ok(Statement::Unchecked);
+        return Ok(None);
     }
     let list_length = usize::try_from(list_length)
         .unwrap_or(usize::MAX)
         .min(MOST_HEADER_BYTES);
     let list = bytes_at(file, 24, list_length.saturating_sub(4))?;
-    Ok(AviHeaders::of(&list).statement(stream, length))
+    Ok(Some(AviHeaders::of(&list)))
+}
+
+/// Declarations needed to place full-raster AVI pictures without timing fallbacks.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct AviPresentation {
+    /// Seconds per picture from positive raw `dwScale` and `dwRate`.
+    pub(crate) period: crate::Rational,
+    /// The first chunk's timestamp from raw `dwStart`.
+    pub(crate) start: u32,
+    /// The bitmap header's positive width and height.
+    pub(crate) raster: (u32, u32),
 }
 
 /// The stream header of an AVI stream FFmpeg makes a stream of, and its `OpenDML` super index.
@@ -235,6 +263,10 @@ struct AviStream {
     rate: u32,
     start: u32,
     length: u32,
+    /// Complete raw header bytes; missing fields must not become timing or crop declarations.
+    header: Option<[u8; 56]>,
+    /// The positive bitmap raster dimensions, when a complete bitmap header states them.
+    raster: Option<(u32, u32)>,
     /// Where each standard index of the super index starts, and its size.
     indexes: Vec<(u64, u32)>,
 }
@@ -275,6 +307,11 @@ impl AviHeaders {
                 }
                 b"dmlh" => self.odml_frames = le32(body, 0),
                 b"strh" => self.stream_header(body),
+                b"strf" if self.in_stream => {
+                    if let Some(stream) = self.streams.last_mut() {
+                        stream.raster = bitmap_raster(body);
+                    }
+                }
                 b"indx" if self.in_stream => {
                     if let Some(stream) = self.streams.last_mut() {
                         stream.indexes = super_index(body);
@@ -299,9 +336,51 @@ impl AviHeaders {
                 rate: field(24),
                 start: field(28),
                 length: field(32),
+                header: body.get(..56).and_then(|bytes| bytes.try_into().ok()),
+                raster: None,
                 indexes: Vec::new(),
             });
         }
+    }
+
+    fn presentation(&self, stream: usize) -> Option<AviPresentation> {
+        let video = self.streams.get(stream)?;
+        let header = video.header?;
+        let (width, height) = video.raster?;
+        if header.get(..4) != Some(b"vids") || video.scale == 0 || video.rate == 0 {
+            return None;
+        }
+        // One sample per chunk. Do not inherit FFmpeg's override of a nonzero video sample size.
+        if le32(&header, 44)? != 0 {
+            return None;
+        }
+        // FFmpeg clamps later origins to zero. Such a decoded clock does not retain dwStart.
+        if u64::from(video.start) * u64::from(video.scale)
+            > AVI_LATEST_START_SECONDS * u64::from(video.rate)
+        {
+            return None;
+        }
+        let rectangle = header.get(48..56)?;
+        if rectangle != [0; 8] {
+            let full = [
+                0i16,
+                0,
+                i16::try_from(width).ok()?,
+                i16::try_from(height).ok()?,
+            ];
+            let full_bytes: Vec<u8> = full.into_iter().flat_map(i16::to_le_bytes).collect();
+            if rectangle != full_bytes {
+                return None;
+            }
+        }
+        Some(AviPresentation {
+            period: crate::Rational {
+                numerator: video.scale,
+                denominator: video.rate,
+            },
+            start: video.start,
+            raster: (width, height),
+        })
     }
 
     fn statement(&self, stream: usize, file_length: u64) -> Statement {
@@ -341,9 +420,6 @@ impl AviHeaders {
 
     /// The decoding time of the first chunk of `video`, as `avi_read_header` sets it.
     fn first_chunk(&self, video: &AviStream) -> u32 {
-        /// The latest start, in seconds, FFmpeg takes from a stream header: it starts a later one
-        /// at 0.
-        const LATEST_START_SECONDS: u64 = 3600;
         /// The frames per second FFmpeg falls back to where neither the stream header nor the
         /// main header states a rate.
         const FALLBACK_RATE: u64 = 25;
@@ -352,12 +428,23 @@ impl AviHeaders {
             (_, _, Some(period)) if period != 0 => (u64::from(period), 1_000_000),
             _ => (1, FALLBACK_RATE),
         };
-        if u64::from(video.start) > LATEST_START_SECONDS * rate / scale {
+        if u64::from(video.start) > AVI_LATEST_START_SECONDS * rate / scale {
             0
         } else {
             video.start
         }
     }
+}
+
+/// A positive full raster from an AVI BITMAPINFOHEADER, excluding top-down DIB layouts.
+fn bitmap_raster(body: &[u8]) -> Option<(u32, u32)> {
+    let header_size = usize::try_from(le32(body, 0)?).ok()?;
+    if header_size < 40 || body.len() < header_size {
+        return None;
+    }
+    let width = i32::from_le_bytes(body.get(4..8)?.try_into().ok()?);
+    let height = i32::from_le_bytes(body.get(8..12)?.try_into().ok()?);
+    (width > 0 && height > 0).then_some((u32::try_from(width).ok()?, u32::try_from(height).ok()?))
 }
 
 /// The entries of an `OpenDML` super index (`AVISUPERINDEX`): where each standard index starts
@@ -652,6 +739,119 @@ mod tests {
 
     fn avi_statement(file: Vec<u8>) -> Statement {
         stated(avi, file, 0)
+    }
+
+    /// Literal video headers describe 100 by 64 pictures at 25 Hz, beginning at tick 7.
+    fn presentation_headers() -> Vec<u8> {
+        let mut header = vec![0; 56];
+        header[..4].copy_from_slice(b"vids");
+        header[20..24].copy_from_slice(&1u32.to_le_bytes());
+        header[24..28].copy_from_slice(&25u32.to_le_bytes());
+        header[28..32].copy_from_slice(&7u32.to_le_bytes());
+        header[32..36].copy_from_slice(&25u32.to_le_bytes());
+        header[52..54].copy_from_slice(&100i16.to_le_bytes());
+        header[54..56].copy_from_slice(&64i16.to_le_bytes());
+        let mut bitmap = vec![0; 40];
+        bitmap[..4].copy_from_slice(&40u32.to_le_bytes());
+        bitmap[4..8].copy_from_slice(&100i32.to_le_bytes());
+        bitmap[8..12].copy_from_slice(&64i32.to_le_bytes());
+        let mut bytes = b"strh".to_vec();
+        bytes.extend(56u32.to_le_bytes());
+        bytes.extend(header);
+        bytes.extend(b"strf");
+        bytes.extend(40u32.to_le_bytes());
+        bytes.extend(bitmap);
+        bytes
+    }
+
+    #[test]
+    fn avi_presentation_uses_the_selected_streams_declared_period_and_raster() {
+        let mut headers = b"strh".to_vec();
+        headers.extend(56u32.to_le_bytes());
+        let mut audio = vec![0; 56];
+        audio[..4].copy_from_slice(b"auds");
+        headers.extend(audio);
+        headers.extend(b"strh");
+        headers.extend(56u32.to_le_bytes());
+        let mut padding = vec![0; 56];
+        padding[..4].copy_from_slice(b"pads");
+        headers.extend(padding);
+        headers.extend(presentation_headers());
+        let read = AviHeaders::of(&headers);
+        assert_eq!(read.presentation(0), None);
+        assert_eq!(
+            read.presentation(1),
+            Some(AviPresentation {
+                period: crate::Rational {
+                    numerator: 1,
+                    denominator: 25
+                },
+                start: 7,
+                raster: (100, 64),
+            })
+        );
+        assert_eq!(read.presentation(2), None);
+    }
+
+    #[test]
+    fn avi_presentation_does_not_inherit_timing_or_raster_fallbacks() {
+        // Offsets below include the eight-byte strh chunk header.
+        for (offset, value) in [
+            (28, 0u32),   // dwScale
+            (32, 0),      // dwRate
+            (36, 90_001), // dwStart that FFmpeg clamps to zero at 25 Hz
+            (52, 1),      // multiple bytes per sample instead of one sample per chunk
+            (56, 1),      // rcFrame.left
+            (60, 99),     // rcFrame.right
+            (76, 0),      // bitmap width
+            (80, 0),      // bitmap height
+        ] {
+            let mut bytes = presentation_headers();
+            bytes[offset..offset + 4].copy_from_slice(&value.to_le_bytes());
+            assert_eq!(
+                AviHeaders::of(&bytes).presentation(0),
+                None,
+                "offset {offset}"
+            );
+        }
+        let bytes = presentation_headers();
+        // A stream header with no raster, and a header ending before dwStart.
+        assert_eq!(AviHeaders::of(&bytes[..64]).presentation(0), None);
+        let mut short = bytes[..36].to_vec();
+        short[4..8].copy_from_slice(&28u32.to_le_bytes());
+        assert_eq!(AviHeaders::of(&short).presentation(0), None);
+    }
+
+    #[test]
+    fn avi_presentation_keeps_equivalent_periods_and_unclamped_origins() {
+        let mut bytes = presentation_headers();
+        bytes[28..32].copy_from_slice(&2u32.to_le_bytes());
+        bytes[32..36].copy_from_slice(&50u32.to_le_bytes());
+        bytes[36..40].copy_from_slice(&90_000u32.to_le_bytes());
+        // An all-zero rectangle names the whole raster too.
+        bytes[56..64].fill(0);
+        assert_eq!(
+            AviHeaders::of(&bytes).presentation(0),
+            Some(AviPresentation {
+                period: crate::Rational {
+                    numerator: 2,
+                    denominator: 50
+                },
+                start: 90_000,
+                raster: (100, 64),
+            })
+        );
+    }
+
+    #[test]
+    fn an_empty_avi_rectangle_does_not_limit_the_bitmap_to_signed_sixteen_bits() {
+        let mut bytes = presentation_headers();
+        bytes[56..64].fill(0);
+        bytes[76..80].copy_from_slice(&32_768i32.to_le_bytes());
+        assert_eq!(
+            AviHeaders::of(&bytes).presentation(0).unwrap().raster,
+            (32_768, 64)
+        );
     }
 
     #[test]

@@ -10,6 +10,7 @@ mod arguments;
 mod decoder;
 mod mapping;
 mod no_verdict;
+mod presentation;
 mod progress;
 mod run;
 mod stills;

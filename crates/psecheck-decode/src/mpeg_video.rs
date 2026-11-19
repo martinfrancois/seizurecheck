@@ -18,6 +18,8 @@ use std::fmt;
 use std::ops::RangeInclusive;
 
 use crate::info::Rational;
+use psecheck_core::frame::FieldOrder;
+use psecheck_core::presentation::ChromaFieldLayout;
 
 /// The prefix every start code begins with, M2 6.2.1.
 pub(crate) const START_CODE_PREFIX: [u8; 3] = [0, 0, 1];
@@ -999,13 +1001,15 @@ struct Block {
     aspect: u8,
     /// The width in macroblocks.
     columns: u32,
+    /// The exact sequence raster width, before macroblock padding.
+    width: u32,
     /// The height in pixels.
     height: u32,
     /// The bytes of the sequence extension, which an MPEG-2 stream has and an MPEG-1 stream has
     /// not.
     extension: Option<[u8; SEQUENCE_EXTENSION_BYTES]>,
     /// The bytes of the sequence display extension.
-    display: Option<Vec<u8>>,
+    display: Option<SequenceDisplay>,
     /// `progressive_sequence`, true for MPEG-1.
     progressive: bool,
     /// Whether chroma is 4:2:0.
@@ -1017,6 +1021,38 @@ struct Block {
 impl Block {
     fn mpeg2(&self) -> bool {
         self.extension.is_some()
+    }
+
+    fn presentation(&self, coding: Coding) -> Option<MpegPresentation> {
+        let raster = (self.width, self.height);
+        if self
+            .display
+            .as_ref()
+            .is_some_and(|display| display.raster != raster)
+            || (self.chroma_420 && coding.chroma_420_type != coding.progressive_frame)
+        {
+            return None;
+        }
+        let rate = frame_rate(self.rate)?;
+        Some(MpegPresentation {
+            raster,
+            period: Rational {
+                numerator: rate.denominator,
+                denominator: rate.numerator,
+            },
+            field_order: if coding.progressive_frame {
+                FieldOrder::Progressive
+            } else if coding.top_field_first {
+                FieldOrder::TopFieldFirst
+            } else {
+                FieldOrder::BottomFieldFirst
+            },
+            chroma_field_layout: if self.chroma_420 && !coding.progressive_frame {
+                ChromaFieldLayout::Mpeg2Interlaced420
+            } else {
+                ChromaFieldLayout::Unknown
+            },
+        })
     }
 
     /// The macroblock rows of a frame picture: M2 6.3.3 counts an interlaced sequence in rows of
@@ -1080,9 +1116,24 @@ struct Group {
 
 /// What a picture coding extension says that the extensions and slices after it need.
 #[derive(Clone, Copy, Debug)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "mirrors four independent bits of the MPEG picture coding extension"
+)]
 struct Coding {
     top_field_first: bool,
     repeat_first_field: bool,
+    progressive_frame: bool,
+    chroma_420_type: bool,
+}
+
+/// Presentation declarations belonging to one parsed MPEG-2 frame picture.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct MpegPresentation {
+    pub(crate) raster: (u32, u32),
+    pub(crate) period: Rational,
+    pub(crate) field_order: FieldOrder,
+    pub(crate) chroma_field_layout: ChromaFieldLayout,
 }
 
 /// The MPEG-1 or MPEG-2 video stream of a file, packet after packet.
@@ -1120,9 +1171,16 @@ pub(crate) struct Syntax {
     /// What the packet read last holds before its slices, when it is outside the set because
     /// its picture has no slice on its last macroblock row.
     without_its_last_row: Option<PacketFacts>,
+    /// Presentation metadata of the last complete packet only.
+    presentation: Option<MpegPresentation>,
 }
 
 impl Syntax {
+    /// Presentation declarations of the last successfully read whole picture.
+    pub(crate) fn presentation(&self) -> Option<MpegPresentation> {
+        self.presentation
+    }
+
     /// The stream of a decoder that is opened with `configuration`, the decoder configuration
     /// the container stores. FFmpeg decodes it before the first packet, so its sequence header
     /// is the stream's first.
@@ -1187,6 +1245,7 @@ impl Syntax {
     /// in one decode differently than the stream read whole.
     pub(crate) fn packet(&mut self, data: &[u8]) -> Result<PacketFacts, Outside> {
         self.without_its_last_row = None;
+        self.presentation = None;
         if let Some(outside) = self.configuration {
             return Err(outside);
         }
@@ -1235,6 +1294,7 @@ impl Syntax {
         let forward_reference =
             self.take_picture(coding_type, group.is_some(), starts_a_sequence, shape)?;
         let mut repeats = false;
+        let mut presentation = None;
         if shape.mpeg2 {
             let unit = units.take()?.ok_or(Outside::NoPicture { after })?;
             if unit.extension_identifier() != Some(extension::PICTURE_CODING) {
@@ -1243,7 +1303,13 @@ impl Syntax {
             let coding = picture_coding_extension(unit.body, coding_type, shape)?;
             repeats = coding.repeat_first_field;
             after = Element::PictureCodingExtension;
-            picture_extensions(&mut units, &mut after, coding, shape)?;
+            let centered = picture_extensions(&mut units, &mut after, coding, shape)?;
+            if centered && !repeats && forward_reference == ForwardReference::InTheStream {
+                presentation = self
+                    .last
+                    .as_ref()
+                    .and_then(|block| block.presentation(coding));
+            }
         } else {
             skip_user_data(&mut units, &mut after)?;
         }
@@ -1275,6 +1341,7 @@ impl Syntax {
             self.references = 0;
         }
         let picture_end = data.len() - if end_code { SEQUENCE_END_CODE.len() } else { 0 };
+        self.presentation = presentation;
         Ok(PacketFacts {
             zeros_to_prove: ends_in_zeros(&data[..picture_end], SHORTEST_ELEMENT),
             end_code,
@@ -1542,6 +1609,7 @@ fn sequence_header(body: &[u8]) -> Result<Block, Outside> {
         rate,
         aspect: low_byte(aspect),
         columns: width.div_ceil(MACROBLOCK),
+        width,
         height,
         extension: None,
         display: None,
@@ -1601,7 +1669,13 @@ fn sequence_extension(body: &[u8], block: &mut Block) -> Result<(), Outside> {
 
 /// Reads a sequence display extension, M2 6.2.2.4, which carries no picture data. Gives its
 /// bytes.
-fn sequence_display_extension(body: &[u8]) -> Result<Vec<u8>, Outside> {
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct SequenceDisplay {
+    bytes: Vec<u8>,
+    raster: (u32, u32),
+}
+
+fn sequence_display_extension(body: &[u8]) -> Result<SequenceDisplay, Outside> {
     let mut bits = Bits::new(body, Element::SequenceDisplayExtension);
     // The identifier and `video_format`.
     bits.take(7)?;
@@ -1610,11 +1684,14 @@ fn sequence_display_extension(body: &[u8]) -> Result<Vec<u8>, Outside> {
         bits.take(24)?;
     }
     // `display_horizontal_size` and `display_vertical_size`.
-    bits.take(14)?;
+    let width = bits.take(14)?;
     bits.marker()?;
-    bits.take(14)?;
+    let height = bits.take(14)?;
     let length = bits.end()?;
-    Ok(body[..length].to_vec())
+    Ok(SequenceDisplay {
+        bytes: body[..length].to_vec(),
+        raster: (width, height),
+    })
 }
 
 /// Reads a group of pictures header, M2 6.2.2.6.
@@ -1699,8 +1776,7 @@ fn picture_coding_extension(
     // `q_scale_type`, `intra_vlc_format` and `alternate_scan`.
     bits.take(3)?;
     let repeat_first_field = bits.flag()?;
-    // `chroma_420_type`.
-    bits.take(1)?;
+    let chroma_420_type = bits.flag()?;
     let progressive_frame = bits.flag()?;
     if bits.flag()? {
         // `composite_display_flag`: the 20 bits of the composite signal's fields follow.
@@ -1746,6 +1822,8 @@ fn picture_coding_extension(
     Ok(Coding {
         top_field_first,
         repeat_first_field,
+        progressive_frame,
+        chroma_420_type,
     })
 }
 
@@ -1757,16 +1835,17 @@ fn picture_extensions(
     after: &mut Element,
     coding: Coding,
     shape: Shape,
-) -> Result<(), Outside> {
+) -> Result<bool, Outside> {
     // A bit for each identifier that was read.
     let mut read = 0_u16;
+    let mut centered = true;
     while let Some(unit) = units.peek()? {
         match (unit.code, unit.extension_identifier()) {
             (code::USER_DATA, _) => user_data(unit)?,
             (_, Some(extension::QUANT_MATRIX)) => quant_matrix_extension(unit.body, shape)?,
             (_, Some(extension::COPYRIGHT)) => copyright_extension(unit.body)?,
             (_, Some(extension::PICTURE_DISPLAY)) => {
-                picture_display_extension(unit.body, coding, shape)?;
+                centered &= picture_display_extension(unit.body, coding, shape)?;
             }
             (
                 _,
@@ -1784,7 +1863,7 @@ fn picture_extensions(
         *after = unit.element();
         units.take()?;
     }
-    Ok(())
+    Ok(centered)
 }
 
 /// Reads a quant matrix extension, M2 6.2.3.2.
@@ -1817,7 +1896,7 @@ fn copyright_extension(body: &[u8]) -> Result<(), Outside> {
 }
 
 /// Reads a picture display extension, M2 6.2.3.3, which carries no picture data.
-fn picture_display_extension(body: &[u8], coding: Coding, shape: Shape) -> Result<(), Outside> {
+fn picture_display_extension(body: &[u8], coding: Coding, shape: Shape) -> Result<bool, Outside> {
     let mut bits = Bits::new(body, Element::PictureDisplayExtension);
     bits.take(4)?;
     // M2 6.3.12: one frame centre offset for each field or frame the picture is shown as.
@@ -1831,11 +1910,12 @@ fn picture_display_extension(body: &[u8], coding: Coding, shape: Shape) -> Resul
         (true, false, _) => 1,
     };
     // The horizontal and the vertical offset, each with a marker bit after it.
+    let mut centered = true;
     for _ in 0..offsets * 2 {
-        bits.take(16)?;
+        centered &= bits.take(16)? == 0;
         bits.marker()?;
     }
-    bits.end().map(|_| ())
+    bits.end().map(|_| centered)
 }
 
 /// `macroblock_address_increment`, M2 table B.1: the code of each increment from 1 to 33, as its
@@ -2317,6 +2397,7 @@ pub(crate) mod testing {
         pub(crate) frame_pred_frame_dct: bool,
         pub(crate) concealment_motion_vectors: bool,
         pub(crate) repeat_first_field: bool,
+        pub(crate) chroma_420_type: bool,
         pub(crate) progressive_frame: bool,
         pub(crate) composite_display: bool,
     }
@@ -2337,6 +2418,7 @@ pub(crate) mod testing {
                 frame_pred_frame_dct: true,
                 concealment_motion_vectors: false,
                 repeat_first_field: false,
+                chroma_420_type: true,
                 progressive_frame: true,
                 composite_display: false,
             }
@@ -2356,7 +2438,7 @@ pub(crate) mod testing {
                 .flag(self.concealment_motion_vectors)
                 .put(0, 3)
                 .flag(self.repeat_first_field)
-                .flag(true)
+                .flag(self.chroma_420_type)
                 .flag(self.progressive_frame)
                 .flag(self.composite_display);
             if self.composite_display {
@@ -2434,6 +2516,75 @@ mod tests {
         slice, user_data,
     };
     use super::*;
+
+    #[test]
+    fn presentation_proof_requires_matching_display_raster_and_field_chroma() {
+        let coded = Coding {
+            progressive_frame: false,
+            chroma_420_type: false,
+            frame_pred_frame_dct: false,
+            top_field_first: true,
+            ..Coding::of(I)
+        };
+        let packet = |coding: Coding, display: Vec<u8>, offsets: Vec<u8>| {
+            [
+                Sequence::default().bytes(),
+                SequenceExtension {
+                    progressive: false,
+                    ..SequenceExtension::default()
+                }
+                .bytes(),
+                display,
+                picture_header(0, I, 7),
+                coding.bytes(),
+                offsets,
+                slice(1, 0),
+                slice(2, 0),
+            ]
+            .concat()
+        };
+        let mut syntax = Syntax::default();
+        syntax
+            .packet(&packet(coded, sequence_display_extension(None), vec![]))
+            .unwrap();
+        assert_eq!(
+            syntax.presentation(),
+            Some(MpegPresentation {
+                raster: (64, 32),
+                period: Rational {
+                    numerator: 1,
+                    denominator: 25
+                },
+                field_order: FieldOrder::TopFieldFirst,
+                chroma_field_layout: ChromaFieldLayout::Mpeg2Interlaced420,
+            })
+        );
+        let other_display = Writer::after(code::EXTENSION)
+            .put(2, 4)
+            .put(0, 3)
+            .flag(false)
+            .put(64, 14)
+            .flag(true)
+            .put(30, 14)
+            .bytes();
+        for input in [
+            packet(
+                Coding {
+                    chroma_420_type: true,
+                    ..coded
+                },
+                vec![],
+                vec![],
+            ),
+            packet(coded, other_display, vec![]),
+            packet(coded, vec![], picture_display_extension(2)),
+        ] {
+            let mut syntax = Syntax::default();
+            // These facts remove opt-in proof without changing raw syntax admission.
+            assert!(syntax.packet(&input).is_ok());
+            assert_eq!(syntax.presentation(), None);
+        }
+    }
 
     /// What each packet of a stream reads as, in a file whose container stores `configuration`.
     fn read_with(configuration: &[u8], packets: &[Vec<u8>]) -> Vec<Result<PacketFacts, Outside>> {

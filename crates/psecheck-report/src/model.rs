@@ -13,7 +13,7 @@ use crate::ReportError;
 /// The version of the JSON report's schema, `MAJOR.MINOR`. A breaking change raises the major
 /// number and an addition the minor number; the rule is in
 /// `docs/adr/0060-json-report-is-a-versioned-contract-with-a-generated-schema.md`.
-pub const SCHEMA_VERSION: &str = "2.8";
+pub const SCHEMA_VERSION: &str = "2.9";
 
 /// The page that lists every known case a pass does not cover, as a path from the repository
 /// root. Every report points to it next to what psecheck does not check. Why:
@@ -30,6 +30,10 @@ pub struct Report {
     pub(crate) tool_version: String,
     pub(crate) input: InputFile,
     pub(crate) video: Video,
+    /// Explicit presentation assumption and source correspondence, absent for stored pictures.
+    /// Added in schema version 2.9.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) presentation: Option<PresentationReport>,
     /// The part of the file the verdicts cover, or null when they cover the whole file. Added in
     /// schema version 2.0.
     pub(crate) time_range: Option<TimeRange>,
@@ -87,12 +91,26 @@ impl Report {
             tool_version: tool_version.into(),
             input,
             video,
+            presentation: None,
             viewing_condition,
             not_checked,
             what_a_pass_does_not_cover: WHAT_A_PASS_DOES_NOT_COVER.to_owned(),
             rule_sets,
             time_range: None,
         })
+    }
+
+    /// Names the explicitly selected reconstruction and source identities.
+    ///
+    /// # Errors
+    /// Returns an error when identities or counts contradict the report.
+    pub fn with_presentation(
+        mut self,
+        presentation: PresentationReport,
+    ) -> Result<Self, ReportError> {
+        presentation.check(&self)?;
+        self.presentation = Some(presentation);
+        Ok(self)
     }
 
     /// The same report, with verdicts that cover `range` of the file only.
@@ -1359,5 +1377,243 @@ impl JsonSchema for Number {
 
     fn json_schema(_generator: &mut SchemaGenerator) -> Schema {
         json_schema!({ "type": "number" })
+    }
+}
+
+/// The explicit presentation measured instead of stored pictures.
+#[derive(Debug, Clone, PartialEq, Serialize, JsonSchema)]
+pub struct PresentationReport {
+    /// Name of the selected reconstruction.
+    pub model: PresentationModel,
+    /// What the reconstruction assumes about presentation, without identifying a player.
+    pub assumption: String,
+    /// Stored-picture format before reconstruction.
+    pub source_video: Video,
+    /// Source field order used by this fixed-order model.
+    pub source_field_order: PresentationOrder,
+    /// Provenance of the retained per-picture field flags.
+    pub field_order_origin: FieldOrderOrigin,
+    /// Prepared sample field order.
+    pub analysis_field_order: PresentationOrder,
+    /// Number of source pictures represented through the last sample offered to analysis.
+    pub source_pictures: u64,
+    /// Number of samples offered, including time-range warm-up and trailing margin.
+    pub samples: u64,
+    /// Independent source of picture durations, including the final picture.
+    pub interval_origin: PresentationIntervalOrigin,
+    /// Source correspondence for each reported failure.
+    pub failures: Vec<PresentationFailure>,
+}
+
+/// Source identity of one reported presentation sample.
+#[derive(Debug, Clone, PartialEq, Serialize, JsonSchema)]
+pub struct SourceSample {
+    /// Zero-based presentation index from the beginning of the file.
+    pub sample: u64,
+    /// Zero-based source picture index.
+    pub picture: u64,
+    /// Top field, bottom field, or whole progressive picture.
+    pub field: PresentationField,
+    /// Exact time relative to the first presentation sample.
+    pub time: Time,
+}
+
+/// Identities of a failure's endpoints and still frame under the explicit model.
+#[derive(Debug, Clone, PartialEq, Serialize, JsonSchema)]
+pub struct PresentationFailure {
+    /// Rule-set identifier.
+    pub rule_set: String,
+    /// Zero-based failure index within that rule set.
+    pub failure: u64,
+    /// First failing sample.
+    pub first: SourceSample,
+    /// Last failing sample.
+    pub last: SourceSample,
+    /// Sample whose display focus is shown, when that failure has a focus.
+    pub focus: Option<SourceSample>,
+    /// Sample used for the HTML still.
+    pub still: SourceSample,
+}
+
+/// Supported explicit reconstruction models.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, JsonSchema)]
+#[serde(rename_all = "kebab-case")]
+pub enum PresentationModel {
+    /// Repeat rows from the selected field at exact half-picture intervals.
+    SpatialBobRepeat,
+}
+
+/// Fixed order of a source or analysis sequence.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, JsonSchema)]
+#[serde(rename_all = "kebab-case")]
+pub enum PresentationOrder {
+    /// One progressive picture per sample.
+    Progressive,
+    /// Top then bottom field.
+    TopFieldFirst,
+    /// Bottom then top field.
+    BottomFieldFirst,
+}
+
+/// Evidence behind each source picture's reported field order.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, JsonSchema)]
+#[serde(rename_all = "kebab-case")]
+pub enum FieldOrderOrigin {
+    /// The decoder's retained per-picture flags.
+    DecoderOutput,
+}
+
+/// Independent declaration establishing picture duration.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, JsonSchema)]
+#[serde(rename_all = "kebab-case")]
+pub enum PresentationIntervalOrigin {
+    /// Exact scale/rate from the selected AVI stream header.
+    AviStreamHeader,
+    /// Exact MPEG-2 sequence rate.
+    Mpeg2Sequence,
+    /// Explicit contract supplied by a library caller.
+    CallerDeclared,
+}
+
+/// Part of the stored picture used by one sample.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, JsonSchema)]
+#[serde(rename_all = "kebab-case")]
+pub enum PresentationField {
+    /// Even stored rows, starting at row 0.
+    Top,
+    /// Odd stored rows, starting at row 1.
+    Bottom,
+    /// An unchanged progressive picture.
+    WholePicture,
+}
+
+impl std::fmt::Display for PresentationField {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str(match self {
+            Self::Top => "top",
+            Self::Bottom => "bottom",
+            Self::WholePicture => "whole-picture",
+        })
+    }
+}
+
+impl PresentationReport {
+    fn check(&self, report: &Report) -> Result<(), ReportError> {
+        let refuse = |reason| ReportError::Presentation { reason };
+        let expected_pictures = match self.source_field_order {
+            PresentationOrder::Progressive => self.samples,
+            PresentationOrder::TopFieldFirst | PresentationOrder::BottomFieldFirst => {
+                self.samples.div_ceil(2)
+            }
+        };
+        if self.samples == 0
+            || self.source_pictures != expected_pictures
+            || self.analysis_field_order != PresentationOrder::Progressive
+            || self.source_video.width != report.video.width
+            || self.source_video.height != report.video.height
+        {
+            return Err(refuse(
+                "counts, full-height raster and progressive output must agree with the model",
+            ));
+        }
+        let expected_failures: usize = report
+            .rule_sets
+            .iter()
+            .map(|rule| rule.failures.len())
+            .sum();
+        if self.failures.len() != expected_failures {
+            return Err(refuse(
+                "every reported failure needs exactly one source identity",
+            ));
+        }
+        let mut seen = std::collections::BTreeSet::new();
+        let mut times = std::collections::BTreeMap::new();
+        for identity in &self.failures {
+            if !seen.insert((&identity.rule_set, identity.failure)) {
+                return Err(refuse("a failure identity must appear only once"));
+            }
+            let failure = report
+                .rule_sets
+                .iter()
+                .find(|rule| rule.id == identity.rule_set)
+                .and_then(|rule| {
+                    usize::try_from(identity.failure)
+                        .ok()
+                        .and_then(|index| rule.failures.get(index))
+                })
+                .ok_or_else(|| {
+                    refuse("source identities must name existing rule sets and failures")
+                })?;
+            if !self.valid_sample(&identity.first)
+                || !self.valid_sample(&identity.last)
+                || identity.first.sample > identity.last.sample
+                || identity.first.time.cmp_exact(failure.start) != Ordering::Equal
+                || identity.last.time.cmp_exact(failure.end) != Ordering::Equal
+            {
+                return Err(refuse(
+                    "failure endpoints must name emitted samples at the reported times",
+                ));
+            }
+            for sample in [&identity.first, &identity.last] {
+                if times
+                    .insert(sample.sample, sample.time)
+                    .is_some_and(|time: Time| time.cmp_exact(sample.time) != Ordering::Equal)
+                {
+                    return Err(refuse("one presentation sample must have one exact time"));
+                }
+            }
+            if !identity.still.same_sample(&identity.first)
+                || match (&identity.focus, &failure.focus) {
+                    (Some(focus), Some(_)) => !focus.same_sample(&identity.first),
+                    (None, None) => false,
+                    _ => true,
+                }
+            {
+                return Err(refuse(
+                    "the still and spatial focus must identify the first failing sample",
+                ));
+            }
+        }
+        if times
+            .values()
+            .zip(times.values().skip(1))
+            .any(|(earlier, later)| earlier.cmp_exact(*later) != Ordering::Less)
+        {
+            return Err(refuse(
+                "presentation times must increase with sample indices",
+            ));
+        }
+        Ok(())
+    }
+
+    fn valid_sample(&self, sample: &SourceSample) -> bool {
+        if sample.sample >= self.samples || sample.picture >= self.source_pictures {
+            return false;
+        }
+        let (picture, field) = match self.source_field_order {
+            PresentationOrder::Progressive => (sample.sample, PresentationField::WholePicture),
+            PresentationOrder::TopFieldFirst | PresentationOrder::BottomFieldFirst => {
+                let top = sample.sample % 2
+                    == u64::from(self.source_field_order == PresentationOrder::BottomFieldFirst);
+                (
+                    sample.sample / 2,
+                    if top {
+                        PresentationField::Top
+                    } else {
+                        PresentationField::Bottom
+                    },
+                )
+            }
+        };
+        sample.picture == picture && sample.field == field
+    }
+}
+
+impl SourceSample {
+    fn same_sample(&self, other: &Self) -> bool {
+        self.sample == other.sample
+            && self.picture == other.picture
+            && self.field == other.field
+            && self.time.cmp_exact(other.time) == Ordering::Equal
     }
 }

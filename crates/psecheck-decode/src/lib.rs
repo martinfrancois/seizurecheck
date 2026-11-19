@@ -43,8 +43,10 @@ mod mpeg_start_codes;
 mod mpeg_video;
 mod mxf;
 mod picture;
+mod picture_metadata;
 mod plays;
 mod png;
+mod presentation;
 mod shown_delays;
 mod stated_length;
 mod stated_rates;
@@ -59,6 +61,8 @@ pub use info::{
     ZeroStuffing,
 };
 pub use picture::Backdrop;
+pub use picture_metadata::{DecodedPicture, PictureFlags, PictureTiming};
+pub use presentation::{Presentation, PresentationDecodeError, PresentationState, PresentedVideo};
 pub use video_file::{DEFAULT_LOOP_TAIL, Options, VideoFile};
 
 /// The containers this crate opens, by FFmpeg's names for their readers. A file in any other

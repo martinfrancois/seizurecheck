@@ -707,7 +707,7 @@ SHALL say nothing about balanced transitions. The report SHALL NOT say that a fa
 ### Requirement: The report names what psecheck does not check
 
 The report SHALL list what psecheck does not check yet in the video, and the HTML report SHALL say
-so next to the verdicts. Every report SHALL name flashes on a moving object. A report of a video
+so next to the verdicts. Every report SHALL name flashes on a moving object. A stored-picture report of a video
 with a frame that holds two interlaced fields, or whose stream says it does, SHALL also name flashes
 between the two fields of an interlaced frame. Refer to ADR 0159
 (`docs/adr/0159-the-report-names-moving-flashes-and-interlaced-fields-as-not-checked.md`).
@@ -725,21 +725,27 @@ between the two fields of an interlaced frame. Refer to ADR 0159
 
 #### Scenario: An interlaced video
 
-- **WHEN** the command writes a report of a video whose first frame holds two fields
+- **WHEN** the command writes a stored-picture report of a video whose first frame holds two fields
 - **THEN** its list is `flashes on a moving object` and `flashes between the two fields of an
   interlaced frame`
 
 #### Scenario: A progressive video with interlaced frames later
 
-- **WHEN** the first frame of a video is progressive and the decoder counts later frames of
+- **WHEN** stored-picture measurement is selected and the first frame of a video is progressive and the decoder counts later frames of
   another field order
 - **THEN** its list also names flashes between the two fields of an interlaced frame
 
 #### Scenario: A stream that says it is interlaced
 
-- **WHEN** every frame of a video is flagged progressive and the stream's parameters say it is
+- **WHEN** stored-picture measurement is selected and every frame of a video is flagged progressive and the stream's parameters say it is
   interlaced
 - **THEN** its list also names flashes between the two fields of an interlaced frame
+
+#### Scenario: An explicit supported field presentation
+
+- **WHEN** the command successfully measures spatial-bob-repeat
+- **THEN** it does not list field flashes as unchecked within that declared model
+- **AND** the report names the reconstruction assumption and its unknown-player limitation
 
 ### Requirement: The area of a warning in words
 
@@ -1075,3 +1081,17 @@ reading, without claiming case-specific dependence of a pass on the earlier tran
 - **THEN** the five applicable regression rule sets still fail
 - **AND** the same interpretation disclosure appears as an explanation of the applied rule,
   without asserting that this input contains the prior-transition case
+
+### Requirement: A selected presentation names its source correspondence
+
+An explicit-presentation report SHALL name spatial-bob-repeat, its interpolation assumption,
+source and analysis formats, source-picture and sample counts, and duration provenance.
+Reported failure and still locations SHALL retain presentation index, source picture and
+field. Default fields SHALL retain their meanings; optional additions SHALL raise the minor schema version. The model SHALL NOT imply universal interlace coverage.
+
+#### Scenario: A failure begins in the second field
+
+- **GIVEN** a failure beginning at presentation sample 7 in a TFF sequence
+- **WHEN** the report and its still identify the source
+- **THEN** both name source picture 3 and its bottom field
+- **AND** the still has the exact sample time used by analysis

@@ -383,3 +383,28 @@ own explanation in the pull request.
 `damaged-ffmpeg-same-length-final-tag.flv` applies those bytes, repeated to fill the tail,
 to `h264.flv`. Both have malformed tag bounds; their metadata size still matches.
 The intact originals and their shortened copies remain controls.
+
+## Explicit field presentation
+
+`ffv1-field-patch-tff.avi` and `ffv1-field-patch-bff.avi` encode 25 identical
+100-by-64 RGB pictures at 25 Hz. Columns 30 through 69 are white on even rows and black
+on odd rows. The default stored-picture WCAG measurement passes; selecting
+`spatial-bob-repeat` reconstructs 50 alternating field samples and fails. These fixtures
+state a field order and an AVI chunk cadence; they do not identify a player's reconstruction.
+
+`ffv1-field-stripes-tff.avi` holds equal fields with vertical black and white stripes,
+five pixels per stripe. Its stated 100-by-64 mm display at 1000 mm viewing distance places
+the pattern inside the supported frequency band. It checks source mappings for stationary
+pattern failures, independently of the field-flash control.
+
+`mpeg2-field-patch-tff.ts` and `mpeg2-field-patch-bff.ts` encode the same field patch as
+MPEG-2 frame pictures in transport streams. `mpeg2-field-patch-b-pictures.ts` adds reordered
+B pictures. Explicit PES timestamps and the sequence frame rate establish 25 consecutive
+picture intervals; each interval produces two field samples. The missing-PTS variant removes
+the second video PES timestamp flags and fills the existing timestamp bytes with stuffing,
+without changing its payload or length. Stored-picture decoding remains usable, while explicit
+presentation refuses the missing timestamp instead of accepting a synthesized one.
+
+These MPEG-2 fixtures have neutral chroma. They establish packet association, timing and the
+field-flash discriminator; the core's literal non-neutral chroma test checks same-field chroma
+row selection independently.
