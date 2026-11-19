@@ -163,11 +163,11 @@ fn only_iso_9241_391_is_provisional() {
 #[test]
 fn the_rule_sets_pin_their_analysis_versions() {
     for rule_set in BROADCAST {
-        assert_eq!(rule_set.analysis_version, 28, "{}", rule_set.standard);
+        assert_eq!(rule_set.analysis_version, 29, "{}", rule_set.standard);
     }
     assert_eq!(WCAG_2_3_1.analysis_version, 13);
     assert_eq!(TRACE_2024.analysis_version, 12);
-    assert_eq!(NHK_JBA_2020.analysis_version, 27);
+    assert_eq!(NHK_JBA_2020.analysis_version, 28);
 }
 
 #[test]

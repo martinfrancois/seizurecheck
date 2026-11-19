@@ -62,23 +62,25 @@ impl Levels {
         column: usize,
         row: usize,
     ) -> u32 {
+        self.advance(row);
         let level = self.stripe_level(luminance, map, here, column, row);
-        self.keep(column, row, level);
+        self.rows[1][column] = level;
         level
     }
 
     /// Records that the pixel at `column` and `row` takes no level.
     pub(crate) fn skip(&mut self, column: usize, row: usize) {
-        self.keep(column, row, NO_LEVEL);
+        self.advance(row);
+        self.rows[1][column] = NO_LEVEL;
     }
 
-    /// Keeps `level` as that of the pixel at `column` and `row`, for the pixels after it.
-    fn keep(&mut self, column: usize, row: usize, level: u32) {
+    /// Rotate before lookup so column zero cannot read two rows back.
+    /// See `docs/adr/0272-rotate-stripe-level-rows-before-reading.md`.
+    fn advance(&mut self, row: usize) {
         if row != self.row {
             self.rows.swap(0, 1);
             self.row = row;
         }
-        self.rows[1][column] = level;
     }
 
     /// The level of [`Self::of`], from the pixel one sample back along the line where it lies on
@@ -253,5 +255,129 @@ mod tests {
                 NO_LEVEL, 20, NO_LEVEL, 20, NO_LEVEL, 20, NO_LEVEL, 20, NO_LEVEL, 20
             ]
         );
+    }
+
+    fn scanned_levels() -> (Vec<u32>, Vec<MapPixel>) {
+        use crate::bands::Bands;
+        use crate::pattern::{
+            band::Band,
+            frame_map::{self, MapRule, Tiles},
+            scan::Chains,
+        };
+        use crate::viewing_condition::ViewingCondition;
+        let (width, height) = (64, 128);
+        let band = Band::new(ViewingCondition::Default, 64, 128);
+        let bands = Bands::new(width);
+        let luminance: Vec<_> = (0..width * height)
+            .map(|pixel| {
+                if (pixel / width / 4).is_multiple_of(2) {
+                    200 * LUMINANCE_UNITS_PER_CD_M2
+                } else {
+                    0
+                }
+            })
+            .collect();
+        let mut chains = Chains::new(width, height);
+        chains.scan(&luminance, CRITICAL, &band, &bands, &mut Vec::new());
+        let mut map = vec![MapPixel::default(); width * height];
+        frame_map::build(
+            &chains,
+            Tiles::new(band.tile, width, height),
+            MapRule {
+                strong_pairs: 6,
+                finest: band.finest,
+                checkerboards_exempt: true,
+                dot_pitch: None,
+            },
+            &bands,
+            &mut map,
+            &mut Vec::new(),
+        );
+        (luminance, map)
+    }
+
+    #[test]
+    fn scanner_stripe_at_first_column_reads_the_previous_row() {
+        let (luminance, map) = scanned_levels();
+        let before = map[4 * 64];
+        let here = map[5 * 64];
+        assert!(before.pairs >= 6 && here.pairs >= 6);
+        assert_eq!(here.primary(), Direction::Columns.index());
+        assert_eq!((before.to_start, here.to_start), (0, 1));
+        let actual = levels(&luminance, &map, 64);
+        assert_eq!(actual[4 * 64], 0);
+        assert_eq!(actual[5 * 64], 0);
+        assert_eq!(actual[5 * 64 + 1], 0);
+    }
+
+    #[test]
+    fn diagonal_and_vertical_reads_use_the_preceding_row_or_recompute_after_a_skip() {
+        for direction in [
+            Direction::Columns,
+            Direction::DownRight,
+            Direction::DownLeft,
+        ] {
+            let mut map = vec![MapPixel::default(); 21];
+            let mut luminance = vec![0; 21];
+            for x in 0_u8..7 {
+                map[usize::from(x)] = MapPixel::on_stripe(true, x, 6 - x);
+                luminance[usize::from(x)] = 80;
+            }
+            let (first, second) = match direction {
+                Direction::Columns => (7, 14),
+                Direction::DownRight => (7, 15),
+                Direction::DownLeft => (8, 14),
+                Direction::Rows => unreachable!(),
+            };
+            map[first] = MapPixel::on_stripe(true, 0, 1).along(direction);
+            map[second] = MapPixel::on_stripe(true, 1, 0).along(direction);
+            luminance[first] = 20;
+            luminance[second] = 20;
+            let actual = levels(&luminance, &map, 7);
+            assert_eq!(actual[first], 20, "{direction:?}");
+            assert_eq!(actual[second], 20, "{direction:?}");
+            let mut cache = Levels::new(7, 3, 0, CRITICAL);
+            for pixel in 0..=second {
+                if pixel == first || map[pixel].pairs == 0 {
+                    cache.skip(pixel % 7, pixel / 7);
+                } else {
+                    let value = cache.of(&luminance, &map, map[pixel], pixel % 7, pixel / 7);
+                    if pixel == second {
+                        assert_eq!(value, 20, "skipped predecessor {direction:?}");
+                    }
+                }
+            }
+            let mut band = Levels::new(7, 3, 2, CRITICAL);
+            for x in 0..=second % 7 {
+                let pixel = 14 + x;
+                let value = band.of(&luminance, &map, map[pixel], x, 2);
+                if pixel == second {
+                    assert_eq!(value, 20, "band start {direction:?}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn scanner_levels_match_stripe_samples_across_band_starts_and_skipped_pixels() {
+        let (luminance, map) = scanned_levels();
+        let mut checked = 0;
+        for first_row in (0..128).step_by(16) {
+            let mut cache = Levels::new(64, 128, first_row, CRITICAL);
+            for row in first_row..first_row + 16 {
+                for column in 0..64 {
+                    let pixel = row * 64 + column;
+                    let here = map[pixel];
+                    if column == 3 || here.pairs == 0 {
+                        cache.skip(column, row);
+                        continue;
+                    }
+                    let actual = cache.of(&luminance, &map, here, column, row);
+                    assert_eq!(actual, luminance[pixel], "column={column} row={row}");
+                    checked += 1;
+                }
+            }
+        }
+        assert!(checked > 7_000);
     }
 }
