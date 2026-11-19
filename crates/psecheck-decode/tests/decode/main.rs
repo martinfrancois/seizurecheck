@@ -15,6 +15,7 @@ mod avi_indexes;
 mod chroma;
 mod coefficients;
 mod colour_descriptions;
+mod constant_luminance;
 mod cut_recordings;
 mod digests;
 mod end_codes;

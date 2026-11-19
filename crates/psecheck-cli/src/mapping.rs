@@ -1040,6 +1040,7 @@ fn colour(colour: ColourDescription) -> report::ColourDescription {
             Matrix::Bt601 => "bt601",
             Matrix::Bt709 => "bt709",
             Matrix::Bt2020NonConstant => "bt2020nc",
+            Matrix::Bt2020Constant => "bt2020c",
         }
         .to_owned(),
         range: match colour.range {

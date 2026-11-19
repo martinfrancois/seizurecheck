@@ -7,6 +7,8 @@
 // A converted code value picks the lookup table entry that decides a verdict.
 #![deny(clippy::float_arithmetic)]
 
+mod constant_luminance;
+
 use crate::colour::{
     BT601_LUMA_WEIGHTS, BT709_LUMA_WEIGHTS, BT2020_LUMA_WEIGHTS, FCC_LUMA_WEIGHTS,
     LUMA_WEIGHT_DENOMINATOR, LumaWeights, Matrix, NARROW_RANGE_CHROMA_SPAN_8_BIT,
@@ -98,11 +100,15 @@ enum Conversion {
     Identity,
     Ycgco,
     Weighted(Coefficients),
+    ConstantLuminance(constant_luminance::Converter),
 }
 
-fn conversion(matrix: Matrix, range: Range) -> Conversion {
+fn conversion(matrix: Matrix, range: Range, depth: BitDepth) -> Conversion {
     match (matrix, range) {
         (Matrix::Identity, _) => Conversion::Identity,
+        (Matrix::Bt2020Constant, _) => {
+            Conversion::ConstantLuminance(constant_luminance::Converter::new(range, depth))
+        }
         (Matrix::Ycgco, _) => Conversion::Ycgco,
         (Matrix::Fcc, Range::Narrow) => Conversion::Weighted(FCC_NARROW),
         (Matrix::Fcc, Range::Full) => Conversion::Weighted(FCC_FULL),
@@ -126,7 +132,7 @@ struct Converter {
 impl Converter {
     fn new(matrix: Matrix, range: Range, bit_depth: BitDepth) -> Self {
         Self {
-            conversion: conversion(matrix, range),
+            conversion: conversion(matrix, range, bit_depth),
             chroma_zero: 1 << (bit_depth.bits() - 1),
             max_code: bit_depth.max_code(),
         }
@@ -135,6 +141,7 @@ impl Converter {
     fn convert(&self, [luma, cb, cr]: [u16; 3]) -> [u16; 3] {
         let coefficients = match &self.conversion {
             Conversion::Identity => return [luma, cb, cr],
+            Conversion::ConstantLuminance(converter) => return converter.convert([luma, cb, cr]),
             Conversion::Ycgco => {
                 // H.273 V4 (07/2024), 8.3, equations 54 to 57 operate directly
                 // on code values in both ranges, without the YCbCr 219/224 scale.
@@ -238,4 +245,13 @@ pub(crate) fn rgb_row_into(frame: &Frame, row: usize, out: &mut [[u16; 3]]) {
             }
         }
     }
+}
+
+/// The forward and inverse Q28 tables used by BT.2020 constant-luminance conversion.
+/// Each contains 65,537 entries at input levels `index / 32768`, from zero through two.
+/// Exposed for independent numerical and cross-platform verification.
+#[must_use]
+pub fn constant_luminance_tables() -> (&'static [u32], &'static [u32]) {
+    let tables = constant_luminance::tables();
+    (&tables.forward, &tables.inverse)
 }

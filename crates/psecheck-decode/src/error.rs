@@ -186,6 +186,11 @@ pub enum DecodeError {
         /// FFmpeg's name for the stated value.
         tag: String,
     },
+    /// Matrix 10 needs a reconstruction curve not supplied by this transfer tag.
+    UnsupportedConstantLuminanceTransfer {
+        /// The stated transfer tag, or that it was absent.
+        tag: String,
+    },
     /// The file is damaged or cut short, or the decoder had to make up part of a picture.
     Damaged {
         /// Where decoding stopped.
@@ -251,6 +256,10 @@ impl fmt::Display for DecodeError {
                     "unsupported pixel format {format}: it has {reason}"
                 )
             }
+            Self::UnsupportedConstantLuminanceTransfer { tag } => write!(
+                formatter,
+                "cannot decode constant-luminance transfer \"{tag}\": expected bt709, smpte170m, bt2020-10 or bt2020-12"
+            ),
             Self::UnsupportedColour { property, tag } => {
                 write!(formatter, "unsupported {property} {tag}")
             }

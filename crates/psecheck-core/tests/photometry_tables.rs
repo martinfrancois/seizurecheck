@@ -667,3 +667,23 @@ fn only_hlg_has_a_system_gamma_table() {
         );
     }
 }
+
+#[test]
+fn bt2020_constant_curve_tables_match_independent_smooth_functions() {
+    let (forward, inverse) = psecheck_core::conversion::constant_luminance_tables();
+    // Every entry was independently rounded in 60- and 80-digit Decimal arithmetic,
+    // then certified against exact rational bounds on the smooth constants and powers.
+    for (table, expected) in [
+        (
+            forward,
+            "a286272e7a591ef143b2a3e87f4aa72eea1d4912b4d4234f41701014e502e303",
+        ),
+        (
+            inverse,
+            "a821c6b86fdfb2c402942061e74fc81a83af690e25c1ab3662626c9a374b3da9",
+        ),
+    ] {
+        assert_eq!(table.len(), 65_537);
+        assert_eq!(digest(table), expected);
+    }
+}

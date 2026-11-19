@@ -8,6 +8,8 @@ informed: [martinfrancois, Future maintainers and coding agents working on this 
 
 # Convert Y'CbCr to R'G'B' code values of the same bit depth and range
 
+Narrowed by [ADR 0279](0279-bt2020-constant-luminance-keeps-its-reconstruction-curve.md): matrix 10 uses a curve-specific Q40/Q28 inverse while preserving the input depth and range for returned RGB codes.
+
 ## Context and Problem Statement
 
 The analysis model converts Y'CbCr to R'G'B' in integers "with the matrix and range of the colour

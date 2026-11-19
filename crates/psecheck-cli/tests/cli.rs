@@ -1223,3 +1223,65 @@ fn cinema_white_p3_hlg_gets_no_verdict_or_fresh_report() {
     assert_no_verdict(&stdout_json);
     assert!(stderr(&stdout_json).contains("smpte431/arib-std-b67"));
 }
+
+#[test]
+fn bt2020_constant_reports_its_matrix_and_independent_tags() {
+    let directory = scratch("bt2020_constant_reports_its_matrix_and_independent_tags");
+    for (name, range) in [
+        ("ffv1-bt2020-cl-10-tv-trc1.mkv", "limited"),
+        ("ffv1-bt2020-cl-12-pc-trc15.mkv", "full"),
+    ] {
+        let html = directory.join(format!("{name}.html"));
+        let output = psecheck([
+            "--standard".as_ref(),
+            "wcag-2-3-1".as_ref(),
+            "--json".as_ref(),
+            "-".as_ref(),
+            "--html".as_ref(),
+            html.as_os_str(),
+            fixture(name).as_os_str(),
+        ]);
+        assert_eq!(output.status.code(), Some(0), "{name}: {}", stderr(&output));
+        let report: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+        assert_eq!(
+            report["video"]["colour"],
+            serde_json::json!({
+                "primaries": "bt2020", "transfer": "bt709", "matrix": "bt2020c", "range": range,
+            }),
+            "{name}"
+        );
+        assert_eq!(support::rule_set(&report, "wcag-2-3-1")["verdict"], "pass");
+        assert!(std::fs::read_to_string(html).unwrap().contains("bt2020c"));
+    }
+}
+
+#[test]
+fn bt2020_constant_unsupported_curves_get_no_verdict_or_report() {
+    let directory = scratch("bt2020_constant_unsupported_curves_get_no_verdict_or_report");
+    for (number, tag) in [
+        (2, "not stated"),
+        (4, "bt470m"),
+        (5, "bt470bg"),
+        (7, "smpte240m"),
+        (13, "iec61966-2-1"),
+        (16, "smpte2084"),
+        (18, "arib-std-b67"),
+    ] {
+        let name = format!("ffv1-bt2020-cl-10-tv-trc{number}.mkv");
+        let json = directory.join(format!("{number}.json"));
+        let html = directory.join(format!("{number}.html"));
+        let output = psecheck([
+            "--json".as_ref(),
+            json.as_os_str(),
+            "--html".as_ref(),
+            html.as_os_str(),
+            fixture(&name).as_os_str(),
+        ]);
+        assert_no_verdict(&output);
+        assert!(stderr(&output).contains(&format!(
+            "cannot decode constant-luminance transfer \"{tag}\": expected bt709, smpte170m, bt2020-10 or bt2020-12"
+        )), "{name}: {}", stderr(&output));
+        assert!(!json.exists());
+        assert!(!html.exists());
+    }
+}

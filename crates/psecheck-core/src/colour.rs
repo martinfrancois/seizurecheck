@@ -71,9 +71,7 @@ impl fmt::Display for Transfer {
 
 /// How the three stored components of a pixel encode R'G'B'.
 ///
-/// Constant-luminance Y'CbCr of BT.2020 and `ICtCp` of BT.2100 have no
-/// variant: the analysis can't convert them, so a decoder refuses such
-/// content before it builds a frame.
+/// `ICtCp` of BT.2100 has no variant; decoding refuses it before frame construction.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Matrix {
     /// The components are R', G' and B' themselves.
@@ -88,6 +86,10 @@ pub enum Matrix {
     Bt709,
     /// Non-constant-luminance Y'CbCr of ITU-R BT.2020.
     Bt2020NonConstant,
+    /// Constant-luminance BT.2020, H.273 matrix 10, with the smooth reconstruction
+    /// curve shared by transfer codes 1, 6, 14 and 15. Requires SDR-video transfer.
+    /// A decoder must validate the exact transfer tag before grouping it as SDR.
+    Bt2020Constant,
 }
 
 impl fmt::Display for Matrix {
@@ -99,6 +101,7 @@ impl fmt::Display for Matrix {
             Self::Bt601 => "the BT.601 matrix",
             Self::Bt709 => "the BT.709 matrix",
             Self::Bt2020NonConstant => "the BT.2020 non-constant-luminance matrix",
+            Self::Bt2020Constant => "the BT.2020 constant-luminance matrix",
         })
     }
 }

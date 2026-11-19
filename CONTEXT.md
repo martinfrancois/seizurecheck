@@ -327,6 +327,11 @@ The four properties that say how a frame's stored values relate to light: the pr
 transfer function, the matrix and the range. A verdict lists the colour description it used.
 _Avoid_: Colour space, colour profile, pixel format
 
+**Reconstruction curve**:
+The component transfer relation used to undo nonlinear sample coding before RGB code values enter
+the photometric model. It does not specify display luminance or the primary set.
+_Avoid_: Display curve when undoing sample coding
+
 **Cinema-white P3**:
 The P3 primaries with white x = 0.314, y = 0.351 identified by H.273 primaries code 11,
 called SMPTE431, distinct from P3-D65 and from a complete cinema projection system.

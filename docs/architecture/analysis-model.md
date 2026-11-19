@@ -184,6 +184,17 @@ The steps, all in integers ([ADR
    four for 4:1:0 and one by two for 4:4:0. No chroma value is interpolated ([ADR
    0056](../adr/0056-repeat-subsampled-chroma-samples.md), [ADR
    0246](../adr/0246-read-additional-chroma-layouts-with-sample-repetition.md)).
+
+   BT.2020 constant luminance uses the reconstruction curve carried by
+   `Matrix::Bt2020Constant`, with explicit decoded transfer code 1, 6, 14 or 15 and SDR-video
+   transfer on core frames. It restores nonlinear red and blue, recovers linear green, then
+   encodes green before final RGB rounding. Negative curve inputs become zero; positive
+   headroom remains until stored-code clipping. The Q40/Q28 inverse has pre-round error below
+   0.004168 code for every supported depth and range, with at most one final integer-code
+   difference from the continuous reference. This reconstruction is separate from the
+   display lookup in step 2 and keeps the stated primaries independent.
+   [ADR 0279](../adr/0279-bt2020-constant-luminance-keeps-its-reconstruction-curve.md) and the
+   [numerical research](../research/bt2020-constant-luminance.md) give the scope and bound.
 2. Look each of R', G', B' up in the table of the photometric model. The table has one entry per
    code value at the file's bit depth. An entry is the light of that component in units of
    1/65,536 cd/m2 for a white of that level: entry = round(peak * EOTF(V) * 65,536).

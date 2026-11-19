@@ -8,7 +8,7 @@
 use core::fmt;
 use core::num::NonZeroU32;
 
-use crate::colour::{ColourDescription, Matrix};
+use crate::colour::{ColourDescription, Matrix, Transfer};
 
 /// The number of bits per sample, from 8 to 16.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -233,7 +233,7 @@ impl Frame {
     /// # Errors
     ///
     /// A [`FrameError`] when the frame is empty, a plane has the wrong size,
-    /// a sample exceeds the bit depth, or the matrix does not fit the layout.
+    /// a sample exceeds the bit depth, or the matrix does not fit the layout or transfer.
     pub fn new(
         format: FrameFormat,
         timestamp: Timestamp,
@@ -246,6 +246,11 @@ impl Frame {
         let height = usize::try_from(format.height).map_err(|_| FrameError::TooLarge)?;
         let max = format.bit_depth.max_code();
         let matrix = format.colour.matrix;
+        if matrix == Matrix::Bt2020Constant && format.colour.transfer != Transfer::SdrVideo {
+            return Err(FrameError::ConstantLuminanceTransfer {
+                transfer: format.colour.transfer,
+            });
+        }
         match &pixels {
             Pixels::PackedRgb(samples) => {
                 if matrix != Matrix::Identity {
@@ -360,8 +365,12 @@ pub enum FrameError {
         /// The highest code value of the bit depth.
         max: u16,
     },
-    /// Packed R'G'B' came with a Y'CbCr matrix, or planar Y'CbCr with the
-    /// identity matrix.
+    /// Constant-luminance reconstruction requires the SDR-video transfer group.
+    ConstantLuminanceTransfer {
+        /// The incompatible display-transfer group.
+        transfer: Transfer,
+    },
+    /// A matrix that does not describe the supplied pixel layout.
     MatrixMismatch {
         /// The matrix of the colour description.
         matrix: Matrix,
@@ -395,6 +404,10 @@ impl fmt::Display for FrameError {
             Self::SampleOutOfRange { plane, value, max } => write!(
                 formatter,
                 "the {plane} plane holds the sample {value}, above the highest code value {max} of its bit depth"
+            ),
+            Self::ConstantLuminanceTransfer { transfer } => write!(
+                formatter,
+                "cannot construct constant-luminance frame \"{transfer}\": expected SDR video with a BT.709-family reconstruction curve"
             ),
             Self::MatrixMismatch {
                 matrix: Matrix::Identity,

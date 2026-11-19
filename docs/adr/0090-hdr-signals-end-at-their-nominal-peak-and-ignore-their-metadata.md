@@ -10,6 +10,8 @@ informed: [martinfrancois, Future maintainers and coding agents working on this 
 
 Narrowed by [ADR 0278](0278-cinema-white-p3-keeps-independent-colour-tags.md): cinema-white P3 retains native-white PQ scaling and existing SDR assumptions, while its HLG analysis is refused.
 
+Narrowed by [ADR 0279](0279-bt2020-constant-luminance-keeps-its-reconstruction-curve.md): matrix 10 with the shared SDR reconstruction curve is accepted with negative flooring and positive headroom; the HDR clipping and metadata decisions remain unchanged.
+
 ## Context and Problem Statement
 
 [ADR 0042](0042-photometric-model-per-standard-and-content-type.md) measures PQ content at the
@@ -25,8 +27,9 @@ Table 1. Four points that decide a luminance are still open:
   light levels MaxCLL and MaxFALL (CTA-861.3). A player can tone map with them.
 * Under HLG the light of one component depends on the luminance of the whole pixel, so one table
   per component, as for every other model, can't give it.
-* HDR content is often mastered in the P3 primaries with the D65 white, and BT.2100 Y'CbCr can
-  be constant luminance or ICtCp.
+* HDR content is often mastered in the P3 primaries with the D65 white.
+  [ITU-R BT.2100-3, Tables 6 and 7](https://www.itu.int/dms_pubrec/itu-r/rec/bt/R-REC-BT.2100-3-202502-I!!PDF-E.pdf)
+  defines non-constant-luminance Y'CbCr and ICtCp as distinct signal representations.
 
 ## Decision Drivers
 

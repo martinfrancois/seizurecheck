@@ -138,6 +138,18 @@ encode av1-420-10.mp4 yuv420p10le 64x32 3 -vf "$bt709" "${av1[@]}"
 # FFV1 keeps every sample, and Matroska carries the colour tags, so these check how each tag is
 # read. The first group holds tags the analysis core has a colour description for.
 ffv1=(-c:v ffv1 -level 3)
+# Genuine CL planes come from the independent forward vectors in fixture_sources.rs.
+# Tag changes below select a reconstruction curve without transforming the stored planes.
+for tuple in '10 tv 1' '10 tv 14' '12 pc 6' '12 pc 15' \
+  '10 tv 2' '10 tv 4' '10 tv 5' '10 tv 7' '10 tv 16' '10 tv 18' '10 tv 13'; do
+  read -r bits range transfer <<< "$tuple"
+  ff -f rawvideo -pixel_format "yuv444p${bits}le" -video_size 16x8 -framerate 25 \
+    -i "$sources/bt2020-cl-$bits-16x8.raw" -frames:v 3 -an -threads 1 \
+    -map_metadata -1 -fflags +bitexact -flags:v +bitexact \
+    -vf "$(tags "$range" 9 "$transfer" 10)" -color_range "$range" \
+    -c:v ffv1 -level 3 "$media/ffv1-bt2020-cl-${bits}-${range}-trc${transfer}.mkv"
+done
+
 # FCC changes only the matrix; primaries, transfer and range stay independent.
 encode ffv1-fcc-narrow.mkv yuv420p 16x8 1 -vf "$(tags tv bt470bg bt470bg fcc)" "${ffv1[@]}"
 # FFV1 needs the encoder range too, otherwise FFmpeg rescales full-range input to narrow.
@@ -230,7 +242,7 @@ encode ffv1-gray-8.mkv gray 16x8 3 "${ffv1[@]}"
 # No tag at all, on both sides of the 576 lines that decide the assumed matrix.
 encode ffv1-untagged-576-lines.mkv yuv420p 16x576 3 "${ffv1[@]}"
 encode ffv1-untagged-577-lines.mkv yuv420p 16x577 3 "${ffv1[@]}"
-# Tags the analysis core has no colour description for. Each must be refused by name.
+# Colour-tag fixtures retain their historical names as support expands.
 # Cinema-white P3 remains independent of the stated transfer, matrix and range.
 encode ffv1-dci-p3-sdr.mkv yuv420p 16x8 3 -vf "$(tags tv smpte431 bt709 bt709)" "${ffv1[@]}"
 encode ffv1-dci-p3-pq.mkv yuv444p 16x8 3 -vf "$(tags pc smpte431 smpte2084 bt709)" -color_range pc "${ffv1[@]}"

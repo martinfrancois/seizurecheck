@@ -199,11 +199,11 @@ that names the property and the value.
 
 ### Requirement: Missing colour tags
 
-Except for absent primaries with a stated FCC or YCgCo matrix, for an unstated colour property, the decoder SHALL fill in a value and mark the
-property as not stated: Y'CbCr is SDR video in narrow range, with the BT.709 matrix above 576
-lines and the BT.601 matrix otherwise, and R'G'B' is sRGB in full range. This is an
-interpretation, settled in `docs/adr/0042-photometric-model-per-standard-and-content-type.md` and
-`docs/adr/0075-colour-tags-are-taken-as-stated-or-refused-by-name.md`.
+Except for absent primaries with FCC or YCgCo, and absent transfer with matrix 10,
+the decoder SHALL fill missing properties and mark them unstated. Y'CbCr defaults
+to SDR video, narrow range, BT.709 matrix above 576 lines and BT.601 otherwise.
+R'G'B' defaults to sRGB and full range. ADRs 0042, 0075 and 0279 record these
+interpretations.
 
 #### Scenario: Untagged Y'CbCr of 576 lines
 
@@ -2519,3 +2519,33 @@ JSON or HTML report.
 
 - **WHEN** the otherwise identical three-picture streams use quantiser code 2
 - **THEN** all three frames decode with the pinned samples
+
+### Requirement: BT.2020 constant-luminance transfer selection
+
+For H.273 V4 section 8.3 matrix code 10, the decoder MUST accept explicit transfer
+codes 1, 6, 14 and 15 using their shared reconstruction curve. It MUST check the
+exact tag before grouping it as SDR video. Other or absent transfer tags MUST
+produce no verdict. Supported primaries, range, component depth and layout MUST
+retain their independent meanings; decoded sample values MUST remain unchanged.
+
+#### Scenario: Shared transfer curve aliases
+
+- **WHEN** a supported planar file states matrix 10 and transfer 1, 6, 14 or 15
+- **THEN** its colour description selects BT.2020 constant-luminance reconstruction
+- **AND** its samples, stated primaries and range are retained
+
+#### Scenario: A different SDR curve
+
+- **WHEN** matrix 10 is paired with transfer 4, 5 or 7
+- **THEN** decoding refuses the unsupported combination before analysis
+- **AND** the transfer is not silently treated as the BT.709 reconstruction curve
+
+#### Scenario: Missing reconstruction curve
+
+- **WHEN** matrix 10 has no transfer tag
+- **THEN** decoding refuses the missing reconstruction curve
+
+#### Scenario: Missing primaries
+
+- **WHEN** matrix 10 states a supported reconstruction curve but no primaries
+- **THEN** the existing BT.2020 primary fallback applies and is marked as unstated

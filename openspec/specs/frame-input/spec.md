@@ -95,7 +95,8 @@ depth, with an error that names the plane, the value and the highest code value.
 
 The analysis core SHALL accept a packed R'G'B' frame only when its colour description names the
 identity matrix, and a planar Y'CbCr frame only when it names the FCC, YCgCo, BT.601, BT.709 or BT.2020
-non-constant-luminance matrix. Any other pairing SHALL be refused.
+non-constant-luminance or constant-luminance matrix. Constant-luminance also requires
+SDR-video transfer. Any other pairing SHALL be refused.
 
 #### Scenario: R'G'B' with a Y'CbCr matrix
 
@@ -133,3 +134,21 @@ seconds.
 
 - **WHEN** a time base is built with a numerator or a denominator of 0
 - **THEN** it is refused
+
+### Requirement: Constant-luminance frame transfer compatibility
+
+The BT.2020 constant-luminance matrix variant MUST specify the BT.709-family
+reconstruction curve. A frame using it MUST have SDR-video transfer. Frame
+construction MUST reject a combination with sRGB, PQ or HLG rather than applying
+an incompatible reconstruction curve. This restriction does not change any other
+matrix or the display model selected for existing SDR content.
+
+#### Scenario: Compatible display transfer
+
+- **WHEN** a planar frame uses the constant-luminance matrix and SDR-video transfer
+- **THEN** frame construction accepts the colour combination
+
+#### Scenario: Incompatible display transfer
+
+- **WHEN** a frame uses the constant-luminance matrix and sRGB, PQ or HLG transfer
+- **THEN** frame construction returns an error identifying the incompatible transfer

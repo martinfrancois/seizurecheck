@@ -35,6 +35,8 @@ is accepted with supported stated primaries; its other colour properties remain 
 
 Narrowed by [ADR 0278](0278-cinema-white-p3-keeps-independent-colour-tags.md): SMPTE431 maps to cinema-white P3 independently of other tags; analysis refuses its HLG combination.
 
+Narrowed by [ADR 0279](0279-bt2020-constant-luminance-keeps-its-reconstruction-curve.md): matrix 10 is accepted with an explicit transfer code 1, 6, 14 or 15; supported primaries remain independent and a missing transfer is refused.
+
 ## Context and Problem Statement
 
 A frame of the analysis core carries a colour description: primaries, transfer function, matrix

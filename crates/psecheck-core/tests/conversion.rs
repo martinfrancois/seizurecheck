@@ -428,3 +428,137 @@ fn ycgco_planar_rows_repeat_chroma_without_changing_the_source() {
     assert_eq!(row(&picture, 0), [[210, 62, 66], [238, 90, 94]]);
     assert_eq!(row(&picture, 1), [[126, 0, 0], [255, 197, 201]]);
 }
+
+// H.273 forward-coded samples and independently inverted values from 90-digit
+// Decimal arithmetic. The last two distinguish preserving super-white from clipping.
+#[test]
+fn bt2020_constant_preserves_quantization_excursions() {
+    for (input, expected) in [
+        ([151, 800, 460], [64, 64, 596]),
+        ([93, 681, 495], [64, 64, 354]),
+        ([489, 804, 372], [254, 493, 941]),
+        ([698, 669, 135], [65, 791, 941]),
+    ] {
+        assert_eq!(
+            ycbcr_to_rgb(input, Matrix::Bt2020Constant, Range::Narrow, depth(10)),
+            expected
+        );
+    }
+}
+
+#[test]
+fn bt2020_constant_neutral_endpoints() {
+    for bits in BitDepth::MIN..=BitDepth::MAX {
+        let depth = depth(bits);
+        let chroma = 1 << (bits - 1);
+        for range in [Range::Full, Range::Narrow] {
+            for code in [range.black(depth), range.white(depth)] {
+                assert_eq!(
+                    ycbcr_to_rgb([code, chroma, chroma], Matrix::Bt2020Constant, range, depth),
+                    [code; 3]
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn bt2020_constant_frames_reject_incompatible_transfer_groups() {
+    for transfer in [Transfer::Srgb, Transfer::Pq, Transfer::Hlg] {
+        let format = FrameFormat {
+            width: 1,
+            height: 1,
+            bit_depth: depth(8),
+            colour: ColourDescription {
+                matrix: Matrix::Bt2020Constant,
+                transfer,
+                ..BT709_NARROW
+            },
+            field_order: FieldOrder::Progressive,
+        };
+        let timestamp = Timestamp {
+            pts: 0,
+            time_base: TimeBase::new(1, 25).unwrap(),
+        };
+        let pixels = Pixels::PlanarYCbCr {
+            subsampling: ChromaSubsampling::Cs444,
+            y: vec![16],
+            cb: vec![128],
+            cr: vec![128],
+        };
+        let error = Frame::new(format, timestamp, pixels).unwrap_err();
+        assert_eq!(
+            error,
+            psecheck_core::frame::FrameError::ConstantLuminanceTransfer { transfer }
+        );
+        assert_eq!(
+            error.to_string(),
+            format!(
+                "cannot construct constant-luminance frame \"{transfer}\": expected SDR video with a BT.709-family reconstruction curve"
+            )
+        );
+    }
+}
+
+#[test]
+fn bt2020_constant_matches_independent_vectors_across_depths_and_ranges() {
+    // Independently forward-encoded and inverted at 60 and 80 decimal digits.
+    // Literals cover primaries, secondaries, transfer knees, chroma signs and headroom.
+    for line in include_str!("data/bt2020-constant-vectors.csv")
+        .lines()
+        .skip(1)
+    {
+        let fields: Vec<_> = line.split(',').collect();
+        assert_eq!(fields.len(), 10, "{line}");
+        let bits = fields[0].parse().unwrap();
+        let range = match fields[1] {
+            "full" => Range::Full,
+            "narrow" => Range::Narrow,
+            other => panic!("unexpected reference range {other}"),
+        };
+        let code = |index: usize| fields[index].parse::<u16>().unwrap();
+        let input = [code(4), code(5), code(6)];
+        let expected = [code(7), code(8), code(9)];
+        assert_eq!(
+            ycbcr_to_rgb(input, Matrix::Bt2020Constant, range, depth(bits)),
+            expected,
+            "{line}"
+        );
+    }
+}
+
+#[test]
+fn bt2020_constant_rows_accept_every_existing_chroma_layout() {
+    for (subsampling, cw, ch) in [
+        (ChromaSubsampling::Cs444, 5, 3),
+        (ChromaSubsampling::Cs422, 3, 3),
+        (ChromaSubsampling::Cs420, 3, 2),
+        (ChromaSubsampling::Cs411, 2, 3),
+        (ChromaSubsampling::Cs410, 2, 1),
+        (ChromaSubsampling::Cs440, 5, 2),
+    ] {
+        let pixels = Pixels::PlanarYCbCr {
+            subsampling,
+            y: vec![
+                16, 235, 126, 16, 235, 16, 235, 126, 16, 235, 16, 235, 126, 16, 235,
+            ],
+            cb: vec![128; cw * ch],
+            cr: vec![128; cw * ch],
+        };
+        let frame = frame(
+            5,
+            3,
+            ColourDescription {
+                matrix: Matrix::Bt2020Constant,
+                ..BT709_NARROW
+            },
+            pixels,
+        );
+        for index in 0..3 {
+            assert_eq!(
+                row(&frame, index),
+                [[16; 3], [235; 3], [126; 3], [16; 3], [235; 3]]
+            );
+        }
+    }
+}

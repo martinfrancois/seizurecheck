@@ -78,7 +78,7 @@ How flashes are measured, summed up in the [analysis model](architecture/analysi
 - [ADR 0278](adr/0278-cinema-white-p3-keeps-independent-colour-tags.md): cinema-white P3 keeps independent colour tags,
   native-white SDR/PQ measurements and an explicit HLG analysis refusal
 - [ADR 0090](adr/0090-hdr-signals-end-at-their-nominal-peak-and-ignore-their-metadata.md): HDR
-  signals end at their nominal peak, and their metadata is ignored; narrowed by ADR 0278
+  signals end at their nominal peak, and their metadata is ignored; narrowed by ADR 0278 and ADR 0279
 - [ADR 0043](adr/0043-a-transition-reaches-the-critical-difference-within-66-ms.md): a transition reaches the critical difference within 66 ms, superseded by ADR 0194
 - [ADR 0194](adr/0194-the-66-ms-of-a-transition-start-at-the-first-frame-that-shows-the-change.md): the 66 ms of a
   transition start at the first frame that shows the change, for luminance and red, with the
@@ -128,7 +128,9 @@ How flashes are measured, summed up in the [analysis model](architecture/analysi
 - [ADR 0053](adr/0053-integer-photometry-and-pixel-counts-for-identical-verdicts.md): integer photometry and pixel counts, narrowed by ADR 0210
 - [ADR 0054](adr/0054-one-pass-core-with-rule-sets-as-data.md): a one-pass core with rule sets as data
 - [ADR 0059](adr/0059-frames-own-their-samples-as-16-bit-values-and-are-checked-once.md): a frame owns 16-bit samples and is checked when it is built; narrowed by ADR 0246
-- [ADR 0058](adr/0058-convert-ycbcr-to-rgb-code-values-of-the-same-depth-and-range.md): Y'CbCr becomes R'G'B' code values of the same depth and range
+- [ADR 0058](adr/0058-convert-ycbcr-to-rgb-code-values-of-the-same-depth-and-range.md): Y'CbCr becomes R'G'B' code values of the same depth and range; narrowed by ADR 0279
+- [ADR 0279](adr/0279-bt2020-constant-luminance-keeps-its-reconstruction-curve.md): BT.2020 constant luminance keeps its reconstruction curve,
+  negative-input floor and positive headroom with bounded integer arithmetic
 - [ADR 0056](adr/0056-repeat-subsampled-chroma-samples.md): subsampled chroma samples are repeated, not interpolated; narrowed by ADR 0246
 - [ADR 0246](adr/0246-read-additional-chroma-layouts-with-sample-repetition.md): 4:1:1, 4:1:0 and 4:4:0
   keep their stored samples and use the existing chroma repetition rule, including odd edges
@@ -288,7 +290,7 @@ Platform, language and decoding:
   every pixel format a frame can hold; narrowed by ADR 0246
 - [ADR 0075](adr/0075-colour-tags-are-taken-as-stated-or-refused-by-name.md): colour tags as
   stated, unknown ones refused, missing ones filled in by a fixed rule; narrowed by ADR 0192,
-  ADR 0196, ADR 0197, ADR 0249, ADR 0260, ADR 0275 and ADR 0278
+  ADR 0196, ADR 0197, ADR 0249, ADR 0260, ADR 0275, ADR 0278 and ADR 0279
 - [ADR 0249](adr/0249-map-smpte432-to-p3-d65.md): SMPTE432 names P3-D65 primaries
   without changing the transfer function, matrix or range; narrowed by ADR 0260, ADR 0275 and ADR 0278
 - [ADR 0260](adr/0260-fcc-is-an-independent-matrix-with-stated-primaries.md): FCC has independent
@@ -527,6 +529,9 @@ text is stored in the repository; ISO is restated, never quoted.
 - [NHK/JBA guideline, 2020 revision](standards/nhk-jba-2020.md)
 
 ## Research notes
+
+- [BT.2020 constant luminance](research/bt2020-constant-luminance.md): source clauses, reconstruction
+  interpretation, analytic error bound and a standalone table-certificate generator
 
 - [Linear transfer](research/linear-transfer.md): why the linear tag alone does not establish a
   display-light model.

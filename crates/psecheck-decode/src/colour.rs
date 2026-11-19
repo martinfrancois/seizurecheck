@@ -128,6 +128,7 @@ fn stated_matrix(space: Tag<color::Space>) -> Result<Option<Matrix>, DecodeError
         Space::BT709 => Ok(Some(Matrix::Bt709)),
         Space::BT470BG | Space::SMPTE170M => Ok(Some(Matrix::Bt601)),
         Space::BT2020NCL => Ok(Some(Matrix::Bt2020NonConstant)),
+        Space::BT2020CL => Ok(Some(Matrix::Bt2020Constant)),
         other => Err(unsupported(
             ColourProperty::Matrix,
             tag_name(other.name(), other),
@@ -179,6 +180,22 @@ fn stated_transfer(
     }
 }
 
+/// The SDR display group alone does not identify the curve needed to invert matrix 10.
+fn constant_luminance_transfer(
+    transfer: Tag<color::TransferCharacteristic>,
+) -> Result<(), DecodeError> {
+    use color::TransferCharacteristic as Stated;
+    if matches!(
+        transfer,
+        Tag::Named(Stated::BT709 | Stated::SMPTE170M | Stated::BT2020_10 | Stated::BT2020_12)
+    ) {
+        return Ok(());
+    }
+    Err(DecodeError::UnsupportedConstantLuminanceTransfer {
+        tag: shown(transfer, Stated::Unspecified, |tag| tag.name()),
+    })
+}
+
 fn stated_range(range: Tag<color::Range>) -> Result<Option<Range>, DecodeError> {
     Ok(range_of(named(ColourProperty::Range, range)?))
 }
@@ -224,7 +241,7 @@ fn primaries_when_unstated(
             ));
         }
         (Matrix::Bt709 | Matrix::Identity, _) => Primaries::Bt709,
-        (Matrix::Bt2020NonConstant, _) => Primaries::Bt2020,
+        (Matrix::Bt2020NonConstant | Matrix::Bt2020Constant, _) => Primaries::Bt2020,
         (Matrix::Bt601, Tag::Named(color::Space::BT470BG)) => Primaries::Bt601Line625,
         (Matrix::Bt601, Tag::Named(color::Space::SMPTE170M)) => Primaries::Bt601Line525,
         (Matrix::Bt601, _) if height == LINES_OF_625_SYSTEMS => Primaries::Bt601Line625,
@@ -253,6 +270,9 @@ pub(crate) fn describe(
     } else {
         Matrix::Bt601
     });
+    if matrix == Matrix::Bt2020Constant {
+        constant_luminance_transfer(tags.transfer)?;
+    }
     let tagged = ColourTags {
         primaries: stated_primaries(tags.primaries)?,
         transfer: stated_transfer(tags.transfer)?,
@@ -641,6 +661,49 @@ mod tests {
     }
 
     #[test]
+    fn bt2020_constant_accepts_the_explicit_shared_curve_aliases() {
+        use color::TransferCharacteristic as Stated;
+        for transfer in [
+            Stated::BT709,
+            Stated::SMPTE170M,
+            Stated::BT2020_10,
+            Stated::BT2020_12,
+        ] {
+            let tags = Tags {
+                primaries: Tag::Named(color::Primaries::BT709),
+                transfer: Tag::Named(transfer),
+                space: Tag::Named(color::Space::BT2020CL),
+                range: Tag::Named(color::Range::JPEG),
+            };
+            let (description, tagged) = describe(Components::YCbCr, tags, 1080)
+                .expect("an explicitly supported constant-luminance curve");
+            assert_eq!(description.matrix, Matrix::Bt2020Constant);
+            assert_eq!(description.primaries, Primaries::Bt709);
+            assert_eq!(description.transfer, Transfer::SdrVideo);
+            assert_eq!(description.range, Range::Full);
+            assert_eq!(tagged.primaries, Some(Primaries::Bt709));
+        }
+    }
+
+    #[test]
+    fn bt2020_constant_missing_primaries_keep_the_bt2020_fallback() {
+        let tags = Tags {
+            space: Tag::Named(color::Space::BT2020CL),
+            transfer: Tag::Named(color::TransferCharacteristic::BT2020_10),
+            ..UNTAGGED
+        };
+        let (description, stated) = describe(Components::YCbCr, tags, 1080).unwrap();
+        assert_eq!(description.matrix, Matrix::Bt2020Constant);
+        assert_eq!(description.primaries, Primaries::Bt2020);
+        assert_eq!(description.range, Range::Narrow);
+        assert_eq!(description.transfer, Transfer::SdrVideo);
+        assert_eq!(stated.primaries, None);
+        assert_eq!(stated.range, None);
+        assert_eq!(stated.matrix, Some(Matrix::Bt2020Constant));
+        assert_eq!(stated.transfer, Some(Transfer::SdrVideo));
+    }
+
+    #[test]
     fn tags_without_a_colour_description_are_refused_by_name() {
         let refused = |tags| describe(Components::YCbCr, tags, 1080).unwrap_err();
         assert_eq!(
@@ -678,9 +741,8 @@ mod tests {
                 space: Tag::Named(color::Space::BT2020CL),
                 ..UNTAGGED
             }),
-            DecodeError::UnsupportedColour {
-                property: ColourProperty::Matrix,
-                tag: "bt2020c".to_owned(),
+            DecodeError::UnsupportedConstantLuminanceTransfer {
+                tag: "not stated".to_owned(),
             }
         );
     }

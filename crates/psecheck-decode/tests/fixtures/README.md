@@ -344,6 +344,53 @@ It works in three steps:
    `container-crop-around-a-flash.mp4` is that file copied to MP4 by the ffmpeg program, which
    writes the crop as a clean aperture box.
 
+## BT.2020 constant-luminance vectors
+
+The eleven `ffv1-bt2020-cl-` files are project-generated Apache-2.0 test inputs.
+Each holds three identical progressive 16-by-8 FFV1 v3 pictures at 25 Hz, with 4:4:4 planes,
+BT.2020 primaries and matrix code 10. Each column holds one colour; all eight rows
+repeat it. Three pictures exercise video reports without triggering the still-image
+refusal. `10-tv` uses 10-bit narrow range; `12-pc` uses 12-bit full range.
+Transfer aliases 1 and 14 use the narrow fixture, and aliases 6 and 15 use the full
+fixture. This covers every accepted alias and both scaling paths without storing
+all eight combinations. Seven additional narrow fixtures isolate missing transfer
+and codes 4, 5, 7, 13, 16 and 18. Code 2 leaves transfer unstated in Matroska.
+The last three named curves are sRGB, PQ and HLG. These refusals test the decoder's
+supported reconstruction curve, not a claim that every such tuple is invalid in H.273.
+
+`examples/fixture_sources.rs` writes independently calculated YcCbcCrc literals.
+They are genuine forward CL samples, not the existing NCL pattern with new tags.
+The linear RGB inputs, in column order, are black, white, red, green, blue, cyan,
+magenta, yellow, six neutrals at 0.01, 0.018, 0.02, 0.18, 0.5 and 0.75,
+then [0.0625, 0.5, 0.9375] and neutral 1.1. The last input preserves headroom
+in narrow range and clips to the stored maximum in full range.
+
+The independent calculation uses H.273 V4 section 8.3, equations 66–75, with
+Kr = 0.2627, Kb = 0.0593 and Kg = 0.6780. Its forward curve is 4.5*x below beta
+and alpha*x^0.45 - alpha + 1 above it. Solve beta^0.55 - 0.55*beta - 0.1 = 0
+for the small root in [0, 0.1], then set alpha = 1 + 5.5*beta.
+Apply the curve to weighted linear luminance and to red and blue before forming
+the two sign-dependent chroma differences. Quantize half up once. Narrow scaling
+uses luma offset/span 64/876 and chroma midpoint/span 512/896. Full scaling uses
+luma offset/span 0/4095 and chroma midpoint/span 2048/4095. Clip stored samples
+to the component depth. Separate Python Decimal evaluations at 80 and 100 digits
+agree on every stored sample and expected RGB integer.
+
+The literal RGB expectations in `decode/constant_luminance.rs` invert the quantized
+triples using the same independently specified continuous equations. Negative curve
+inputs become zero; values above one continue along the power branch. Recover green
+before rounding RGB, then clip only the final codes. The narrow green primary
+reconstructs to [65, 941, 65], so clipping intermediate values to nominal white
+changes the expected result. The RGB literals also distinguish CL from NCL.
+
+The generation block only tags and losslessly encodes these planes with the pinned
+Alpine 3.24.4 FFmpeg 8.1.3. FFprobe checks the stored metadata, and FFmpeg raw decoding
+reproduces every independent source byte. New digest rows independently serialize
+the expected frame description, timestamps 0, 40 and 80, time base 1/1000, and planar little-endian
+u16 samples. The serialization first reproduces the existing narrow/full FCC digests.
+No digest writer flag or production decoder supplies these expected values.
+Existing fixture bytes and digest rows remain unchanged.
+
 ## ASF coded-picture completeness
 
 The `asf-h264`, `asf-hevc`, `asf-mpeg4` and `asf-mpeg2` fixtures each hold 50 black frames,
