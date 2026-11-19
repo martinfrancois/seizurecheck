@@ -53,7 +53,7 @@ largest measured gain.
 * Good, because a 1080p H.264 video decodes at more than ten times its frame rate on a desktop
   machine.
 * Bad, because the plain transform is slower than the tuned ones for MPEG-2, MPEG-4 Part 2 and
-  Motion JPEG. That cost was not measured.
+  Motion JPEG. The later measurement below found no useful difference on two synthetic files.
 * Bad, because frame threads hold several decoded frames in memory at once, about one per
   thread.
 * Neutral, because with frame threads an error surfaces a few frames later than the damage. See
@@ -117,3 +117,63 @@ samples into 16-bit values, 1.8 ms per frame, and 0.39 s in the checks of `Frame
 per frame. So with threads the copy, not the decoder, sets the speed, and it runs on one thread.
 With one thread the same copy took 2.1 s and FFmpeg 3.6 s. A faster copy is worth trying only
 once the analysis itself is faster than 400 frames per second.
+
+## Inverse-transform cost on MPEG-2 and MJPEG
+
+Measured for [issue 20](https://github.com/martinfrancois/psecheck/issues/20) on 2026-11-19,
+from revision `ccc2ecb4acd008c7547a8ca3bcbee93629e87aab`. The release `decode_speed` example
+reads each file into core frames, including sample copying and frame validation. Two builds
+differ only in `DECODER_OPTIONS`: the current `idct=simple` and an experimental `idct=auto`.
+Both retain `flags=+bitexact` and the one-thread decoder of ADR 0200. Compilation is excluded.
+
+The machine has an Intel Core Ultra 9 285. Each process was pinned to logical CPU 0.
+The pinned static FFmpeg libraries are version 9.0.2, build revision
+`6a78141cb0c32365551a22056a97ae14260d89fe`, and both binaries use the same release profile.
+Each file has 300 frames at 1920 by 1080 and 30 frames per second. Six paired runs per file
+alternate which build runs first. One-minute system load ranged from 0.59 to 0.81.
+
+| File | Simple, median fps | Auto, median fps | Simple, fastest fps | Auto, fastest fps |
+| --- | ---: | ---: | ---: | ---: |
+| MPEG-2, 10 Mbit/s target | 474.7 | 471.9 | 477.9 | 476.3 |
+| MJPEG, quality 5 | 312.0 | 313.4 | 314.3 | 314.3 |
+
+Automatic selection is 0.6% slower on the MPEG-2 median and 0.5% faster on the MJPEG median.
+These measurements establish no useful speed gain on these two workloads. They do not isolate
+the inverse transform's CPU time or establish a cost for other content or processors. Keep
+`idct=simple`; there is no measured reason here to change it.
+
+A separate untimed pass digested every decoded frame using the format, timestamp, time base
+and little-endian 16-bit samples, as in `tests/decode/digests.rs`. Both settings decoded all
+300 frames and gave the same SHA3-256 for each file:
+
+| File | Decoded digest |
+| --- | --- |
+| MPEG-2 | `8acca238cecd3f369af2eda627248959669a460c06b2f0bfe28b88db7396686f` |
+| MJPEG | `95447f2bc7b3c1dcee345313ead1d9bedd00da2101ca0da1e7d15114dc3859be` |
+
+This equality covers these two files on Linux x86-64 only. It does not establish cross-platform
+equality for automatic selection. No decoder setting, fixture pin or analysis version changes.
+
+### Reproduce the inputs and comparison
+
+The inputs were generated with FFmpeg 8.1.3. That encoder is separate from the pinned FFmpeg
+9.0.2 decoder used for both measurements. The moving `testsrc2` picture is synthetic content.
+
+```sh
+ffmpeg -hide_banner -loglevel error -nostdin \
+  -f lavfi -i 'testsrc2=size=1920x1080:rate=30' -frames:v 300 -an \
+  -c:v mpeg2video -threads 1 -b:v 10M -g 15 -bf 2 -pix_fmt yuv420p \
+  -color_primaries bt709 -color_trc bt709 -colorspace bt709 mpeg2.mkv
+ffmpeg -hide_banner -loglevel error -nostdin \
+  -f lavfi -i 'testsrc2=size=1920x1080:rate=30' -frames:v 300 -an \
+  -c:v mjpeg -threads 1 -q:v 5 -pix_fmt yuvj420p \
+  -color_primaries bt709 -color_trc bt709 -colorspace bt709 mjpeg.mkv
+ci/run cargo build --release --locked -p psecheck-decode --example decode_speed
+```
+
+Preserve the first executable outside the build directory. In a separate experimental checkout,
+change only `("idct", "simple")` to `("idct", "auto")` in `crates/psecheck-decode/src/ffi/mod.rs`
+and build the same example. Preserve that executable too. Run both with
+`taskset -c 0 <executable> <file>` on the same host, alternating their order over six pairs for
+each file. Use the example's reported frames per second, not container startup time.
+All runs in this measurement completed successfully with 300 frames and no decoder diagnostic.
