@@ -44,8 +44,8 @@ rules read from the start. Whole files keep width times height times frame count
 ([ADR 0229](../adr/0229-the-real-footage-check-starts-the-longest-runs-first.md)). Time and frame
 counts are not compared across groups. An unreadable or overflowing range estimate falls back
 to unknown work without changing CLI validation. Equal estimates retain list order. This is a
-scheduling heuristic, not a measured speedup
-([ADR 0271](../adr/0271-order-footage-ranges-by-estimated-prefix-work.md)). The output
+scheduling estimate; a three-range timing comparison and its limits are recorded in
+[ADR 0271](../adr/0271-order-footage-ranges-by-estimated-prefix-work.md). The output
 and the results come in the order of the lists whatever the number and the start order. Each line
 of its output says `checked` with the time and the verdicts, `skipped` with the reason, `changed`
 for a verdict or analysis version that differs from the results file, or `finding` for a
@@ -64,17 +64,28 @@ A long file that flashes names in `real-footage.toml` the time ranges to check, 
 with times as `psecheck --from` and `--to` take them. The task then runs psecheck once per range
 instead of once on the whole file, and pins each result under the file's name followed by the
 range, such as `tears_of_steel_720p.mov from 5:03 to 5:14`. A result under the file's name alone
-comes from the whole file. The ranges hold every span where a rule set fails on the whole file and
-every span this page discusses, each with at least 3 s on both sides, and some that pass.
+comes from the whole file. The ranges were selected from the measured whole-file failures and
+the spans this page discusses, with at least 3 s on both sides, plus some passing spans. A new
+whole-file analysis can find failures outside those ranges.
 
 A range's result is the result of a video holding only the frames psecheck read for it, from its
 margin before to its margin after
 ([ADR 0157](../adr/0157-a-pixels-last-direction-expires-after-the-counting-window.md)). The margin
-before holds two counting windows, so a range reports the flash failures the whole file has on
-its frames, see [Results in time ranges](#results-in-time-ranges). The pins are there to show
-which clips change when the analysis changes, and a range shows that as well as the whole file
-does. When a range differs from the whole file in a flash failure, find out why. Don't widen the
-range to make it agree.
+before includes the flash counting history and the pattern exposure plus retained-turn history.
+These finite margins do not establish pattern equivalence with the whole file: an earlier
+opposing motion observation can precede the margin, as
+[ADR 0269](../adr/0269-retain-observed-turns-only-while-their-support-corresponds.md) explains.
+The pins show which measured verdicts change. A passing range does not establish that the whole
+file passes. When a range differs from the whole file in a flash failure, find out why. Don't
+widen the range to make it agree. The historical flash comparison is in
+[Results in time ranges](#results-in-time-ranges).
+
+The footage task selects all six rule sets, including WCAG. Its luminance analysis retains
+turning points without an age cutoff, so these runs read from the start of the file even for a
+late time range. Shortening the reported range does not remove that preceding work. This
+overrides the finite starting margin described above; the pattern-history limitation concerns
+rule-set selections that use a finite margin. See
+[ADR 0235](../adr/0235-wcag-luminance-transitions-follow-adjacent-extrema.md).
 
 `--whole-file` checks every file whole and compares with the results of the whole files, which
 stay pinned. Run it before a release, and when a change could move a failure into a part of a long
@@ -136,6 +147,34 @@ Flashing video can be a hazard to watch, so nobody played any of these files. Th
 the HTML reports, which never animate. For each failure, FFmpeg cut the failing second into a
 contact sheet: every frame of the failing window side by side, cropped to the window the report
 names, as one still image.
+
+## Current recording refresh
+
+On 19 November 2026, the detector at revision
+`9008963ef36bf406cf6d2de3fa05b71798ac1097` checked the 26 flashing ranges, two short whole
+files and three remaining long whole files against the digest-checked local cache. Both tasks
+completed: 28 range-or-short-file records and three long-file records, with no skips or errors.
+Every verdict matched its previous recording. Recording these observations changed 127 analysis
+version fields across 31 records, without changing a verdict or an original expectation in
+`real-footage.toml`.
+
+Together with the 24 harmless records refreshed for
+[PR 274](https://github.com/martinfrancois/psecheck/pull/274), all 55 pinned records now name
+ITU-R, Ofcom and ISO analysis version 28, NHK/JBA version 27, WCAG version 13 and Trace version 12.
+The refresh checks recorded verdicts. It is not a new comparison of every failure span between
+ranges and whole files, and does not show that the selected ranges cover every current failure.
+
+The two recording commands, with `PSECHECK_FOOTAGE` set as above, were:
+
+```sh
+ci/run cargo xtask real-footage --offline --record --jobs 4 flashing
+ci/run cargo xtask real-footage --offline --record --whole-file --jobs 2 \
+  DOD_100849516-720x406-800k.mp4 Lightningstorm01.webm tears_of_steel_720p.mov
+```
+
+They ran in separate checkouts of the same detector revision to avoid concurrent writes to the
+results file. The final recording combines their measured records. The host was shared and CPU
+allocations changed during the run, so these runs provide validation, not a speed comparison.
 
 ## Results
 
@@ -244,11 +283,12 @@ that flash in their time ranges instead, 26 ranges in all, and `Lightningblackou
 `Arm-Stroboscope_RaumZeitPiraten.mp4` whole: the first is 15 s long, and the second fails almost
 throughout its 47 s, so its ranges would cover the whole file.
 
-Since a pixel's last direction expires after the counting window
-([ADR 0157](../adr/0157-a-pixels-last-direction-expires-after-the-counting-window.md)), every range
-reports what the whole file reports on its frames. With all six rule sets, 227 failures and
-warnings of the three whole files reach into a range, and each of them is in the range's report
-with every value equal: times, counts, area and bounds. None crosses an edge of its range.
+After the flash analysis began expiring a pixel's last direction after the counting window
+([ADR 0157](../adr/0157-a-pixels-last-direction-expires-after-the-counting-window.md)), the
+historical comparison found 227 failures and warnings of the three whole files reaching into
+a range. Each appeared in the range's report with equal times, counts, area and bounds. None
+crossed an edge of its range. This measured comparison does not establish universal range
+equivalence, particularly for the pattern check's earlier opposing motion observations.
 
 | File | Ranges | Failures in the ranges | Different from the whole file |
 | --- | --- | --- | --- |

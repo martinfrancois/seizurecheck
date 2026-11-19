@@ -767,3 +767,43 @@ fn retained_turns_preserve_exact_spans_across_support_changes() {
         }
     }
 }
+
+#[test]
+fn observed_turns_expire_after_diagonal_oscillation_stops() {
+    // Issue 137: retain the observed turns while the stripes oscillate, then let them expire
+    // when the same supported pattern stops. The 38.89% patch stays below the stationary limit.
+    let analysis = drawn_analysis(
+        1_920,
+        1_080,
+        240,
+        |frame, x, y| {
+            if !(96..1_216).contains(&x) || !(96..816).contains(&y) {
+                return 128;
+            }
+            // Match the generator's half-pixel triangle, freezing its phase at frame 120.
+            let phase = i64::from(frame.min(120)).rem_euclid(120);
+            let triangle = if phase <= 60 { phase } else { 120 - phase };
+            let offset = (PIXEL * triangle).div_euclid(60) - PIXEL / 2;
+            let along = (DIAGONAL * i64::from(x) + DIAGONAL * i64::from(y) + offset)
+                .rem_euclid(120 * PIXEL);
+            if along < 60 * PIXEL { 255 } else { 0 }
+        },
+        &WITH_A_PATTERN_RULE,
+    );
+    assert_eq!(found(&analysis).verdicts, ALL_FAIL);
+    for result in &analysis.results {
+        let pattern = result.pattern.as_ref().expect("a pattern rule");
+        let spans: Vec<_> = pattern
+            .failures
+            .iter()
+            .filter(|failure| failure.kind == PatternKind::Changing)
+            .map(|failure| (failure.start.frame, failure.end.frame))
+            .collect();
+        assert_eq!(
+            spans,
+            [(90, 93), (96, 97), (100, 100), (102, 105)],
+            "{}",
+            result.rule_set.id.as_str()
+        );
+    }
+}

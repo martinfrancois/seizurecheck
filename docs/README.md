@@ -183,6 +183,8 @@ How regular patterns are measured, summed up in the [pattern model](architecture
   ADR 0218, ADR 0220, ADR 0226 and ADR 0269
 - [ADR 0269](adr/0269-retain-observed-turns-only-while-their-support-corresponds.md): retain
   observed turns only while their support corresponds, with a separate finite range lookback
+- [ADR 0270](adr/0270-unbounded-retained-turns-extend-failures-into-still-patterns.md): unbounded
+  retained turns extend changing failures into a stationary suffix
 - [ADR 0207](adr/0207-an-edge-lies-at-the-middle-between-its-two-stripes.md): an edge lies at
   the first sample past the middle between its two stripes, so a still pattern whose edges
   compression makes sharper and softer stays stationary
