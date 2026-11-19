@@ -612,6 +612,45 @@ fn endpoint_marks(map: MapPixel, marks: Marks<'_>, tile_at: impl Fn(isize) -> Op
     .fold(0, |read, tile| read | marks.at(tile, map.primary()))
 }
 
+/// Reuses endpoint marks only within one row of one completed-frame read.
+#[derive(Default)]
+struct RowEndpointMarks {
+    last: Option<((usize, usize), u8)>,
+}
+
+impl RowEndpointMarks {
+    fn read(
+        &mut self,
+        column: usize,
+        width: usize,
+        map: MapPixel,
+        read: impl FnOnce() -> u8,
+    ) -> u8 {
+        let ends = if map.pairs != 0
+            && DIRECTIONS[map.primary()] == super::scan::Direction::Rows
+            && map.to_start != OUT_OF_REACH
+            && map.to_end != OUT_OF_REACH
+        {
+            column.checked_sub(usize::from(map.to_start)).zip(
+                column
+                    .checked_add(usize::from(map.to_end))
+                    .filter(|&end| end < width),
+            )
+        } else {
+            None
+        };
+        // Equal endpoints read the same four coordinates under this row's immutable marks.
+        if let (Some(ends), Some((previous, marked))) = (ends, self.last)
+            && ends == previous
+        {
+            return marked;
+        }
+        let marked = read();
+        self.last = ends.map(|ends| (ends, marked));
+        marked
+    }
+}
+
 /// Whether an end of a stripe moved onto a pixel that kept its polarity: it was `before` samples
 /// away, in reach, and is `now` 0.
 fn arrived(before: u8, now: u8) -> bool {
@@ -1036,8 +1075,10 @@ impl MotionWindow {
             let first_row = Bands::first_row(band);
             let mut reads = BandTiles::<Seen>::new(tiles, first_row, pixels.len() / width);
             for (row, line) in (first_row..).zip(pixels.chunks_exact(width)) {
+                let mut endpoints = RowEndpointMarks::default();
                 for (column, &map) in line.iter().enumerate() {
                     if map.pairs == 0 {
+                        endpoints = RowEndpointMarks::default();
                         continue;
                     }
                     let tile_at = |distance| {
@@ -1051,7 +1092,8 @@ impl MotionWindow {
                         )
                         .map(|(x, y)| tile_of.of(x, y))
                     };
-                    let marked = endpoint_marks(map, marks, tile_at);
+                    let marked =
+                        endpoints.read(column, width, map, || endpoint_marks(map, marks, tile_at));
                     let read = &mut reads.of_tile(tile_of.of(column, row)).read;
                     read[TURNED] += u32::from(marked & bit(TURNED) != 0);
                     read[AGREED] += u32::from(marked & bit(AGREED) != 0);
@@ -1404,8 +1446,9 @@ mod tests {
 
     use super::{
         AGREED, BACK, BOTH_ENDS, Class, Counters, DEEP, EDGE_MOVES, ENDLESS, FLIP, FORWARD, MARKS,
-        MOVED_BACK, MOVED_FORWARD, MotionWindow, Planes, RESIZED, RETURNED, StripeMove, TURNED,
-        TileOf, Track, agreed_way, classify, edge_move, flip, flow_of, follow, stripe_move,
+        MOVED_BACK, MOVED_FORWARD, MotionWindow, Planes, RESIZED, RETURNED, RowEndpointMarks,
+        StripeMove, TURNED, TileOf, Track, agreed_way, classify, edge_move, flip, flow_of, follow,
+        stripe_move,
     };
     use crate::bands::Bands;
     use crate::pattern::frame_map::{MapPixel, Tiles};
@@ -1777,6 +1820,140 @@ mod tests {
         let mut classes = Vec::new();
         window.classes(&mut classes);
         classes
+    }
+
+    #[test]
+    fn row_endpoints_read_one_stripe_once_and_keep_zero_marks() {
+        let mut endpoints = RowEndpointMarks::default();
+        let mut reads = 0;
+        // One stripe crosses a tile boundary. Every pixel still receives its marks.
+        for column in 8_u8..24 {
+            let map = MapPixel::on_stripe(true, column - 8, 23 - column);
+            assert_eq!(
+                endpoints.read(usize::from(column), 48, map, || {
+                    reads += 1;
+                    3
+                }),
+                3
+            );
+        }
+        assert_eq!(reads, 1);
+        // The same start with a different end is a different stripe. Zero is cacheable.
+        for column in 8_u8..23 {
+            let map = MapPixel::on_stripe(false, column - 8, 22 - column);
+            assert_eq!(
+                endpoints.read(usize::from(column), 48, map, || {
+                    reads += 1;
+                    0
+                }),
+                0
+            );
+        }
+        assert_eq!(reads, 2);
+        // A different row has a new cache even when its endpoints have the same columns.
+        let mut next_row = RowEndpointMarks::default();
+        assert_eq!(
+            next_row.read(8, 48, MapPixel::on_stripe(true, 0, 14), || 1),
+            1
+        );
+    }
+
+    #[test]
+    fn row_endpoints_bypass_other_directions_and_unreachable_ends() {
+        let mut endpoints = RowEndpointMarks::default();
+        let row = MapPixel::on_stripe(true, 0, 1);
+        for direction in [
+            Direction::Columns,
+            Direction::DownRight,
+            Direction::DownLeft,
+        ] {
+            let map = row.along(direction);
+            assert_eq!(endpoints.read(8, 48, row, || 3), 3);
+            assert_eq!(endpoints.read(8, 48, map, || 1), 1);
+            assert_eq!(endpoints.read(8, 48, map, || 2), 2);
+        }
+        for (column, width, map) in [
+            (8, 48, MapPixel::on_stripe(true, super::OUT_OF_REACH, 1)),
+            (8, 48, MapPixel::on_stripe(true, 0, super::OUT_OF_REACH)),
+            (0, 48, MapPixel::on_stripe(true, 1, 1)),
+            (47, 48, MapPixel::on_stripe(true, 0, 1)),
+            (usize::MAX, usize::MAX, MapPixel::on_stripe(true, 0, 1)),
+            (8, 48, MapPixel::with_pairs(0)),
+        ] {
+            assert_eq!(endpoints.read(column, width, map, || 1), 1);
+            assert_eq!(endpoints.read(column, width, map, || 2), 2);
+        }
+    }
+
+    #[test]
+    fn row_endpoints_keep_frame_edge_and_direction_specific_marks() {
+        let mut endpoints = RowEndpointMarks::default();
+        let marks = super::Marks {
+            tiles: &[0, 2, 0],
+            extended: &[1, 0, 2],
+            any: 3,
+        };
+        // Rows read the retained turn in tile 0, but not the column turn in tile 2.
+        for (start, end, expected) in [(0_u8, 7_u8, 1), (8, 23, 3), (24, 31, 2), (32, 47, 2)] {
+            for column in start..=end {
+                let map = MapPixel::on_stripe(true, column - start, end - column);
+                let marked = endpoints.read(usize::from(column), 48, map, || {
+                    super::endpoint_marks(map, marks, |distance| {
+                        usize::from(column)
+                            .checked_add_signed(distance)
+                            .filter(|&x| x < 48)
+                            .map(|x| x / 16)
+                    })
+                });
+                assert_eq!(marked, expected);
+            }
+        }
+    }
+
+    #[test]
+    fn row_endpoints_use_each_rows_completed_marks_across_bands_and_frames() {
+        let width = 35;
+        let height = 35;
+        let now: Vec<_> = (0..width * height)
+            .map(|pixel| {
+                let column = u8::try_from(pixel % width).expect("below 35");
+                MapPixel::on_stripe(true, column, 34 - column)
+            })
+            .collect();
+        let returned = vec![false; width * height];
+        let luminance = vec![0; width * height];
+        for threads in [1, 2, 3, 16] {
+            let bands = Bands::with_threads(width, NonZeroUsize::new(threads).expect("nonzero"))
+                .expect("threads");
+            // Seven-row tiles cross the sixteen-row bands, including the partial final band.
+            let mut window = MotionWindow::new(Tiles::new(7, width, height), width, width * height);
+            for (row, marked) in window.marked.as_chunks_mut::<5>().0.iter_mut().enumerate() {
+                marked.fill([[1, 0], [0, 1], [1, 1], [0, 0], [1, 0]][row]);
+            }
+            let planes = Planes {
+                before: None,
+                now: &now,
+                returned: &returned,
+                luminance: &luminance,
+                width,
+                critical: CRITICAL,
+            };
+            window.read_completed(planes, 1, 1, 1, &bands);
+            assert_eq!(window.seen.len(), 25);
+            for (row, expected) in window.seen.as_chunks::<5>().0.iter().zip([
+                [49, 0, 0],
+                [0, 49, 0],
+                [49, 49, 0],
+                [0, 0, 0],
+                [49, 0, 0],
+            ]) {
+                assert!(row.iter().all(|seen| seen.read == expected));
+            }
+            window.seen.fill(super::Seen::default());
+            window.marked.fill([0, 2]);
+            window.read_completed(planes, 2, 1, 1, &bands);
+            assert!(window.seen.iter().all(|seen| seen.read == [0, 49, 0]));
+        }
     }
 
     #[test]
