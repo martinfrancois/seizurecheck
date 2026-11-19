@@ -8,6 +8,7 @@
 use super::clock::FrameNumber;
 use super::counting::{Counter, FlashArea, RunReadings};
 use super::detection::Direction;
+use crate::bands::Bands;
 use crate::rule_set::StrengthLimit;
 
 /// What the pixels with at least some number of runs show at one frame.
@@ -61,24 +62,39 @@ impl RunStrengths {
         luminance: &[u32],
         counter: &Counter,
         now: FrameNumber,
+        bands: &Bands,
     ) {
-        for (pixel, transition) in transitions.iter().enumerate() {
-            if transition.is_none() {
-                continue;
+        // Keep all three histories in the same band; a wrong offset reads another pixel's run.
+        // See docs/adr/0276-record-relaxed-tier-strength-on-row-bands.md.
+        let limit = self.limit;
+        let jobs = bands
+            .of_mut(&mut self.before)
+            .zip(bands.of_mut(&mut self.strong))
+            .zip(bands.of_mut(&mut self.strong_after_a_pause))
+            .enumerate()
+            .collect();
+        bands.run(jobs, |(index, ((before, strong), after_pause))| {
+            let first = Bands::first_row(index) * bands.width();
+            for (offset, ((before, strong), after_pause)) in
+                before.iter_mut().zip(strong).zip(after_pause).enumerate()
+            {
+                let pixel = first + offset;
+                if transitions[pixel].is_none() {
+                    continue;
+                }
+                let run = counter.run_frame(pixel, 0);
+                if run == now {
+                    *before = origins[pixel];
+                }
+                // A later member can lie on either side of where the run began.
+                let darker = (*before).min(luminance[pixel]);
+                let brighter = (*before).max(luminance[pixel]);
+                if limit.is_exceeded(darker, brighter) {
+                    *strong = run;
+                    *after_pause = counter.started_after_a_pause(pixel, 0);
+                }
             }
-            let run = counter.run_frame(pixel, 0);
-            if run == now {
-                self.before[pixel] = origins[pixel];
-            }
-            // A later member can lie on either side of where the run began.
-            let before = self.before[pixel];
-            let darker = before.min(luminance[pixel]);
-            let brighter = before.max(luminance[pixel]);
-            if self.limit.is_exceeded(darker, brighter) {
-                self.strong[pixel] = run;
-                self.strong_after_a_pause[pixel] = counter.started_after_a_pause(pixel, 0);
-            }
-        }
+        });
     }
 
     /// What the pixels with at least `runs` runs from `window_from` on show
@@ -135,5 +151,91 @@ impl RunStrengths {
             }
         });
         flashing
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use core::num::NonZeroUsize;
+
+    use super::*;
+    use crate::rule_set::{Comparison, StrengthLimit};
+
+    #[test]
+    fn strength_history_keeps_origins_and_pauses_across_partial_bands() {
+        // Five pixel roles do not repeat at the 112-pixel band boundary.
+        let pixels = 7 * 35;
+        let unit = 65_536;
+        let limit = StrengthLimit {
+            change_cd_m2: 40,
+            comparison: Comparison::MoreThan,
+            bright_state_share: None,
+        };
+        for threads in [1, 2, 3, 16] {
+            let bands =
+                Bands::with_threads(7, NonZeroUsize::new(threads).expect("positive threads"))
+                    .expect("worker pool");
+            let mut counter = Counter::new(7, pixels, &[6], None);
+            let mut strengths = RunStrengths::new(pixels, limit);
+            for (now, window_from) in [(1, 1), (2, 1), (3, 1), (20, 10)] {
+                let mut transitions = vec![None; pixels];
+                let mut origins = vec![0; pixels];
+                let mut luminance = vec![0; pixels];
+                for pixel in 0..pixels {
+                    let group = pixel % 5;
+                    if group == 0 || now == 3 {
+                        continue;
+                    }
+                    transitions[pixel] = Some(if group == 3 {
+                        Direction::Falling
+                    } else {
+                        Direction::Rising
+                    });
+                    origins[pixel] = if now == 20 || group == 3 { 100 } else { 10 } * unit;
+                    luminance[pixel] = match (now, group) {
+                        (1, 3) => 80,
+                        (1, _) => 30,
+                        (2, 1 | 4) => 50,
+                        (2, 2) => 70,
+                        (2 | 20, 3) => 0,
+                        (20, _) => 150,
+                        _ => unreachable!(),
+                    } * unit;
+                }
+                counter.record(&transitions, now, window_from, None, &bands);
+                strengths.record(&transitions, &origins, &luminance, &counter, now, &bands);
+                for pixel in 0..pixels {
+                    let group = pixel % 5;
+                    let before = if group == 0 {
+                        0
+                    } else if now == 20 || group == 3 {
+                        100
+                    } else {
+                        10
+                    };
+                    let strong = if group == 0 || now == 1 || (now < 20 && matches!(group, 1 | 4)) {
+                        0
+                    } else if now == 20 {
+                        20
+                    } else {
+                        1
+                    };
+                    assert_eq!(
+                        strengths.before[pixel],
+                        before * unit,
+                        "origin: {threads}/{now}/{pixel}"
+                    );
+                    assert_eq!(
+                        strengths.strong[pixel], strong,
+                        "strength: {threads}/{now}/{pixel}"
+                    );
+                    assert_eq!(
+                        strengths.strong_after_a_pause[pixel],
+                        now == 20 && group != 0,
+                        "pause: {threads}/{now}/{pixel}"
+                    );
+                }
+            }
+        }
     }
 }

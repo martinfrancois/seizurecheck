@@ -3157,6 +3157,7 @@ impl Analyzer {
                                     self.photometries[detection.photometry].luminance.now(),
                                     &stage.counter,
                                     counted.number,
+                                    &self.bands,
                                 );
                             }
                             let newest = Judged {

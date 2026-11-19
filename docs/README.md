@@ -148,6 +148,7 @@ How flashes are measured, summed up in the [analysis model](architecture/analysi
 - [ADR 0173](adr/0173-a-scene-change-failure-in-a-time-range-takes-its-area-from-its-frames-before-the-range-too.md): a scene-change failure in a time range takes its area from its frames before the range too
 - [ADR 0124](adr/0124-work-on-a-frame-runs-in-bands-of-16-rows.md): work on a frame runs in bands of 16 rows, the same on any number of threads, narrowed by ADR 0181 and ADR 0182
 - [ADR 0181](adr/0181-sums-over-the-whole-frame-are-counted-on-the-bands-and-carried-down.md): sums over the whole frame are counted on the bands and carried down from band to band
+- [ADR 0276](adr/0276-record-relaxed-tier-strength-on-row-bands.md): relaxed-tier strength records independent row bands after counting finishes
 - [ADR 0182](adr/0182-the-pattern-detectors-per-pixel-steps-run-on-the-bands.md): the pattern detector's per-pixel steps run on the bands
 
 How regular patterns are measured, summed up in the [pattern model](architecture/pattern-model.md):
