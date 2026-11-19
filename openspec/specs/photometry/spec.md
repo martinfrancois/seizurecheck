@@ -10,7 +10,7 @@ share this stage, and its results are identical on every platform.
 ### Requirement: Y'CbCr is converted to R'G'B' in integers
 
 The analysis core SHALL convert a Y'CbCr pixel to R'G'B' code values of the same bit depth and
-range, with the matrix and the range of the frame's colour description: BT.601, BT.709 or BT.2020
+range, with the matrix and the range of the frame's colour description: FCC, BT.601, BT.709 or BT.2020
 non-constant luminance, narrow or full range. It SHALL use integer arithmetic only, round to the
 nearest code value and limit the result to the code values of the bit depth. The form of the
 conversion is an interpretation, recorded in ADR 0058.
@@ -35,6 +35,20 @@ conversion is an interpretation, recorded in ADR 0058.
 
 - **WHEN** the 8-bit narrow-range BT.709 pixel Y' 255, Cb 255, Cr 255 is converted
 - **THEN** the result is R' 255, G' 174, B' 255
+
+FCC MUST use luma weights 0.30, 0.59 and 0.11, as defined by ITU-T H.273 V4, July 2024,
+section 8.3, Table 4 and equations 30 to 38 and 45 to 47. Primaries and transfer continue to
+control photometry independently, as ADR 0260 records.
+
+#### Scenario: FCC chroma differs from BT.601
+
+- **WHEN** the 8-bit narrow-range FCC pixel Y' 200, Cb 60, Cr 90 is converted
+- **THEN** the result is R' 148, G' 249, B' 82
+
+#### Scenario: FCC neutral endpoints
+
+- **WHEN** neutral FCC black or white is converted in either range at 8, 10, 12 or 16 bits
+- **THEN** every RGB component retains the input luma code value
 
 ### Requirement: Subsampled chroma is repeated
 

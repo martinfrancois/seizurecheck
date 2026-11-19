@@ -984,3 +984,10 @@ fn trace_focus_is_the_same_rectangle_in_json_and_the_first_frame_still() {
     );
     assert!(html.contains("display focus outlined"));
 }
+
+#[test]
+fn fcc_without_primaries_gets_no_verdict() {
+    let output = psecheck([fixture("ffv1-fcc-no-primaries.mkv").as_os_str()]);
+    assert_no_verdict(&output);
+    assert!(stderr(&output).contains("unsupported primaries not stated for the FCC matrix"));
+}

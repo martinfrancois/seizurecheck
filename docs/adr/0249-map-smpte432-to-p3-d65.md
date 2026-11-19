@@ -8,6 +8,9 @@ informed: [martinfrancois]
 
 # Map SMPTE432 to P3 with the D65 white
 
+Narrowed by [ADR 0260](0260-fcc-is-an-independent-matrix-with-stated-primaries.md): FCC uses its own matrix with supported stated
+primaries; absent FCC primaries are refused.
+
 ## Context and Problem Statement
 
 [ADR 0075](0075-colour-tags-are-taken-as-stated-or-refused-by-name.md) explicitly refuses

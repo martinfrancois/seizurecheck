@@ -123,6 +123,7 @@ fn stated_matrix(space: Tag<color::Space>) -> Result<Option<Matrix>, DecodeError
     use color::Space;
     match named(ColourProperty::Matrix, space)? {
         Space::Unspecified => Ok(None),
+        Space::FCC => Ok(Some(Matrix::Fcc)),
         Space::BT709 => Ok(Some(Matrix::Bt709)),
         Space::BT470BG | Space::SMPTE170M => Ok(Some(Matrix::Bt601)),
         Space::BT2020NCL => Ok(Some(Matrix::Bt2020NonConstant)),
@@ -198,16 +199,29 @@ fn range_of(tag: color::Range) -> Option<Range> {
 }
 
 /// The primaries of a Y'CbCr file that states none: the ones of the system its matrix belongs
-/// to. A file that states no matrix either is taken for the system its height suggests.
-fn primaries_when_unstated(space: Tag<color::Space>, matrix: Matrix, height: u32) -> Primaries {
-    match (matrix, space) {
+/// to, except FCC, whose historical primaries are unsupported. A file that states no matrix
+/// either is taken for the system its height suggests.
+fn primaries_when_unstated(
+    space: Tag<color::Space>,
+    matrix: Matrix,
+    height: u32,
+) -> Result<Primaries, DecodeError> {
+    Ok(match (matrix, space) {
+        // FCC does not establish a supported primary set. Never substitute BT.601 here.
+        // See docs/adr/0260-fcc-is-an-independent-matrix-with-stated-primaries.md.
+        (Matrix::Fcc, _) => {
+            return Err(unsupported(
+                ColourProperty::Primaries,
+                "not stated for the FCC matrix".to_owned(),
+            ));
+        }
         (Matrix::Bt709 | Matrix::Identity, _) => Primaries::Bt709,
         (Matrix::Bt2020NonConstant, _) => Primaries::Bt2020,
         (Matrix::Bt601, Tag::Named(color::Space::BT470BG)) => Primaries::Bt601Line625,
         (Matrix::Bt601, Tag::Named(color::Space::SMPTE170M)) => Primaries::Bt601Line525,
         (Matrix::Bt601, _) if height == LINES_OF_625_SYSTEMS => Primaries::Bt601Line625,
         (Matrix::Bt601, _) => Primaries::Bt601Line525,
-    }
+    })
 }
 
 /// The colour description of frames with these tags, and what the file stated of it.
@@ -238,9 +252,10 @@ pub(crate) fn describe(
         range: stated_range(tags.range)?,
     };
     let description = ColourDescription {
-        primaries: tagged
-            .primaries
-            .unwrap_or_else(|| primaries_when_unstated(tags.space, matrix, height)),
+        primaries: match tagged.primaries {
+            Some(primaries) => primaries,
+            None => primaries_when_unstated(tags.space, matrix, height)?,
+        },
         transfer: tagged.transfer.unwrap_or(if rgb {
             Transfer::Srgb
         } else {
@@ -468,6 +483,41 @@ mod tests {
     }
 
     #[test]
+    fn fcc_keeps_supported_primaries_and_the_existing_transfer_and_range_defaults() {
+        for (tag, primaries) in [
+            (color::Primaries::BT709, Primaries::Bt709),
+            (color::Primaries::BT470BG, Primaries::Bt601Line625),
+            (color::Primaries::SMPTE170M, Primaries::Bt601Line525),
+            (color::Primaries::BT2020, Primaries::Bt2020),
+            (color::Primaries::SMPTE432, Primaries::P3D65),
+        ] {
+            let tags = Tags {
+                space: Tag::Named(color::Space::FCC),
+                primaries: Tag::Named(tag),
+                ..UNTAGGED
+            };
+            let (description, tagged) = describe(Components::YCbCr, tags, 1080).unwrap();
+            assert_eq!(
+                description,
+                ColourDescription {
+                    primaries,
+                    transfer: Transfer::SdrVideo,
+                    matrix: Matrix::Fcc,
+                    range: Range::Narrow,
+                }
+            );
+            assert_eq!(
+                tagged,
+                ColourTags {
+                    primaries: Some(primaries),
+                    matrix: Some(Matrix::Fcc),
+                    ..NOTHING_STATED
+                }
+            );
+        }
+    }
+
+    #[test]
     fn a_range_tag_is_taken_as_stated_for_both_kinds_of_component() {
         for components in [Components::Rgb, Components::YCbCr] {
             for (tag, range) in [
@@ -490,12 +540,12 @@ mod tests {
         let refused = |tags| describe(Components::YCbCr, tags, 1080).unwrap_err();
         assert_eq!(
             refused(Tags {
-                space: Tag::Named(color::Space::FCC),
+                space: Tag::Named(color::Space::YCGCO),
                 ..UNTAGGED
             }),
             DecodeError::UnsupportedColour {
                 property: ColourProperty::Matrix,
-                tag: "fcc".to_owned(),
+                tag: "ycgco".to_owned(),
             }
         );
         assert_eq!(

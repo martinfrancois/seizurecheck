@@ -262,3 +262,9 @@ fn images_decode_to_the_source_on_a_white_backdrop() {
     ];
     fixtures.iter().for_each(check);
 }
+
+#[test]
+fn fcc_preserves_every_source_sample() {
+    check(&long("ffv1-fcc-narrow.mkv", "yuv420p", 1));
+    check(&long("ffv1-fcc-full.mkv", "yuv444p", 1));
+}

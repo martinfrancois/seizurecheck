@@ -269,3 +269,94 @@ fn with_444_chroma_every_pixel_has_its_own_chroma_sample() {
 
     assert_eq!(row(&frame, 0), [[235, 17, 16], [63, 63, 63]]);
 }
+
+// H.273 V4 (07/2024), 8.3, Table 4 and equations 30 to 38 and 45 to 47.
+// These literals were evaluated separately using exact fractions.
+#[test]
+fn fcc_chroma_at_each_depth_and_range() {
+    for (bits, input, narrow, full) in [
+        (8, [100, 90, 200], [199, 62, 34], [201, 61, 32]),
+        (9, [200, 180, 400], [397, 124, 68], [402, 123, 65]),
+        (10, [400, 360, 800], [794, 249, 135], [803, 245, 129]),
+        (11, [800, 720, 1600], [1588, 498, 271], [1606, 491, 259]),
+        (12, [1600, 1440, 3200], [3177, 996, 542], [3213, 982, 518]),
+        (
+            13,
+            [3200, 2880, 6400],
+            [6354, 1991, 1084],
+            [6426, 1963, 1036],
+        ),
+        (
+            14,
+            [6400, 5760, 12_800],
+            [12_707, 3982, 2168],
+            [12_851, 3927, 2071],
+        ),
+        (
+            15,
+            [12_800, 11_520, 25_600],
+            [25_414, 7964, 4335],
+            [25_702, 7854, 4142],
+        ),
+        (
+            16,
+            [25_600, 23_040, 51_200],
+            [50_829, 15_928, 8671],
+            [51_405, 15_707, 8284],
+        ),
+    ] {
+        assert_eq!(
+            ycbcr_to_rgb(input, Matrix::Fcc, Range::Narrow, depth(bits)),
+            narrow
+        );
+        assert_eq!(
+            ycbcr_to_rgb(input, Matrix::Fcc, Range::Full, depth(bits)),
+            full
+        );
+    }
+}
+
+#[test]
+fn fcc_neutral_endpoints_keep_their_depth_and_range() {
+    for (bits, zero, black, white, max) in [
+        (8, 128, 16, 235, 255),
+        (9, 256, 32, 470, 511),
+        (10, 512, 64, 940, 1023),
+        (11, 1024, 128, 1880, 2047),
+        (12, 2048, 256, 3760, 4095),
+        (13, 4096, 512, 7520, 8191),
+        (14, 8192, 1024, 15_040, 16_383),
+        (15, 16_384, 2048, 30_080, 32_767),
+        (16, 32_768, 4096, 60_160, 65_535),
+    ] {
+        for range in [Range::Narrow, Range::Full] {
+            for value in [0, black, zero, white, max] {
+                assert_eq!(
+                    ycbcr_to_rgb([value, zero, zero], Matrix::Fcc, range, depth(bits)),
+                    [value; 3]
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn fcc_keeps_chroma_signs_separate_and_clips_to_code_limits() {
+    for (input, narrow, full) in [
+        ([100, 0, 128], [100, 142, 0], [100, 142, 0]),
+        ([100, 255, 128], [100, 59, 255], [100, 58, 255]),
+        ([100, 128, 0], [0, 189, 100], [0, 191, 100]),
+        ([100, 128, 255], [255, 12, 100], [255, 10, 100]),
+        ([0, 0, 0], [0, 131, 0], [0, 134, 0]),
+        ([255, 255, 255], [255, 125, 255], [255, 122, 255]),
+    ] {
+        assert_eq!(
+            ycbcr_to_rgb(input, Matrix::Fcc, Range::Narrow, depth(8)),
+            narrow
+        );
+        assert_eq!(
+            ycbcr_to_rgb(input, Matrix::Fcc, Range::Full, depth(8)),
+            full
+        );
+    }
+}

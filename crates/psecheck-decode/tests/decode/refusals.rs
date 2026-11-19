@@ -394,3 +394,17 @@ fn a_time_that_steps_back_at_a_join_is_refused() {
         "{problem}"
     );
 }
+
+#[test]
+fn fcc_without_primaries_is_refused() {
+    let error = VideoFile::open_with(fixture("ffv1-fcc-no-primaries.mkv"), &once())
+        .err()
+        .expect("absent primaries cannot be inferred for FCC");
+    assert_eq!(
+        error,
+        DecodeError::UnsupportedColour {
+            property: ColourProperty::Primaries,
+            tag: "not stated for the FCC matrix".to_owned(),
+        }
+    );
+}

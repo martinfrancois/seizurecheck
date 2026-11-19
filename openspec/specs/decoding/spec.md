@@ -172,12 +172,19 @@ that names the property and the value.
 
 #### Scenario: Unsupported matrices remain refused
 
-- **WHEN** a Y'CbCr frame states the FCC matrix
-- **THEN** the decoder refuses it by the name `fcc` instead of substituting BT.601
+- **WHEN** a Y'CbCr frame states the YCgCo matrix
+- **THEN** the decoder refuses it by the name `ycgco`
+
+#### Scenario: FCC with independent colour tags
+
+- **WHEN** generated Y'CbCr files state FCC with BT.470BG primaries and SDR transfer in narrow range, or P3-D65 primaries and sRGB transfer in full range
+- **THEN** each property is retained and marked as stated
+- **AND** the decoder preserves every source sample
+- **AND** conversion uses FCC weights 0.30, 0.59 and 0.11, not BT.601 weights
 
 ### Requirement: Missing colour tags
 
-For a colour property the file does not state, the decoder SHALL fill in a value and mark the
+Except for absent primaries with a stated FCC matrix, for a colour property the file does not state, the decoder SHALL fill in a value and mark the
 property as not stated: Y'CbCr is SDR video in narrow range, with the BT.709 matrix above 576
 lines and the BT.601 matrix otherwise, and R'G'B' is sRGB in full range. This is an
 interpretation, settled in `docs/adr/0042-photometric-model-per-standard-and-content-type.md` and
@@ -199,6 +206,15 @@ interpretation, settled in `docs/adr/0042-photometric-model-per-standard-and-con
 - **WHEN** an R'G'B' file without colour tags is opened
 - **THEN** the colour description is sRGB primaries and transfer in full range, and the matrix is
   marked as stated
+
+For FCC, the decoder MUST refuse absent primaries rather than infer an unsupported historical
+primary set or substitute BT.601. ADR 0260 narrows the interpretation of ADR 0075 for this case.
+
+#### Scenario: FCC without primaries
+
+- **WHEN** a generated FCC file states no primaries
+- **THEN** opening fails with an error naming the absent primaries
+- **AND** no frame is yielded
 
 ### Requirement: Transparent pixels on a backdrop
 

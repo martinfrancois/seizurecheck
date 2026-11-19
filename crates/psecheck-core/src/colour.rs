@@ -77,6 +77,8 @@ impl fmt::Display for Transfer {
 pub enum Matrix {
     /// The components are R', G' and B' themselves.
     Identity,
+    /// FCC Y'CbCr, H.273 matrix code 4.
+    Fcc,
     /// Y'CbCr of ITU-R BT.601.
     Bt601,
     /// Y'CbCr of ITU-R BT.709.
@@ -89,6 +91,7 @@ impl fmt::Display for Matrix {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         formatter.write_str(match self {
             Self::Identity => "the identity matrix",
+            Self::Fcc => "the FCC matrix",
             Self::Bt601 => "the BT.601 matrix",
             Self::Bt709 => "the BT.709 matrix",
             Self::Bt2020NonConstant => "the BT.2020 non-constant-luminance matrix",
@@ -99,9 +102,9 @@ impl fmt::Display for Matrix {
 /// The share of red and of blue in the luminance signal, in ten-thousandths,
 /// as a standard prints them. Green has the rest.
 ///
-/// A standard uses the three numbers twice: on R'G'B' to form Y', and on
-/// linear light to form luminance. Colour conversion and photometry both read
-/// them here.
+/// Conversion applies matrix weights to R'G'B' to form Y'. Photometry separately
+/// uses the weights of the primaries on linear light. Some standards give the
+/// same weights for both; FCC here supplies only conversion weights.
 pub(crate) struct LumaWeights {
     pub(crate) red: u32,
     pub(crate) blue: u32,
@@ -109,6 +112,14 @@ pub(crate) struct LumaWeights {
 
 /// What the numbers of [`LumaWeights`] are parts of.
 pub(crate) const LUMA_WEIGHT_DENOMINATOR: u32 = 10_000;
+
+/// ITU-T H.273 V4 (07/2024), section 8.3, Table 4, code 4.
+/// These are matrix weights only; photometry takes its weights from the primaries.
+/// See docs/adr/0260-fcc-is-an-independent-matrix-with-stated-primaries.md.
+pub(crate) const FCC_LUMA_WEIGHTS: LumaWeights = LumaWeights {
+    red: 3_000,
+    blue: 1_100,
+};
 
 /// ITU-R BT.601-7, 2.5.1: `E'Y = 0.299 E'R + 0.587 E'G + 0.114 E'B`.
 pub(crate) const BT601_LUMA_WEIGHTS: LumaWeights = LumaWeights {

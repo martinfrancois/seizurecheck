@@ -138,6 +138,12 @@ encode av1-420-10.mp4 yuv420p10le 64x32 3 -vf "$bt709" "${av1[@]}"
 # FFV1 keeps every sample, and Matroska carries the colour tags, so these check how each tag is
 # read. The first group holds tags the analysis core has a colour description for.
 ffv1=(-c:v ffv1 -level 3)
+# FCC changes only the matrix; primaries, transfer and range stay independent.
+encode ffv1-fcc-narrow.mkv yuv420p 16x8 1 -vf "$(tags tv bt470bg bt470bg fcc)" "${ffv1[@]}"
+# FFV1 needs the encoder range too, otherwise FFmpeg rescales full-range input to narrow.
+encode ffv1-fcc-full.mkv yuv444p 16x8 1 -vf "$(tags pc smpte432 iec61966-2-1 fcc)" \
+  -color_range pc "${ffv1[@]}"
+encode ffv1-fcc-no-primaries.mkv yuv420p 16x8 1 -vf "$(tags tv unknown bt709 fcc)" "${ffv1[@]}"
 encode ffv1-420-8-bt601-625.mkv yuv420p 16x8 3 -vf "$(tags tv bt470bg bt470bg bt470bg)" "${ffv1[@]}"
 encode ffv1-420-8-bt601-525.mkv yuv420p 16x8 3 -vf "$(tags tv smpte170m smpte170m smpte170m)" "${ffv1[@]}"
 encode ffv1-422-10-bt2020-sdr.mkv yuv422p10le 16x8 3 -vf "$(tags tv bt2020 bt2020-10 bt2020nc)" "${ffv1[@]}"

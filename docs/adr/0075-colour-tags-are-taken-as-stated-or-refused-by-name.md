@@ -27,6 +27,9 @@ ADR 0201).
 Narrowed by [ADR 0249](0249-map-smpte432-to-p3-d65.md): SMPTE432 maps to the
 P3-D65 primaries now described by the core; other colour properties remain independent.
 
+Narrowed by [ADR 0260](0260-fcc-is-an-independent-matrix-with-stated-primaries.md): FCC uses its own matrix with supported stated
+primaries; absent FCC primaries are refused.
+
 ## Context and Problem Statement
 
 A frame of the analysis core carries a colour description: primaries, transfer function, matrix

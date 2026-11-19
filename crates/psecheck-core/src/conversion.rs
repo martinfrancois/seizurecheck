@@ -8,8 +8,9 @@
 #![deny(clippy::float_arithmetic)]
 
 use crate::colour::{
-    BT601_LUMA_WEIGHTS, BT709_LUMA_WEIGHTS, BT2020_LUMA_WEIGHTS, LUMA_WEIGHT_DENOMINATOR,
-    LumaWeights, Matrix, NARROW_RANGE_CHROMA_SPAN_8_BIT, NARROW_RANGE_LUMA_SPAN_8_BIT, Range,
+    BT601_LUMA_WEIGHTS, BT709_LUMA_WEIGHTS, BT2020_LUMA_WEIGHTS, FCC_LUMA_WEIGHTS,
+    LUMA_WEIGHT_DENOMINATOR, LumaWeights, Matrix, NARROW_RANGE_CHROMA_SPAN_8_BIT,
+    NARROW_RANGE_LUMA_SPAN_8_BIT, Range,
 };
 use crate::frame::{BitDepth, Frame, Pixels, RGB_COMPONENTS};
 
@@ -83,6 +84,8 @@ const fn rounded_quotient(numerator: u128, denominator: u128) -> i64 {
     ((numerator + denominator / 2) / denominator) as i64
 }
 
+const FCC_NARROW: Coefficients = Coefficients::new(&FCC_LUMA_WEIGHTS, &NARROW);
+const FCC_FULL: Coefficients = Coefficients::new(&FCC_LUMA_WEIGHTS, &FULL);
 const BT601_NARROW: Coefficients = Coefficients::new(&BT601_LUMA_WEIGHTS, &NARROW);
 const BT601_FULL: Coefficients = Coefficients::new(&BT601_LUMA_WEIGHTS, &FULL);
 const BT709_NARROW: Coefficients = Coefficients::new(&BT709_LUMA_WEIGHTS, &NARROW);
@@ -94,6 +97,8 @@ const BT2020_FULL: Coefficients = Coefficients::new(&BT2020_LUMA_WEIGHTS, &FULL)
 fn coefficients(matrix: Matrix, range: Range) -> Option<Coefficients> {
     match (matrix, range) {
         (Matrix::Identity, _) => None,
+        (Matrix::Fcc, Range::Narrow) => Some(FCC_NARROW),
+        (Matrix::Fcc, Range::Full) => Some(FCC_FULL),
         (Matrix::Bt601, Range::Narrow) => Some(BT601_NARROW),
         (Matrix::Bt601, Range::Full) => Some(BT601_FULL),
         (Matrix::Bt709, Range::Narrow) => Some(BT709_NARROW),

@@ -572,3 +572,56 @@ fn display_p3_keeps_its_stated_colour_and_photometry() {
     assert!(!light.saturated_red()[0]);
     assert!(light.saturated_red()[8]);
 }
+
+#[test]
+fn fcc_keeps_its_stated_colour_and_photometry() {
+    use psecheck_core::conversion::rgb_row;
+    use psecheck_core::photometry::{Photometer, PhotometricModel, PhotometryPlanes};
+
+    // RGB: H.273 section 8.3 evaluated separately with exact fractions.
+    // Light: 60-digit decimal evaluation of the transfer, then the primary weights
+    // from ADR 0057 (625-line) and ADR 0090 (P3-D65), not the FCC matrix weights.
+    for (name, primaries, transfer, range, model, pixels, luminance) in [
+        (
+            "ffv1-fcc-narrow.mkv",
+            Primaries::Bt601Line625,
+            Transfer::SdrVideo,
+            Range::Narrow,
+            PhotometricModel::Bt1886,
+            [[148, 249, 82], [111, 10, 9]],
+            [11_663_495, 392_043],
+        ),
+        (
+            "ffv1-fcc-full.mkv",
+            Primaries::P3D65,
+            Transfer::Srgb,
+            Range::Full,
+            PhotometricModel::Srgb,
+            [[147, 250, 79], [113, 9, 8]],
+            [9_624_534, 522_886],
+        ),
+    ] {
+        let mut video = open(name, &once());
+        let expected = colour(primaries, transfer, Matrix::Fcc, range);
+        assert_eq!(video.info().format.colour, expected, "{name}");
+        assert_eq!(video.info().tagged, all_stated(expected), "{name}");
+        let frame = video.next().expect("one frame").expect("decoded");
+        assert!(video.next().is_none());
+        assert_eq!(frame.format().colour, expected);
+        let mut rgb = Vec::new();
+        rgb_row(&frame, 0, &mut rgb);
+        assert_eq!([rgb[0], rgb[8]], pixels, "{name}");
+        let meter = Photometer::new(model, frame.format().bit_depth, range, primaries);
+        let mut light = PhotometryPlanes::default();
+        meter
+            .measure_frame(&frame, &mut light)
+            .expect("matching format");
+        assert_eq!(
+            [light.luminance()[0], light.luminance()[8]],
+            luminance,
+            "{name}"
+        );
+        assert!(!light.saturated_red()[0], "{name}");
+        assert!(light.saturated_red()[8], "{name}");
+    }
+}
