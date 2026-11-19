@@ -25,7 +25,8 @@ sets with applicable published expectations. Counts below concern flashes, as th
 | Demonstrable source conflicts | 11 expectations across 9 videos | Accepted under ADR 0256, D1 through D4 |
 | Trace two-frame timing disagreements | 6 expectations across 6 videos | Accepted under ADR 0266, Trace members of T-L and T-R |
 | Broadcast two-frame timing disagreements | 18 expectations across 6 videos | Unresolved for release, broadcast members of T-L and T-R |
-| Additional kind-only disagreements | 8 pairs across 4 videos | Unresolved for release |
+| Additional Trace kind-only disagreements | 2 pairs across 2 videos | Accepted under ADR 0268 |
+| Additional broadcast kind-only disagreements | 6 pairs across 2 videos | Unresolved for release |
 
 Per-rule agreement is ITU-R 131/138, Ofcom 131/138, provisional ISO 131/138, WCAG 48/52 and
 Trace Center 2024 proposal 166/176. The 792 pinned outcomes also include NHK/JBA results for
@@ -35,7 +36,7 @@ The union of overall and kind disagreements is 25 videos and 43 video/rule-set p
 `RED_NOT_AS_LISTED` contains eight videos and sixteen red-kind expectations: the four T-R videos
 already included in the overall count plus the four kind-only videos. The reference gate remains
 open. Accepting D1 through D4 and the six Trace timing dispositions adds nothing to the literal
-agreement totals.
+agreement totals. ADR0268 separately accepts two Trace kind-only cases without changing those totals.
 
 ## Exact overall disagreements
 
@@ -168,19 +169,22 @@ rules is a separate interpretation. Ofcom's nine-frame pacing allowance also nee
 about its frame-rate meaning, documented with event gaps in the evidence page. ADR0235's WCAG
 luminance change does not resolve any of these non-WCAG expectations.
 
-These additional videos agree on an overall fail but have an unresolved red-kind disagreement:
+These additional videos agree on an overall fail but disagree on the red kind:
 
-| Set/video | Rules | Listed kind → recorded kind |
-| --- | --- | --- |
-| `broadcast_30fps_combo01/f006_001fl` | B × 3 | luminance only → luminance and red |
-| `broadcast_30fps_combo01/f008_002fl` | B × 3 | luminance only → luminance and red |
-| `trace24_30fps_combo01/f005_001fl` | T | luminance only → luminance and red |
-| `trace24_30fps_combo01/f012_002fl` | T | luminance only → luminance and red |
+| Set/video | Rules | Listed kind → recorded kind | Disposition |
+| --- | --- | --- | --- |
+| `broadcast_30fps_combo01/f006_001fl` | B × 3 | luminance only → luminance and red | Unresolved |
+| `broadcast_30fps_combo01/f008_002fl` | B × 3 | luminance only → luminance and red | Unresolved |
+| `trace24_30fps_combo01/f005_001fl` | T | luminance only → luminance and red | Accepted, ADR0268 |
+| `trace24_30fps_combo01/f012_002fl` | T | luminance only → luminance and red | Accepted, ADR0268 |
 
-Their two-frame red mechanism is described with the actual colours in the research page.
-They need the same rule-specific examination as T-R; an overall match does not settle the kind.
+[ADR 0268](../adr/0268-resolve-two-trace-kind-disagreements-with-endpoint-controls.md) accepts
+only the two Trace kind-only cases. The [source traces and public-API controls](../research/trace-kind-only-evidence.md)
+show that replacing one older-red sample removes red failure while preserving luminance failure.
+Both original CSV kind expectations remain unchanged. The two broadcast videos and six kind
+pairs still need standards-specific duration evidence; overall agreement does not settle them.
 
-To resolve the remaining broadcast and kind-only groups, record a source-backed decision for each
+To resolve the remaining broadcast overall and kind-only groups, record a source-backed decision for each
 affected rule and kind,
 compare the competing endpoint/event traces, and protect the chosen distinction with a regression.
 A decision may retain the applied reading if its evidence resolves the competing reading; external

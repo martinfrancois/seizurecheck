@@ -190,8 +190,9 @@ The six Trace-rule timing dispositions are accepted under
 [ADR 0266](../adr/0266-resolve-six-trace-timing-disagreements-from-source-evidence.md).
 [Exact endpoint and area evidence](trace-timing-evidence.md) distinguishes the first changed
 sample from the preceding unchanged sample without rounding 66.666... ms down to 66 ms.
-This is a project disposition, not a publisher-confirmed erratum. The six broadcast videos and
-four additional kind-only disagreements remain unresolved. Applying the Trace reading to ITU-R,
+This is a project disposition, not a publisher-confirmed erratum. Two additional Trace kind-only
+cases are resolved by [ADR 0268](../adr/0268-resolve-two-trace-kind-disagreements-with-endpoint-controls.md).
+The six broadcast timing videos and two broadcast kind-only cases remain unresolved. Applying the Trace reading to ITU-R,
 Ofcom and provisional ISO still needs rule-specific evidence. The original CSVs and all literal
 agreement totals remain unchanged.
 
@@ -226,9 +227,11 @@ paper disagree, and psecheck follows the paper
   seven, still above the limit of six.
 - **Four videos that also fail for red.** `broadcast_30fps_combo01/f006_001fl` and `f008_002fl`,
   and `trace24_30fps_combo01/f005_001fl` and `f012_002fl`, are listed as failing for luminance and
-  passing for red. They fail for luminance, so the listed verdict holds, and for red too. Each
-  pattern has six red transitions between neighbouring frames within a second and a seventh run
-  from a change over two frames. In `001fl`, frame 31 shows (129, 107, 193), 0.194 from the
+  passing for red. They fail for luminance, so the listed verdict holds, and for red too.
+  `001fl` has six adjacent-sample red runs within a second; `002fl` has six spanning exactly
+  one second, with a half-open maximum of five. Two-step endpoint comparisons raise their
+  peaks to eight and seven respectively. The [kind-only evidence](trace-kind-only-evidence.md)
+  records the exact runs and original-versus-control results. In `001fl`, frame 31 shows (129, 107, 193), 0.194 from the
   saturated red (149, 34, 68) of frame 30 and 0.201 from the saturated red (158, 5, 81) of frame
   29. In `002fl`, frame 12 shows (60, 132, 132), 0.195 from the (139, 50, 50) of frame 11 and 0.237
   from the (158, 5, 81) of frame 10, and frame 14 shows (149, 34, 68), 0.217 from frame 12. The

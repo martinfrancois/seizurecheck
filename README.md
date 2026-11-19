@@ -35,7 +35,8 @@ videos for the five rule sets they list, the analysis gives the listed verdict o
 tests name the other 21 and why. Nine have demonstrable source conflicts, and six Trace timing
 cases have source-backed dispositions. Six broadcast timing cases remain unresolved for release
 acceptance. Four additional videos agree
-overall but disagree on the kind of flash. [Reference dispositions](docs/reference-set/trace-disagreements.md)
+overall but disagree on the kind of flash: the two Trace cases have source-backed dispositions;
+the two broadcast cases remain unresolved. [Reference dispositions](docs/reference-set/trace-disagreements.md)
 keep the original expectations and distinguish those cases. Whole-file results on privately held recordings of two documented broadcasts
 do not verify the regulator's exact failure timing.
 No published test videos exist for the NHK/JBA guideline, so its limits are held by tests the

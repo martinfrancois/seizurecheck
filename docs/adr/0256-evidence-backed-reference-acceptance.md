@@ -11,6 +11,9 @@ informed: [Future maintainers and coding agents working on this repository]
 Narrowed by [ADR 0266](0266-resolve-six-trace-timing-disagreements-from-source-evidence.md),
 which resolves six Trace timing dispositions while preserving the four gates and original expectations.
 
+Narrowed by [ADR 0268](0268-resolve-two-trace-kind-disagreements-with-endpoint-controls.md),
+which resolves two additional Trace kind-only dispositions with source evidence and public-API controls.
+
 ## Context and Problem Statement
 
 [ADR 0019](0019-go-public-bar.md) requires agreement with every published Trace expectation.

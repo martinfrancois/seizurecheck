@@ -20,8 +20,8 @@ results and what they show about the analysis.
 Keep the original expectation even when its source contradicts it. [ADR 0256](../adr/0256-evidence-backed-reference-acceptance.md)
 sets the evidence required to resolve such a disagreement for release acceptance. The
 [Trace case ledger](trace-disagreements.md) separates nine accepted source-conflict videos from
-six accepted Trace timing videos, six unresolved broadcast timing videos and four additional
-unresolved kind-only videos. Literal
+six accepted Trace timing videos and two accepted Trace kind-only videos. Six broadcast timing
+videos and two broadcast kind-only videos remain unresolved. Literal
 agreement remains 607 of 642 published expectations, or 313 of 334 videos under all their
 applicable rules. An accepted source conflict does not increase those counts.
 

@@ -115,8 +115,9 @@ Annex 1, paragraphs 2 through 4, and
 [ITU-R BT.1702-3](https://www.itu.int/dms_pubrec/itu-r/rec/bt/R-REC-BT.1702-3-202311-I!!PDF-E.pdf),
 Annex 1, Guideline 1. Neither supplies the proposed 66 ms sampled algorithm.
 The ISO draft clauses 3.1, 5.2.1 and 5.2.2 do not settle it either; the published 2016 text remains
-unverified and the verdict provisional. The four additional kind-only cases in the ledger
-require their own event examination. No broadcast or kind-only disposition is accepted here.
+unverified and the verdict provisional. The four additional kind-only cases are examined separately in
+[the kind-only evidence](trace-kind-only-evidence.md): two Trace cases are accepted under ADR0268
+and two broadcast cases remain unresolved. No broadcast disposition is accepted here.
 
 ## Regression protection
 

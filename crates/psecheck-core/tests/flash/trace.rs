@@ -316,6 +316,61 @@ fn the_six_trace_timing_dispositions_keep_their_source_event_failures() {
     }
 }
 
+/// Each control changes one source row in memory, leaving the original definition and CSV
+/// untouched. Removing the older red endpoint must remove only the red failure.
+/// See docs/adr/0268-resolve-two-trace-kind-disagreements-with-endpoint-controls.md.
+#[test]
+fn the_two_trace_kind_only_cases_keep_luminance_when_the_red_endpoint_is_removed() {
+    let media = TraceMedia::vendored().expect("the vendored Trace media");
+    for (name, row, replacement) in [
+        ("f005_001fl", 29, [149, 34, 68]),
+        ("f012_002fl", 10, [139, 50, 50]),
+    ] {
+        let test = media
+            .tests()
+            .find(|test| test.set() == "trace24_30fps_combo01" && test.name() == name)
+            .expect("a named original Trace definition");
+        let expected = test.expected().kinds().expect("separate kind expectations");
+        assert_eq!(expected.luminance, TraceVerdict::Fail, "{name}");
+        assert_eq!(expected.red, TraceVerdict::Pass, "{name}");
+        let original = result_of(&media, test);
+        let measured = &original.listed()[0];
+        assert!(
+            measured
+                .failures
+                .iter()
+                .any(|f| f.kind == FlashKind::Luminance)
+        );
+        let red = measured
+            .failures
+            .iter()
+            .find(|failure| failure.kind == FlashKind::Red)
+            .expect("the original has the additional red failure");
+        assert_eq!(red.start.frame, 40, "{name}");
+        assert_eq!(red.transitions, 7, "{name}");
+
+        let mut control = media.definition(test).expect("a readable definition");
+        assert_eq!(control.layers.len(), 1);
+        let colours = &mut control.layers[0].colours;
+        assert_eq!(colours[row - 1], Some([158, 5, 81]), "{name}");
+        assert_eq!(colours[row], Some(replacement), "{name}");
+        colours[row - 1] = Some(replacement);
+        let controlled = analyse_with_patterns(&control, &[TRACE_2024]);
+        let result = &controlled.results[0];
+        assert_eq!(flash_verdict(result), Fail, "{name}");
+        assert!(
+            result
+                .failures
+                .iter()
+                .any(|f| f.kind == FlashKind::Luminance)
+        );
+        assert!(
+            result.failures.iter().all(|f| f.kind != FlashKind::Red),
+            "{name}: the single-row control still fails for red"
+        );
+    }
+}
+
 #[test]
 fn every_expectation_that_is_not_met_has_a_reason_and_names_a_test() {
     for entry in &NOT_MET {
@@ -388,11 +443,13 @@ fn agreement_per_set() {
 /// saturated red (149, 34, 68) of frame 30 and 0.201 from the saturated red
 /// (158, 5, 81) of frame 29: a seventh run, 24 frames after the first.
 ///
-/// Pattern `002fl` has six too. Frame 12 shows (60, 132, 132), which is 0.195
+/// Pattern `002fl` has six adjacent red run starts spanning exactly one second,
+/// with a half-open maximum of five. Frame 12 shows (60, 132, 132), which is 0.195
 /// from the saturated red (139, 50, 50) of frame 11 and 0.237 from the
 /// saturated red (158, 5, 81) of frame 10, and frame 14 shows the saturated
 /// red (149, 34, 68), 0.217 from frame 12 after the (139, 50, 50) of frame
-/// 13. That makes seven runs within 29 frames.
+/// 13. That makes seven runs within 29 frames. ADR0268 accepts the two Trace
+/// kind-only cases using original-versus-control tests; broadcast cases remain open.
 const RED_NOT_AS_LISTED: [(&str, &str); 8] = [
     ("broadcast_30fps_combo01", "f001_001p"),
     ("broadcast_30fps_combo01", "f006_001fl"),
