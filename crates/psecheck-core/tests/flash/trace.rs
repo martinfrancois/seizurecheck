@@ -102,20 +102,22 @@ const ROWS_SWAPPED_IN_THE_LIST: &str = "the list swaps the results of two videos
 /// frames count, the video has seven runs within a second, and it fails.
 /// `docs/research/trace-test-media.md` and
 /// `docs/adr/0194-the-66-ms-of-a-transition-start-at-the-first-frame-that-shows-the-change.md`
-/// have the details.
+/// have the details. ADR0266 accepts the four Trace cases; broadcast applicability
+/// remains unresolved.
 const CHANGE_OVER_TWO_FRAMES: &str =
     "a change over two frames is within the proposal's qualifying duration of 66 ms";
 
 /// The list passes this video for red flashes. Its pattern `001p` has six
-/// red transitions between neighbouring frames within a second, and two
+/// red transitions between neighbouring frames across its sequence, and two
 /// changes over two frames: frame 7 shows (60, 132, 132), which is 0.195 on
 /// the CIE 1976 u'v' diagram from the saturated red (139, 50, 50) of frame 6
 /// and 0.217 from the saturated red (149, 34, 68) of frame 5, and frame 9
 /// shows the saturated red (158, 5, 81), 0.237 from frame 7 across the
 /// (139, 50, 50) of frame 8. The proposal words its qualifying duration for
 /// "a slow change in luminance or color", so a red transition has the 66 ms
-/// of a luminance transition. The two changes count, the video has eight
-/// runs of red transitions within a second, and it fails for red.
+/// of a luminance transition. Eight run starts span exactly one second; seven
+/// fit in a half-open second, so it fails for red. ADR0266 accepts the two Trace
+/// cases from source evidence; broadcast applicability remains unresolved.
 const RED_CHANGE_OVER_TWO_FRAMES: &str =
     "a red change over two frames is within the proposal's qualifying duration of 66 ms";
 
@@ -281,6 +283,37 @@ fn every_trace_expectation_is_met_or_listed_as_not_met() {
         now_agreeing.is_empty(),
         "expectations listed as not met that are now met, remove them from NOT_MET: {now_agreeing:?}"
     );
+}
+
+/// ADR0266 resolves these six Trace cases from Figure 8 and the source event traces.
+/// Keep the CSV passes and the measured failures separate; a changed verdict or event time
+/// needs new source evidence, not a replacement expectation.
+#[test]
+fn the_six_trace_timing_dispositions_keep_their_source_event_failures() {
+    let media = TraceMedia::vendored().expect("the vendored Trace media");
+    for (set, name, kind, first_frame) in [
+        ("trace24_30fps_01", "f003l032", FlashKind::Luminance, 41),
+        ("trace24_30fps_01", "f005y031", FlashKind::Luminance, 40),
+        ("trace24_30fps_01", "f011l038", FlashKind::Luminance, 41),
+        ("trace24_30fps_01", "f012y035", FlashKind::Luminance, 40),
+        ("trace24_30fps_combo01", "f003_001p", FlashKind::Red, 40),
+        ("trace24_30fps_combo01", "f010_001p", FlashKind::Red, 40),
+    ] {
+        let test = media
+            .tests()
+            .find(|test| test.set() == set && test.name() == name)
+            .expect("a named original Trace definition");
+        let source = result_of(&media, test);
+        assert_eq!(source.expected, TraceVerdict::Pass, "{set}/{name}");
+        let measured = &source.listed()[0];
+        assert_eq!(measured.rule_set.id, TRACE_2024.id);
+        assert_eq!(flash_verdict(measured), Fail, "{set}/{name}");
+        let first = measured.failures.first().expect("a flash failure");
+        assert_eq!(first.kind, kind, "{set}/{name}");
+        assert_eq!(first.start.frame, first_frame, "{set}/{name}");
+        assert_eq!(first.transitions, 7, "{set}/{name}");
+        assert!(measured.failures.iter().all(|failure| failure.kind == kind));
+    }
 }
 
 #[test]

@@ -32,8 +32,9 @@ pattern failure and pattern warning. WCAG and the Trace Center proposal have no 
 The analysis lives in the `psecheck-core` library. The `psecheck-testgen` crate renders the Trace
 Center's 346 test videos to frames in memory, with the expected verdict of each. Of the 334
 videos for the five rule sets they list, the analysis gives the listed verdict on 313. The
-tests name the other 21 and why. Nine have demonstrable source conflicts; twelve involve an
-unresolved two-frame timing interpretation for release acceptance. Four additional videos agree
+tests name the other 21 and why. Nine have demonstrable source conflicts, and six Trace timing
+cases have source-backed dispositions. Six broadcast timing cases remain unresolved for release
+acceptance. Four additional videos agree
 overall but disagree on the kind of flash. [Reference dispositions](docs/reference-set/trace-disagreements.md)
 keep the original expectations and distinguish those cases. Whole-file results on privately held recordings of two documented broadcasts
 do not verify the regulator's exact failure timing.

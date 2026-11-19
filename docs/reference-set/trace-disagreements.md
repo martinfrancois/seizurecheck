@@ -6,7 +6,9 @@ merely because a test lists it. This page records the case decisions for the ven
 at upstream commit `ef78542aad496827f25064f57aaf13d6a741ba75` and the recorded results on
 psecheck `60cfb366`. The source audit was made against `e81cd87852f6770064ed07aff471891492ae9729`;
 the vendor inputs, flash ledger and recorded Trace outcomes are unchanged between those revisions.
-These are project dispositions, not externally adjudicated errata.
+The later timing audit in [ADR 0266](../adr/0266-resolve-six-trace-timing-disagreements-from-source-evidence.md)
+uses the same unchanged inputs and outcomes. These are project dispositions, not externally
+adjudicated errata.
 
 ## Counts and acceptance status
 
@@ -21,7 +23,8 @@ sets with applicable published expectations. Counts below concern flashes, as th
 | Matching published expectations | 607 | Literal agreement only |
 | Overall disagreements | 35 across 21 videos | All listed below |
 | Demonstrable source conflicts | 11 expectations across 9 videos | Accepted under ADR 0256, D1 through D4 |
-| Two-frame timing disagreements | 24 expectations across 12 videos | Unresolved for release, T-L and T-R |
+| Trace two-frame timing disagreements | 6 expectations across 6 videos | Accepted under ADR 0266, Trace members of T-L and T-R |
+| Broadcast two-frame timing disagreements | 18 expectations across 6 videos | Unresolved for release, broadcast members of T-L and T-R |
 | Additional kind-only disagreements | 8 pairs across 4 videos | Unresolved for release |
 
 Per-rule agreement is ITU-R 131/138, Ofcom 131/138, provisional ISO 131/138, WCAG 48/52 and
@@ -31,7 +34,8 @@ which these lists state no expectation; they are not 792 published expectations.
 The union of overall and kind disagreements is 25 videos and 43 video/rule-set pairs.
 `RED_NOT_AS_LISTED` contains eight videos and sixteen red-kind expectations: the four T-R videos
 already included in the overall count plus the four kind-only videos. The reference gate remains
-open. Accepting D1 through D4 adds nothing to the literal agreement totals.
+open. Accepting D1 through D4 and the six Trace timing dispositions adds nothing to the literal
+agreement totals.
 
 ## Exact overall disagreements
 
@@ -144,18 +148,25 @@ the original pass expectation.
 T-R comprises four videos and eight expectations. All use `combo_flash_patterns/30fps/001p.csv`.
 CIE 1976 distances recomputed from its sRGB colours are 0.1954633 for rows 6 to 7, 0.2167115
 for rows 5 to 7 and 0.2374242 for rows 7 to 9. The red endpoints have linear red shares above
-0.8. The applied reading counts eight red runs within one second. This is a difference in
-which endpoints qualify, not threshold rounding.
+0.8. Eight red run starts span exactly one second; at most seven lie in a half-open second.
+Seven exceeds the six-run limit. This is a difference in which endpoints qualify, not threshold
+rounding. The [exact event witnesses](../research/trace-timing-evidence.md#the-red-sequence)
+distinguish qualifying events from run starts.
 
-[ADR 0194](../adr/0194-the-66-ms-of-a-transition-start-at-the-first-frame-that-shows-the-change.md)
-measures the qualifying duration from the first changed frame. The
-[pinned proposal](https://github.com/traceRERC/pseGuidelines/blob/48d0c20f22a3333f64f444159b52c8c9eb097c71/pseGuidelines.md)
-and the paper evidence recorded in [Trace research](../research/trace-test-media.md#lists-that-pass-a-change-over-two-frames)
-support two-frame transitions for the six Trace-rule videos. This supports the applied reading
-but is not a publisher-confirmed correction of those lists. For the other six videos and eighteen
-expectations, ITU-R and Ofcom do not prescribe the 66 ms sampling algorithm; ISO remains
-provisional. Applying the proposal's duration to those rules is a separate interpretation.
-ADR 0235's WCAG luminance change does not resolve these cases, none of which is a WCAG expectation.
+[ADR 0266](../adr/0266-resolve-six-trace-timing-disagreements-from-source-evidence.md) accepts
+only the six Trace-rule cases, with primary-source endpoint evidence, exact source event and
+area witnesses, and a dedicated public-analysis regression. Figure 8 and section 6.4.1 of the
+paper distinguish first-changed dating from preceding-unchanged-sample dating. The first gives
+33.333... ms for these two-step changes at 30 fps; the second gives 66.666... ms, above 66 ms.
+The figure's 60 ms caption and the proposal's 66 ms body give the same answer for these cases.
+No rounding down or publisher-confirmed correction is claimed. See the
+[case evidence](../research/trace-timing-evidence.md).
+
+The other six videos and eighteen expectations stay unresolved. ITU-R and Ofcom do not prescribe
+the 66 ms sampled algorithm; ISO remains provisional. Applying the proposal's duration to those
+rules is a separate interpretation. Ofcom's nine-frame pacing allowance also needs a decision
+about its frame-rate meaning, documented with event gaps in the evidence page. ADR0235's WCAG
+luminance change does not resolve any of these non-WCAG expectations.
 
 These additional videos agree on an overall fail but have an unresolved red-kind disagreement:
 
@@ -169,12 +180,13 @@ These additional videos agree on an overall fail but have an unresolved red-kind
 Their two-frame red mechanism is described with the actual colours in the research page.
 They need the same rule-specific examination as T-R; an overall match does not settle the kind.
 
-To resolve these timing groups, record a source-backed decision for each affected rule and kind,
+To resolve the remaining broadcast and kind-only groups, record a source-backed decision for each
+affected rule and kind,
 compare the competing endpoint/event traces, and protect the chosen distinction with a regression.
 A decision may retain the applied reading if its evidence resolves the competing reading; external
 adjudication is not required. An unresolved source ambiguity stays open. If the trace exposes an
-implementation defect, correct it without replacing the original expectation. The current ledger
-and ADR 0194 alone do not supply that resolution. Follow-up remains in
+implementation defect, correct it without replacing the original expectation. The ledger
+and ADR 0194 alone do not supply that resolution; ADR0266 resolves only its six named Trace cases. Follow-up remains in
 [issue 181](https://github.com/martinfrancois/psecheck/issues/181) and
 [release acceptance issue 245](https://github.com/martinfrancois/psecheck/issues/245).
 

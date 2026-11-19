@@ -279,10 +279,12 @@ psecheck follows the paper, which is where the number comes from.
 
 With red, four more go: `broadcast_30fps_combo01/f001_001p` and `f007_001p`, and
 `trace24_30fps_combo01/f003_001p` and `f010_001p`, listed as passing for both kinds. Pattern
-`001p` has six red transitions between neighbouring frames within a second. It also shows
+`001p` has six adjacent-sample red transitions across the sequence. It also shows
 (60, 132, 132) one frame after the saturated red (139, 50, 50), 0.195 away, and two frames after
 the saturated red (149, 34, 68), 0.217 away, and two frames later the saturated red (158, 5, 81),
-0.237 away. Those two changes over two frames make eight runs within a second.
+0.237 away. Those two changes over two frames make eight run starts spanning exactly one second,
+of which seven fit in a half-open second. The exact witness is in
+[the timing evidence](../research/trace-timing-evidence.md#the-red-sequence).
 
 Four videos of the combined sets keep their listed verdict and differ in the kind:
 `broadcast_30fps_combo01/f006_001fl` and `f008_002fl`, and `trace24_30fps_combo01/f005_001fl` and

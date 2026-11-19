@@ -8,6 +8,9 @@ informed: [Future maintainers and coding agents working on this repository]
 
 # Accept reference disagreements only on reproducible evidence
 
+Narrowed by [ADR 0266](0266-resolve-six-trace-timing-disagreements-from-source-evidence.md),
+which resolves six Trace timing dispositions while preserving the four gates and original expectations.
+
 ## Context and Problem Statement
 
 [ADR 0019](0019-go-public-bar.md) requires agreement with every published Trace expectation.

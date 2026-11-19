@@ -186,13 +186,14 @@ Other defects in the objects: the key `itu_r1702_4` matches no published edition
 
 ### Lists that pass a change over two frames
 
-These timing cases remain unresolved for release acceptance. The proposal and its paper support
-the applied reading for six Trace-rule videos; they do not supply a publisher-confirmed erratum.
-Applying that reading to the other six videos under ITU-R, Ofcom and provisional ISO remains a
-rule-specific interpretation. Listing ADR 0194 does not itself resolve that applicability question.
-The four additional kind-only disagreements below also remain open. See the
-[case ledger](../reference-set/trace-disagreements.md#timing-and-kind-disagreements) for the
-required decision evidence.
+The six Trace-rule timing dispositions are accepted under
+[ADR 0266](../adr/0266-resolve-six-trace-timing-disagreements-from-source-evidence.md).
+[Exact endpoint and area evidence](trace-timing-evidence.md) distinguishes the first changed
+sample from the preceding unchanged sample without rounding 66.666... ms down to 66 ms.
+This is a project disposition, not a publisher-confirmed erratum. The six broadcast videos and
+four additional kind-only disagreements remain unresolved. Applying the Trace reading to ITU-R,
+Ofcom and provisional ISO still needs rule-specific evidence. The original CSVs and all literal
+agreement totals remain unchanged.
 
 Twelve videos are listed as passing and hold changes over two frames at 30 frames per second
 that reach the critical difference only with both steps, and four more are listed as passing for
@@ -216,12 +217,13 @@ paper disagree, and psecheck follows the paper
   being counted properly)", so it was not made to test how long a transition may take.
 - **Four videos with a red change over two frames.** `broadcast_30fps_combo01/f001_001p` and
   `f007_001p`, and `trace24_30fps_combo01/f003_001p` and `f010_001p`, listed as passing for both
-  kinds. Pattern `001p` has six red transitions between neighbouring frames within a second.
+  kinds. Pattern `001p` has six red transitions between neighbouring frames across its sequence.
   Frame 7 shows (60, 132, 132), which is 0.195 from the saturated red (139, 50, 50) of frame 6
   and 0.217 from the saturated red (149, 34, 68) of frame 5. Frame 9 shows the saturated red
   (158, 5, 81), 0.237 from frame 7, after the (139, 50, 50) of frame 8. The proposal words its
   qualifying duration for "a slow change in luminance or color", so those two changes are red
-  transitions, and the pattern has eight runs of them within a second.
+  transitions. Eight run starts span exactly one second; a half-open second contains at most
+  seven, still above the limit of six.
 - **Four videos that also fail for red.** `broadcast_30fps_combo01/f006_001fl` and `f008_002fl`,
   and `trace24_30fps_combo01/f005_001fl` and `f012_002fl`, are listed as failing for luminance and
   passing for red. They fail for luminance, so the listed verdict holds, and for red too. Each
