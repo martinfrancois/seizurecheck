@@ -106,26 +106,28 @@ change.
 
 What Rust takes on the frames of the pattern model's cost table, `pattern_speed` with the pattern
 check on bands, each frame as a still picture at 1920 by 1080, the fastest of 3 runs of 60 frames,
-in the CI container at a one-minute load average of 0.5 to 1.8. Each figure is the pattern check's
-part of the time per frame, for one detector of ITU-R BT.1702-3. Figures of 2026-11-14, measured
-on the code of 8980434:
+in the CI container. Each figure is the pattern check's part of the time per frame, for one
+detector of ITU-R BT.1702-3. Measured on 2026-11-19 at commit
+`3cd335c571f9dbd37e6ecaf3e82389bdbae12da8`, with a one-minute load average of
+0.50 to 3.27, sampled every two seconds and before and after each invocation.
+No full checks or other builds ran during measurement.
 
 | Frame | 1 thread | 8 threads | Design's target, 1 thread |
 | --- | --- | --- | --- |
-| Uniform grey | 28.0 ms | 9.9 ms | 30 ms |
-| Stripes, period 20 pixels | 68.6 ms | 28.7 ms | 100 ms |
-| Stripes at 30 degrees, period 5 pixels | 81.3 ms | 30.9 ms | |
-| Checkerboard, squares of 8 pixels | 60.1 ms | 16.0 ms | |
-| Text-like blocks | 59.1 ms | 16.9 ms | |
-| Binary noise per pixel | 131.3 ms | 27.6 ms | 165 ms |
+| Uniform grey | 34.2 ms | 10.4 ms | 30 ms |
+| Stripes, period 20 pixels | 84.6 ms | 17.5 ms | 100 ms |
+| Stripes at 30 degrees, period 5 pixels | 98.2 ms | 20.0 ms |  |
+| Checkerboard, squares of 8 pixels | 66.4 ms | 13.0 ms |  |
+| Text-like blocks | 59.5 ms | 13.1 ms |  |
+| Binary noise per pixel | 143.7 ms | 29.1 ms | 165 ms |
 
-On one thread the three frames with a target are under it.
+On one thread, the stripes and noise frames are below their design targets. The uniform frame
+exceeds its 30 ms target. These targets are estimates, not specification requirements.
 
-These figures predate eight later changes to the pattern check, among them the rule of
-[ADR 0167](adr/0167-a-tile-is-changing-when-the-edges-of-its-neighbourhood-turn.md), which costs
-2% to 8% more CPU time and 7% to 18% more wall time on real footage
-([the rule as adopted](#the-rule-as-adopted)).
-[Issue 203](https://github.com/martinfrancois/psecheck/issues/203) is to measure the table again.
+The example also reports differences between process peak resident memory readings. Those
+readings include allocator retention from earlier pictures in the same process, so they do not
+isolate the current detector's memory. This run does not replace the field-size estimates in the
+[pattern model's cost section](architecture/pattern-model.md#cost).
 
 ## Guards
 
