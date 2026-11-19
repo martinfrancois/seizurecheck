@@ -14,6 +14,8 @@ primaries; absent FCC primaries are refused.
 Narrowed by [ADR 0275](0275-ycgco-uses-its-equal-depth-integer-inverse.md): equal-depth YCgCo
 is accepted with supported stated primaries; its other colour properties remain independent.
 
+Narrowed by [ADR 0278](0278-cinema-white-p3-keeps-independent-colour-tags.md): SMPTE431 has a distinct cinema-white primary set for SDR/PQ analysis; its HLG combination is refused.
+
 ## Context and Problem Statement
 
 [ADR 0075](0075-colour-tags-are-taken-as-stated-or-refused-by-name.md) explicitly refuses

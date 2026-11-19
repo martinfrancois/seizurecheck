@@ -28,6 +28,25 @@ raw source samples. `ffv1-ycgco-video.mkv` supplies three frames for command rep
 separate `ffv1-unsupported-ictcp.mkv` keeps coverage of unsupported matrix tags. ADR 0275 records
 the equal-depth conversion and metadata requirements.
 
+The three `ffv1-dci-p3-` files encode three 16-by-8 pictures at 25 Hz with SMPTE431
+cinema-white P3 primaries and the BT.709 matrix. `sdr` uses 8-bit 4:2:0 SDR video
+in narrow range; `pq` uses 8-bit 4:4:4 PQ in full range; `hlg` uses 8-bit 4:2:0 HLG
+in narrow range. They use the same generated pattern and Apache-2.0 licence below.
+The decoder preserves every source sample and all four tags, including HLG.
+Analysis accepts SDR and PQ but refuses the cinema-white P3/HLG display combination.
+The command tests require that refusal to leave no verdict or fresh JSON/HTML report.
+
+Their digest rows serialize the generated raw samples, expected frame descriptions,
+and timestamps 0, 40 and 80 with time base 1/1000. An independent calculation first
+reproduced the two FCC control digests and the three-frame YCgCo control digest.
+The literal RGB expectations use the BT.709 inverse with exact rational arithmetic,
+scaling narrow-range chroma by 219/224 and rounding the final components once.
+Decoded SDR and PQ luminance literals use a separate 60-digit Decimal evaluation of
+BT.1886 at 200 cd/m2 and ST 2084 at 10000 cd/m2, with the independently derived
+native-white weights [13729,47291,4516]/65536. These checks cover the stated display
+models, metadata and sample conversion, not a cinema projector's rendering or an
+HLG display model.
+
 The three `ffv1-fcc-` files use the same generated source with FCC matrix code 4.
 `narrow` states BT.470BG primaries and transfer, `full` states P3-D65 primaries and sRGB
 transfer, and `no-primaries` omits primaries and must be refused. The accepted files check

@@ -1023,6 +1023,7 @@ fn colour(colour: ColourDescription) -> report::ColourDescription {
             Primaries::Bt601Line625 => "bt470bg",
             Primaries::Bt2020 => "bt2020",
             Primaries::P3D65 => "smpte432",
+            Primaries::P3Cinema => "smpte431",
         }
         .to_owned(),
         transfer: match colour.transfer {

@@ -894,3 +894,39 @@ fn a_report_of_interlaced_frames_also_names_flashes_between_their_fields() {
         ]
     );
 }
+
+#[test]
+fn cinema_white_p3_hlg_has_no_analysis_model() {
+    let mut format = srgb_format(2, 2);
+    format.colour.primaries = Primaries::P3Cinema;
+    format.colour.transfer = Transfer::Hlg;
+    for rules in [&RULE_SETS[..], &[][..]] {
+        let error = Analyzer::new(rules, ViewingCondition::Default, format)
+            .expect_err("cinema-white HLG has no adopted rendering model");
+        assert_eq!(error, AnalysisError::HlgWithCinemaWhite);
+        assert_eq!(
+            error.to_string(),
+            "cannot analyse colour combination \"smpte431/arib-std-b67\": a supported display model is required"
+        );
+    }
+}
+
+#[test]
+fn cinema_white_p3_sdr_and_pq_get_a_verdict() {
+    for transfer in [Transfer::Srgb, Transfer::SdrVideo, Transfer::Pq] {
+        let mut format = srgb_format(2, 2);
+        format.colour.primaries = Primaries::P3Cinema;
+        format.colour.transfer = transfer;
+        let mut analyzer = Analyzer::new(&RULE_SETS, ViewingCondition::Default, format)
+            .expect("an adopted display model");
+        let frame = Frame::new(format, time(0, 25), Pixels::PackedRgb(vec![255; 12]))
+            .expect("a valid frame");
+        analyzer.push(&frame).expect("the first frame");
+        let result = analyzer.finish().expect("one frame");
+        assert_eq!(result.results.len(), 6);
+        assert_eq!(result.format, format);
+        for result in result.results {
+            assert_eq!(result.verdict, Verdict::Pass);
+        }
+    }
+}

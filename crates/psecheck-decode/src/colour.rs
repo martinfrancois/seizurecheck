@@ -147,6 +147,7 @@ fn stated_primaries(primaries: Tag<color::Primaries>) -> Result<Option<Primaries
         // Only the primaries change; transfer and matrix remain independent tags.
         // See docs/adr/0249-map-smpte432-to-p3-d65.md.
         Stated::SMPTE432 => Ok(Some(Primaries::P3D65)),
+        Stated::SMPTE431 => Ok(Some(Primaries::P3Cinema)),
         other => Err(unsupported(
             ColourProperty::Primaries,
             tag_name(other.name(), other),
@@ -453,6 +454,7 @@ mod tests {
             (color::Primaries::BT470BG, Primaries::Bt601Line625),
             (color::Primaries::BT2020, Primaries::Bt2020),
             (color::Primaries::SMPTE432, Primaries::P3D65),
+            (color::Primaries::SMPTE431, Primaries::P3Cinema),
         ];
         for (tag, primaries) in cases {
             let tags = Tags {
@@ -462,6 +464,62 @@ mod tests {
             let (description, tagged) = describe(Components::YCbCr, tags, 1080).unwrap();
             assert_eq!(description.primaries, primaries, "{tag:?}");
             assert_eq!(tagged.primaries, Some(primaries), "{tag:?}");
+        }
+    }
+
+    #[test]
+    fn cinema_white_p3_does_not_choose_transfer_matrix_or_range() {
+        for (transfer_tag, transfer) in [
+            (color::TransferCharacteristic::BT709, Transfer::SdrVideo),
+            (color::TransferCharacteristic::IEC61966_2_1, Transfer::Srgb),
+            (color::TransferCharacteristic::SMPTE2084, Transfer::Pq),
+            (color::TransferCharacteristic::ARIB_STD_B67, Transfer::Hlg),
+        ] {
+            for (space, matrix) in [
+                (color::Space::BT709, Matrix::Bt709),
+                (color::Space::BT470BG, Matrix::Bt601),
+                (color::Space::BT2020NCL, Matrix::Bt2020NonConstant),
+                (color::Space::FCC, Matrix::Fcc),
+                (color::Space::YCGCO, Matrix::Ycgco),
+            ] {
+                for (range_tag, range) in [
+                    (color::Range::MPEG, Range::Narrow),
+                    (color::Range::JPEG, Range::Full),
+                ] {
+                    let tags = Tags {
+                        primaries: Tag::Named(color::Primaries::SMPTE431),
+                        transfer: Tag::Named(transfer_tag),
+                        space: Tag::Named(space),
+                        range: Tag::Named(range_tag),
+                    };
+                    for components in [Components::YCbCr, Components::Rgb] {
+                        let expected_matrix = if components == Components::Rgb {
+                            Matrix::Identity
+                        } else {
+                            matrix
+                        };
+                        let (description, tagged) = describe(components, tags, 1080).unwrap();
+                        assert_eq!(
+                            description,
+                            ColourDescription {
+                                primaries: Primaries::P3Cinema,
+                                transfer,
+                                matrix: expected_matrix,
+                                range,
+                            }
+                        );
+                        assert_eq!(
+                            tagged,
+                            ColourTags {
+                                primaries: Some(Primaries::P3Cinema),
+                                transfer: Some(transfer),
+                                matrix: Some(expected_matrix),
+                                range: Some(range),
+                            }
+                        );
+                    }
+                }
+            }
         }
     }
 
@@ -499,6 +557,7 @@ mod tests {
             (color::Primaries::SMPTE170M, Primaries::Bt601Line525),
             (color::Primaries::BT2020, Primaries::Bt2020),
             (color::Primaries::SMPTE432, Primaries::P3D65),
+            (color::Primaries::SMPTE431, Primaries::P3Cinema),
         ] {
             let tags = Tags {
                 space: Tag::Named(color::Space::FCC),
@@ -535,6 +594,7 @@ mod tests {
             (color::Primaries::SMPTE240M, Primaries::Bt601Line525),
             (color::Primaries::BT2020, Primaries::Bt2020),
             (color::Primaries::SMPTE432, Primaries::P3D65),
+            (color::Primaries::SMPTE431, Primaries::P3Cinema),
         ] {
             let tags = Tags {
                 space: Tag::Named(color::Space::YCGCO),
@@ -595,12 +655,12 @@ mod tests {
         );
         assert_eq!(
             refused(Tags {
-                primaries: Tag::Named(color::Primaries::SMPTE431),
+                primaries: Tag::Named(color::Primaries::BT470M),
                 ..UNTAGGED
             }),
             DecodeError::UnsupportedColour {
                 property: ColourProperty::Primaries,
-                tag: "smpte431".to_owned(),
+                tag: "bt470m".to_owned(),
             }
         );
         assert_eq!(
@@ -679,7 +739,7 @@ mod tests {
     fn unsupported_ycgco_primaries_remain_refused() {
         let tags = Tags {
             space: Tag::Named(color::Space::YCGCO),
-            primaries: Tag::Named(color::Primaries::SMPTE431),
+            primaries: Tag::Named(color::Primaries::BT470M),
             transfer: Tag::Named(color::TransferCharacteristic::BT709),
             range: Tag::Named(color::Range::MPEG),
         };
@@ -687,7 +747,7 @@ mod tests {
             describe(Components::YCbCr, tags, 8),
             Err(DecodeError::UnsupportedColour {
                 property: ColourProperty::Primaries,
-                tag: "smpte431".to_owned(),
+                tag: "bt470m".to_owned(),
             })
         );
     }

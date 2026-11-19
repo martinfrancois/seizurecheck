@@ -22,7 +22,7 @@ const CD_M2_20: u32 = 1_310_720;
 /// 160 cd/m2, the darker-state limit of the same standards, and 80% of the
 /// maximum relative luminance.
 const CD_M2_160: u32 = 10_485_760;
-/// The grey every set of primaries shares, D65, as the BT.709 matrix gives it.
+/// D65 grey, as the BT.709 matrix gives it.
 const BT709_WHITE: Chromaticity = Chromaticity {
     u: 12_966,
     v: 30_693,
@@ -831,4 +831,40 @@ fn a_frame_is_measured_by_the_models_of_its_own_transfer_function() {
         luminance(PhotometricModel::OfcomTable, Transfer::SdrVideo),
         1_471_151
     );
+}
+
+#[test]
+fn cinema_white_p3_retains_the_assumed_sdr_display_luminance() {
+    for model in [
+        PhotometricModel::Srgb,
+        PhotometricModel::Bt1886,
+        PhotometricModel::OfcomTable,
+    ] {
+        for (range, white) in [(Range::Full, 255), (Range::Narrow, 235)] {
+            let meter = Photometer::new(model, depth(8), range, Primaries::P3Cinema);
+            assert_eq!(
+                meter.measure([white; 3]),
+                PixelPhotometry {
+                    luminance: 13_107_200,
+                    saturated_red: false,
+                    chromaticity: Some(Chromaticity {
+                        u: 12_502,
+                        v: 31_444
+                    }),
+                }
+            );
+        }
+    }
+    // With zero black, the SDR primary endpoints have the native-white
+    // weights of ADR0278 multiplied by 200 cd/m2.
+    for model in [PhotometricModel::Srgb, PhotometricModel::Bt1886] {
+        let meter = Photometer::new(model, depth(8), Range::Full, Primaries::P3Cinema);
+        for (rgb, luminance) in [
+            ([255, 0, 0], 2_745_800),
+            ([0, 255, 0], 9_458_200),
+            ([0, 0, 255], 903_200),
+        ] {
+            assert_eq!(meter.measure(rgb).luminance, luminance);
+        }
+    }
 }

@@ -231,6 +231,10 @@ encode ffv1-gray-8.mkv gray 16x8 3 "${ffv1[@]}"
 encode ffv1-untagged-576-lines.mkv yuv420p 16x576 3 "${ffv1[@]}"
 encode ffv1-untagged-577-lines.mkv yuv420p 16x577 3 "${ffv1[@]}"
 # Tags the analysis core has no colour description for. Each must be refused by name.
+# Cinema-white P3 remains independent of the stated transfer, matrix and range.
+encode ffv1-dci-p3-sdr.mkv yuv420p 16x8 3 -vf "$(tags tv smpte431 bt709 bt709)" "${ffv1[@]}"
+encode ffv1-dci-p3-pq.mkv yuv444p 16x8 3 -vf "$(tags pc smpte431 smpte2084 bt709)" -color_range pc "${ffv1[@]}"
+encode ffv1-dci-p3-hlg.mkv yuv420p 16x8 3 -vf "$(tags tv smpte431 arib-std-b67 bt709)" "${ffv1[@]}"
 encode ffv1-unsupported-primaries.mkv yuv420p 16x8 1 -vf "$(tags tv smpte432 bt709 bt709)" "${ffv1[@]}"
 encode ffv1-unsupported-transfer.mkv yuv420p 16x8 1 -vf "$(tags tv bt709 linear bt709)" "${ffv1[@]}"
 encode ffv1-unsupported-matrix.mkv yuv420p 16x8 1 -vf "$(tags tv bt709 bt709 ycgco)" "${ffv1[@]}"

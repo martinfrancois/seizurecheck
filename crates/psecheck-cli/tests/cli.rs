@@ -1160,3 +1160,66 @@ fn coefficient_refusals_get_no_verdict_or_report_with_the_right_kind() {
         assert!(!html.exists(), "{name} wrote an HTML report");
     }
 }
+
+#[test]
+fn cinema_white_p3_sdr_and_pq_report_their_independent_tags() {
+    let directory = scratch("cinema_white_p3_sdr_and_pq_report_their_independent_tags");
+    for (name, transfer, range) in [
+        ("ffv1-dci-p3-sdr.mkv", "bt709", "limited"),
+        ("ffv1-dci-p3-pq.mkv", "smpte2084", "full"),
+    ] {
+        let html = directory.join(format!("{name}.html"));
+        let json = directory.join(format!("{name}.json"));
+        let output = psecheck([
+            "--json".as_ref(),
+            json.as_os_str(),
+            "--html".as_ref(),
+            html.as_os_str(),
+            fixture(name).as_os_str(),
+        ]);
+        assert_eq!(output.status.code(), Some(0), "{name}: {}", stderr(&output));
+        let report: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(&json).expect("JSON report"))
+                .expect("valid JSON");
+        assert_eq!(
+            report["video"]["colour"],
+            serde_json::json!({
+                "primaries": "smpte431", "transfer": transfer, "matrix": "bt709", "range": range,
+            }),
+            "{name}"
+        );
+        assert_eq!(support::rule_set(&report, "wcag-2-3-1")["verdict"], "pass");
+        let html = std::fs::read_to_string(&html).expect("HTML report");
+        assert!(html.contains("smpte431"), "{name}");
+        assert!(html.contains(transfer), "{name}");
+    }
+}
+
+#[test]
+fn cinema_white_p3_hlg_gets_no_verdict_or_fresh_report() {
+    let directory = scratch("cinema_white_p3_hlg_gets_no_verdict_or_fresh_report");
+    let json = directory.join("report.json");
+    let html = directory.join("report.html");
+    assert!(!json.exists());
+    assert!(!html.exists());
+    let output = psecheck([
+        "--json".as_ref(),
+        json.as_os_str(),
+        "--html".as_ref(),
+        html.as_os_str(),
+        fixture("ffv1-dci-p3-hlg.mkv").as_os_str(),
+    ]);
+    assert_no_verdict(&output);
+    assert!(stderr(&output).contains(
+        "cannot analyse colour combination \"smpte431/arib-std-b67\": a supported display model is required"
+    ), "{}", stderr(&output));
+    assert!(!json.exists());
+    assert!(!html.exists());
+    let stdout_json = psecheck([
+        "--json".as_ref(),
+        "-".as_ref(),
+        fixture("ffv1-dci-p3-hlg.mkv").as_os_str(),
+    ]);
+    assert_no_verdict(&stdout_json);
+    assert!(stderr(&stdout_json).contains("smpte431/arib-std-b67"));
+}

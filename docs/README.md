@@ -75,8 +75,10 @@ How gaps in the standards are filled:
 How flashes are measured, summed up in the [analysis model](architecture/analysis-model.md):
 
 - [ADR 0042](adr/0042-photometric-model-per-standard-and-content-type.md): from stored colour values to cd/m2, per rule set and kind of content
+- [ADR 0278](adr/0278-cinema-white-p3-keeps-independent-colour-tags.md): cinema-white P3 keeps independent colour tags,
+  native-white SDR/PQ measurements and an explicit HLG analysis refusal
 - [ADR 0090](adr/0090-hdr-signals-end-at-their-nominal-peak-and-ignore-their-metadata.md): HDR
-  signals end at their nominal peak, and their metadata is ignored
+  signals end at their nominal peak, and their metadata is ignored; narrowed by ADR 0278
 - [ADR 0043](adr/0043-a-transition-reaches-the-critical-difference-within-66-ms.md): a transition reaches the critical difference within 66 ms, superseded by ADR 0194
 - [ADR 0194](adr/0194-the-66-ms-of-a-transition-start-at-the-first-frame-that-shows-the-change.md): the 66 ms of a
   transition start at the first frame that shows the change, for luminance and red, with the
@@ -130,7 +132,7 @@ How flashes are measured, summed up in the [analysis model](architecture/analysi
 - [ADR 0056](adr/0056-repeat-subsampled-chroma-samples.md): subsampled chroma samples are repeated, not interpolated; narrowed by ADR 0246
 - [ADR 0246](adr/0246-read-additional-chroma-layouts-with-sample-repetition.md): 4:1:1, 4:1:0 and 4:4:0
   keep their stored samples and use the existing chroma repetition rule, including odd edges
-- [ADR 0057](adr/0057-luminance-weights-as-the-standards-print-them-and-the-chromaticity-matrix-of-wcag.md): luminance weights as the standards print them, chromaticity from the matrix WCAG prints
+- [ADR 0057](adr/0057-luminance-weights-as-the-standards-print-them-and-the-chromaticity-matrix-of-wcag.md): luminance weights as the standards print them, chromaticity from the matrix WCAG prints; narrowed by ADR 0278
 - [ADR 0064](adr/0064-the-frame-before-is-always-inside-the-lookback.md): the frame before is compared also when it is more than 66 ms old, superseded by ADR 0194
 - [ADR 0065](adr/0065-run-rings-hold-frame-numbers-in-one-plane-per-ring-place.md): how the counting stage stores its runs, with the measured memory and speed, narrowed by ADR 0165
 - [ADR 0066](adr/0066-a-failure-is-an-unbroken-span-of-frames-over-the-area-limit.md): what one failure is and which numbers it holds
@@ -286,9 +288,9 @@ Platform, language and decoding:
   every pixel format a frame can hold; narrowed by ADR 0246
 - [ADR 0075](adr/0075-colour-tags-are-taken-as-stated-or-refused-by-name.md): colour tags as
   stated, unknown ones refused, missing ones filled in by a fixed rule; narrowed by ADR 0192,
-  ADR 0196, ADR 0197, ADR 0249, ADR 0260 and ADR 0275
+  ADR 0196, ADR 0197, ADR 0249, ADR 0260, ADR 0275 and ADR 0278
 - [ADR 0249](adr/0249-map-smpte432-to-p3-d65.md): SMPTE432 names P3-D65 primaries
-  without changing the transfer function, matrix or range; narrowed by ADR 0260 and ADR 0275
+  without changing the transfer function, matrix or range; narrowed by ADR 0260, ADR 0275 and ADR 0278
 - [ADR 0260](adr/0260-fcc-is-an-independent-matrix-with-stated-primaries.md): FCC has independent
   weights and requires stated primaries
 - [ADR 0275](adr/0275-ycgco-uses-its-equal-depth-integer-inverse.md): equal-depth YCgCo uses

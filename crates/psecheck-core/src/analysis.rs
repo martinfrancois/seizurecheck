@@ -23,7 +23,7 @@ use core::fmt;
 use core::num::NonZeroUsize;
 
 use crate::bands::Bands;
-use crate::colour::Transfer;
+use crate::colour::{Primaries, Transfer};
 use crate::conversion::rgb_row_into;
 use crate::flash::admission::{FinePatternFilter, FrameSize, Scratch, SynchronyGate};
 use crate::flash::balance::Boxes;
@@ -537,6 +537,8 @@ pub struct Stages {
 pub enum AnalysisError {
     /// The format has no pixels, or more than this platform can address.
     Format(FrameError),
+    /// Cinema-white P3 with HLG has no adopted display rendering model.
+    HlgWithCinemaWhite,
     /// The format has 2^32 pixels or more, and a selected rule set measures
     /// windows, whose pixels are counted in 32 bits.
     TooManyPixels,
@@ -578,6 +580,9 @@ impl fmt::Display for AnalysisError {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Format(error) => write!(formatter, "the format can't be analysed: {error}"),
+            Self::HlgWithCinemaWhite => formatter.write_str(
+                "cannot analyse colour combination \"smpte431/arib-std-b67\": a supported display model is required",
+            ),
             Self::TooManyPixels => write!(
                 formatter,
                 "the frame has more than {} pixels, the most a rule set that measures windows can count",
@@ -2135,6 +2140,7 @@ impl Analyzer {
     /// [`AnalysisError::Format`] when the format has no pixels or more than
     /// the platform can address. [`AnalysisError::TooManyPixels`] when it
     /// has 2^32 pixels or more and a selected rule set measures windows.
+    /// [`AnalysisError::HlgWithCinemaWhite`] when cinema-white P3 uses HLG.
     /// [`AnalysisError::TierOrSceneChangesNotOnTheWholeFrame`] when a
     /// selected rule set has a relaxed tier or a rule for scene changes
     /// together with an area limit in a window or an admission rule. None
@@ -2145,6 +2151,13 @@ impl Analyzer {
         format: FrameFormat,
     ) -> Result<Self, AnalysisError> {
         let frame = frame_size(&format).map_err(AnalysisError::Format)?;
+        // Code 11 does not establish an HLG display model. Refuse before
+        // reserving detector state, see
+        // docs/adr/0278-cinema-white-p3-keeps-independent-colour-tags.md.
+        if format.colour.primaries == Primaries::P3Cinema && format.colour.transfer == Transfer::Hlg
+        {
+            return Err(AnalysisError::HlgWithCinemaWhite);
+        }
         // The windows are counted in 32 bits. This is checked before any
         // stage reserves memory for the frame.
         if rule_sets.iter().any(measures_windows) && u32::try_from(frame_pixels(frame)).is_err() {

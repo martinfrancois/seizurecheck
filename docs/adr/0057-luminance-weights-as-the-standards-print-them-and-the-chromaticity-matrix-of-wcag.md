@@ -8,6 +8,8 @@ informed: [martinfrancois, Future maintainers and coding agents working on this 
 
 # Luminance weights as the standards print them, and the chromaticity matrix that WCAG prints
 
+Narrowed by [ADR 0278](0278-cinema-white-p3-keeps-independent-colour-tags.md): the cinema-white P3 matrix uses its stated white while existing matrices and weights stay unchanged.
+
 ## Context and Problem Statement
 
 Photometry weights the light of red, green and blue to get luminance, and multiplies it by a

@@ -33,6 +33,8 @@ primaries; absent FCC primaries are refused.
 Narrowed by [ADR 0275](0275-ycgco-uses-its-equal-depth-integer-inverse.md): equal-depth YCgCo
 is accepted with supported stated primaries; its other colour properties remain independent.
 
+Narrowed by [ADR 0278](0278-cinema-white-p3-keeps-independent-colour-tags.md): SMPTE431 maps to cinema-white P3 independently of other tags; analysis refuses its HLG combination.
+
 ## Context and Problem Statement
 
 A frame of the analysis core carries a colour description: primaries, transfer function, matrix

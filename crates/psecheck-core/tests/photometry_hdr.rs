@@ -406,3 +406,75 @@ fn a_frame_with_the_transfer_function_of_another_model_is_refused() {
     }
     assert_eq!(planes.luminance(), []);
 }
+
+/// Literal Q16 expectations from the independently derived native-white matrix
+/// in ADR0278. Endpoint PQ light is exactly 10,000 cd/m2.
+#[test]
+fn cinema_white_p3_keeps_its_native_white_and_absolute_pq_scale() {
+    for (bits, range, black, white) in [
+        (8, Range::Full, 0, 255),
+        (8, Range::Narrow, 16, 235),
+        (10, Range::Full, 0, 1023),
+        (10, Range::Narrow, 64, 940),
+        (12, Range::Full, 0, 4095),
+        (12, Range::Narrow, 256, 3760),
+        (16, Range::Full, 0, 65535),
+        (16, Range::Narrow, 4096, 60160),
+    ] {
+        let meter = Photometer::new(
+            PhotometricModel::Pq,
+            depth(bits),
+            range,
+            Primaries::P3Cinema,
+        );
+        for (rgb, luminance, saturated_red, chromaticity) in [
+            ([black; 3], 0, false, None),
+            (
+                [white, black, black],
+                137_290_000,
+                true,
+                Some(Chromaticity {
+                    u: 32_530,
+                    v: 34_442,
+                }),
+            ),
+            (
+                [black, white, black],
+                472_910_000,
+                false,
+                Some(Chromaticity {
+                    u: 6_462,
+                    v: 37_858,
+                }),
+            ),
+            (
+                [black, black, white],
+                45_160_000,
+                false,
+                Some(Chromaticity {
+                    u: 11_498,
+                    v: 10_347,
+                }),
+            ),
+            (
+                [white; 3],
+                655_360_000,
+                false,
+                Some(Chromaticity {
+                    u: 12_502,
+                    v: 31_444,
+                }),
+            ),
+        ] {
+            assert_eq!(
+                meter.measure(rgb),
+                PixelPhotometry {
+                    luminance,
+                    saturated_red,
+                    chromaticity
+                },
+                "{bits} {range:?} {rgb:?}"
+            );
+        }
+    }
+}

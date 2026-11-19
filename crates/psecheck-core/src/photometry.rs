@@ -332,7 +332,7 @@ impl PhotometryPlanes {
     }
 }
 
-/// The numbers of one set of primaries, with D65 as white.
+/// The numbers of one set of primaries, with its native white.
 struct PrimaryConstants {
     /// The share of red, green and blue light in luminance, in units of
     /// 1/65,536. The three sum to 65,536, so white keeps its luminance.
@@ -434,6 +434,17 @@ const P3_D65: PrimaryConstants = PrimaryConstants::with_weights_of_the_matrix([
     [0, 2_957, 68_416],
 ]);
 
+/// H.273 V4, section 8.1, Table 2 code 11: P3 primaries with white
+/// x = 0.314, y = 0.351. Each matrix entry is rounded to the nearest Q16
+/// unit; green's luminance weight is the remainder, 47,291 units.
+/// Retaining this native white avoids silently adapting to D65, see
+/// `docs/adr/0278-cinema-white-p3-keeps-independent-colour-tags.md`.
+const P3_CINEMA: PrimaryConstants = PrimaryConstants::with_weights_of_the_matrix([
+    [29_175, 18_162, 11_291],
+    [13_729, 47_290, 4_516],
+    [0, 3_084, 59_464],
+]);
+
 fn constants(primaries: Primaries) -> &'static PrimaryConstants {
     match primaries {
         Primaries::Bt709 => &BT709,
@@ -441,6 +452,7 @@ fn constants(primaries: Primaries) -> &'static PrimaryConstants {
         Primaries::Bt601Line625 => &BT601_LINE_625,
         Primaries::Bt2020 => &BT2020,
         Primaries::P3D65 => &P3_D65,
+        Primaries::P3Cinema => &P3_CINEMA,
     }
 }
 
@@ -463,7 +475,9 @@ pub struct Photometer {
 
 impl Photometer {
     /// Builds the lookup table of `model` for code values of this depth and
-    /// range.
+    /// range. This low-level constructor applies the requested model; it
+    /// does not validate whether an analysis supports the colour combination.
+    /// [`crate::analysis::Analyzer::new`] performs that check.
     #[must_use]
     pub fn new(
         model: PhotometricModel,

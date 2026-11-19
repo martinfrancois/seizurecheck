@@ -22,7 +22,7 @@ pub struct ColourDescription {
     pub range: Range,
 }
 
-/// The chromaticities of red, green and blue. All sets here use the D65 white.
+/// The chromaticities of red, green and blue and their reference white.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Primaries {
     /// ITU-R BT.709, which sRGB shares.
@@ -33,10 +33,11 @@ pub enum Primaries {
     Bt601Line625,
     /// ITU-R BT.2020, which BT.2100 shares.
     Bt2020,
-    /// The P3 primaries of SMPTE EG 432-1 with the D65 white, as HDR
-    /// masters often are. P3 with the white of digital cinema is not one of
-    /// these sets.
+    /// The P3 primaries of SMPTE EG 432-1 with the D65 white.
     P3D65,
+    /// P3 with cinema white at x = 0.314, y = 0.351, H.273 code 11.
+    /// This specifies neither a transfer function nor a display luminance.
+    P3Cinema,
 }
 
 /// The transfer function of the content, grouped by the display it is made for.

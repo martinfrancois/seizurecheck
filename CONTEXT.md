@@ -327,6 +327,11 @@ The four properties that say how a frame's stored values relate to light: the pr
 transfer function, the matrix and the range. A verdict lists the colour description it used.
 _Avoid_: Colour space, colour profile, pixel format
 
+**Cinema-white P3**:
+The P3 primaries with white x = 0.314, y = 0.351 identified by H.273 primaries code 11,
+called SMPTE431, distinct from P3-D65 and from a complete cinema projection system.
+_Avoid_: P3 without naming its white, DCI-P3 when a complete playback system is meant
+
 **HDR content**:
 Content whose colour description has the PQ or the HLG transfer function. All other content is SDR
 content. The tags decide, not how bright the pictures are. Which numbers a rule set measures HDR

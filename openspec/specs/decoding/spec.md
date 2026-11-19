@@ -155,8 +155,8 @@ that names the property and the value.
 
 #### Scenario: Primaries without a counterpart
 
-- **WHEN** a file tagged with the DCI-P3 primaries is opened
-- **THEN** opening fails with an error that names the primaries and the tag `smpte431`
+- **WHEN** a file tagged with the BT.470 System M primaries is opened
+- **THEN** opening fails with an error that names the primaries and the tag `bt470m`
 
 #### Scenario: A tag number without a name
 
@@ -188,6 +188,14 @@ that names the property and the value.
 - **THEN** the decoder retains YCgCo, the primary set, transfer and range independently
 - **AND** every decoded source sample is preserved
 - **AND** conversion follows the equal-depth inverse in H.273 V4 section 8.3, equations 54 to 57
+
+#### Scenario: Cinema-white P3 keeps its independent tags
+
+- **WHEN** a generated SMPTE431 file states SDR, PQ or HLG transfer, a supported matrix and range
+- **THEN** decoding preserves all four properties and every source sample
+- **AND** the primary set is `Primaries::P3Cinema`, distinct from `Primaries::P3D65`
+- **AND** HLG remains `Transfer::Hlg` even though analysis refuses that combination
+- **AND** SMPTE431 implies neither gamma 2.6, 48 cd/m2, XYZ storage nor full range
 
 ### Requirement: Missing colour tags
 

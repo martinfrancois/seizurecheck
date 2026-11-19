@@ -724,3 +724,133 @@ fn ycgco_preserves_every_source_sample() {
         }
     }
 }
+
+#[test]
+fn cinema_white_p3_keeps_tags_and_literal_rgb_including_hlg() {
+    use psecheck_core::conversion::rgb_row;
+
+    for (name, transfer, range, pixel_format, expected_rgb) in [
+        (
+            "ffv1-dci-p3-sdr.mkv",
+            Transfer::SdrVideo,
+            Range::Narrow,
+            "yuv420p",
+            [[141, 230, 77], [120, 19, 7]],
+        ),
+        (
+            "ffv1-dci-p3-pq.mkv",
+            Transfer::Pq,
+            Range::Full,
+            "yuv444p",
+            [[140, 231, 74], [122, 19, 7]],
+        ),
+        (
+            "ffv1-dci-p3-hlg.mkv",
+            Transfer::Hlg,
+            Range::Narrow,
+            "yuv420p",
+            [[141, 230, 77], [120, 19, 7]],
+        ),
+    ] {
+        let video = open(name, &once());
+        let expected = colour(Primaries::P3Cinema, transfer, Matrix::Bt709, range);
+        assert_eq!(video.info().format.colour, expected, "{name}");
+        assert_eq!(video.info().tagged, all_stated(expected), "{name}");
+        assert_eq!(video.info().pixel_format, pixel_format, "{name}");
+        let decoded = video
+            .collect::<Result<Vec<_>, _>>()
+            .expect("decoded frames");
+        assert_eq!(decoded.len(), 3, "{name}");
+        for (index, frame) in decoded.iter().enumerate() {
+            assert_eq!(frame.format().colour, expected, "{name} frame {index}");
+            assert_eq!((frame.format().width, frame.format().height), (16, 8));
+            assert_eq!(frame.format().bit_depth, BitDepth::new(8).unwrap());
+            assert_eq!(frame.timestamp().pts, [0, 40, 80][index], "{name}");
+            assert_eq!(frame.timestamp().time_base, TimeBase::new(1, 1000).unwrap());
+        }
+        // Exact-rational BT.709 inverse for [200,60,90] and [40,110,180].
+        // Narrow chroma scales by 219/224; round the final components once.
+        // HLG decoding preserves codes even though analysis refuses its display model.
+        let mut rgb = Vec::new();
+        rgb_row(&decoded[0], 0, &mut rgb);
+        assert_eq!([rgb[0], rgb[8]], expected_rgb, "{name}");
+    }
+}
+
+#[test]
+fn cinema_white_p3_preserves_every_source_sample() {
+    use crate::support::pattern;
+    use crate::support::rawformat::{self, Backdrop, Picture};
+
+    for (name, format) in [
+        ("ffv1-dci-p3-sdr.mkv", "yuv420p"),
+        ("ffv1-dci-p3-pq.mkv", "yuv444p"),
+        ("ffv1-dci-p3-hlg.mkv", "yuv420p"),
+    ] {
+        let decoded = frames(name, &once());
+        assert_eq!(decoded.len(), 3, "{name}");
+        for (index, source) in pattern::definition(16, 8, 8)
+            .frames()
+            .expect("valid definition")
+            .take(3)
+            .enumerate()
+        {
+            let samples = pattern::samples(&source);
+            let expected = rawformat::decoded(
+                rawformat::format(format),
+                &Picture {
+                    width: 16,
+                    height: 8,
+                    index,
+                    samples: &samples,
+                },
+                Backdrop {
+                    level: 255,
+                    neutral: 128,
+                },
+            );
+            assert_eq!(decoded[index].pixels(), &expected, "{name} frame {index}");
+        }
+    }
+}
+
+#[test]
+fn cinema_white_p3_decoded_sdr_and_pq_have_literal_luminance() {
+    use psecheck_core::photometry::{Photometer, PhotometricModel, PhotometryPlanes};
+
+    // Independent 60-digit Decimal evaluation of BT.1886 at 200 cd/m2 and ST 2084
+    // at 10000 cd/m2, applied to the literal RGB samples checked above. Round each
+    // component to Q16, then use native-white weights [13729,47291,4516]/65536.
+    for (name, model, luminance) in [
+        (
+            "ffv1-dci-p3-sdr.mkv",
+            PhotometricModel::Bt1886,
+            [9_705_029, 460_028],
+        ),
+        (
+            "ffv1-dci-p3-pq.mkv",
+            PhotometricModel::Pq,
+            [197_161_971, 1_025_915],
+        ),
+    ] {
+        let frame = open(name, &once())
+            .next()
+            .expect("first frame")
+            .expect("decoded");
+        let meter = Photometer::new(
+            model,
+            frame.format().bit_depth,
+            frame.format().colour.range,
+            frame.format().colour.primaries,
+        );
+        let mut light = PhotometryPlanes::default();
+        meter
+            .measure_frame(&frame, &mut light)
+            .expect("matching format");
+        assert_eq!(
+            [light.luminance()[0], light.luminance()[8]],
+            luminance,
+            "{name}"
+        );
+    }
+}

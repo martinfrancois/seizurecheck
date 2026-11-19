@@ -113,6 +113,12 @@ Decision record: [ADR 0042](../adr/0042-photometric-model-per-standard-and-conte
 | PQ (SMPTE ST 2084) | absolute, up to 10,000 cd/m2 | same luminance, SDR limits only | same luminance, SDR limits only | as ITU-R | as ITU-R, reference white 200 | as ITU-R, HDR reading |
 | HLG (BT.2100) | display with peak 1,000 cd/m2, system gamma 1.2 | same luminance, SDR limits only | same luminance, SDR limits only | as ITU-R | as ITU-R, reference white 200 | as ITU-R, HDR reading |
 
+Cinema-white P3 uses its native white x = 0.314, y = 0.351 with the existing SDR assumptions
+and PQ absolute scale. The HLG row excludes cinema-white P3: analysis setup refuses that
+combination before detector allocation pending a justified display model. Decoding preserves
+its tags. [ADR 0278](../adr/0278-cinema-white-p3-keeps-independent-colour-tags.md) records this boundary.
+Primaries do not imply 48 cd/m2, gamma 2.6, XYZ storage or full range.
+
 sRGB content is a file whose transfer function is tagged as sRGB (IEC 61966-2-1), or RGB without
 a tag. SDR video is a file tagged with the BT.709, BT.601 or BT.2020 SDR transfer function, or
 Y'CbCr without a tag.
@@ -199,8 +205,17 @@ The steps, all in integers ([ADR
    For reading, `u = round(4 * X * 65,536 / d)` and `v = round(9 * Y * 65,536 / d)`, rounding
    half up; no comparison uses them.
 
-HLG needs one more step because its display light depends on the pixel's own luminance: the
-system gamma is applied through a second table indexed by scene luminance
+Cinema-white P3 uses the native-white integer XYZ matrix
+`29175 18162 11291 / 13729 47290 4516 / 0 3084 59464` and luminance weights
+`13729, 47291, 4516`. There is no adaptation to D65. Green's luminance weight makes the sum
+65536; the matrix Y row stays independently rounded. The existing five primary sets, transfer
+tables and formulas remain unchanged. ADR 0278 gives the independent saturated-red region
+bound of approximately 0.1762222927, below 0.2, for this matrix and nonnegative linear RGB.
+That geometric bound does not settle other temporal red-flash issues.
+
+For primary sets admitted to HLG analysis, HLG needs one more step because its display light
+depends on the pixel's own luminance. The system gamma is applied through a second table
+indexed by scene luminance
 ([ADR 0090](../adr/0090-hdr-signals-end-at-their-nominal-peak-and-ignore-their-metadata.md)).
 The table of step 2 holds scene light, the inverse of the HLG curve, in units of 2^-24 of nominal
 peak and at most 1. Step 3 gives the scene luminance `Ys` in the same units. A second table holds

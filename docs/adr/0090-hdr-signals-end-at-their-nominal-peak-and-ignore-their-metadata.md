@@ -8,6 +8,8 @@ informed: [martinfrancois, Future maintainers and coding agents working on this 
 
 # HDR signals end at their nominal peak and ignore their metadata
 
+Narrowed by [ADR 0278](0278-cinema-white-p3-keeps-independent-colour-tags.md): cinema-white P3 retains native-white PQ scaling and existing SDR assumptions, while its HLG analysis is refused.
+
 ## Context and Problem Statement
 
 [ADR 0042](0042-photometric-model-per-standard-and-content-type.md) measures PQ content at the
