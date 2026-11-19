@@ -8,6 +8,10 @@ informed: [martinfrancois, Future maintainers and coding agents working on this 
 
 # A tile is changing when the edges of its neighbourhood turn
 
+Narrowed by [ADR 0269](0269-retain-observed-turns-only-while-their-support-corresponds.md):
+instantaneous turns retain their original date for up to one second only while their support
+corresponds continuously from the earlier opposing observation.
+
 Narrowed by [ADR 0207](0207-an-edge-lies-at-the-middle-between-its-two-stripes.md): the scan
 puts an edge at the middle between its two stripes, so the edges this record reads stay in place
 when compression only makes them sharper or softer.

@@ -657,3 +657,113 @@ fn still_fine_stripes_with_soft_edges_never_flow_under_noise() {
     assert!(largest(&analysis, PatternKind::Stationary) > 0);
     assert_eq!(largest(&analysis, PatternKind::Changing), 0);
 }
+
+#[test]
+fn half_pixel_diagonal_oscillation_over_a_quarter_is_changing() {
+    let analysis = Layered {
+        frames: 150,
+        ..oscillating(45, 120, PIXEL / 2, 60, rect(96, 96, 1008, 720))
+    }
+    .analysis(&WITH_A_PATTERN_RULE);
+    assert_eq!(found(&analysis).verdicts, ALL_FAIL);
+    for result in &analysis.results {
+        let pattern = result.pattern.as_ref().expect("a pattern rule");
+        assert!(pattern.failures.iter().any(|failure| {
+            failure.kind == PatternKind::Changing && failure.area_pixels > 518_400
+        }));
+    }
+}
+
+#[test]
+fn turn_memory_does_not_extend_into_rotated_still_stripes() {
+    let analysis = drawn_analysis(
+        640,
+        360,
+        105,
+        |frame, x, y| {
+            if !(32..228).contains(&x) {
+                return 128;
+            }
+            let coordinate = if frame >= 45 { y } else { x };
+            let shift = u32::from((15..30).contains(&frame));
+            if (coordinate + shift) % 20 < 10 {
+                255
+            } else {
+                0
+            }
+        },
+        &WITH_A_PATTERN_RULE,
+    );
+    for result in &analysis.results {
+        let pattern = result.pattern.as_ref().expect("a pattern rule");
+        assert!(
+            pattern
+                .failures
+                .iter()
+                .any(|f| f.kind == PatternKind::Changing)
+        );
+        assert!(
+            pattern
+                .failures
+                .iter()
+                .filter(|f| f.kind == PatternKind::Changing)
+                .all(|f| f.end.frame <= 45),
+            "{:?}",
+            pattern.failures
+        );
+    }
+}
+
+#[test]
+fn retained_turns_preserve_exact_spans_across_support_changes() {
+    for case in [
+        "new_turn_after_replacement",
+        "boundary_crossing",
+        "pulse_replacement",
+        "mixed_replacement",
+    ] {
+        let analysis = drawn_analysis(
+            640,
+            360,
+            135,
+            |frame, x, y| {
+                if !(32..228).contains(&x) {
+                    return 128;
+                }
+                if case == "boundary_crossing" {
+                    let shift = u32::from(frame >= 15 && (frame - 15) / 30 % 2 == 0);
+                    return if (x + shift) % 16 < 8 { 255 } else { 0 };
+                }
+                if case == "pulse_replacement" {
+                    let along = if frame >= 30 { y } else { x };
+                    let light = if (15..25).contains(&frame) { 195 } else { 255 };
+                    return if along % 20 < 10 { light } else { 20 };
+                }
+                let replaced = frame >= 45;
+                let keep_row = case == "mixed_replacement" && y % 8 == 0;
+                let along = if replaced && !keep_row { y } else { x };
+                let later_move = case == "new_turn_after_replacement" && (65..80).contains(&frame);
+                let shift = u32::from((15..30).contains(&frame) || later_move);
+                if (along + shift) % 20 < 10 { 255 } else { 0 }
+            },
+            &WITH_A_PATTERN_RULE,
+        );
+        let expected: &[(u64, u64)] = match case {
+            "new_turn_after_replacement" => &[(31, 45), (81, 110)],
+            "boundary_crossing" => &[(46, 134)],
+            "pulse_replacement" => &[(26, 29)],
+            "mixed_replacement" => &[(31, 44)],
+            _ => unreachable!("the four generated controls"),
+        };
+        for result in &analysis.results {
+            let pattern = result.pattern.as_ref().expect("a pattern rule");
+            let spans: Vec<_> = pattern
+                .failures
+                .iter()
+                .filter(|failure| failure.kind == PatternKind::Changing)
+                .map(|failure| (failure.start.frame, failure.end.frame))
+                .collect();
+            assert_eq!(spans, expected, "{case}");
+        }
+    }
+}

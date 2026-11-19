@@ -744,9 +744,9 @@ fn the_margins_come_from_the_rule_sets() {
         Margins::for_rule_sets(&[NHK_JBA_2020]).before,
         span(5_066, 1_000)
     );
-    // A pattern rule needs its time on screen and the 0.5 s over which the
-    // motion of a pattern is judged, 1 s, less than the flash rule of the
-    // same rule set needs today. A longer time on screen widens the margin. WCAG 2.3.1 takes the
+    // A pattern rule needs its time on screen and the 1 s retained-turn lifetime,
+    // 1.5 s in the presets, less than the flash rule of the same rule set needs.
+    // A longer time on screen widens the margin. WCAG 2.3.1 takes the
     // pattern rule of ITU-R BT.1702-3 here, since it names no extended flashing.
     let mut slow_patterns = WCAG_2_3_1;
     let mut pattern = ITU_R_BT1702_3.pattern.expect("a pattern rule");
@@ -754,7 +754,7 @@ fn the_margins_come_from_the_rule_sets() {
     slow_patterns.pattern = Some(pattern);
     assert_eq!(
         Margins::for_rule_sets(&[slow_patterns]).before,
-        span(3_000, 1_000)
+        span(3_500, 1_000)
     );
     // Several rule sets take the widest margin on each side.
     assert_eq!(
@@ -1230,4 +1230,167 @@ fn wcag_range_counts_a_rise_from_a_turning_point_ten_seconds_earlier() {
         result.results[0].verdict,
         psecheck_core::analysis::Verdict::Fail
     );
+}
+
+#[test]
+fn pattern_context_includes_observed_turn_retention() {
+    let mut rule = ITU_R_BT1702_3;
+    rule.extended_flashing = None;
+    rule.pattern.as_mut().unwrap().time_on_screen = Interval::milliseconds(2_500);
+    assert_eq!(
+        Margins::for_rule_sets(&[rule]),
+        Margins {
+            from_start: false,
+            before: Seconds::new(7, NonZeroU64::new(2).unwrap()),
+            after: Seconds::ZERO,
+        }
+    );
+}
+
+/// A one-pixel move at 1.8 s and its reversal at 2.3 s, followed by unchanged stripes.
+/// The range begins after the old half-second motion window has expired.
+fn retained_turn_frames(times: &[i64]) -> Vec<Frame> {
+    let format = FrameFormat {
+        width: 640,
+        height: 360,
+        bit_depth: BitDepth::new(8).expect("8 bits"),
+        colour: colour_of(ColourEncoding::Srgb),
+        field_order: FieldOrder::Progressive,
+    };
+    let pixels = |shift: u32| {
+        Pixels::PackedRgb(
+            (0..format.height)
+                .flat_map(|_| {
+                    (0..format.width).flat_map(move |x| {
+                        let value = if !(32..228).contains(&x) {
+                            128
+                        } else if (x + shift) % 20 < 10 {
+                            255
+                        } else {
+                            0
+                        };
+                        [value; 3]
+                    })
+                })
+                .collect(),
+        )
+    };
+    let still = pixels(0);
+    let moved = pixels(1);
+    times
+        .iter()
+        .map(|&pts| {
+            Frame::new(
+                format,
+                Timestamp {
+                    pts,
+                    time_base: TimeBase::new(1, 1_000).expect("milliseconds"),
+                },
+                if (1_800..2_300).contains(&pts) {
+                    &moved
+                } else {
+                    &still
+                }
+                .clone(),
+            )
+            .expect("a drawn frame")
+        })
+        .collect()
+}
+
+fn check_retained_turn_range(times: &[i64]) {
+    use psecheck_core::analysis::Verdict;
+    use psecheck_core::pattern::PatternKind;
+
+    let frames = retained_turn_frames(times);
+    let requested = range(3_000, Some(3_150));
+    let first = times
+        .iter()
+        .position(|&time| time == 3_000)
+        .expect("range start");
+    let last = times
+        .iter()
+        .position(|&time| time == 3_150)
+        .expect("range end");
+    let finite = without_extended_flashing(ITU_R_BT1702_3);
+    let mut from_start = WCAG_2_3_1;
+    from_start.pattern = finite.pattern;
+    for rule in [finite, from_start] {
+        let margins = Margins::for_rule_sets(&[rule]);
+        assert_eq!(margins.from_start, rule.id == WCAG_2_3_1.id);
+        let whole = analyse_whole(&frames, &[rule]);
+        let whole_pattern = whole.results[0].pattern.as_ref().expect("a pattern rule");
+        assert_eq!(whole.results[0].verdict, Verdict::Fail);
+        assert!(
+            whole_pattern.failures.iter().any(|failure| {
+                failure.kind == PatternKind::Changing
+                    && failure.start.frame <= u64::try_from(first).unwrap()
+                    && failure.end.frame >= u64::try_from(last).unwrap()
+            }),
+            "retained turn must fail throughout the requested range: {whole_pattern:?}"
+        );
+        let Checked {
+            limited,
+            offers,
+            read_alone,
+        } = check_against_the_frames_read("retained turn", &frames, &[rule], requested, margins);
+        if margins.from_start {
+            assert_eq!(offers.skipped, 0);
+        } else {
+            assert!(offers.skipped > 0);
+            // Both actual opposing observations and their unchanged support are read.
+            assert!(times[offers.skipped] < 1_800);
+        }
+        let limited = limited.expect("frames in range");
+        let span = (u64::try_from(first).unwrap(), u64::try_from(last).unwrap());
+        assert_reports_what_reaches_in(
+            "retained turn, frames read",
+            &limited,
+            &read_alone,
+            span,
+            Reference::FramesRead,
+        );
+        // This witness includes both opposing moves. It does not promise equivalence
+        // when a pattern's earlier opposing observation lies before a finite read span.
+        assert_reports_what_reaches_in(
+            "retained turn, whole video",
+            &limited,
+            &whole,
+            span,
+            Reference::WholeVideo,
+        );
+        let pattern = limited.results[0].pattern.as_ref().expect("a pattern rule");
+        assert_eq!(limited.results[0].verdict, Verdict::Fail);
+        let failure = pattern
+            .failures
+            .iter()
+            .find(|failure| failure.kind == PatternKind::Changing)
+            .expect("a retained changing-pattern failure");
+        assert_eq!(
+            failure.start,
+            FrameTime {
+                frame: span.0,
+                timestamp: frames[first].timestamp()
+            }
+        );
+        assert_eq!(
+            failure.end,
+            FrameTime {
+                frame: span.1,
+                timestamp: frames[last].timestamp()
+            }
+        );
+    }
+}
+
+#[test]
+fn retained_pattern_turn_range_matches_fixed_pts_endpoints() {
+    let times: Vec<_> = (0..=90).map(|frame| frame * 50).collect();
+    check_retained_turn_range(&times);
+}
+
+#[test]
+fn retained_pattern_turn_range_matches_variable_pts_endpoints() {
+    let times = psecheck_testgen::variable_frame_times(&[1_800, 2_300, 3_000, 3_150], 4_500);
+    check_retained_turn_range(&times);
 }

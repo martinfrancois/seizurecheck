@@ -180,7 +180,9 @@ How regular patterns are measured, summed up in the [pattern model](architecture
 - [ADR 0167](adr/0167-a-tile-is-changing-when-the-edges-of-its-neighbourhood-turn.md): a tile
   is changing when the edges of its neighbourhood turn, and flows only with edges that agree,
   so slow oscillations, zooms and stripes that change width are changing, narrowed by ADR 0207,
-  ADR 0218, ADR 0220 and ADR 0226
+  ADR 0218, ADR 0220, ADR 0226 and ADR 0269
+- [ADR 0269](adr/0269-retain-observed-turns-only-while-their-support-corresponds.md): retain
+  observed turns only while their support corresponds, with a separate finite range lookback
 - [ADR 0207](adr/0207-an-edge-lies-at-the-middle-between-its-two-stripes.md): an edge lies at
   the first sample past the middle between its two stripes, so a still pattern whose edges
   compression makes sharper and softer stays stationary

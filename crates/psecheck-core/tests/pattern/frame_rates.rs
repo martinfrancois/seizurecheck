@@ -228,7 +228,9 @@ fn halves(x: u32, moved: [bool; 2]) -> u16 {
 }
 
 #[test]
-fn a_turn_is_read_for_half_a_second_at_every_rate() {
+fn a_supported_turn_remains_read_at_half_a_second_at_every_rate() {
+    // Both observed reversals retain corresponding support. ADR 0269 extends their readable
+    // lifetime across the former half-second boundary; both cases now fail.
     // The stripes of each half move a pixel and, more than 0.5 s later, move back: a turn. One
     // half alone is changing over 15.6% of the frame and passes. The right half does the same
     // `apart` frames after the left. While the frame after the left half's move back lies in
@@ -246,12 +248,14 @@ fn a_turn_is_read_for_half_a_second_at_every_rate() {
             .verdicts
         };
         assert_eq!(found(half_second - 1), ALL_FAIL, "{frame_rate:?}");
-        assert_eq!(found(half_second), ALL_PASS, "{frame_rate:?}");
+        assert_eq!(found(half_second), ALL_FAIL, "{frame_rate:?}");
     }
 }
 
 #[test]
-fn at_variable_frame_times_a_turn_is_read_for_half_a_second() {
+fn a_supported_turn_remains_read_at_half_a_second_with_variable_frame_times() {
+    // Continuous corresponding support keeps both turns eligible beyond half a second.
+    // ADR 0269 changes the old 500 ms expectation from pass to fail.
     // The left half moves at 300 ms and back in the frame before the one at 1,500 ms, the right
     // half at 800 ms and back in the frame before the one 499 or 500 ms after that.
     let found = |apart: i64| {
@@ -269,7 +273,7 @@ fn at_variable_frame_times_a_turn_is_read_for_half_a_second() {
         .verdicts
     };
     assert_eq!(found(499), ALL_FAIL);
-    assert_eq!(found(500), ALL_PASS);
+    assert_eq!(found(500), ALL_FAIL);
 }
 
 /// Stripes with a period of 12 pixels, turned by 30 degrees, over a whole frame of 640 x 360
@@ -334,4 +338,54 @@ fn at_variable_frame_times_a_slow_pan_across_slanted_stripes_flows() {
     let times = variable_frame_times(&[], 1_500);
     let pan = slow_slanted_pan([1_000, 1], times.len(), [6 * 12 * 1_024, 300]);
     assert_eq!(pan.found_at_milliseconds(&times), flowing());
+}
+
+#[test]
+fn a_supported_turn_expires_at_one_second_with_variable_frame_times() {
+    // Only the observed-turn lifetime is extended; the count and pulse windows remain 0.5 s.
+    // These unchanged stripes preserve the support required by ADR 0269.
+    // The left half moves at 300 ms and back in the frame before the one at 1,500 ms, the right
+    // half at 800 ms and back in the frame before the one 999 or 1000 ms after that.
+    let found = |apart: i64| {
+        let times = variable_frame_times(&[300, 800, 1_500, 1_500 + apart], 3_300);
+        let frame_at = |time: i64| times.iter().position(|&at| at == time).expect("a frame");
+        let moved =
+            |frame: usize, from: i64, to: i64| (frame_at(from)..frame_at(to) - 1).contains(&frame);
+        drawn_at(960, 540, [1, 1_000], &times, |frame, x, _| {
+            let frame = usize::try_from(frame).expect("a small count");
+            halves(
+                x,
+                [moved(frame, 300, 1_500), moved(frame, 800, 1_500 + apart)],
+            )
+        })
+        .verdicts
+    };
+    assert_eq!(found(999), ALL_FAIL);
+    assert_eq!(found(1_000), ALL_PASS);
+}
+
+#[test]
+fn a_supported_turn_expires_at_one_second_at_every_rate() {
+    // Only the observed-turn lifetime is extended; the count and pulse windows remain 0.5 s.
+    // These unchanged stripes preserve the support required by ADR 0269.
+    // The stripes of each half move a pixel and, more than 0.5 s later, move back: a turn. One
+    // half alone is changing over 15.6% of the frame and passes. The right half does the same
+    // `apart` frames after the left. While the frame after the left half's move back lies in
+    // the window of the frame after the right half's, both are changing, over the limit of 25%.
+    for frame_rate in FRAME_RATES {
+        let half_second = i64::try_from(frame_rate.half_second).expect("a small count");
+        let one_second = i64::try_from(frame_rate.one_second).expect("a small count");
+        let [per_second, seconds] = frame_rate.array();
+        let found = |apart: i64| {
+            let (first, back) = (half_second + 1, 3 * half_second + 5);
+            let times: Vec<i64> = (0..back + apart + half_second + 3).collect();
+            drawn_at(960, 540, [seconds, per_second], &times, |frame, x, _| {
+                let moved = |later: i64| (first + later..back + later).contains(&i64::from(frame));
+                halves(x, [moved(0), moved(apart)])
+            })
+            .verdicts
+        };
+        assert_eq!(found(one_second - 1), ALL_FAIL, "{frame_rate:?}");
+        assert_eq!(found(one_second), ALL_PASS, "{frame_rate:?}");
+    }
 }

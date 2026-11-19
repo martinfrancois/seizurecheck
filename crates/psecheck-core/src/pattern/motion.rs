@@ -18,6 +18,10 @@ use crate::rule_set::{CriticalDifference, Interval};
 /// frame judged.
 pub(crate) const WINDOW: Interval = Interval::fraction(1, 2);
 
+/// Retention of continuously supported observed turns, separate from counts and pulses.
+/// See docs/adr/0269-retain-observed-turns-only-while-their-support-corresponds.md.
+pub(crate) const TURN_MEMORY: Interval = Interval::fraction(1, 1);
+
 /// A tile is moving when at least this share of its pattern pixels flipped within the window.
 /// `stripes_turn` counts stripe moves toward the same share.
 const MOVED_SHARE: (u32, u32) = (1, 2);
@@ -100,6 +104,9 @@ struct Seen {
 const WAYS: usize = 2;
 /// An edge rises from a dark to a light stripe along its line, or falls.
 const KINDS: usize = 2;
+
+/// Own-tile and neighbourhood vote histories remain independently eligible.
+const SCOPES: usize = 2;
 /// Edges of either kind move either way.
 const MOVES_PER_DIRECTION: usize = KINDS * WAYS;
 /// The edge moves along each of the four directions.
@@ -154,9 +161,22 @@ pub(crate) struct Planes<'a> {
 struct Marks<'a> {
     /// Per tile, what [`readable`] gives.
     tiles: &'a [u8],
+    /// Per tile, directions with a retained observed frame turn.
+    extended: &'a [u8],
     /// The bits that any tile has, so that a frame in which no tile did a thing looks up no
     /// tile for it.
     any: u8,
+}
+
+impl Marks<'_> {
+    fn at(self, tile: usize, direction: usize) -> u8 {
+        let observed = if self.extended[tile] & bit(direction) != 0 {
+            bit(TURNED)
+        } else {
+            0
+        };
+        self.tiles[tile] | observed
+    }
 }
 
 /// The bit of [`readable`] for entry `kind` of a tile's marks.
@@ -598,7 +618,7 @@ fn see(
             .into_iter()
             .flatten()
             .filter_map(&tile_at)
-            .fold(0, |read, tile| read | marks.tiles[tile]);
+            .fold(0, |read, tile| read | marks.at(tile, map.primary()));
         seen.read[TURNED] += u32::from(read & bit(TURNED) != 0);
         seen.read[AGREED] += u32::from(read & bit(AGREED) != 0);
     }
@@ -686,6 +706,132 @@ type Flow = [u32; FLOW_MOVES];
 /// The way of the falling and of the rising edges, per direction.
 type Ways = [[i8; KINDS]; DIRECTIONS.len()];
 
+/// The actual vote selection, independent of aggregate window marks.
+#[derive(Clone, Copy, Debug, Default)]
+struct Observation {
+    at: u32,
+    way: i8,
+}
+
+/// The earlier observation remains attached to the retained turn's kind and scope.
+#[derive(Clone, Copy, Debug, Default)]
+struct RetainedTurn {
+    at: u32,
+    earlier: u32,
+    kind: usize,
+}
+
+/// A unique complete stripe interval reachable within the existing carry distance.
+/// Repeated samples of one interval count once. Its endpoints can lie outside the vote tile.
+fn counterpart(
+    map: MapPixel,
+    point: (usize, usize),
+    other: &[MapPixel],
+    width: usize,
+) -> Option<usize> {
+    if map.pairs == 0
+        || map.period == 0
+        || map.to_start == OUT_OF_REACH
+        || map.to_end == OUT_OF_REACH
+    {
+        return None;
+    }
+    let direction = DIRECTIONS[map.primary()];
+    let mut found = None;
+    for shift in -PULSE_SHIFT..=PULSE_SHIFT {
+        let Some((x, y)) = step(
+            point.0,
+            point.1,
+            direction.along(),
+            isize::from(shift),
+            width,
+            other.len() / width,
+        ) else {
+            continue;
+        };
+        let next = other[y * width + x];
+        if !comparable(map, next)
+            || next.period == 0
+            || next.light() != map.light()
+            || next.to_start == OUT_OF_REACH
+            || next.to_end == OUT_OF_REACH
+        {
+            continue;
+        }
+        let start = shift - i16::from(next.to_start);
+        let end = shift + i16::from(next.to_end);
+        let deltas = (start + i16::from(map.to_start), end - i16::from(map.to_end));
+        let near = deltas.0.abs() <= 1 && deltas.1.abs() <= 1;
+        let period =
+            u64::from(map.period.min(next.period)) * (PERIOD_UNITS / u64::from(CHAIN_PERIOD_UNITS));
+        let carried = deltas.0 == deltas.1
+            && deltas.0.abs() == PULSE_SHIFT
+            && period > 2 * u64::from(PULSE_SHIFT.unsigned_abs()) * direction.step();
+        if !near && !carried {
+            continue;
+        }
+        if let Some((old_start, old_end, _)) = found {
+            if (old_start, old_end) != (start, end) {
+                return None;
+            }
+        } else {
+            found = Some((start, end, y * width + x));
+        }
+    }
+    found.map(|(_, _, pixel)| pixel)
+}
+
+fn corresponds(
+    map: MapPixel,
+    point: (usize, usize),
+    origin: &[MapPixel],
+    other: &[MapPixel],
+    width: usize,
+) -> bool {
+    let now = other[point.1 * width + point.0];
+    // On a scanner line, another same-polarity stripe has an opposite sample between it
+    // and this one. An unchanged interval of length >= 2 therefore has no competing
+    // endpoint match within one sample or equal-width translation by two samples.
+    if comparable(map, now)
+        && map.light() == now.light()
+        && map.period > 0
+        && now.period > 0
+        && map.to_start != OUT_OF_REACH
+        && map.to_end != OUT_OF_REACH
+        && map.to_start == now.to_start
+        && map.to_end == now.to_end
+        && map.stripe_width() > 0
+    {
+        return true;
+    }
+    let Some(target) = counterpart(map, point, other, width) else {
+        return false;
+    };
+    let there = (target % width, target / width);
+    let Some(back) = counterpart(other[target], there, origin, width) else {
+        return false;
+    };
+    let source = origin[back];
+    let direction = DIRECTIONS[map.primary()];
+    let start = step(
+        point.0,
+        point.1,
+        direction.along(),
+        -isize::from(map.to_start),
+        width,
+        origin.len() / width,
+    );
+    let back_start = step(
+        back % width,
+        back / width,
+        direction.along(),
+        -isize::from(source.to_start),
+        width,
+        origin.len() / width,
+    );
+    start.is_some() && start == back_start && source.stripe_width() == map.stripe_width()
+}
+
 /// What a tile keeps of the way its edges went over the window, to read the turns that no single
 /// frame shows.
 #[derive(Clone, Copy, Debug, Default)]
@@ -735,6 +881,9 @@ pub(crate) struct MotionWindow {
     /// Per tile, the frame at which its edges last turned and last agreed on a way over the
     /// window, by [`TURNED`] and [`AGREED`]; 0 for never.
     marked: Vec<[u32; MARKS]>,
+    observations: Vec<[[[Observation; KINDS]; SCOPES]; DIRECTIONS.len()]>,
+    retained: Vec<[[RetainedTurn; SCOPES]; DIRECTIONS.len()]>,
+    extended_turns: Vec<u8>,
     /// Per tile, what the pixels of the newest frame read from it, see [`readable`].
     readable: Vec<u8>,
     /// The tile of each pixel of the frame.
@@ -759,6 +908,12 @@ impl MotionWindow {
             way: vec![[[0; KINDS]; DIRECTIONS.len()]; tiles.count()],
             window_ways: vec![WindowWays::default(); tiles.count()],
             marked: vec![[0; MARKS]; tiles.count()],
+            observations: vec![
+                [[[Observation::default(); KINDS]; SCOPES]; DIRECTIONS.len()];
+                tiles.count()
+            ],
+            retained: vec![[[RetainedTurn::default(); SCOPES]; DIRECTIONS.len()]; tiles.count()],
+            extended_turns: vec![0; tiles.count()],
             readable: Vec::with_capacity(tiles.count()),
             tile_of: TileOf::new(tiles, width, pixels / width),
         }
@@ -768,7 +923,19 @@ impl MotionWindow {
     /// and drops the frames older than `oldest` from the window. The pixels are counted on the
     /// threads of `bands`, and the counts of the bands add up in the order of the bands, so the
     /// result is the same on any number of threads.
+    #[cfg(test)]
     pub(crate) fn push(&mut self, number: u32, planes: Planes<'_>, oldest: u32, bands: &Bands) {
+        self.push_with_turn_memory(number, planes, oldest, oldest, bands);
+    }
+
+    pub(crate) fn push_with_turn_memory(
+        &mut self,
+        number: u32,
+        planes: Planes<'_>,
+        oldest: u32,
+        turn_from: u32,
+        bands: &Bands,
+    ) {
         while let Some(front) = self.frames.pop_front_if(|front| front.number < oldest) {
             for (sum, old) in self.sums.iter_mut().zip(&front.counters) {
                 for (sum, old) in sum.iter_mut().zip(old) {
@@ -789,15 +956,32 @@ impl MotionWindow {
         self.present.fill(0);
         self.seen.fill(Seen::default());
         let tiles = self.tiles;
+        self.advance_support(planes);
         self.readable.clear();
         self.readable.extend(
             self.marked
                 .iter()
                 .map(|&marked| readable(marked, number, oldest)),
         );
+        for (tile, extended) in self.extended_turns.iter_mut().enumerate() {
+            *extended = 0;
+            for direction in 0..DIRECTIONS.len() {
+                if self.retained[tile][direction].iter().any(|event| {
+                    event.earlier > 0 && event.kind < KINDS && read_from(event.at, turn_from)
+                }) {
+                    *extended |= bit(direction);
+                }
+            }
+        }
         let marks = Marks {
             tiles: &self.readable,
-            any: self.readable.iter().fold(0, |any, tile| any | tile),
+            extended: &self.extended_turns,
+            any: self.readable.iter().fold(0, |any, tile| any | tile)
+                | if self.extended_turns.iter().any(|&bits| bits != 0) {
+                    bit(TURNED)
+                } else {
+                    0
+                },
         };
         let tile_of = &self.tile_of;
         core::mem::swap(&mut self.tracks, &mut self.carried);
@@ -870,6 +1054,74 @@ impl MotionWindow {
         });
     }
 
+    /// End extra eligibility when either side of the selected support loses correspondence.
+    /// Clearing observations before new votes also checks the history preceding a reversal.
+    fn advance_support(&mut self, planes: Planes<'_>) {
+        let mut needed = vec![0_u8; self.tiles.count()];
+        for tile in 0..self.tiles.count() {
+            for direction in 0..DIRECTIONS.len() {
+                for scope in 0..SCOPES {
+                    if self.retained[tile][direction][scope].at == 0
+                        && self.observations[tile][direction][scope]
+                            .iter()
+                            .all(|observation| observation.at == 0)
+                    {
+                        continue;
+                    }
+                    needed[tile] |= bit(direction);
+                    if scope == 1 {
+                        for (_, near) in self.tiles.neighbours(tile) {
+                            needed[near] |= bit(direction);
+                        }
+                    }
+                }
+            }
+        }
+        let mut failed = vec![0_u8; self.tiles.count()];
+        let mut present_directions = vec![0_u8; self.tiles.count()];
+        if let Some(before) = planes.before {
+            for (origin, other) in [(before, planes.now), (planes.now, before)] {
+                for (pixel, &map) in origin.iter().enumerate() {
+                    if map.pairs == 0 {
+                        continue;
+                    }
+                    let point = (pixel % planes.width, pixel / planes.width);
+                    let tile = self.tile_of.of(point.0, point.1);
+                    let flag = bit(map.primary());
+                    present_directions[tile] |= flag;
+                    if needed[tile] & flag != 0
+                        && failed[tile] & flag == 0
+                        && !corresponds(map, point, origin, other, planes.width)
+                    {
+                        failed[tile] |= flag;
+                    }
+                }
+            }
+        } else {
+            failed.fill(u8::MAX);
+        }
+        for tile in 0..self.tiles.count() {
+            let around = self
+                .tiles
+                .neighbours(tile)
+                .fold(failed[tile], |mask, (_, near)| mask | failed[near]);
+            for direction in 0..DIRECTIONS.len() {
+                let own_bad = failed[tile] & bit(direction) != 0
+                    || present_directions[tile] & bit(direction) == 0;
+                for (scope, bad) in [own_bad, around & bit(direction) != 0]
+                    .into_iter()
+                    .enumerate()
+                {
+                    if !bad {
+                        continue;
+                    }
+                    self.observations[tile][direction][scope] = [Observation::default(); KINDS];
+                    self.retained[tile][direction][scope] = RetainedTurn::default();
+                }
+            }
+        }
+    }
+
     /// Marks the tiles whose edges turned at frame `number`: agreed on the way along a direction
     /// against the one they last agreed on along it. Marks, too, the tiles whose edges, rising
     /// and falling together, went one way over the frames of the window along the direction that
@@ -931,11 +1183,22 @@ impl MotionWindow {
                             |forward: bool| u64::from(moves[edge_move(direction, rising, forward)]);
                         agreed_way(of_kind(false), of_kind(true))
                     };
-                    let at_frame =
-                        way_of(&self.around[tile].moves).or_else(|| way_of(&self.seen[tile].moves));
-                    let Some(way) = at_frame else {
+                    let at_frame = way_of(&self.around[tile].moves)
+                        .map(|way| (way, 1))
+                        .or_else(|| way_of(&self.seen[tile].moves).map(|way| (way, 0)));
+                    let Some((way, scope)) = at_frame else {
                         continue;
                     };
+                    let previous = self.observations[tile][direction][scope][sense];
+                    if previous.at > 0 && previous.way == -way {
+                        self.retained[tile][direction][scope] = RetainedTurn {
+                            at: number,
+                            earlier: previous.at,
+                            kind: sense,
+                        };
+                    }
+                    self.observations[tile][direction][scope][sense] =
+                        Observation { at: number, way };
                     let last = &mut self.way[tile][direction][sense];
                     if *last == -way {
                         self.marked[tile][TURNED] = number;
@@ -946,6 +1209,9 @@ impl MotionWindow {
             }
             if self.present[tile] == 0 {
                 self.way[tile] = [[0; KINDS]; DIRECTIONS.len()];
+                self.observations[tile] =
+                    [[[Observation::default(); KINDS]; SCOPES]; DIRECTIONS.len()];
+                self.retained[tile] = [[RetainedTurn::default(); SCOPES]; DIRECTIONS.len()];
                 let window = &mut self.window_ways[tile];
                 window.way = [0; DIRECTIONS.len()];
                 window.forgot = number;
@@ -1958,4 +2224,457 @@ mod tests {
         assert_eq!(classify(&sums(0, 0, 0, 0, 50), 100), Class::Changing);
         assert_eq!(classify(&sums(0, 0, 0, 0, 49), 100), Class::Stationary);
     }
+    // These map-level controls test mark association, not spatial pattern admission.
+    #[test]
+    fn unrelated_support_does_not_extend_another_directions_turn() {
+        let anchor = 16 * SIDE + 16;
+        for retain_unrelated in [false, true] {
+            let mut maps: Vec<_> = [STILL, moved(1), STILL]
+                .into_iter()
+                .map(Stripes::map)
+                .collect();
+            let unrelated = MapPixel::on_stripe(true, 3, 4).along(Direction::DownRight);
+            for map in &mut maps {
+                map[anchor] = unrelated;
+            }
+            let mut window = shown_maps(&maps, 14);
+            assert_eq!(window.marked[4][TURNED], 3);
+            assert_eq!(window.way[4][Direction::DownRight.index()], [0, 0]);
+            let mut replaced: Vec<_> = (0..SIDE * SIDE)
+                .map(|pixel| {
+                    let along = pixel / SIDE % 16;
+                    let start = u8::try_from(along % 8).expect("within stripe");
+                    MapPixel::on_stripe(along < 8, start, 7 - start).along(Direction::Columns)
+                })
+                .collect();
+            if retain_unrelated {
+                replaced[anchor] = unrelated;
+            }
+            let returned = vec![false; SIDE * SIDE];
+            let luminance = vec![0; SIDE * SIDE];
+            let bands = Bands::new(SIDE);
+            for (number, oldest, before) in
+                [(4, 1, maps[2].as_slice()), (20, 6, replaced.as_slice())]
+            {
+                window.push_with_turn_memory(
+                    number,
+                    Planes {
+                        before: Some(before),
+                        now: &replaced,
+                        returned: &returned,
+                        luminance: &luminance,
+                        width: SIDE,
+                        critical: CRITICAL,
+                    },
+                    oldest,
+                    1,
+                    &bands,
+                );
+            }
+            assert_eq!(window.marked[4][TURNED], 3);
+            assert_eq!(
+                window.readable[4] & super::bit(TURNED),
+                0,
+                "unrelated surviving diagonal match: {retain_unrelated}"
+            );
+            assert_eq!(
+                window.extended_turns[4], 0,
+                "no originating direction continues, unrelated match: {retain_unrelated}"
+            );
+        }
+    }
+
+    #[test]
+    fn old_pulse_refresh_does_not_rearm_extended_memory_after_replacement() {
+        let maps = STILL.map();
+        let returned = vec![false; SIDE * SIDE];
+        let bands = Bands::new(SIDE);
+        let mut window = MotionWindow::new(Tiles::new(16, SIDE, SIDE), SIDE, SIDE * SIDE);
+        for (number, light) in [(1, 100), (2, 100), (3, 50), (4, 100)] {
+            let luminance: Vec<_> = maps
+                .iter()
+                .map(|m| {
+                    if m.light() {
+                        light * LUMINANCE_UNITS_PER_CD_M2
+                    } else {
+                        0
+                    }
+                })
+                .collect();
+            window.push_with_turn_memory(
+                number,
+                Planes {
+                    before: (number > 1).then_some(maps.as_slice()),
+                    now: &maps,
+                    returned: &returned,
+                    luminance: &luminance,
+                    width: SIDE,
+                    critical: CRITICAL,
+                },
+                1,
+                1,
+                &bands,
+            );
+        }
+        assert_eq!(
+            window.marked[4][TURNED], 4,
+            "an observed pulse before replacement"
+        );
+        let replaced: Vec<_> = (0..SIDE * SIDE)
+            .map(|pixel| {
+                let along = pixel / SIDE % 16;
+                let start = u8::try_from(along % 8).expect("within stripe");
+                MapPixel::on_stripe(along < 8, start, 7 - start).along(Direction::Columns)
+            })
+            .collect();
+        let luminance: Vec<_> = replaced
+            .iter()
+            .map(|m| {
+                if m.light() {
+                    100 * LUMINANCE_UNITS_PER_CD_M2
+                } else {
+                    0
+                }
+            })
+            .collect();
+        window.push_with_turn_memory(
+            5,
+            Planes {
+                before: Some(&maps),
+                now: &replaced,
+                returned: &returned,
+                luminance: &luminance,
+                width: SIDE,
+                critical: CRITICAL,
+            },
+            1,
+            1,
+            &bands,
+        );
+        assert_eq!(
+            window.frames.back().expect("frame5").counters[4][super::PULSED],
+            0
+        );
+        assert_eq!(
+            window.marked[4][TURNED], 5,
+            "the retained pulse sum refreshed the date"
+        );
+        window.push_with_turn_memory(
+            21,
+            Planes {
+                before: Some(&replaced),
+                now: &replaced,
+                returned: &returned,
+                luminance: &luminance,
+                width: SIDE,
+                critical: CRITICAL,
+            },
+            7,
+            1,
+            &bands,
+        );
+        assert_eq!(
+            window.readable[4] & super::bit(TURNED),
+            0,
+            "a refresh from pre-replacement pulse evidence must not regain the extra lifetime"
+        );
+        assert_eq!(
+            window.extended_turns[4], 0,
+            "no observed frame turn to extend"
+        );
+    }
+
+    fn scanner_replacement_maps() -> (Vec<Vec<MapPixel>>, Vec<Vec<u32>>) {
+        use crate::pattern::{
+            band::Band,
+            frame_map::{self, MapRule},
+            scan::Chains,
+        };
+        use crate::viewing_condition::ViewingCondition;
+        let (width, height) = (1920, 1080);
+        let band = Band::new(ViewingCondition::Default, 1920, 1080);
+        let tiles = Tiles::new(band.tile, width, height);
+        let bands = Bands::new(width);
+        let mut chains = Chains::new(width, height);
+        let mut staged = Vec::new();
+        let mut roles = Vec::new();
+        let mut maps = Vec::new();
+        let mut levels = Vec::new();
+        for frame in [0, 15, 45, 50] {
+            let luminance: Vec<_> = (0..width * height)
+                .map(|pixel| {
+                    let (x, y) = (pixel % width, pixel / width);
+                    let replaced = frame >= 45 && y % 16 >= 12;
+                    let along = if replaced && frame < 50 { y } else { x };
+                    let period = if replaced && frame >= 50 { 24 } else { 20 };
+                    let shift = usize::from(frame == 15);
+                    let cd = if !(96..696).contains(&x) {
+                        50
+                    } else if (along + shift) % period < period / 2 {
+                        200
+                    } else {
+                        0
+                    };
+                    cd * LUMINANCE_UNITS_PER_CD_M2
+                })
+                .collect();
+            chains.scan(&luminance, CRITICAL, &band, &bands, &mut staged);
+            let mut map = vec![MapPixel::default(); width * height];
+            frame_map::build(
+                &chains,
+                tiles,
+                MapRule {
+                    strong_pairs: 6,
+                    finest: band.finest,
+                    checkerboards_exempt: true,
+                    dot_pitch: None,
+                },
+                &bands,
+                &mut map,
+                &mut roles,
+            );
+            maps.push(map);
+            levels.push(luminance);
+        }
+        let sample = 332 * width + 320;
+        let initial = maps[0][sample];
+        let replacement = maps[3][sample];
+        assert!(initial.pairs > 0 && replacement.pairs > 0);
+        assert!(initial.period > 0 && replacement.period > 0);
+        assert_eq!((initial.primary(), replacement.primary()), (ROWS, ROWS));
+        assert_eq!((initial.to_start, initial.to_end), (0, 9));
+        assert_eq!((replacement.to_start, replacement.to_end), (8, 3));
+        (maps, levels)
+    }
+
+    #[test]
+    fn scanner_replacement_cannot_inherit_an_extended_turn() {
+        use crate::pattern::band::Band;
+        use crate::viewing_condition::ViewingCondition;
+        let (width, height) = (1920, 1080);
+        let band = Band::new(ViewingCondition::Default, 1920, 1080);
+        let tiles = Tiles::new(band.tile, width, height);
+        let bands = Bands::new(width);
+        let (maps, levels) = scanner_replacement_maps();
+        let tile = tiles.of(320, 320);
+        let mut window = MotionWindow::new(tiles, width, width * height);
+        let returned = vec![false; width * height];
+        let phase = |frame| match frame {
+            0..15 | 30..45 => 0,
+            15..30 => 1,
+            45..50 => 2,
+            _ => 3,
+        };
+        for frame in 0_u32..65 {
+            let now = phase(frame);
+            window.push_with_turn_memory(
+                frame + 1,
+                Planes {
+                    before: (frame > 0).then(|| maps[phase(frame - 1)].as_slice()),
+                    now: &maps[now],
+                    returned: &returned,
+                    luminance: &levels[now],
+                    width,
+                    critical: CRITICAL,
+                },
+                (frame + 1).saturating_sub(14).max(1),
+                (frame + 1).saturating_sub(29).max(1),
+                &bands,
+            );
+            if frame == 44 {
+                assert_eq!(
+                    window.extended_turns[tile] & super::bit(ROWS),
+                    1,
+                    "the original support has an eligible retained reversal before replacement"
+                );
+            }
+            if frame == 59 {
+                assert!(window.present[tile] > 0, "replacement remains admitted");
+                assert_eq!(window.window_ways[tile].frame_turn[ROWS].0, 31);
+                assert_eq!(window.readable[tile] & super::bit(TURNED), 0);
+                assert_eq!(
+                    window.extended_turns[tile] & super::bit(ROWS),
+                    0,
+                    "new scanner-admitted stripes must not inherit the turn at frame 31"
+                );
+            }
+        }
+
+        // Replacement coincides with the opposing move. Continuity must cover the earlier
+        // observation too, rather than beginning at the newly observed reversal.
+        let mut window = MotionWindow::new(tiles, width, width * height);
+        let phase = |frame| match frame {
+            0..15 => 0,
+            15..20 => 1,
+            _ => 2,
+        };
+        for frame in 0_u32..23 {
+            let now = phase(frame);
+            window.push_with_turn_memory(
+                frame + 1,
+                Planes {
+                    before: (frame > 0).then(|| maps[phase(frame - 1)].as_slice()),
+                    now: &maps[now],
+                    returned: &returned,
+                    luminance: &levels[now],
+                    width,
+                    critical: CRITICAL,
+                },
+                (frame + 1).saturating_sub(14).max(1),
+                1,
+                &bands,
+            );
+            if frame == 19 {
+                assert!(
+                    window.observations[tile][ROWS]
+                        .iter()
+                        .flatten()
+                        .any(|observation| observation.at > 0)
+                );
+            }
+            if frame == 21 {
+                assert!(window.present[tile] > 0);
+                assert_eq!(
+                    window.window_ways[tile].frame_turn[ROWS].0, 21,
+                    "the legacy rule observes the opposing movement"
+                );
+                assert_eq!(
+                    window.extended_turns[tile] & super::bit(ROWS),
+                    0,
+                    "the replacement broke the earlier observation's support"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn extra_turn_requires_the_same_kind_and_vote_scope() {
+        for (first_scope, second_scope, first_kind, second_kind, expected) in [
+            (0, 0, 0, 0, 3),
+            (1, 1, 1, 1, 3),
+            (0, 1, 0, 0, 0),
+            (1, 0, 0, 0, 0),
+            (1, 1, 0, 1, 0),
+        ] {
+            let mut window = MotionWindow::new(Tiles::new(16, SIDE, SIDE), SIDE, SIDE * SIDE);
+            window
+                .around
+                .resize(window.tiles.count(), super::Seen::default());
+            window.present[4] = 256;
+            for (at, scope, kind, forward) in [
+                (2, first_scope, first_kind, false),
+                (3, second_scope, second_kind, true),
+            ] {
+                window.seen.fill(super::Seen::default());
+                window.around.fill(super::Seen::default());
+                let counts = if scope == 0 {
+                    &mut window.seen[4]
+                } else {
+                    &mut window.around[4]
+                };
+                counts.moves[edge_move(ROWS, kind == 1, forward)] = 16;
+                window.mark_edges(at, 1);
+            }
+            let event = window.retained[4][ROWS][second_scope];
+            assert_eq!(event.at, expected);
+            if expected > 0 {
+                assert_eq!((event.earlier, event.kind), (2, second_kind));
+            }
+        }
+    }
+
+    #[test]
+    fn same_pixel_correspondence_respects_scanner_interval_width() {
+        use crate::pattern::{
+            band::Band,
+            frame_map::{self, MapRule},
+            scan::Chains,
+        };
+        use crate::viewing_condition::ViewingCondition;
+        let (width, height) = (128, 32);
+        let band = Band::new(ViewingCondition::Default, 128, 32);
+        let bands = Bands::new(width);
+        let tiles = Tiles::new(band.tile, width, height);
+        let scan = |lengths: &[usize], shift: usize| {
+            let period: usize = lengths.iter().sum();
+            let luminance: Vec<_> = (0..width * height)
+                .map(|pixel| {
+                    let mut position = (pixel % width + shift) % period;
+                    let mut light = true;
+                    for &length in lengths {
+                        if position < length {
+                            break;
+                        }
+                        position -= length;
+                        light = !light;
+                    }
+                    if light {
+                        200 * LUMINANCE_UNITS_PER_CD_M2
+                    } else {
+                        0
+                    }
+                })
+                .collect();
+            let mut chains = Chains::new(width, height);
+            chains.scan(&luminance, CRITICAL, &band, &bands, &mut Vec::new());
+            let mut map = vec![MapPixel::default(); width * height];
+            frame_map::build(
+                &chains,
+                tiles,
+                MapRule {
+                    strong_pairs: 6,
+                    finest: band.finest,
+                    checkerboards_exempt: true,
+                    dot_pitch: None,
+                },
+                &bands,
+                &mut map,
+                &mut Vec::new(),
+            );
+            map
+        };
+        let point = (40, 16);
+        let pixel = point.1 * width + point.0;
+        let narrow = scan(&[1, 1, 1, 2, 2, 3, 3, 4, 4, 4, 4, 3, 3, 2, 2, 1], 0);
+        let sample = narrow[pixel];
+        let alternative = narrow[pixel + 2];
+        assert!(sample.pairs > 0 && alternative.pairs > 0);
+        assert_eq!((sample.primary(), alternative.primary()), (ROWS, ROWS));
+        assert_eq!(
+            (
+                sample.to_start,
+                sample.to_end,
+                alternative.to_start,
+                alternative.to_end
+            ),
+            (0, 0, 0, 0)
+        );
+        assert_eq!(sample.light(), alternative.light());
+        assert!(
+            sample.period > 64 && alternative.period > 64,
+            "the actual chain mean admits a two-sample carry despite the narrow local stripes"
+        );
+        assert!(
+            !super::corresponds(sample, point, &narrow, &narrow, width),
+            "identical single-sample stripes have an ambiguous two-sample alternative"
+        );
+        for lengths in [&[2, 2][..], &[5, 5][..]] {
+            let map = scan(lengths, 0);
+            let moved = scan(lengths, 1);
+            for x in 32..64 {
+                let point = (x, 16);
+                let pixel = point.1 * width + point.0;
+                let sample = map[pixel];
+                assert!(sample.pairs > 0 && sample.period > 0);
+                assert_eq!(sample.primary(), ROWS);
+                assert!(sample.stripe_width() >= 1);
+                assert!(super::corresponds(sample, point, &map, &map, width));
+                assert!(super::corresponds(sample, point, &map, &moved, width));
+                assert!(super::corresponds(moved[pixel], point, &moved, &map, width));
+            }
+        }
+    }
 }
+
+#[cfg(test)]
+mod retention_tests;

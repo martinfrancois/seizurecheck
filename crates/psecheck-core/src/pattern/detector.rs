@@ -177,7 +177,9 @@ impl PatternDetector {
             width: self.width,
             critical: self.key.critical_difference,
         };
-        self.motion.push(number, planes, window_from, bands);
+        let turn_from = timeline.oldest_within(number, super::motion::TURN_MEMORY);
+        self.motion
+            .push_with_turn_memory(number, planes, window_from, turn_from, bands);
         self.motion.classes(&mut self.classes);
         self.pending = Some(Pending { number, dropped });
     }

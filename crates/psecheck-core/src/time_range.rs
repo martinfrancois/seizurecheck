@@ -19,7 +19,7 @@ use core::num::NonZeroU64;
 
 use crate::analysis::AnalysisError;
 use crate::frame::Timestamp;
-use crate::pattern::MOTION_WINDOW;
+use crate::pattern::MOTION_LOOKBACK;
 use crate::rule_set::{Admission, COUNTING_WINDOW, Interval, LuminanceTransition, RuleSet};
 
 /// A time from the first frame of a video, exact, as a fraction of seconds.
@@ -224,9 +224,10 @@ impl Margins {
     /// names extended flashing, at least the span its warning looks back
     /// over plus what each counted frame of that span looks back over. For a
     /// rule set with a pattern rule, at least the time on screen plus the
-    /// window the motion of a pattern is judged over, which a pattern pixel
-    /// needs to count. After the range: the synchrony interval, the only span
-    /// an analysis waits for before it decides a frame.
+    /// longest finite retention of its motion evidence. An earlier opposing
+    /// observation has no fixed age bound, so this does not promise whole-video
+    /// equivalence for patterns at range boundaries. After the range, the synchrony
+    /// interval is the only span an analysis waits for before deciding a frame.
     ///
     /// # Panics
     ///
@@ -265,7 +266,7 @@ impl Margins {
             if let Some(pattern) = rule_set.pattern {
                 before = before.max(sum(
                     Seconds::ZERO,
-                    &[Some(pattern.time_on_screen), Some(MOTION_WINDOW)],
+                    &[Some(pattern.time_on_screen), Some(MOTION_LOOKBACK)],
                 ));
             }
             after = after.max(sum(Seconds::ZERO, &[synchrony]));

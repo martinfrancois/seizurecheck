@@ -287,11 +287,11 @@ the section "Motion" of the pattern model specifies. These are interpretations, 
 
 ### Requirement: A tile is changing when the edges of its neighbourhood turn
 
-A tile SHALL be changing when the edges of its neighbourhood moved one way and later the other,
-however long apart, in one frame or over 0.5 s, or when its stripes have no end nearer than 255
-samples. A tile SHALL NOT flow unless edges moved with its flips within 0.5 s. ADR 0167
-records these interpretations, and ADR 0220 the turn over 0.5 s; the section "Motion" of the
-pattern model specifies them.
+A tile SHALL be changing when its neighbourhood edges move one way and later the other,
+however long apart, in one frame or over 0.5 s, or its stripes have no end nearer than 255
+samples. It SHALL NOT flow unless edges moved with its flips within 0.5 s. ADR 0167 and
+ADR 0220 record these interpretations; the pattern model's Motion section specifies them.
+ADR 0269 additionally governs retained instantaneous reversals.
 
 #### Scenario: Stripes that oscillate once a second over a quarter of the frame
 
@@ -343,11 +343,21 @@ pattern model specifies them.
 
 #### Scenario: A turn is read for half a second
 
+- **WHEN** the left and right halves of upright period-10 stripes over 31.25% of a 960 by 540
+  frame each move one pixel and return more than half a second later, with the two returns
+  less than half a second apart or exactly half a second apart
+- **AND** both observed reversals retain the support needed for extra lifetime
+- **THEN** the video MUST fail in both cases, because the former half-second boundary is
+  inside the extended lifetime
+
+#### Scenario: A supported observed turn is read for one second
+
 - **WHEN** the left and the right half of upright stripes with a period of 10 pixels over
   31.25% of a 960 by 540 frame each move a pixel and, more than 0.5 s later, back, the right
   half later than the left, at every frame rate of the tests and at variable frame times
+- **AND** both observed reversals retain their corresponding stripe support
 - **THEN** the video fails when the frame after the right half's move back started less than
-  0.5 s after the frame after the left half's, and passes when it started 0.5 s after it
+  1 s after the frame after the left half's, and passes when it started 1 s after it
 
 #### Scenario: A slow pan across slanted stripes
 
@@ -392,6 +402,14 @@ pattern model specifies them.
   fro, with a period of 20 pixels by half a pixel each way once a second, or with a period of
   120 pixels by a pixel each way once in 3 seconds
 - **THEN** all but a hundredth of the pattern is a changing pattern under ITU-R BT.1702-3
+
+#### Scenario: Sampled diagonal boundaries reverse at different times
+
+- **WHEN** black and white stripes at 45 degrees with period 120 pixels occupy a 1008 by 720
+  rectangle at column and row 96 of a 1920 by 1080 frame, on grey 128, and oscillate by half a
+  pixel each way with a 60-frame triangle cycle for 150 frames at 30 frames per second
+- **THEN** all four pattern rule sets MUST report an actual changing-pattern failure with
+  area greater than 518400 pixels
 
 ### Requirement: A stripe whose level steps one way and back within half a second pulses
 
@@ -575,3 +593,71 @@ ADR 0247 records the coherence measurement.
 
 - **WHEN** the existing checkerboard and binary-noise controls are analysed
 - **THEN** their verdicts and uncounted-pattern warnings MUST retain their expected values
+
+### Requirement: Extra turn memory retains the observed stripe support
+
+Eligible instantaneous reversals MUST be readable while the frame after their observation lies
+in the preceding second. Opposite observations MUST use the same direction, edge kind and scope,
+with continuous bidirectional support correspondence from the earlier observation through each
+read. A break MUST end eligibility; returning support or aggregate refresh MUST NOT renew it.
+Aggregate and pulse marks keep 0.5 s. ADR 0269 records a geometric interpretation, not semantic
+scene identity.
+
+#### Scenario: A surviving fragment beside replacement stripes
+
+- **WHEN** the scanner admits new row-primary stripe intervals after part of a tile's original
+  support disappears, while another row-primary fragment stays unchanged
+- **THEN** the new intervals MUST NOT inherit extra lifetime from the old reversal
+- **AND** the legacy half-second path retains its existing behavior
+
+#### Scenario: A stripe crosses the vote-region boundary
+
+- **WHEN** corresponding complete stripe intervals cross the fixed vote-region edge within the
+  existing correspondence tolerance and remain uniquely matched in both directions
+- **THEN** that boundary crossing alone MUST NOT break extra eligibility
+- **AND** the vote region MUST NOT expand
+
+#### Scenario: Different kinds or scopes supply opposite votes
+
+- **WHEN** opposite observations use different edge kinds or different selected scopes
+- **THEN** those observations MUST NOT combine into a reversal with extra lifetime
+
+#### Scenario: A neighbourhood observation interrupts an own-tile pair
+
+- **WHEN** an own-tile observation is followed by a neighbourhood observation and then an
+  opposite own-tile observation of the original edge kind and direction
+- **AND** the own-tile support corresponds continuously throughout
+- **THEN** the own-tile observations MUST form an eligible reversal with extra lifetime
+
+#### Scenario: A neighbourhood event follows an own-tile event
+
+- **WHEN** a continuously supported own-tile reversal is followed by a neighbourhood reversal
+  along the same direction, then correspondence breaks only in a neighbour
+- **THEN** the neighbourhood event MUST lose extra eligibility
+- **AND** the own-tile event MUST remain readable until its original expiry while its own
+  support still corresponds
+
+#### Scenario: A pulse aggregate refreshes without a new observed reversal
+
+- **WHEN** an old pulse refreshes an aggregate mark after its original stripes are replaced
+- **THEN** the refresh MUST NOT create or renew extra observed-turn lifetime
+
+### Requirement: Pattern range context includes finite turn retention
+
+Computed range margins MUST include at least the pattern time on screen plus the longest finite
+motion retention. They MUST preserve any larger flash margin and the from-start policy.
+Pattern results at a range boundary retain the documented dependence on earlier observations;
+this finite margin does not establish whole-video equivalence for arbitrary pattern history.
+
+#### Scenario: A custom pattern exposure determines the finite margin
+
+- **WHEN** a rule set has a 2.5-second pattern exposure, one-second turn retention and smaller
+  finite flash context, with from-start disabled
+- **THEN** its computed margin before the range MUST be 3.5 seconds
+
+#### Scenario: All relevant observations are supplied
+
+- **WHEN** fixed or variable timestamps place both opposing observations and their continuous
+  stripe support inside the supplied context before the selected range
+- **THEN** the range MUST retain the corresponding whole-analysis failure endpoints clipped
+  to the selected frames
