@@ -1028,3 +1028,30 @@ fn explicit_field_presentation_measures_the_encoded_field_flash() {
         assert_eq!(support::rule_set(&report, "wcag-2-3-1")["verdict"], "fail");
     }
 }
+
+#[test]
+fn ycgco_reports_its_matrix_without_substituting_other_colour_tags() {
+    let output = psecheck([
+        "--json".as_ref(),
+        "-".as_ref(),
+        fixture("ffv1-ycgco-video.mkv").as_os_str(),
+    ]);
+    assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
+    let report: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(
+        report["video"]["colour"],
+        serde_json::json!({
+            "primaries": "bt709",
+            "transfer": "bt709",
+            "matrix": "ycgco",
+            "range": "limited",
+        })
+    );
+}
+
+#[test]
+fn ycgco_without_primaries_gets_no_verdict() {
+    let output = psecheck([fixture("ffv1-ycgco-no-primaries.mkv").as_os_str()]);
+    assert_no_verdict(&output);
+    assert!(stderr(&output).contains("unsupported primaries not stated for the YCgCo matrix"));
+}

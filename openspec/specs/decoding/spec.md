@@ -172,8 +172,8 @@ that names the property and the value.
 
 #### Scenario: Unsupported matrices remain refused
 
-- **WHEN** a Y'CbCr frame states the YCgCo matrix
-- **THEN** the decoder refuses it by the name `ycgco`
+- **WHEN** a Y'CbCr frame states the ICtCp matrix
+- **THEN** the decoder refuses it by the name `ictcp`
 
 #### Scenario: FCC with independent colour tags
 
@@ -182,9 +182,16 @@ that names the property and the value.
 - **AND** the decoder preserves every source sample
 - **AND** conversion uses FCC weights 0.30, 0.59 and 0.11, not BT.601 weights
 
+#### Scenario: Equal-depth YCgCo with stated primaries
+
+- **WHEN** a planar file states matrix code 8, equal component bit depths and supported primaries
+- **THEN** the decoder retains YCgCo, the primary set, transfer and range independently
+- **AND** every decoded source sample is preserved
+- **AND** conversion follows the equal-depth inverse in H.273 V4 section 8.3, equations 54 to 57
+
 ### Requirement: Missing colour tags
 
-Except for absent primaries with a stated FCC matrix, for a colour property the file does not state, the decoder SHALL fill in a value and mark the
+Except for absent primaries with a stated FCC or YCgCo matrix, for an unstated colour property, the decoder SHALL fill in a value and mark the
 property as not stated: Y'CbCr is SDR video in narrow range, with the BT.709 matrix above 576
 lines and the BT.601 matrix otherwise, and R'G'B' is sRGB in full range. This is an
 interpretation, settled in `docs/adr/0042-photometric-model-per-standard-and-content-type.md` and
@@ -215,6 +222,14 @@ primary set or substitute BT.601. ADR 0260 narrows the interpretation of ADR 007
 - **WHEN** a generated FCC file states no primaries
 - **THEN** opening fails with an error naming the absent primaries
 - **AND** no frame is yielded
+
+YCgCo MUST have supported stated primaries; its matrix alone supplies no primary set.
+ADR 0275 narrows the missing-primary interpretation of ADR 0075 for this case.
+
+#### Scenario: YCgCo without primaries
+
+- **WHEN** a YCgCo file states no primaries
+- **THEN** opening fails with an error naming the absent primaries and yields no frame
 
 ### Requirement: Transparent pixels on a backdrop
 

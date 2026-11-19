@@ -284,11 +284,13 @@ Platform, language and decoding:
   every pixel format a frame can hold; narrowed by ADR 0246
 - [ADR 0075](adr/0075-colour-tags-are-taken-as-stated-or-refused-by-name.md): colour tags as
   stated, unknown ones refused, missing ones filled in by a fixed rule; narrowed by ADR 0192,
-  ADR 0196, ADR 0197, ADR 0249 and ADR 0260
+  ADR 0196, ADR 0197, ADR 0249, ADR 0260 and ADR 0275
 - [ADR 0249](adr/0249-map-smpte432-to-p3-d65.md): SMPTE432 names P3-D65 primaries
-  without changing the transfer function, matrix or range; narrowed by ADR 0260
+  without changing the transfer function, matrix or range; narrowed by ADR 0260 and ADR 0275
 - [ADR 0260](adr/0260-fcc-is-an-independent-matrix-with-stated-primaries.md): FCC has independent
   weights and requires stated primaries
+- [ADR 0275](adr/0275-ycgco-uses-its-equal-depth-integer-inverse.md): equal-depth YCgCo uses
+  its integer inverse and requires stated primaries
 - [ADR 0076](adr/0076-transparent-pictures-are-put-on-a-white-backdrop.md): transparent pixels on
   a white or black backdrop
 - [ADR 0077](adr/0077-frame-times-are-exact-also-when-the-container-rounds-them.md): exact frame
@@ -521,6 +523,9 @@ text is stored in the repository; ISO is restated, never quoted.
 - [NHK/JBA guideline, 2020 revision](standards/nhk-jba-2020.md)
 
 ## Research notes
+
+- [Linear transfer](research/linear-transfer.md): why the linear tag alone does not establish a
+  display-light model.
 
 Facts gathered for the design, each with the date gathered, how it was gathered, and VERIFIED or
 UNVERIFIED marks.

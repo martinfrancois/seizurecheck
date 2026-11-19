@@ -30,6 +30,9 @@ P3-D65 primaries now described by the core; other colour properties remain indep
 Narrowed by [ADR 0260](0260-fcc-is-an-independent-matrix-with-stated-primaries.md): FCC uses its own matrix with supported stated
 primaries; absent FCC primaries are refused.
 
+Narrowed by [ADR 0275](0275-ycgco-uses-its-equal-depth-integer-inverse.md): equal-depth YCgCo
+is accepted with supported stated primaries; its other colour properties remain independent.
+
 ## Context and Problem Statement
 
 A frame of the analysis core carries a colour description: primaries, transfer function, matrix

@@ -11,6 +11,9 @@ informed: [martinfrancois]
 Narrowed by [ADR 0260](0260-fcc-is-an-independent-matrix-with-stated-primaries.md): FCC uses its own matrix with supported stated
 primaries; absent FCC primaries are refused.
 
+Narrowed by [ADR 0275](0275-ycgco-uses-its-equal-depth-integer-inverse.md): equal-depth YCgCo
+is accepted with supported stated primaries; its other colour properties remain independent.
+
 ## Context and Problem Statement
 
 [ADR 0075](0075-colour-tags-are-taken-as-stated-or-refused-by-name.md) explicitly refuses

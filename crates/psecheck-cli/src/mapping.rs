@@ -1035,6 +1035,7 @@ fn colour(colour: ColourDescription) -> report::ColourDescription {
         matrix: match colour.matrix {
             Matrix::Identity => "rgb",
             Matrix::Fcc => "fcc",
+            Matrix::Ycgco => "ycgco",
             Matrix::Bt601 => "bt601",
             Matrix::Bt709 => "bt709",
             Matrix::Bt2020NonConstant => "bt2020nc",

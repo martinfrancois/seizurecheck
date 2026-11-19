@@ -21,6 +21,13 @@ These fixtures check the independent footer bound and the unstated-length note.
 P3-D65 primaries, SDR video transfer, BT.709 matrix and narrow range. Its literal
 photometry assertions and source-sample comparison check the former refusal.
 
+The original `ffv1-unsupported-matrix.mkv` keeps its historical name and bytes but now decodes
+as equal-depth YCgCo with BT.709 primaries and SDR transfer in narrow range. The generated
+`ffv1-ycgco-full.mkv` uses P3-D65 primaries and sRGB transfer in full range. Both preserve their
+raw source samples. `ffv1-ycgco-video.mkv` supplies three frames for command report coverage. `ffv1-ycgco-no-primaries.mkv` remains refused for absent primaries, and the
+separate `ffv1-unsupported-ictcp.mkv` keeps coverage of unsupported matrix tags. ADR 0275 records
+the equal-depth conversion and metadata requirements.
+
 The three `ffv1-fcc-` files use the same generated source with FCC matrix code 4.
 `narrow` states BT.470BG primaries and transfer, `full` states P3-D65 primaries and sRGB
 transfer, and `no-primaries` omits primaries and must be refused. The accepted files check

@@ -147,7 +147,7 @@ fn colour_tags_without_a_description_are_refused_by_name() {
             "linear",
             "transfer function",
         ),
-        ("matrix", ColourProperty::Matrix, "ycgco", "matrix"),
+        ("ictcp", ColourProperty::Matrix, "ictcp", "matrix"),
     ];
     for (file, property, tag, words) in cases {
         let error = VideoFile::open(fixture(&format!("ffv1-unsupported-{file}.mkv"))).err();
@@ -406,5 +406,23 @@ fn fcc_without_primaries_is_refused() {
             property: ColourProperty::Primaries,
             tag: "not stated for the FCC matrix".to_owned(),
         }
+    );
+}
+
+#[test]
+fn ycgco_without_primaries_is_refused() {
+    let error = VideoFile::open_with(fixture("ffv1-ycgco-no-primaries.mkv"), &once())
+        .err()
+        .expect("absent primaries cannot be inferred for YCgCo");
+    assert_eq!(
+        error,
+        DecodeError::UnsupportedColour {
+            property: ColourProperty::Primaries,
+            tag: "not stated for the YCgCo matrix".to_owned(),
+        }
+    );
+    assert_eq!(
+        error.to_string(),
+        "unsupported primaries not stated for the YCgCo matrix"
     );
 }

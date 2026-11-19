@@ -1,7 +1,7 @@
-//! Y'CbCr to R'G'B' in integers, and the chroma sample each pixel takes.
+//! Y'CbCr and `YCgCo` to R'G'B' in integers, and the chroma sample each pixel takes.
 //!
 //! The expected values come from the conversion formulas of BT.601, BT.709
-//! and BT.2020, evaluated with exact fractions outside this code base.
+//! and BT.2020, and H.273 for FCC and `YCgCo`, evaluated independently.
 
 use psecheck_core::colour::{ColourDescription, Matrix, Primaries, Range, Transfer};
 use psecheck_core::conversion::{rgb_row, ycbcr_to_rgb};
@@ -359,4 +359,72 @@ fn fcc_keeps_chroma_signs_separate_and_clips_to_code_limits() {
             full
         );
     }
+}
+
+// Literal inverses of H.273 V4 (07/2024), 8.3, equations 54 to 57.
+#[test]
+fn ycgco_preserves_signed_chroma_at_every_depth_in_both_ranges() {
+    for (bits, input, expected) in [
+        (8, [100, 90, 200], [210, 62, 66]),
+        (9, [200, 180, 400], [420, 124, 132]),
+        (10, [400, 360, 800], [840, 248, 264]),
+        (11, [800, 720, 1600], [1680, 496, 528]),
+        (12, [1600, 1440, 3200], [3360, 992, 1056]),
+        (13, [3200, 2880, 6400], [6720, 1984, 2112]),
+        (14, [6400, 5760, 12_800], [13_440, 3968, 4224]),
+        (15, [12_800, 11_520, 25_600], [26_880, 7936, 8448]),
+        (16, [25_600, 23_040, 51_200], [53_760, 15_872, 16_896]),
+    ] {
+        for range in [Range::Narrow, Range::Full] {
+            assert_eq!(
+                ycbcr_to_rgb(input, Matrix::Ycgco, range, depth(bits)),
+                expected
+            );
+        }
+    }
+}
+
+#[test]
+fn ycgco_clips_at_code_limits_without_rescaling_narrow_chroma() {
+    for (input, expected) in [
+        ([100, 0, 128], [228, 0, 228]),
+        ([100, 255, 128], [0, 227, 0]),
+        ([100, 128, 0], [0, 100, 228]),
+        ([100, 128, 255], [227, 100, 0]),
+        ([0, 0, 0], [0, 0, 255]),
+        ([255, 255, 255], [255, 255, 1]),
+        ([128, 128, 255], [255, 128, 1]),
+        ([129, 128, 255], [255, 129, 2]),
+        ([127, 128, 255], [254, 127, 0]),
+        ([126, 128, 255], [253, 126, 0]),
+        ([16, 128, 128], [16; 3]),
+        ([235, 128, 128], [235; 3]),
+    ] {
+        for range in [Range::Narrow, Range::Full] {
+            assert_eq!(
+                ycbcr_to_rgb(input, Matrix::Ycgco, range, depth(8)),
+                expected
+            );
+        }
+    }
+}
+
+#[test]
+fn ycgco_planar_rows_repeat_chroma_without_changing_the_source() {
+    let picture = frame(
+        2,
+        2,
+        ColourDescription {
+            matrix: Matrix::Ycgco,
+            ..BT709_NARROW
+        },
+        Pixels::PlanarYCbCr {
+            y: vec![100, 128, 16, 235],
+            cb: vec![90],
+            cr: vec![200],
+            subsampling: ChromaSubsampling::Cs420,
+        },
+    );
+    assert_eq!(row(&picture, 0), [[210, 62, 66], [238, 90, 94]]);
+    assert_eq!(row(&picture, 1), [[126, 0, 0], [255, 197, 201]]);
 }

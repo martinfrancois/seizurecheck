@@ -625,3 +625,102 @@ fn fcc_keeps_its_stated_colour_and_photometry() {
         assert!(light.saturated_red()[8], "{name}");
     }
 }
+
+#[test]
+fn ycgco_existing_fixture_is_accepted() {
+    let _video = open("ffv1-unsupported-matrix.mkv", &once());
+}
+
+#[test]
+fn ycgco_keeps_its_stated_colour_and_photometry() {
+    use psecheck_core::conversion::rgb_row;
+    use psecheck_core::photometry::{Photometer, PhotometricModel, PhotometryPlanes};
+
+    // H.273 V4, July 2024, section 8.3, equations 54-57, evaluated by hand.
+    // Both ranges give [230, 132, 255] and [110, 22, 6]; B clips in the first.
+    // Luminance uses independent 60-digit decimal transfer evaluation and primary weights.
+    for (name, primaries, transfer, range, model, luminance) in [
+        (
+            "ffv1-unsupported-matrix.mkv",
+            Primaries::Bt709,
+            Transfer::SdrVideo,
+            Range::Narrow,
+            PhotometricModel::Bt1886,
+            [5_843_298, 367_698],
+        ),
+        (
+            "ffv1-ycgco-full.mkv",
+            Primaries::P3D65,
+            Transfer::Srgb,
+            Range::Full,
+            PhotometricModel::Srgb,
+            [5_506_117, 542_604],
+        ),
+    ] {
+        let mut video = open(name, &once());
+        let expected = colour(primaries, transfer, Matrix::Ycgco, range);
+        assert_eq!(video.info().format.colour, expected, "{name}");
+        assert_eq!(video.info().tagged, all_stated(expected), "{name}");
+        let frame = video.next().expect("one frame").expect("decoded");
+        assert!(video.next().is_none());
+        assert_eq!(frame.format().colour, expected);
+        let mut rgb = Vec::new();
+        rgb_row(&frame, 0, &mut rgb);
+        assert_eq!([rgb[0], rgb[8]], [[230, 132, 255], [110, 22, 6]], "{name}");
+        let meter = Photometer::new(model, frame.format().bit_depth, range, primaries);
+        let mut light = PhotometryPlanes::default();
+        meter
+            .measure_frame(&frame, &mut light)
+            .expect("matching format");
+        assert_eq!(
+            [light.luminance()[0], light.luminance()[8]],
+            luminance,
+            "{name}"
+        );
+        assert!(!light.saturated_red()[0], "{name}");
+        assert!(light.saturated_red()[8], "{name}");
+    }
+}
+
+#[test]
+fn ycgco_preserves_every_source_sample() {
+    use crate::support::pattern;
+    use crate::support::rawformat::{self, Backdrop, Picture};
+
+    for (name, format, count) in [
+        ("ffv1-unsupported-matrix.mkv", "yuv420p", 1),
+        ("ffv1-ycgco-full.mkv", "yuv444p", 1),
+        ("ffv1-ycgco-video.mkv", "yuv420p", 3),
+    ] {
+        let decoded = frames(name, &once());
+        assert_eq!(decoded.len(), count, "{name}");
+        for (index, source) in pattern::definition(16, 8, 8)
+            .frames()
+            .expect("valid definition")
+            .take(count)
+            .enumerate()
+        {
+            let samples = pattern::samples(&source);
+            let expected = rawformat::decoded(
+                rawformat::format(format),
+                &Picture {
+                    width: 16,
+                    height: 8,
+                    index,
+                    samples: &samples,
+                },
+                Backdrop {
+                    level: 255,
+                    neutral: 128,
+                },
+            );
+            assert_eq!(decoded[index].pixels(), &expected, "{name} frame {index}");
+            assert_eq!(decoded[index].timestamp().pts, [0, 40, 80][index], "{name}");
+            assert_eq!(
+                decoded[index].timestamp().time_base,
+                TimeBase::new(1, 1000).unwrap(),
+                "{name}"
+            );
+        }
+    }
+}

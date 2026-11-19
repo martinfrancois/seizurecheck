@@ -94,7 +94,7 @@ depth, with an error that names the plane, the value and the highest code value.
 ### Requirement: Matrix agrees with the sample layout
 
 The analysis core SHALL accept a packed R'G'B' frame only when its colour description names the
-identity matrix, and a planar Y'CbCr frame only when it names the FCC, BT.601, BT.709 or BT.2020
+identity matrix, and a planar Y'CbCr frame only when it names the FCC, YCgCo, BT.601, BT.709 or BT.2020
 non-constant-luminance matrix. Any other pairing SHALL be refused.
 
 #### Scenario: R'G'B' with a Y'CbCr matrix
@@ -111,6 +111,11 @@ non-constant-luminance matrix. Any other pairing SHALL be refused.
 
 - **WHEN** a planar Y'CbCr frame names the FCC matrix
 - **THEN** its matrix agrees with its layout
+
+#### Scenario: Planar equal-depth YCgCo
+
+- **WHEN** a planar frame names the YCgCo matrix and has supported equal component bit depths
+- **THEN** it is accepted with its stored samples unchanged
 
 ### Requirement: Exact timestamps
 

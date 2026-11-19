@@ -1,4 +1,4 @@
-//! Colour conversion: Y'CbCr to R'G'B' code values, in integers.
+//! Colour conversion: Y'CbCr and `YCgCo` to R'G'B' code values, in integers.
 //!
 //! The result keeps the bit depth and the range of the frame, so a narrow-range
 //! frame gives narrow-range R'G'B' and values above nominal white survive
@@ -93,24 +93,31 @@ const BT709_FULL: Coefficients = Coefficients::new(&BT709_LUMA_WEIGHTS, &FULL);
 const BT2020_NARROW: Coefficients = Coefficients::new(&BT2020_LUMA_WEIGHTS, &NARROW);
 const BT2020_FULL: Coefficients = Coefficients::new(&BT2020_LUMA_WEIGHTS, &FULL);
 
-/// The coefficients of a Y'CbCr matrix, or `None` for the identity.
-fn coefficients(matrix: Matrix, range: Range) -> Option<Coefficients> {
+/// Matrix operations with distinct code-value inverses.
+enum Conversion {
+    Identity,
+    Ycgco,
+    Weighted(Coefficients),
+}
+
+fn conversion(matrix: Matrix, range: Range) -> Conversion {
     match (matrix, range) {
-        (Matrix::Identity, _) => None,
-        (Matrix::Fcc, Range::Narrow) => Some(FCC_NARROW),
-        (Matrix::Fcc, Range::Full) => Some(FCC_FULL),
-        (Matrix::Bt601, Range::Narrow) => Some(BT601_NARROW),
-        (Matrix::Bt601, Range::Full) => Some(BT601_FULL),
-        (Matrix::Bt709, Range::Narrow) => Some(BT709_NARROW),
-        (Matrix::Bt709, Range::Full) => Some(BT709_FULL),
-        (Matrix::Bt2020NonConstant, Range::Narrow) => Some(BT2020_NARROW),
-        (Matrix::Bt2020NonConstant, Range::Full) => Some(BT2020_FULL),
+        (Matrix::Identity, _) => Conversion::Identity,
+        (Matrix::Ycgco, _) => Conversion::Ycgco,
+        (Matrix::Fcc, Range::Narrow) => Conversion::Weighted(FCC_NARROW),
+        (Matrix::Fcc, Range::Full) => Conversion::Weighted(FCC_FULL),
+        (Matrix::Bt601, Range::Narrow) => Conversion::Weighted(BT601_NARROW),
+        (Matrix::Bt601, Range::Full) => Conversion::Weighted(BT601_FULL),
+        (Matrix::Bt709, Range::Narrow) => Conversion::Weighted(BT709_NARROW),
+        (Matrix::Bt709, Range::Full) => Conversion::Weighted(BT709_FULL),
+        (Matrix::Bt2020NonConstant, Range::Narrow) => Conversion::Weighted(BT2020_NARROW),
+        (Matrix::Bt2020NonConstant, Range::Full) => Conversion::Weighted(BT2020_FULL),
     }
 }
 
 /// The conversion of one matrix, range and bit depth.
 struct Converter {
-    coefficients: Option<Coefficients>,
+    conversion: Conversion,
     /// The chroma code value that stands for no colour difference.
     chroma_zero: i64,
     max_code: u16,
@@ -119,15 +126,26 @@ struct Converter {
 impl Converter {
     fn new(matrix: Matrix, range: Range, bit_depth: BitDepth) -> Self {
         Self {
-            coefficients: coefficients(matrix, range),
+            conversion: conversion(matrix, range),
             chroma_zero: 1 << (bit_depth.bits() - 1),
             max_code: bit_depth.max_code(),
         }
     }
 
     fn convert(&self, [luma, cb, cr]: [u16; 3]) -> [u16; 3] {
-        let Some(coefficients) = self.coefficients else {
-            return [luma, cb, cr];
+        let coefficients = match &self.conversion {
+            Conversion::Identity => return [luma, cb, cr],
+            Conversion::Ycgco => {
+                // H.273 V4 (07/2024), 8.3, equations 54 to 57 operate directly
+                // on code values in both ranges, without the YCbCr 219/224 scale.
+                let luma = i64::from(luma);
+                let cg = i64::from(cb) - self.chroma_zero;
+                let co = i64::from(cr) - self.chroma_zero;
+                let remaining = luma - cg;
+                return [remaining + co, luma + cg, remaining - co]
+                    .map(|component| self.limited(component));
+            }
+            Conversion::Weighted(coefficients) => coefficients,
         };
         let luma = i64::from(luma);
         let cb = i64::from(cb) - self.chroma_zero;
@@ -150,7 +168,7 @@ fn rounded(product: i64) -> i64 {
     (product + (1 << (COEFFICIENT_BITS - 1))) >> COEFFICIENT_BITS
 }
 
-/// Converts one Y'CbCr pixel to R'G'B' code values of the same bit depth and
+/// Converts one Y'CbCr or `YCgCo` pixel to R'G'B' code values of the same bit depth and
 /// range. A result below 0 or above the highest code value is limited to
 /// them. With the identity matrix the components are R'G'B' already and come
 /// back unchanged.

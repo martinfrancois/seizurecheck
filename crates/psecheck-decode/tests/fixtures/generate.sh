@@ -144,6 +144,12 @@ encode ffv1-fcc-narrow.mkv yuv420p 16x8 1 -vf "$(tags tv bt470bg bt470bg fcc)" "
 encode ffv1-fcc-full.mkv yuv444p 16x8 1 -vf "$(tags pc smpte432 iec61966-2-1 fcc)" \
   -color_range pc "${ffv1[@]}"
 encode ffv1-fcc-no-primaries.mkv yuv420p 16x8 1 -vf "$(tags tv unknown bt709 fcc)" "${ffv1[@]}"
+# YCgCo uses equal-depth components; matrix tags do not change the source samples.
+encode ffv1-ycgco-video.mkv yuv420p 16x8 3 -vf "$(tags tv bt709 bt709 ycgco)" "${ffv1[@]}"
+encode ffv1-ycgco-full.mkv yuv444p 16x8 1 -vf "$(tags pc smpte432 iec61966-2-1 ycgco)" \
+  -color_range pc "${ffv1[@]}"
+encode ffv1-ycgco-no-primaries.mkv yuv420p 16x8 1 -vf "$(tags tv unknown bt709 ycgco)" "${ffv1[@]}"
+encode ffv1-unsupported-ictcp.mkv yuv420p 16x8 1 -vf "$(tags tv bt709 bt709 ictcp)" "${ffv1[@]}"
 # A static woven comb becomes a 40%-area field flash under spatial-bob-repeat.
 # AVI states an exact 25 Hz chunk clock; FFV1 v3 retains each picture's field flags.
 for order in tff bff; do

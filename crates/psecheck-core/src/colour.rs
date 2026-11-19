@@ -77,6 +77,8 @@ impl fmt::Display for Transfer {
 pub enum Matrix {
     /// The components are R', G' and B' themselves.
     Identity,
+    /// Equal-depth `YCgCo`, H.273 matrix code 8.
+    Ycgco,
     /// FCC Y'CbCr, H.273 matrix code 4.
     Fcc,
     /// Y'CbCr of ITU-R BT.601.
@@ -92,6 +94,7 @@ impl fmt::Display for Matrix {
         formatter.write_str(match self {
             Self::Identity => "the identity matrix",
             Self::Fcc => "the FCC matrix",
+            Self::Ycgco => "the YCgCo matrix",
             Self::Bt601 => "the BT.601 matrix",
             Self::Bt709 => "the BT.709 matrix",
             Self::Bt2020NonConstant => "the BT.2020 non-constant-luminance matrix",
