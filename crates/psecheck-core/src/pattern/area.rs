@@ -16,11 +16,11 @@ pub(crate) struct PixelStats {
     /// Pattern pixels on screen with at least the pair count.
     pub(crate) pixels: u64,
     /// The largest pair count among them.
-    pub(crate) pairs: u8,
+    pub(crate) pairs: u32,
     /// The shortest period among them, in 1/16 pixel.
-    pub(crate) shortest: u16,
+    pub(crate) shortest: u32,
     /// The longest period among them, in 1/16 pixel.
-    pub(crate) longest: u16,
+    pub(crate) longest: u32,
     /// How many of them have an even chain.
     pub(crate) even: u64,
     /// The earliest frame at which one of them became a pattern pixel.
@@ -32,7 +32,7 @@ impl Default for PixelStats {
         Self {
             pixels: 0,
             pairs: 0,
-            shortest: u16::MAX,
+            shortest: u32::MAX,
             longest: 0,
             even: 0,
             onset: u32::MAX,
@@ -43,9 +43,9 @@ impl Default for PixelStats {
 impl PixelStats {
     fn add_pixel(&mut self, pixel: MapPixel, first: u32) {
         self.pixels += 1;
-        self.pairs = self.pairs.max(pixel.pairs);
-        self.shortest = self.shortest.min(pixel.period);
-        self.longest = self.longest.max(pixel.period);
+        self.pairs = self.pairs.max(u32::from(pixel.pairs));
+        self.shortest = self.shortest.min(u32::from(pixel.period));
+        self.longest = self.longest.max(u32::from(pixel.period));
         self.even += u64::from(pixel.even());
         self.onset = self.onset.min(first);
     }

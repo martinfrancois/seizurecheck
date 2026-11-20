@@ -3534,6 +3534,14 @@ impl Analyzer {
             .timeline
             .get_or_insert_with(|| Timeline::new(timestamp.time_base));
         timeline.push(timestamp.pts);
+        let number = timeline.frames();
+        for detector in &mut self.patterns {
+            let history = &self.photometries[detector.key.photometry].luminance;
+            let now = history.now();
+            if history.since(number - 1).next() == Some(now) {
+                detector.repeat(number, now);
+            }
+        }
         let frame_pixels = frame_pixels(self.frame);
         measure_patterns(
             &mut self.patterns,
@@ -3544,7 +3552,6 @@ impl Analyzer {
             self.gate,
             &self.bands,
         );
-        let number = timeline.frames();
         for detector in &mut self.patterns {
             let luminance = self.photometries[detector.key.photometry].luminance.now();
             detector.scan(
@@ -3667,6 +3674,10 @@ impl Analyzer {
                             .any(|index| self.red_cohorts[index].merged),
                     red_against_black: red_detections[rule.red_detection].against_black,
                     viewing_condition,
+                    held_stripes: rule
+                        .pattern
+                        .as_ref()
+                        .is_some_and(|state| state.held_stripes),
                     bounded_stripe_turn: rule
                         .pattern
                         .as_ref()
@@ -3892,6 +3903,7 @@ struct Seen {
     viewing_condition: ViewingCondition,
     /// Whether a transition was dropped as part of a fine, balanced pattern.
     fine_pattern_dropped: bool,
+    held_stripes: bool,
     bounded_stripe_turn: bool,
     /// Whether flashing above the flash limit went to a relaxed tier.
     relaxed_tier: bool,
@@ -3930,6 +3942,7 @@ impl ReliedOn {
             Self::RedAgainstBlack => seen.red_against_black,
             Self::DefaultViewingCondition => !seen.viewing_condition.is_stated(),
             Self::StatedViewingCondition => seen.viewing_condition.is_stated(),
+            Self::HeldStripes => seen.held_stripes,
             Self::BoundedStripeTurn => seen.bounded_stripe_turn,
             Self::FinePatternDropped => seen.fine_pattern_dropped,
             Self::RelaxedTier => seen.relaxed_tier,

@@ -26,6 +26,9 @@ neighbour of a verified full-frame dot lattice.
 Narrowed by [ADR 0247](0247-check-coherence-on-adjacent-diagonal-lines.md) for the two
 ways to reach an adjacent diagonal scan line when checking coherence.
 
+Narrowed by [ADR 0283](0283-measure-full-frame-textured-stripes-in-held-pictures.md) for
+held full-frame stripes whose complete luminance ranges differ critically.
+
 ## Context and Problem Statement
 
 The pattern rules count light-dark pairs of stripes, compare the luminance of dark and light

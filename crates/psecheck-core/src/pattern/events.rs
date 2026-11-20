@@ -132,6 +132,8 @@ pub(crate) struct PatternRuleState {
     pub(crate) detector: usize,
     /// A reported frame used a bounded stripe turn at a threshold of this rule.
     pub(crate) bounded_stripe_turn: bool,
+    /// A reported frame used a full-frame observation of held textured stripes.
+    pub(crate) held_stripes: bool,
     stationary: Spans,
     changing: Spans,
     add_up: Spans,
@@ -149,6 +151,7 @@ impl PatternRuleState {
             detector,
             bounded_stripe_turn: false,
             evaluated,
+            held_stripes: false,
             stationary: Spans::default(),
             changing: Spans::default(),
             add_up: Spans::default(),
@@ -172,26 +175,71 @@ impl PatternRuleState {
 
     /// What the lenient readings the rule set evaluates do to a frame whose patterns of one kind
     /// are over the limit under the combinations of [`PatternReadings`] as `over_under` says.
-    fn lenient(&self, over_under: [bool; PatternReadings::COUNT]) -> LenientOutcome {
+    fn lenient(&self, over_under: [bool; PatternReadings::COUNT], held: bool) -> LenientOutcome {
         let over_most = self.over_most().map(|(reading, _)| reading);
         LenientOutcome::of_frame(&self.evaluated, |readings| {
-            PatternReadings::breaks(readings, over_under, over_most)
+            (!held || !readings.contains(LenientReading::ScanChainsAlone))
+                && PatternReadings::breaks(readings, over_under, over_most)
         })
+    }
+
+    /// The hold overlaps all native components. Keep the larger observation and evaluate
+    /// whether either one breaks the stationary limit under each lenient reading.
+    fn observe_hold(
+        &mut self,
+        measured: &Measured<'_>,
+        reported: bool,
+        stationary: &mut Option<Sighting>,
+        on_screen: &mut u64,
+        not_on_screen: &mut u64,
+    ) {
+        let Some(held) = measured.held else { return };
+        let stats = held.stats;
+        if stats.pairs >= u32::from(self.rule.changing_pairs) {
+            if held.mature {
+                *on_screen = stats.pixels;
+                *not_on_screen = 0;
+            } else {
+                // Pixels already mature at the detector's least pair count retain their
+                // exposure, even when this rule's changing threshold asks for more pairs.
+                let native = measured
+                    .patterns
+                    .patterns
+                    .iter()
+                    .flat_map(|pattern| &pattern.counts[0])
+                    .map(|class| class.pixels)
+                    .sum::<u64>();
+                *not_on_screen = stats.pixels - native;
+            }
+        }
+        let limit = self.rule.stationary_area;
+        if !held.mature
+            || stats.pairs < u32::from(self.rule.stationary_pairs)
+            || !limit.is_exceeded(stats.pixels, stats.pixels)
+        {
+            return;
+        }
+        self.held_stripes |= reported;
+        let pixels = (stats.pixels, stats.pixels);
+        let most = self.over_most().map(|(_, limit)| limit);
+        let under = PatternReadings::over_under([pixels; 2], limit, most, stats.pixels);
+        let lenient = self.lenient(under, true);
+        let lenient = stationary.map_or(lenient, |native| native.lenient.and(lenient));
+        let mut combined = combine(*stationary, stats, held.bounds, limit);
+        if combined.stats.pairs < stats.pairs {
+            combined.stats = PixelStats {
+                onset: combined.stats.onset,
+                ..stats
+            };
+        }
+        combined.lenient = lenient;
+        *stationary = Some(combined);
     }
 
     /// Takes the patterns of the next frame. `reported` tells whether the result reports it.
     pub(crate) fn track(&mut self, measured: &Measured<'_>, frame_pixels: u64, reported: bool) {
-        let index = |least| {
-            measured
-                .pairs
-                .iter()
-                .position(|&asked| asked == least)
-                .expect("the detector counts the rule's pairs")
-        };
-        let (stationary_at, changing_at) = (
-            index(self.rule.stationary_pairs),
-            index(self.rule.changing_pairs),
-        );
+        let stationary_at = measured.pair_index(self.rule.stationary_pairs);
+        let changing_at = measured.pair_index(self.rule.changing_pairs);
         // Changing tiles count toward the stationary limit too, and flowing ones only where the
         // text does not exempt them.
         let stationary_classes: &[Class] = if self.rule.flowing_exempt {
@@ -247,9 +295,17 @@ impl PatternRuleState {
         let number = measured.number;
         for (sighting, over_under) in over.iter_mut().zip(over_under) {
             if let Some(sighting) = sighting {
-                sighting.lenient = self.lenient(over_under);
+                sighting.lenient = self.lenient(over_under, false);
             }
         }
+        let mut not_on_screen = measured.patterns.not_on_screen;
+        self.observe_hold(
+            measured,
+            reported,
+            &mut over[0],
+            &mut on_screen,
+            &mut not_on_screen,
+        );
         self.stationary.track(number, over[0], reported);
         self.changing.track(number, over[1], reported);
         let add_up = over
@@ -275,7 +331,6 @@ impl PatternRuleState {
             }),
             reported,
         );
-        let not_on_screen = measured.patterns.not_on_screen;
         let short = (!self.rule.text_states_time && limit.is_exceeded(not_on_screen, frame_pixels))
             .then(|| plain(not_on_screen, (0, 0), limit));
         // Pixels that are on screen once the span ends stayed: the pattern did not leave early,
@@ -537,7 +592,7 @@ fn failure(
         region_pixels: frame_pixels,
         limit,
         bounds: shown.bounds.expect("a failing pattern has tiles"),
-        pairs: u32::from(shown.largest.stats.pairs),
+        pairs: shown.largest.stats.pairs,
         shortest_period: period(shown.largest.stats.shortest, band),
         longest_period: period(shown.largest.stats.longest, band),
         even_pixels: shown.largest.stats.even,
@@ -625,7 +680,7 @@ fn combine(
     clippy::cast_sign_loss,
     reason = "the frequency is reported and decides nothing; it is positive and far below 2^32"
 )]
-fn period(sixteenths: u16, band: &Band) -> StripePeriod {
+fn period(sixteenths: u32, band: &Band) -> StripePeriod {
     let pixels = f64::from(sixteenths) / f64::from(CHAIN_PERIOD_UNITS);
     let millicycles = if sixteenths == 0 {
         0
@@ -633,7 +688,7 @@ fn period(sixteenths: u16, band: &Band) -> StripePeriod {
         libm::floor(1_000.0 * band.pixels_per_degree / pixels + 0.5) as u32
     };
     StripePeriod {
-        sixteenths_of_a_pixel: u32::from(sixteenths),
+        sixteenths_of_a_pixel: sixteenths,
         millicycles_per_degree: millicycles,
     }
 }

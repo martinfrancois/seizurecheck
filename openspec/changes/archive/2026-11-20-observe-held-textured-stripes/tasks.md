@@ -1,0 +1,4 @@
+- [x] Pin the original, transpose, grain and motion controls.
+- [x] Measure whole-stripe ranges once per identical hold and apply the stationary limits.
+- [x] Update the analysis versions, decision and documented limits.
+- [x] Validate the change and archive the specification.

@@ -470,6 +470,13 @@ those with 9 or more.
   closer than the scan's next sample. In a checkerboard of squares of 2 pixels each pixel has a
   chain along one diagonal only, and the other one passes through the pixel beside it.
 
+## Full-frame textured stripes in a held picture
+
+Two successive identical luminance planes establish a hold starting at the earlier picture. For each axis, take the range of luminance of every row or column. A critical step supplies a possible boundary. Try in-band periods that divide the span, starting with the shortest. At each possible phase check the entire stripe on either side of every boundary. Every dark sample must meet the contrast rule against the dimmest sample in each neighbouring light stripe. When the dark stripe crosses the bright-state cutoff, check the brightest observed dark sample on each side under its own contrast rule. The stripes must alternate in polarity at equal widths, with a whole number of periods across the frame. The frame may clip its outer stripes. At least one stripe must contain more than one level.
+
+A held picture with stationary native tiles contributes one full-frame observation at the measured period and pair count. The rule applies its stationary pair limit and time on screen. This observation overlaps the native components, so only the larger area counts. The report evaluates the reading that relies on scan chains alone.
+[ADR 0283](../adr/0283-measure-full-frame-textured-stripes-in-held-pictures.md)
+
 ## Text, fences, foliage, water and grain
 
 No kind of picture has a rule of its own. Each is judged by pairs, critical difference, band,
@@ -488,8 +495,8 @@ are the largest area of one pattern, as a share of the frame, in full runs of th
   no exception for photographed patterns. The result shows the pattern's bounds, pair count and
   period, so a reader can see what was found.
 - Grain or texture that crosses the critical difference inside a stripe adds edges and can
-  break a chain, so a noisy pattern can pass where a clean one fails. This is in the known
-  limits and the open points.
+  break a chain. The full-frame observation above checks the entire range of held upright
+  and level stripes. Other geometries still rely on the scan chains.
 - The reference set has no clip in which a fence, blinds or bricks fill a large part of the
   frame, and none with striped clothing. The open points name the footage that is missing.
 
@@ -1148,7 +1155,7 @@ Analysis         failures of kind stationary pattern and changing pattern, and t
 | Single-sample pulses with asymmetric neighbours | A single-sample stripe has no level when its adjacent scan samples differ by the critical difference. The hard one-pixel lines at spacings 4 to 20 and the symmetric softened reproduction are covered; arbitrary asymmetric waveforms are not established by those controls. [ADR 0244](../adr/0244-count-single-sample-pulses.md) | The `issue_241_` pulse tests |
 | Stripes that pulse while moving faster than two samples per frame | The pulse track follows a shift of two samples when the previous frame has an exact match. Faster shifts can break that track. [ADR 0239](../adr/0239-follow-pulsing-stripes-two-samples.md) | `issue_234_stripes_pulsing_at_two_pixels_per_frame_are_changing` covers the two-sample case |
 | Still patterns in compressed video | The scan puts the end of a stripe at the first sample past the middle between its two stripes. Where a sample of the edge lies close to that middle, compression that steps the samples at each I-frame moves it across, on many lines at once, and the pattern reads as one that moves to and fro. Of 250 encoded still patterns over 30.6% of the frame, 4 that passed before ADR 0207 fail by it, upright black and white stripes with a period of 20 pixels as MPEG-2 at 3 Mb/s at noise strengths 2 to 16 ([issue 205](https://github.com/martinfrancois/psecheck/issues/205), [ADR 0207](../adr/0207-an-edge-lies-at-the-middle-between-its-two-stripes.md)) | none |
-| Stripes with fine texture or grain on them | Texture that crosses the critical difference inside a stripe makes extra edges and breaks the chain, so a noisy pattern can pass where a clean one fails | none |
+| Stripes with fine texture or grain on them | Grain can break the scan chains. The separate held-picture observation covers equal-width upright or level stripes across the full frame with critically separated luminance ranges | 32 textured stripe pairs and their transpose |
 | Interlaced video | Frames are analysed as decoded. Combing on moving edges is a pattern with a period of 2 lines. At the default viewing condition that is inside the band for frames of fewer than about 660 lines, such as standard definition, and outside it for larger ones. The interlaced clip of the reference media passes | the reference clip |
 
 ## Open points for measurement on real footage

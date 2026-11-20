@@ -59,6 +59,8 @@ pub enum ReliedOn {
     FinePatternDropped,
     /// A reported mature pattern gained changing pixels from bounded stripe turns.
     BoundedStripeTurn,
+    /// A reported stationary observation used the full ranges of held stripes.
+    HeldStripes,
     /// When more than the area limit had more flashes within one second than
     /// the flash limit, so that a relaxed tier decided.
     RelaxedTier,
@@ -169,6 +171,8 @@ pub enum LenientReading {
     ChangingTilesApart,
     /// Each mature pixel keeps the motion class of its tile.
     TileMotionAlone,
+    /// Only patterns found by the native scan chains count.
+    ScanChainsAlone,
     /// A relaxed tier whose ring of a pixel was full of runs of the second
     /// in which flashing first needed the tier dates the flashing from the
     /// oldest of those runs, not from the first frame of the second.
@@ -188,6 +192,7 @@ impl LenientReading {
             Self::ChangingTilesApart => 6,
             Self::DurationFromTheOldestRun => 7,
             Self::TileMotionAlone => 8,
+            Self::ScanChainsAlone => 9,
         }
     }
 }
@@ -953,6 +958,16 @@ pub(super) const A_TILE_IS_CHANGING_WHEN_THE_EDGES_OF_ITS_NEIGHBOURHOOD_TURN: In
         applies_to: Findings::PATTERNS,
     };
 
+pub(super) const HELD_TEXTURED_STRIPES: Interpretation = Interpretation {
+    id: "held-textured-stripes",
+    summary: "A repeated picture of equal-width upright or level stripes counts as a full-frame stationary pattern when every dark sample meets the contrast rule against the dimmest sample in each neighbouring light stripe.",
+    applied_reading: "held full-frame stripes count when every dark sample meets the contrast rule",
+    record: "docs/adr/0283-measure-full-frame-textured-stripes-in-held-pictures.md",
+    relied_on: ReliedOn::HeldStripes,
+    lenient: Lenient::Evaluated(LenientReading::ScanChainsAlone),
+    applies_to: Findings::PATTERNS,
+};
+
 pub(super) const BOUNDED_FLAT_STRIPE_TURNS: Interpretation = Interpretation {
     id: "bounded-flat-stripe-turns",
     summary: "A mature pixel counts as changing where both its row and column place it between moving edges of a flat stripe on a run that reversed less than one second ago.",
@@ -993,4 +1008,5 @@ pub(super) const PATTERN_INTERPRETATIONS: &[Interpretation] = &[
     A_TILE_WHOSE_STRIPES_MOVE_TO_AND_FRO_IS_CHANGING,
     A_TILE_IS_CHANGING_WHEN_THE_EDGES_OF_ITS_NEIGHBOURHOOD_TURN,
     BOUNDED_FLAT_STRIPE_TURNS,
+    HELD_TEXTURED_STRIPES,
 ];

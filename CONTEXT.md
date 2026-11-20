@@ -187,6 +187,11 @@ The pixels of one connected regular pattern, as a share of the frame. Separate p
 frame are measured one by one.
 _Avoid_: Pattern region, pattern coverage
 
+**Hold**:
+Two or more consecutive frames with identical luminance at every pixel under the detector's
+photometric model. A hold starts at the first of those frames and ends when a different plane
+arrives or the video ends.
+
 **Stationary pattern**:
 A regular pattern whose stripes stay where they are, or drift too slowly to count as a flowing
 pattern. It has the higher of the two area limits.

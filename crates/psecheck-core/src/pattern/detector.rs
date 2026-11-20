@@ -6,15 +6,17 @@
 //! measured when the next frame arrives, because a pattern pixel is on screen once the frame
 //! that shows it has ended 0.5 s or more after the pixel became one.
 
+mod held;
 pub(super) mod plateau;
 
-use super::area::{self, AreaScratch, FramePatterns};
+use super::area::{self, AreaScratch, FramePatterns, PixelStats};
 use super::band::Band;
 use super::frame_map::{self, Dropped, MapPixel, MapRule, TileRole, Tiles};
 use super::motion::{Class, MotionWindow, Planes};
 use super::scan::{Chains, Staging};
 use super::timeline::Timeline;
 use crate::bands::Bands;
+use crate::flash::counting::Bounds;
 use crate::rule_set::{CriticalDifference, Interval};
 
 /// What makes two detectors the same.
@@ -39,6 +41,14 @@ struct Pending {
     dropped: Dropped,
 }
 
+/// A full-frame pattern established by the repeated luminance plane.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct HeldPattern {
+    pub(super) stats: PixelStats,
+    pub(super) bounds: Bounds,
+    pub(super) mature: bool,
+}
+
 /// The patterns of one frame, as the rule sets read them.
 #[derive(Debug)]
 pub(crate) struct Measured<'a> {
@@ -48,8 +58,19 @@ pub(crate) struct Measured<'a> {
     pub(crate) dropped: Dropped,
     /// The patterns on screen.
     pub(crate) patterns: &'a FramePatterns,
+    /// The held full-frame pattern and whether it has reached the time on screen.
+    pub(super) held: Option<HeldPattern>,
     /// The pair counts the patterns' pixels are counted at, the detector's.
-    pub(crate) pairs: &'a [u8],
+    pairs: &'a [u8],
+}
+
+impl Measured<'_> {
+    pub(super) fn pair_index(&self, least: u8) -> usize {
+        self.pairs
+            .iter()
+            .position(|&asked| asked == least)
+            .expect("the detector counts the rule's pairs")
+    }
 }
 
 /// One detector and its state.
@@ -74,6 +95,7 @@ pub(crate) struct PatternDetector {
     motion: MotionWindow,
     classes: Vec<Class>,
     plateau: plateau::PlateauMotion,
+    hold: held::Hold,
     pending: Option<Pending>,
     area: AreaScratch,
     found: FramePatterns,
@@ -98,6 +120,7 @@ impl PatternDetector {
             motion: MotionWindow::new(tiles, width, pixels),
             classes: Vec::new(),
             plateau: plateau::PlateauMotion::default(),
+            hold: held::Hold::default(),
             pending: None,
             area: AreaScratch::default(),
             found: FramePatterns::default(),
@@ -110,6 +133,12 @@ impl PatternDetector {
             self.pairs.push(pairs);
             self.pairs.sort_unstable();
         }
+    }
+
+    /// A repeat also establishes that the pending frame was the first picture of this hold.
+    pub(crate) fn repeat(&mut self, number: u32, plane: &[u32]) {
+        self.hold
+            .repeat(number, plane, self.width, self.key, &self.band);
     }
 
     /// Scans frame `number`, the newest frame of `timeline`, whose luminance is `luminance`.
@@ -219,7 +248,25 @@ impl PatternDetector {
             &mut self.area,
             &mut self.found,
         );
+        let held = self
+            .hold
+            .at(pending.number)
+            .filter(|_| self.classes.iter().all(|class| *class == Class::Stationary))
+            .map(|stats| {
+                let bounds = Bounds {
+                    left: 0,
+                    top: 0,
+                    right: u32::try_from(self.width).expect("a frame width"),
+                    bottom: u32::try_from(self.map.len() / self.width).expect("a frame height"),
+                };
+                HeldPattern {
+                    stats,
+                    bounds,
+                    mature: stats.onset <= on_screen_from,
+                }
+            });
         Some(Measured {
+            held,
             number: pending.number,
             dropped: pending.dropped,
             patterns: &self.found,
