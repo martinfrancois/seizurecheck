@@ -829,3 +829,42 @@ fn three_second_half_pixel_diagonal_oscillation_remains_changing() {
 
     assert_eq!(found(&analysis).verdicts, ALL_FAIL);
 }
+
+#[test]
+fn eighth_pixel_oscillation_survives_changes_in_edge_steepness() {
+    // The stripe shoulders change steepness every 15 frames. Move the stripes
+    // at the same time, seven frames out of phase, or in the opposite phase.
+    for phase in [0, 7, 15] {
+        let grey = |frame: u32, x: u32, _: u32| {
+            if !(32..228).contains(&x) {
+                return 128;
+            }
+            let shoulder = if frame % 30 < 15 { 64 } else { 85 };
+            let profile = |offset| match offset % 20 {
+                0 | 9 => 255 - shoulder,
+                10 | 19 => shoulder,
+                1..=8 => 255,
+                _ => 0,
+            };
+            let offset = x - 32;
+            let here = profile(offset);
+            if ((frame + phase) / 15).is_multiple_of(2) {
+                here
+            } else {
+                (7 * here + profile(offset + 1)) / 8
+            }
+        };
+        let analysis = drawn_analysis(640, 360, 60, grey, &WITH_A_PATTERN_RULE);
+        for result in &analysis.results {
+            let pattern = result.pattern.as_ref().expect("a pattern rule");
+            assert!(
+                pattern
+                    .failures
+                    .iter()
+                    .any(|failure| failure.kind == PatternKind::Changing),
+                "{:?} missed the changing pattern at phase {phase}",
+                result.rule_set.id
+            );
+        }
+    }
+}
