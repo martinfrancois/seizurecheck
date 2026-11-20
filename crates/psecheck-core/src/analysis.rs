@@ -21,6 +21,7 @@
 
 use core::fmt;
 use core::num::NonZeroUsize;
+mod red_cohorts;
 
 use crate::bands::Bands;
 use crate::colour::{Primaries, Transfer};
@@ -188,6 +189,8 @@ pub struct Failure {
     pub balanced_transitions: Option<BalancedTransitions>,
     /// What the lenient readings the rule set evaluates do to the failure.
     pub lenient: LenientOutcome,
+    /// At least one reported frame has a synchronized red-flash witness.
+    pub synchronized_red: bool,
 }
 
 /// What the lenient readings a rule set evaluates do to one failure. A
@@ -246,6 +249,23 @@ impl LenientOutcome {
 }
 
 impl Failure {
+    fn with_synchronized_area(mut self, sampled: Option<Self>) -> Self {
+        self.synchronized_red = true;
+        if let Some(other) = sampled {
+            let measure = |failure: Self| OverTheLimit {
+                area_pixels: failure.area_pixels,
+                bounds: failure.bounds,
+                window: failure.window,
+            };
+            let both = measure(self).combine(measure(other));
+            self.area_pixels = both.area_pixels;
+            self.bounds = both.bounds;
+            self.window = both.window;
+            self.lenient = self.lenient.and(other.lenient);
+        }
+        self
+    }
+
     /// The kind of finding the failure is.
     #[must_use]
     pub fn findings(&self) -> Findings {
@@ -272,6 +292,7 @@ impl Failure {
     /// Makes the span one frame longer, by what `newest` holds for that
     /// frame.
     fn extend_by(&mut self, newest: Self) {
+        self.synchronized_red |= newest.synchronized_red;
         self.lenient = self.lenient.and(newest.lenient);
         self.end = newest.end;
         self.limit = newest.limit;
@@ -491,6 +512,36 @@ impl RuleSetResult {
                 Lenient::NeedsASecondStage(_)
             )
         })
+    }
+
+    /// The readings evaluated on the evidence for this failure. Synchronized
+    /// red has its own entry for the unevaluated leading-edge allowance.
+    pub fn evaluated_for_flash(&self, failure: &Failure) -> impl Iterator<Item = &Interpretation> {
+        let synchronized = failure.synchronized_red;
+        self.evaluated_for(failure.findings())
+            .filter(move |reading| {
+                !synchronized
+                    || !matches!(
+                        self.rule_set.lenient_of(reading),
+                        Lenient::Evaluated(LenientReading::LeadingEdgesFramesApart { .. })
+                    )
+            })
+    }
+
+    /// The readings requiring an additional analysis for this failure.
+    pub fn not_evaluated_for_flash(
+        &self,
+        failure: &Failure,
+    ) -> impl Iterator<Item = &Interpretation> {
+        let synchronized = failure.synchronized_red;
+        self.not_evaluated_for(failure.findings())
+            .filter(move |reading| {
+                if synchronized {
+                    reading.id != "flash-area-is-counted-per-pixel"
+                } else {
+                    reading.id != crate::rule_set::SYNCHRONIZED_RED_PACING.id
+                }
+            })
     }
 
     /// The interpretations the verdict relied on that can decide a finding
@@ -725,6 +776,7 @@ struct DetectionStage {
 /// The red transitions of the newest frame for one chromaticity distance.
 #[derive(Debug)]
 struct RedDetectionStage {
+    single_channel: Option<Vec<red::ChannelLeg>>,
     /// The index of the photometry stage it reads.
     photometry: usize,
     distance: ChromaticityDistance,
@@ -1153,6 +1205,7 @@ impl Found {
         lenient: LenientOutcome,
     ) -> Failure {
         Failure {
+            synchronized_red: false,
             kind: self.kind,
             clause: self.clause,
             limit: self.limit,
@@ -1288,6 +1341,8 @@ struct KindState {
     counting: usize,
     spans: Spans,
     counts: Counts,
+    /// Index of the independent synchronized red reading, when selected.
+    cohort: Option<usize>,
 }
 
 impl KindState {
@@ -1296,6 +1351,7 @@ impl KindState {
             kind,
             clause,
             counting,
+            cohort: None,
             spans: Spans::default(),
             counts: Counts::default(),
         }
@@ -1797,11 +1853,27 @@ struct DecidingLevel {
 }
 
 /// A flash area that breaks a rule set's limits at one frame.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
 struct OverTheLimit {
     area_pixels: u64,
     bounds: Bounds,
     window: Option<Bounds>,
+}
+
+impl OverTheLimit {
+    /// The largest area at one frame, with ties in window row order.
+    fn combine(self, other: Self) -> Self {
+        let position = |area: Self| area.window.map(|w| (w.top, w.left));
+        let mut best = if other.area_pixels > self.area_pixels
+            || (other.area_pixels == self.area_pixels && position(other) < position(self))
+        {
+            other
+        } else {
+            self
+        };
+        best.bounds = self.bounds.union(other.bounds);
+        best
+    }
 }
 
 impl RuleState {
@@ -2074,6 +2146,7 @@ pub struct Analyzer {
     photometries: Vec<PhotometryStage>,
     detections: Vec<DetectionStage>,
     red_detections: Vec<RedDetectionStage>,
+    red_cohorts: Vec<red_cohorts::Cohorts>,
     countings: Vec<CountingStage>,
     rules: Vec<RuleState>,
     /// The bands that conversion, photometry, detection and counting split
@@ -2109,6 +2182,7 @@ struct Lengths {
     rules: usize,
     detections: usize,
     red_detections: usize,
+    red_cohorts: usize,
     countings: usize,
     patterns: usize,
 }
@@ -2182,6 +2256,7 @@ impl Analyzer {
             photometries: Vec::new(),
             detections: Vec::new(),
             red_detections: Vec::new(),
+            red_cohorts: Vec::new(),
             countings: Vec::new(),
             rules: Vec::new(),
             bands: Bands::new(frame.width),
@@ -2270,11 +2345,15 @@ impl Analyzer {
         // is.
         self.detections[detection].measures_origins |=
             rule_set.relaxed_tier.is_some() || rule_set.scene_change.is_some();
-        let red_detection =
-            self.red_detection_stage(photometry, red_rule.chromaticity_distance, rule.lookback);
+        let red_detection = self.red_detection_stage(
+            photometry,
+            red_rule.chromaticity_distance,
+            rule.lookback,
+            false,
+        );
         let admission = AdmissionRule::of(rule, self.viewing_condition, &self.format);
         // Red flashes have no tier and no warning for extended flashing.
-        let kinds = [
+        let mut kinds = [
             (
                 FlashKind::Luminance,
                 rule.clause,
@@ -2299,6 +2378,16 @@ impl Analyzer {
             );
             KindState::new(kind, clause, counting)
         });
+        if red_rule.single_channel_extrema
+            && let AdmissionRule::FinePattern(filter) = admission
+        {
+            let window = window_of(rule.area.region, self.viewing_condition, &self.format)
+                .unwrap_or(Window {
+                    width: self.format.width,
+                    height: self.format.height,
+                });
+            kinds[1].cohort = Some(self.red_cohort(photometry, rule_set, filter, window));
+        }
         let evaluated: Vec<LenientReading> =
             rule_set.evaluated().map(|(_, reading)| reading).collect();
         let pattern = rule_set.pattern.map(|pattern| {
@@ -2362,6 +2451,7 @@ impl Analyzer {
             rules: self.rules.len(),
             detections: self.detections.len(),
             red_detections: self.red_detections.len(),
+            red_cohorts: self.red_cohorts.len(),
             countings: self.countings.len(),
             patterns: self.patterns.len(),
         }
@@ -2384,6 +2474,7 @@ impl Analyzer {
         self.rules.truncate(before.rules);
         self.detections.truncate(before.detections);
         self.red_detections.truncate(before.red_detections);
+        self.red_cohorts.truncate(before.red_cohorts);
         self.countings.truncate(before.countings);
         self.patterns.truncate(before.patterns);
         self.before_sdr_numbers = None;
@@ -2487,16 +2578,19 @@ impl Analyzer {
         photometry: usize,
         distance: ChromaticityDistance,
         lookback: Interval,
+        single_channel: bool,
     ) -> usize {
         if let Some(index) = self.red_detections.iter().position(|stage| {
             stage.photometry == photometry
                 && stage.distance == distance
                 && stage.lookback == lookback
+                && stage.single_channel.is_some() == single_channel
         }) {
             return index;
         }
         self.red_detections.push(RedDetectionStage {
             photometry,
+            single_channel: single_channel.then(Vec::new),
             distance,
             lookback,
             transitions: Vec::new(),
@@ -2504,6 +2598,35 @@ impl Analyzer {
             against_black: false,
         });
         self.red_detections.len() - 1
+    }
+
+    fn red_cohort(
+        &mut self,
+        photometry: usize,
+        rule_set: &RuleSet,
+        filter: FinePatternFilter,
+        window: Window,
+    ) -> usize {
+        let rule = &rule_set.luminance_flash;
+        let detection = self.red_detection_stage(
+            photometry,
+            rule_set.red_flash.chromaticity_distance,
+            rule.lookback,
+            true,
+        );
+        let settings = red_cohorts::Settings {
+            detection,
+            filter,
+            limit: rule.area,
+            window,
+            cap: runs_over(rule.transition_limit()),
+            merge_interval: rule.merge_interval,
+        };
+        if let Some(index) = self.red_cohorts.iter().position(|c| c.settings == settings) {
+            return index;
+        }
+        self.red_cohorts.push(red_cohorts::Cohorts::new(settings));
+        self.red_cohorts.len() - 1
     }
 
     /// The index of the counting stage that counts the transitions of
@@ -2642,7 +2765,8 @@ impl Analyzer {
             detection: self.detections.len(),
             counting: counting(|detection| matches!(detection, Detection::Luminance(_))),
             red_detection: self.red_detections.len(),
-            red_counting: counting(|detection| matches!(detection, Detection::Red(_))),
+            red_counting: counting(|detection| matches!(detection, Detection::Red(_)))
+                + self.red_cohorts.len(),
         }
     }
 
@@ -2779,7 +2903,7 @@ impl Analyzer {
         let keep_from = self.oldest_frame_reached();
         self.measure(frame, number, keep_from);
         self.drop_the_sdr_numbers_once_exceeded();
-        self.detect_transitions();
+        self.detect_transitions(number);
         let at = FrameTime {
             frame: position,
             timestamp: frame.timestamp(),
@@ -2832,7 +2956,7 @@ impl Analyzer {
     }
 
     /// Finds the luminance and the red transitions of the newest frame.
-    fn detect_transitions(&mut self) {
+    fn detect_transitions(&mut self, number: FrameNumber) {
         for stage in &mut self.detections {
             let from = oldest_frame_compared(&self.clock, stage.lookback);
             let luminance = &self.photometries[stage.photometry].luminance;
@@ -2880,6 +3004,10 @@ impl Analyzer {
             };
             stage.any_transition = any_of_band.contains(&true);
         }
+        self.detect_red_transitions(number);
+    }
+
+    fn detect_red_transitions(&mut self, number: FrameNumber) {
         for stage in &mut self.red_detections {
             let from = oldest_frame_compared(&self.clock, stage.lookback);
             let photometry = &self.photometries[stage.photometry];
@@ -2898,6 +3026,31 @@ impl Analyzer {
             };
             let (photometer, distance) = (&photometry.photometer, stage.distance);
             stage.transitions.resize(now.saturated_red.len(), None);
+            if let Some(legs) = &mut stage.single_channel {
+                stage.any_transition = false;
+                stage.transitions.fill(None);
+                if let Some(before) = earlier.first() {
+                    legs.resize(now.code_values.len(), red::ChannelLeg::default());
+                    let found = self.bands.map_two(
+                        legs,
+                        &mut stage.transitions,
+                        |first, legs, transitions| {
+                            let pixels = legs.len();
+                            red::detect_single_channel(
+                                number,
+                                legs,
+                                before.band(first, pixels),
+                                now.band(first, pixels),
+                                photometer,
+                                distance,
+                                transitions,
+                            )
+                        },
+                    );
+                    stage.any_transition = found.contains(&true);
+                }
+                continue;
+            }
             let detected = self
                 .bands
                 .map(&mut stage.transitions, |first, transitions| {
@@ -2989,6 +3142,23 @@ impl Analyzer {
     fn admit_transitions(&mut self, number: FrameNumber, at: FrameTime) {
         self.part_from_stand_ins(number);
         let window_from = self.clock.oldest_within(COUNTING_WINDOW, Edge::Outside);
+        for cohort in &mut self.red_cohorts {
+            cohort.advance(
+                &self.red_detections[cohort.settings.detection],
+                number,
+                Arrival {
+                    at,
+                    window_from,
+                    merge_from: cohort
+                        .settings
+                        .merge_interval
+                        .map(|interval| self.clock.oldest_within(interval, Edge::Inside)),
+                },
+                self.frame,
+                &mut self.scratch,
+                &self.bands,
+            );
+        }
         for stage in &mut self.countings {
             if stage.stand_in.is_some() {
                 continue;
@@ -3154,6 +3324,12 @@ impl Analyzer {
                                 high = middle - 1;
                             }
                         }
+                        let cohort = state.cohort.map(|index| &self.red_cohorts[index]);
+                        if gate.reports(arrival.at)
+                            && let Some(cohort) = cohort
+                        {
+                            low = low.max(cohort.count);
+                        }
                         rule.kinds[kind]
                             .counts
                             .track(count_kind, arrival.at.timestamp, low, cap);
@@ -3211,6 +3387,20 @@ impl Analyzer {
                             );
                             found.failure(arrival.at, over, region_pixels, balanced, lenient)
                         });
+                        let failure = if let Some(area) = cohort.and_then(|cohort| cohort.area) {
+                            let simultaneous = found.failure(
+                                arrival.at,
+                                area,
+                                region_pixels,
+                                None,
+                                LenientOutcome::of_frame(&rule.evaluated, |readings| {
+                                    !readings.contains(LenientReading::NoRedRule)
+                                }),
+                            );
+                            Some(simultaneous.with_synchronized_area(failure))
+                        } else {
+                            failure
+                        };
                         let mut failure = gate.pass(failure);
                         // Focus belongs to the first reported frame, which the still shows.
                         // Why: docs/adr/0253-trace-focus-shows-the-first-reported-failing-frame.md.
@@ -3232,7 +3422,8 @@ impl Analyzer {
                             );
                             failure.focus = Some(set.densest_window(window.width, window.height).1);
                         }
-                        rule.kinds[kind].spans.track(failure);
+                        let state = &mut rule.kinds[kind];
+                        state.spans.track(failure);
                     }
                 }
             }
@@ -3374,7 +3565,12 @@ impl Analyzer {
                 let mut seen = Seen {
                     transfer,
                     numbers: rule.numbers,
-                    merged: stages().any(|stage| stage.counter.has_merged()),
+                    merged: stages().any(|stage| stage.counter.has_merged())
+                        || rule
+                            .kinds
+                            .iter()
+                            .filter_map(|kind| kind.cohort)
+                            .any(|index| self.red_cohorts[index].merged),
                     red_against_black: red_detections[rule.red_detection].against_black,
                     viewing_condition,
                     bounded_stripe_turn: rule
@@ -3415,7 +3611,17 @@ impl Analyzer {
                 seen.many_transitions_balanced = failures
                     .iter()
                     .any(|failure| failure.interpretations().next().is_some());
-                let interpretations = listed_interpretations(&rule.rule_set, &seen);
+                let mut interpretations = listed_interpretations(&rule.rule_set, &seen);
+                if failures.iter().any(|failure| failure.synchronized_red)
+                    && interpretations.iter().any(|reading| {
+                        matches!(
+                            rule.rule_set.lenient_of(reading),
+                            Lenient::Evaluated(LenientReading::LeadingEdgesFramesApart { .. })
+                        )
+                    })
+                {
+                    interpretations.push(crate::rule_set::SYNCHRONIZED_RED_PACING);
+                }
                 RuleSetResult {
                     rule_set: rule.rule_set,
                     verdict: verdict(&failures, pattern.as_ref()),

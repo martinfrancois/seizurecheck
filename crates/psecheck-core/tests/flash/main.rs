@@ -27,6 +27,7 @@ mod moving_flashes;
 mod nhk_jba;
 mod pacing;
 mod red;
+mod red_cohorts;
 mod red_video;
 mod red_windows;
 mod result_digest;

@@ -569,3 +569,17 @@ fn a_failure_under_both_readings_lists_the_readings_not_evaluated() {
         ]
     );
 }
+
+#[test]
+fn adding_synchronized_red_keeps_ofcom_pacing_on_luminance_flashes() {
+    let mut rule = psecheck_core::rule_set::WCAG_2_3_1;
+    rule.interpretations = OFCOM_ANNEX_1.interpretations;
+    let result = result_of(&flashes((30, 1), 9), &rule);
+    assert_eq!(
+        outcomes(&result),
+        (
+            vec![(FlashKind::Luminance, vec!["nine-frames-are-360-ms"], true)],
+            Pass
+        )
+    );
+}

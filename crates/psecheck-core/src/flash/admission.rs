@@ -49,6 +49,55 @@ pub(crate) struct FinePatternFilter {
 }
 
 impl FinePatternFilter {
+    /// Marks the events supported by a solid block of their own direction.
+    /// These pixels survive the fine-pattern exception even if a different
+    /// colour trajectory in the surrounding picture supplied opposite events.
+    pub(crate) fn coarse_events(
+        self,
+        transitions: &[Option<Direction>],
+        frame: FrameSize,
+        scratch: &mut Scratch,
+        admitted: &mut Vec<Option<Direction>>,
+        bands: &Bands,
+    ) -> bool {
+        admitted.clear();
+        admitted.resize(transitions.len(), None);
+        let side = usize::try_from(self.block).unwrap_or(usize::MAX);
+        if side > frame.width || side > frame.height {
+            return false;
+        }
+        if side <= 1 {
+            admitted.copy_from_slice(transitions);
+            return transitions.iter().any(Option::is_some);
+        }
+        let mut any = false;
+        for direction in DIRECTIONS {
+            if !transitions.contains(&Some(direction)) {
+                continue;
+            }
+            scratch.set.fill(frame.width, frame.height, bands, |i| {
+                transitions[i] == Some(direction)
+            });
+            if scratch
+                .cover
+                .mark(&scratch.set, self.block, self.block, bands, |n| {
+                    u64::from(n) == u64::from(self.block).pow(2)
+                })
+            {
+                any = true;
+                bands.map(admitted, |first, pixels| {
+                    for (i, kept) in pixels.iter_mut().enumerate() {
+                        let i = first + i;
+                        if scratch.cover.covers(i % frame.width, i / frame.width) {
+                            *kept = Some(direction);
+                        }
+                    }
+                });
+            }
+        }
+        any
+    }
+
     /// Copies the transitions of one frame to `admitted` without those of a
     /// fine, balanced pattern, and returns whether it dropped any. The
     /// integral images it tests with are counted, and its pixels tested, on

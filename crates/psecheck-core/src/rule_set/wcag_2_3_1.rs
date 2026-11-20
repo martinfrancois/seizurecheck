@@ -100,7 +100,7 @@ pub const WCAG_2_3_1: RuleSet = RuleSet {
     standard: "WCAG 2.0, 2.1 and 2.2, Success Criterion 2.3.1",
     edition: "text of WCAG 2.2, measured with the current red definition",
     provisional: false,
-    analysis_version: 13,
+    analysis_version: 14,
     // The Understanding page for 2.3.1 sends content outside sRGB to the
     // limits of ITU-R BT.1702, whose Annex 2 Table 1 uses BT.1886.
     sdr_video_display: SdrVideoDisplay::Bt1886,
@@ -132,6 +132,8 @@ pub const WCAG_2_3_1: RuleSet = RuleSet {
         area: AREA_LIMIT,
     },
     red_flash: RedFlashRule {
+        // Slow red oscillations escape the sampled test. See docs/adr/0280-count-synchronized-single-channel-red-excursions.md.
+        single_channel_extrema: true,
         clause: "general flash and red flash thresholds",
         chromaticity_distance: RED_CHROMATICITY_DISTANCE,
         distance_evidence: RED_DISTANCE_HAS_THIN_EVIDENCE,

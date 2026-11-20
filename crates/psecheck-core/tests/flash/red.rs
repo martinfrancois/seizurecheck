@@ -612,3 +612,137 @@ fn failures_of_both_kinds_come_in_the_order_they_began() {
         [(Luminance, 8), (Red, 48), (Luminance, 88), (Red, 88)]
     );
 }
+
+fn assert_only_red(video: &Video) {
+    let mut kinds = kinds_under(&video.definition(), &WCAG_2_3_1);
+    kinds.dedup();
+    assert_eq!(kinds, [Red]);
+}
+
+#[test]
+fn wcag_counts_a_slow_single_channel_red_oscillation() {
+    // Only blue changes. Red and magenta are 0.2419 apart in u'v', and their
+    // relative luminances differ by 0.0722. Each monotone leg takes 133 ms.
+    let blue = [
+        0, 49, 71, 88, 103, 117, 129, 141, 153, 165, 177, 189, 201, 214, 227, 241, 255,
+    ];
+    let cycle: Vec<_> = blue
+        .iter()
+        .chain(blue[1..16].iter().rev())
+        .map(|&b| [255, 0, b])
+        .collect();
+    let video = Video::full_frame((120, 1), repeated(&cycle, 8));
+    assert_only_red(&video);
+}
+
+#[test]
+fn a_single_channel_red_excursion_must_cross_the_distance_limit_and_repeat() {
+    let ramp = |peak: u16| (0..=16).map(move |n| [255, 0, n * peak / 16]);
+    let triangle = |peak| {
+        let leg: Vec<_> = ramp(peak).collect();
+        let cycle: Vec<_> = leg.iter().chain(leg[1..16].iter().rev()).copied().collect();
+        Video::full_frame((120, 1), repeated(&cycle, 8))
+    };
+    // The adjacent blue codes give distances of 0.199127 and 0.200298 from red.
+    assert_eq!(
+        kinds_under(&triangle(216).definition(), &WCAG_2_3_1),
+        Vec::<FlashKind>::new()
+    );
+    assert_only_red(&triangle(217));
+    let fade = Video::full_frame((120, 1), ramp(255).collect());
+    assert_eq!(
+        kinds_under(&fade.definition(), &WCAG_2_3_1),
+        Vec::<FlashKind>::new()
+    );
+}
+
+#[test]
+fn wcag_counts_the_two_red_readings_independently() {
+    // Four slow legs followed by two qualifying changes at frames 65 and 66.
+    // Comparing frame 67 with frame 64 across both intervening turns adds a
+    // seventh event only if events from the two readings share a counter.
+    let leg = [
+        120, 85, 68, 56, 48, 42, 36, 31, 27, 23, 20, 16, 13, 9, 6, 3, 0,
+    ];
+    let mut reds = vec![leg[0]];
+    for _ in 0..2 {
+        reds.extend(&leg[1..]);
+        reds.extend(leg[..16].iter().rev());
+    }
+    reds.extend([0, 53, 13]);
+    let video = Video::full_frame((120, 1), reds.iter().map(|&r| [r, 13, 0]).collect());
+    assert_eq!(
+        kinds_under(&video.definition(), &WCAG_2_3_1),
+        Vec::<FlashKind>::new()
+    );
+}
+
+#[test]
+fn a_slow_red_excursion_does_not_hide_a_later_seven_change_burst() {
+    let blue = [
+        0, 49, 71, 88, 103, 117, 129, 141, 153, 165, 177, 189, 201, 214, 227, 241, 255,
+    ];
+    let mut colours: Vec<_> = blue.iter().map(|&b| [255, 0, b]).collect();
+    // Both green and blue change on the way back to red.
+    for i in 1..32 {
+        colours.push([255, i % 2 + 1, (255 * (32 - i) + 16) / 32]);
+    }
+    colours.resize(130, [255, 0, 0]);
+    colours.extend([255, 0, 255, 0, 255, 0, 255].map(|b| [255, 0, b]));
+    let video = Video::full_frame((120, 1), colours);
+    assert_eq!(kinds_under(&video.definition(), &WCAG_2_3_1), vec![Red]);
+}
+
+#[test]
+fn a_paused_red_excursion_does_not_count_twice() {
+    let blue = [
+        0, 49, 71, 88, 103, 117, 129, 141, 153, 165, 177, 189, 201, 214, 227, 241,
+    ];
+    let mut colours: Vec<_> = blue.iter().map(|&b| [255, 0, b]).collect();
+    colours.extend(std::iter::repeat_n([255, 0, 241], 160));
+    colours.extend([255, 0, 255, 0, 255, 0, 255].map(|b| [255, 0, b]));
+    let video = Video::full_frame((120, 1), colours);
+    assert_eq!(
+        kinds_under(&video.definition(), &WCAG_2_3_1),
+        Vec::<FlashKind>::new()
+    );
+}
+
+#[test]
+fn slow_red_excursions_need_the_same_pixels_on_each_date() {
+    // A 10-degree window holds 850 pixels. Each 12 by 12 patch is below a
+    // quarter. Together the patches exceed it in either relative phase.
+    let ramp = [0, 61, 88, 110, 129, 147, 165, 183, 201, 220];
+    for (offset, opposed, expected) in [
+        (0, false, vec![Red]),
+        (0, true, vec![Red]),
+        (63, false, vec![]),
+    ] {
+        let layers = [0, 1].map(|patch| {
+            let left = 74 + patch * 12;
+            let region = crate::support::mask(192, 108, |x, y| {
+                (left..left + 12).contains(&x) && (45..57).contains(&y)
+            });
+            let colours = (0_usize..128)
+                .map(|frame| {
+                    let delay = if patch == 1 { offset } else { 0 };
+                    let time = frame.saturating_sub(delay).min(63);
+                    let phase = 9 - (time % 18).abs_diff(9);
+                    let blue = ramp[if patch == 1 && opposed {
+                        9 - phase
+                    } else {
+                        phase
+                    }];
+                    [255, 0, blue]
+                })
+                .collect();
+            (region, colours)
+        });
+        let definition = crate::support::layered((120, 1), layers.into());
+        assert_eq!(
+            kinds_under(&definition, &WCAG_2_3_1),
+            expected,
+            "delay {offset}, opposed {opposed}"
+        );
+    }
+}

@@ -370,10 +370,10 @@ fn the_rule_set_shares_photometry_and_the_red_stages_with_itu_r() {
     // So it adds one detection stage and one counting stage for luminance
     // transitions to those of the five other rule sets, and no stage for
     // red transitions.
-    assert_eq!(stage_counts(&WITHOUT_A_TIER, &srgb), [1, 3, 3, 2, 3]);
-    assert_eq!(stage_counts(&RULE_SETS, &srgb), [1, 4, 4, 2, 3]);
-    assert_eq!(stage_counts(&WITHOUT_A_TIER, &video), [2, 4, 4, 3, 4]);
-    assert_eq!(stage_counts(&RULE_SETS, &video), [2, 5, 5, 3, 4]);
+    assert_eq!(stage_counts(&WITHOUT_A_TIER, &srgb), [1, 3, 3, 3, 4]);
+    assert_eq!(stage_counts(&RULE_SETS, &srgb), [1, 4, 4, 3, 4]);
+    assert_eq!(stage_counts(&WITHOUT_A_TIER, &video), [2, 4, 4, 4, 5]);
+    assert_eq!(stage_counts(&RULE_SETS, &video), [2, 5, 5, 4, 5]);
 }
 
 /// The error of setting up an analysis of sRGB content against `rule_set`.

@@ -26,10 +26,10 @@ use crate::photometry::{
     ExactChromaticity, LUMINANCE_UNITS_PER_CD_M2, SdrVideoDisplay, SquaredDistance, wide_product,
 };
 
-pub(crate) use interpretation::MOTION_COUNTS_AS_FLASHING;
 pub use interpretation::{
     EvidenceNote, Findings, Interpretation, Lenient, LenientReading, Readings, ReliedOn, Stage,
 };
+pub(crate) use interpretation::{MOTION_COUNTS_AS_FLASHING, SYNCHRONIZED_RED_PACING};
 pub use iso_9241_391::ISO_9241_391;
 pub use itu_r_bt1702::ITU_R_BT1702_3;
 pub use nhk_jba::NHK_JBA_2020;
@@ -723,6 +723,10 @@ impl SceneChangeRule {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct RedFlashRule {
+    /// Whether fine-pattern admission also tests synchronized coarse areas for
+    /// monotone changes of one RGB channel across the full leg, independently
+    /// of the transition lookback.
+    pub single_channel_extrema: bool,
     /// The clause a failure of this rule breaks.
     pub clause: &'static str,
     /// How far the other colour must be from the saturated red.
@@ -884,8 +888,7 @@ impl RuleSet {
 
     /// The class of the lenient reading of `interpretation` under this rule
     /// set, see `docs/adr/0165-a-failure-says-which-interpretations-it-rests-on.md`.
-    /// It is the interpretation's own, but for leaving the pattern rule out:
-    /// a rule set whose text states the pattern limits has no such reading.
+    /// ADR 0280 covers mixing the WCAG red reading with another standard's pacing allowance.
     #[must_use]
     pub fn lenient_of(&self, interpretation: &Interpretation) -> Lenient {
         match interpretation.lenient {

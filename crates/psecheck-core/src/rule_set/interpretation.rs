@@ -374,9 +374,9 @@ pub(super) const QUALIFIED_LUMINANCE_EXTREMA: Interpretation = Interpretation {
 
 pub(super) const RED_TRANSITION_WITHIN_66_MS: Interpretation = Interpretation {
     id: "red-transition-within-66-ms",
-    summary: "WCAG red detection retains a borrowed 66 ms limit for reaching the chromaticity difference after the first frame showing a colour change. It requires exactly one saturated-red endpoint and assigns direction by entering or leaving saturated red. A duration-independent colour-path reading is not evaluated; a pass covers only the retained detector. WCAG luminance transitions have no duration cutoff.",
-    applied_reading: "a red colour change that reaches its critical difference within 66 ms of the first changed frame",
-    record: "docs/adr/0252-report-the-retained-wcag-red-trajectory-limits.md",
+    summary: "WCAG red detection uses a borrowed 66 ms limit for sampled comparisons. A second reading follows synchronized coarse areas through successive extrema of one linear-light RGB component. Both require exactly one saturated-red endpoint and use entering or leaving saturated red as direction. A general colour-path reading remains unevaluated.",
+    applied_reading: "independent counts from sampled colour changes and synchronized single-channel excursions",
+    record: "docs/adr/0280-count-synchronized-single-channel-red-excursions.md",
     applies_to: Findings::RED_FLASHES,
     ..TRANSITION_WITHIN_66_MS
 };
@@ -423,6 +423,16 @@ pub(super) const GUIDELINE_1_DECIDES_THE_BRIGHT_IMAGE_BOUNDARY: Interpretation =
     relied_on: ReliedOn::Always,
     lenient: Lenient::AppliedIsLenient,
     applies_to: Findings::LUMINANCE_FLASHES.union(Findings::PATTERNS),
+};
+
+pub(crate) const SYNCHRONIZED_RED_PACING: Interpretation = Interpretation {
+    id: "leading-edge-spacing-on-synchronized-red",
+    summary: "The configured leading-edge allowance is evaluated on sampled flashes. Applying it to the same pixels through a synchronized red sequence needs a separate count.",
+    applied_reading: "the synchronized red sequence exceeds the transition limit in one second",
+    record: "docs/adr/0280-count-synchronized-single-channel-red-excursions.md",
+    relied_on: ReliedOn::Always,
+    lenient: Lenient::NeedsASecondStage(Stage::Counting),
+    applies_to: Findings::RED_FLASHES,
 };
 
 pub(super) const FLASH_AREA_IS_COUNTED_PER_PIXEL: Interpretation = Interpretation {

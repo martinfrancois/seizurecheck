@@ -498,7 +498,7 @@ impl Mapping<'_> {
                 )));
             }
         };
-        let lenient = self.lenient(failure.lenient, failure.findings());
+        let lenient = self.flash_lenient(failure);
         Ok(report::Failure {
             focus: failure.focus.map(placed_window).transpose()?,
             kind,
@@ -744,12 +744,25 @@ impl Mapping<'_> {
         })
     }
 
+    fn flash_lenient(&self, failure: &Failure) -> LenientFields {
+        self.lenient(
+            failure.lenient,
+            self.result.evaluated_for_flash(failure),
+            self.result.not_evaluated_for_flash(failure),
+        )
+    }
+
     /// What the lenient readings do to a failure of `kind` with the outcome `outcome`, in the
     /// report's fields. The decoder's interpretations can decide every failure, and psecheck
     /// evaluates none of their lenient readings.
-    fn lenient(&self, outcome: LenientOutcome, kind: Findings) -> LenientFields {
+    fn lenient<'r>(
+        &self,
+        outcome: LenientOutcome,
+        evaluated: impl Iterator<Item = &'r psecheck_core::rule_set::Interpretation>,
+        unevaluated: impl Iterator<Item = &'r psecheck_core::rule_set::Interpretation>,
+    ) -> LenientFields {
         let rests_on = ids(self.result.rests_on(outcome));
-        let not_evaluated = ids(self.result.not_evaluated_for(kind))
+        let not_evaluated = ids(unevaluated)
             .into_iter()
             .chain(
                 self.decoder
@@ -764,7 +777,7 @@ impl Mapping<'_> {
             rests_on_interpretation: !rests_on.is_empty(),
             rests_on,
             removed_under_lenient_readings: outcome.removed_together,
-            lenient_readings_evaluated: ids(self.result.evaluated_for(kind)),
+            lenient_readings_evaluated: ids(evaluated),
             lenient_readings_not_evaluated: not_evaluated,
         }
     }
@@ -796,7 +809,11 @@ impl Mapping<'_> {
         let area =
             self.whole_frame_area(&area_limit, failure.area_pixels, failure.region_pixels)?;
         let even_pixels = self.pixels(failure.even_pixels, failure.area_pixels)?;
-        let lenient = self.lenient(failure.lenient, Findings::PATTERNS);
+        let lenient = self.lenient(
+            failure.lenient,
+            self.result.evaluated_for(Findings::PATTERNS),
+            self.result.not_evaluated_for(Findings::PATTERNS),
+        );
         Ok(report::Failure {
             focus: None,
             kind,
@@ -1189,6 +1206,11 @@ mod tests {
             "the interpretations the failure rests on and whether the lenient readings remove it",
         ),
         (
+            "Failure",
+            "synchronized_red",
+            "a common area excludes ambiguity about asynchronous flashes",
+        ),
+        (
             "LenientOutcome",
             "rests_on",
             "the interpretations the failure rests on alone",
@@ -1532,6 +1554,11 @@ mod tests {
         ),
         (
             "RedFlashRule",
+            "single_channel_extrema",
+            "left out: the WCAG interpretation identifies both red readings",
+        ),
+        (
+            "RedFlashRule",
             "clause",
             "left out: each failure names its clause",
         ),
@@ -1613,6 +1640,64 @@ mod tests {
     /// and WCAG inside a window.
     fn failing_analysis() -> Analysis {
         analysis_of_red_flashes(&offered_rule_sets())
+    }
+
+    #[test]
+    fn one_report_keeps_sampled_and_synchronized_red_pacing_distinct() {
+        use psecheck_core::rule_set::{OFCOM_ANNEX_1, WCAG_2_3_1};
+        let mut rule = WCAG_2_3_1;
+        rule.interpretations = OFCOM_ANNEX_1.interpretations;
+        let analysis = analysis_of(&[rule], 67, |frame, _| {
+            if frame < 16 && frame / 2 % 2 == 1 {
+                [254, 1, 220]
+            } else if frame >= 50 && (frame - 50) / 2 % 2 == 1 {
+                [255, 0, 220]
+            } else {
+                [255, 0, 0]
+            }
+        });
+        let results = entries(&analysis, clock(), &[], None).unwrap();
+        let [sampled, synchronized] = results[0].result.failures.as_slice() else {
+            panic!("expected the two separated bursts");
+        };
+        assert!(
+            sampled
+                .lenient_readings_evaluated
+                .iter()
+                .any(|id| id == "nine-frames-are-360-ms")
+        );
+        assert!(
+            synchronized
+                .lenient_readings_not_evaluated
+                .iter()
+                .any(|id| id == "leading-edge-spacing-on-synchronized-red")
+        );
+        assert!(
+            !synchronized
+                .lenient_readings_evaluated
+                .iter()
+                .any(|id| id == "nine-frames-are-360-ms")
+        );
+        let input = report::InputFile {
+            name: "pacing.mkv".to_owned(),
+            size_bytes: 0,
+            sha3_256: report::Sha3Digest([0; 32]),
+        };
+        report::Report::new(
+            "test",
+            input,
+            super::video(
+                &analysis.format,
+                None,
+                &psecheck_decode::Notes::default(),
+                clock(),
+            )
+            .unwrap(),
+            super::viewing_condition(analysis.viewing_condition).unwrap(),
+            Vec::new(),
+            results.into_iter().map(|entry| entry.result).collect(),
+        )
+        .unwrap();
     }
 
     #[test]

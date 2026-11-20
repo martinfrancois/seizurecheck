@@ -4,6 +4,7 @@
 //! The rule is decided in
 //! `docs/adr/0048-red-flashes-use-linear-light-and-count-apart-from-luminance.md`.
 
+use super::clock::FrameNumber;
 use super::detection::Direction;
 use crate::photometry::Photometer;
 use crate::rule_set::ChromaticityDistance;
@@ -128,4 +129,112 @@ pub(crate) fn detect(
         *transition_of_pixel = found.map(|found| found.direction);
     }
     detected
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum Channel {
+    Red,
+    Green,
+    Blue,
+}
+
+/// A monotone excursion in one linear-light component. The two fixed light
+/// values can be recovered from the other components of the current sample.
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct ChannelLeg {
+    origin: u16,
+    /// The last frame before movement away from the extreme.
+    pub(crate) origin_frame: FrameNumber,
+    /// The newest break in the sequence of qualifying legs on this axis.
+    pub(crate) continuous_from: FrameNumber,
+    channel: Option<Channel>,
+    origin_red: bool,
+    emitted: bool,
+}
+
+impl ChannelLeg {
+    fn advance(
+        &mut self,
+        before: [u16; 3],
+        now: [u16; 3],
+        before_red: bool,
+        now_red: bool,
+        number: FrameNumber,
+        light: &[u32],
+    ) -> Option<[u16; 3]> {
+        let measured = |code| light[usize::from(code).min(light.len() - 1)];
+        let changed = |i: usize| before[i] != now[i] && measured(before[i]) != measured(now[i]);
+        let channel = match (changed(0), changed(1), changed(2)) {
+            (false, false, false) => return None,
+            (true, false, false) => Channel::Red,
+            (false, true, false) => Channel::Green,
+            (false, false, true) => Channel::Blue,
+            _ => {
+                self.continuous_from = number;
+                self.channel = None;
+                return None;
+            }
+        };
+        let index = channel as usize;
+        let previous = before[index];
+        if self.channel != Some(channel)
+            || (now[index] > previous && self.origin > previous)
+            || (now[index] < previous && self.origin < previous)
+        {
+            if self.channel != Some(channel) || !self.emitted {
+                self.continuous_from = number;
+            }
+            self.origin_frame = number - 1;
+            self.channel = Some(channel);
+            self.origin = previous;
+            self.origin_red = before_red;
+            self.emitted = false;
+        }
+        if self.emitted || self.origin_red == now_red {
+            return None;
+        }
+        let mut origin = now;
+        origin[index] = self.origin;
+        Some(origin)
+    }
+}
+
+/// Adds red transitions whose endpoints lie on one observed monotone RGB leg.
+/// A change to a second channel ends the comparison at its previous sample.
+pub(crate) fn detect_single_channel(
+    number: FrameNumber,
+    legs: &mut [ChannelLeg],
+    before: RedPlanes<'_>,
+    now: RedPlanes<'_>,
+    photometer: &Photometer,
+    distance: ChromaticityDistance,
+    transitions: &mut [Option<Direction>],
+) -> bool {
+    let mut added = false;
+    for (i, (leg, transition)) in legs.iter_mut().zip(transitions).enumerate() {
+        let Some(origin) = leg.advance(
+            before.code_values[i],
+            now.code_values[i],
+            before.saturated_red[i],
+            now.saturated_red[i],
+            number,
+            photometer.table(),
+        ) else {
+            continue;
+        };
+        if let (Some(start), Some(end)) = (
+            photometer.chromaticity(origin),
+            photometer.chromaticity(now.code_values[i]),
+        ) && distance.separates(Some(start), Some(end))
+        {
+            *transition = Some(if now.saturated_red[i] {
+                Direction::Rising
+            } else {
+                Direction::Falling
+            });
+            leg.emitted = true;
+            added = true;
+        }
+    }
+    added
 }

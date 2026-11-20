@@ -179,6 +179,7 @@ pub const NHK_JBA_2020: RuleSet = RuleSet {
         area: AREA_LIMIT,
     },
     red_flash: RedFlashRule {
+        single_channel_extrema: false,
         clause: "rule 1 (1)",
         chromaticity_distance: RED_CHROMATICITY_DISTANCE,
         distance_evidence: RED_DISTANCE_HAS_THIN_EVIDENCE,

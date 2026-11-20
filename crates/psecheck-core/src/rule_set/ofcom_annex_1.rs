@@ -106,6 +106,7 @@ pub const OFCOM_ANNEX_1: RuleSet = RuleSet {
         area: AREA_LIMIT,
     },
     red_flash: RedFlashRule {
+        single_channel_extrema: false,
         clause: "Annex 1, paragraph 3",
         chromaticity_distance: RED_CHROMATICITY_DISTANCE,
         distance_evidence: RED_DISTANCE_HAS_THIN_EVIDENCE,

@@ -86,7 +86,8 @@ How flashes are measured, summed up in the [analysis model](architecture/analysi
 - [ADR 0235](adr/0235-wcag-luminance-transitions-follow-adjacent-extrema.md): WCAG luminance
   transitions follow qualifying extrema without a duration cutoff
 - [ADR 0252](adr/0252-report-the-retained-wcag-red-trajectory-limits.md): report the retained
-  WCAG red duration and endpoint restrictions while the colour trajectory decision remains open
+  WCAG red duration and endpoint restrictions while the colour trajectory decision remains open; narrowed by ADR 0280
+- [ADR 0280](adr/0280-count-synchronized-single-channel-red-excursions.md) counts synchronized single-channel red excursions
 - [ADR 0071](adr/0071-a-transition-is-dated-at-the-frames-in-which-the-pixel-changes.md): a
   transition is dated at the frames in which the pixel changes
 - [ADR 0044](adr/0044-count-runs-of-transitions-in-a-half-open-second.md): runs of transitions counted in a half-open second, superseded by ADR 0157

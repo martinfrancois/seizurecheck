@@ -308,7 +308,7 @@ Why this form, and what decided it:
 
 - A transition is found per pixel between a low and a high (WCAG 2.2 note on general flash and
   red flash thresholds; Harding FPA's published description).
-- The 66 ms limit applies to red transitions and to luminance outside WCAG (step 1a). Only the Trace proposal states a
+- The 66 ms limit applies to sampled red comparisons and to luminance outside WCAG (step 1a). Only the Trace proposal states a
   time limit: a change that takes more than 66 ms to reach the critical difference is not a
   transition. No other standard says how slow a change may be.
 - The 66 ms run from the first frame that shows the change. The proposal takes the number from
@@ -627,13 +627,17 @@ far(j, k), with du = u[k] - u[j] and dv = v[k] - v[j]:
   every rule set as a full-frame flash against black. A dark grey such as (1, 1, 1) does have
   the white point's chromaticity, so the rule has a step at black. That step belongs to the open
   point on very dark pixels.
-- Red transitions use the same earlier samples, the same runs, the same window and the same
+- Sampled red transitions use the same earlier samples, the same runs, the same window and the same
   area models as luminance transitions. The proposal words its qualifying duration for "a slow
   change in luminance or color", so a red change over two frames at 30 frames per second counts
   ([ADR 0194](../adr/0194-the-66-ms-of-a-transition-start-at-the-first-frame-that-shows-the-change.md)): under WCAG the fine pattern test drops red transitions like
   luminance transitions, and under the Trace proposal a red transition goes through the
   synchrony gate with the red transitions of its direction. The two kinds never add up to one
   area.
+- WCAG also counts coarse regions undergoing synchronous red excursions along one RGB axis.
+  The same pixels must qualify on successive dates in the counting second. A region in the
+  opposite phase can contribute concurrent area. The sampled and single-channel counts remain
+  independent. [ADR 0280](../adr/0280-count-synchronized-single-channel-red-excursions.md)
 - A red transition is dated at the frames in which the pixel's code values change, as a
   luminance transition is dated at the frames in which the luminance changes
   ([ADR 0071](../adr/0071-a-transition-is-dated-at-the-frames-in-which-the-pixel-changes.md)).

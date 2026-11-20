@@ -8,6 +8,8 @@ informed: [martinfrancois, Future maintainers]
 
 # Report the retained WCAG red trajectory limits
 
+Narrowed by [ADR 0280](0280-count-synchronized-single-channel-red-excursions.md), which adds a separate count for synchronized single-channel excursions.
+
 ## Context and Problem Statement
 
 [Issue 181](https://github.com/martinfrancois/psecheck/issues/181) remains open for red trajectories

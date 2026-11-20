@@ -1,0 +1,317 @@
+//! WCAG red excursions with common observed origins and crossing dates.
+//! Each area measurement expires with its own oldest leg. Changes elsewhere
+//! in the picture leave that measurement and its pixels' histories alone.
+//! See docs/adr/0280-count-synchronized-single-channel-red-excursions.md.
+
+use super::{
+    AreaLimit, Arrival, Bands, Bounds, Direction, FinePatternFilter, FrameNumber, FrameSize,
+    Interval, OverTheLimit, RedDetectionStage, Region, Scratch, Window,
+};
+use crate::flash::red::ChannelLeg;
+use std::collections::HashMap;
+use std::ops::Range;
+
+#[derive(Clone, Copy, Debug, Default, Eq, Ord, PartialEq, PartialOrd)]
+struct Event {
+    date: FrameNumber,
+    origin: FrameNumber,
+}
+
+#[derive(Clone, Copy, Debug)]
+struct Certificate {
+    count: usize,
+    origin: FrameNumber,
+    area: OverTheLimit,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(super) struct Settings {
+    pub(super) detection: usize,
+    pub(super) filter: FinePatternFilter,
+    pub(super) limit: AreaLimit,
+    pub(super) window: Window,
+    pub(super) cap: usize,
+    pub(super) merge_interval: Option<Interval>,
+}
+
+#[derive(Debug)]
+pub(super) struct Cohorts {
+    pub(super) settings: Settings,
+    admitted: Vec<Option<Direction>>,
+    // One slice per pixel, most recent event first. Allocated on the first
+    // coarse excursion. Zero dates mean the pixel has fewer than cap events.
+    history: Vec<Event>,
+    stretches: Vec<Range<usize>>,
+    selected: Vec<bool>,
+    live: Vec<Certificate>,
+    pub(super) merged: bool,
+    pub(super) count: u32,
+    pub(super) area: Option<OverTheLimit>,
+}
+
+impl Cohorts {
+    pub(super) fn new(settings: Settings) -> Self {
+        Self {
+            settings,
+            admitted: Vec::new(),
+            history: Vec::new(),
+            stretches: Vec::new(),
+            selected: Vec::new(),
+            live: Vec::new(),
+            merged: false,
+            count: 0,
+            area: None,
+        }
+    }
+
+    pub(super) fn advance(
+        &mut self,
+        stage: &RedDetectionStage,
+        number: FrameNumber,
+        arrival: Arrival,
+        frame: FrameSize,
+        scratch: &mut Scratch,
+        bands: &Bands,
+    ) {
+        let from = arrival.window_from;
+        self.live.retain(|record| record.origin >= from);
+        if stage.any_transition {
+            let coarse = self.settings.filter.coarse_events(
+                &stage.transitions,
+                frame,
+                scratch,
+                &mut self.admitted,
+                bands,
+            );
+            let pixels = || self.admitted.iter().filter(|event| event.is_some()).count();
+            if coarse && self.settings.exceeds(pixels()) {
+                self.record(
+                    stage
+                        .single_channel
+                        .as_ref()
+                        .expect("single-channel detector"),
+                    &stage.transitions,
+                    number,
+                    arrival,
+                );
+                self.measure_groups(from, frame, scratch, bands);
+            } else if !self.history.is_empty() {
+                // Even the whole picture has too few events to participate
+                // on this date. Affected pixels begin afresh next time.
+                for (history, event) in self
+                    .history
+                    .chunks_exact_mut(self.settings.cap)
+                    .zip(&stage.transitions)
+                {
+                    if event.is_some() {
+                        history.fill(Event::default());
+                    }
+                }
+            }
+        }
+        self.count = 0;
+        self.area = None;
+        for record in &self.live {
+            self.count = self
+                .count
+                .max(u32::try_from(record.count).expect("a rule count fits in u32"));
+            if record.count == self.settings.cap {
+                self.area = Some(
+                    self.area
+                        .map_or(record.area, |old| old.combine(record.area)),
+                );
+            }
+        }
+    }
+
+    fn record(
+        &mut self,
+        legs: &[ChannelLeg],
+        raw: &[Option<Direction>],
+        number: FrameNumber,
+        arrival: Arrival,
+    ) {
+        let from = arrival.window_from;
+        self.stretches.clear();
+        let cap = self.settings.cap;
+        self.history.resize(cap * legs.len(), Event::default());
+        for (i, leg) in legs.iter().enumerate() {
+            if raw[i].is_none() {
+                continue;
+            }
+            let history = &mut self.history[i * cap..][..cap];
+            if self.admitted[i].is_none() || leg.origin_frame < from {
+                history.fill(Event::default());
+                continue;
+            }
+            if history[0].date < leg.continuous_from.max(from) {
+                history.fill(Event::default());
+            } else if history.len() >= 2
+                && arrival
+                    .merge_from
+                    .is_some_and(|from| history[1].date >= from)
+            {
+                // A fast return refreshes the earlier run. Only the last
+                // opposing leg and this return certify a fresh alternating suffix.
+                self.merged = true;
+                history[1] = history[0];
+                history[2..].fill(Event::default());
+            } else {
+                history.copy_within(..cap - 1, 1);
+            }
+            history[0] = Event {
+                date: number,
+                origin: leg.origin_frame,
+            };
+            if let Some(stretch) = self.stretches.last_mut()
+                && stretch.end == i
+                && self.history[(i - 1) * cap..i * cap] == self.history[i * cap..(i + 1) * cap]
+            {
+                stretch.end += 1;
+            } else {
+                self.stretches.push(i..i + 1);
+            }
+        }
+        self.stretches.sort_unstable_by(|a, b| {
+            self.history[a.start * cap..][..cap].cmp(&self.history[b.start * cap..][..cap])
+        });
+    }
+
+    fn measure_groups(
+        &mut self,
+        from: FrameNumber,
+        frame: FrameSize,
+        scratch: &mut Scratch,
+        bands: &Bands,
+    ) {
+        let cap = self.settings.cap;
+        let mut measured = HashMap::new();
+        for count in 1..=cap {
+            let prefix = |range: &Range<usize>| &self.history[range.start * cap..][..count];
+            let mut offset = 0;
+            let mut qualified = false;
+            for spans in self.stretches.chunk_by(|a, b| prefix(a) == prefix(b)) {
+                let start = offset;
+                offset += spans.len();
+                let origin = prefix(&spans[0])[count - 1].origin;
+                if origin < from || !self.settings.exceeds(spans.iter().map(Range::len).sum()) {
+                    continue;
+                }
+                let area = *measured.entry((start, offset)).or_insert_with(|| {
+                    self.settings
+                        .measure(spans, frame, &mut self.selected, scratch, bands)
+                });
+                if let Some(area) = area {
+                    qualified = true;
+                    // Identical measurements have the same participation count
+                    // and window. Only their latest expiry can affect a report.
+                    if let Some(old) = self
+                        .live
+                        .iter_mut()
+                        .find(|old| old.count == count && old.area == area)
+                    {
+                        old.origin = old.origin.max(origin);
+                    } else {
+                        self.live.push(Certificate {
+                            count,
+                            origin,
+                            area,
+                        });
+                    }
+                }
+            }
+            // Each longer history is a subset of a group at this length.
+            if !qualified {
+                break;
+            }
+        }
+    }
+}
+
+impl Settings {
+    fn exceeds(self, pixels: usize) -> bool {
+        self.limit.is_exceeded(pixels as u64, self.window.pixels())
+    }
+
+    fn measure(
+        self,
+        spans: &[Range<usize>],
+        frame: FrameSize,
+        selected: &mut Vec<bool>,
+        scratch: &mut Scratch,
+        bands: &Bands,
+    ) -> Option<OverTheLimit> {
+        let exceeds = |pixels: u64| self.limit.is_exceeded(pixels, self.window.pixels());
+        let mut pixels = 0;
+        let mut bounds = None::<Bounds>;
+        for span in spans {
+            pixels += span.len() as u64;
+            let first = span.start;
+            let last = span.end - 1;
+            let top = first / frame.width;
+            let bottom = last / frame.width;
+            let (left, right) = if top == bottom {
+                (first % frame.width, last % frame.width + 1)
+            } else {
+                (0, frame.width)
+            };
+            let rectangle = Bounds {
+                left: u32::try_from(left).expect("a frame coordinate"),
+                right: u32::try_from(right).expect("a frame coordinate"),
+                top: u32::try_from(top).expect("a frame coordinate"),
+                bottom: u32::try_from(bottom + 1).expect("a frame coordinate"),
+            };
+            bounds = Some(bounds.map_or(rectangle, |old| old.union(rectangle)));
+        }
+        let bounds = bounds.expect("nonempty measured area");
+        if self.limit.region == Region::WholeFrame {
+            return Some(OverTheLimit {
+                area_pixels: pixels,
+                window: None,
+                bounds,
+            });
+        }
+        let width = self
+            .window
+            .width
+            .min(u32::try_from(frame.width).expect("a frame width"));
+        let height = self
+            .window
+            .height
+            .min(u32::try_from(frame.height).expect("a frame height"));
+        if bounds.right - bounds.left <= width && bounds.bottom - bounds.top <= height {
+            let left = bounds.right.saturating_sub(width);
+            let top = bounds.bottom.saturating_sub(height);
+            let window = Bounds {
+                left,
+                top,
+                right: left + width,
+                bottom: top + height,
+            };
+            return Some(OverTheLimit {
+                area_pixels: pixels,
+                window: Some(window),
+                bounds,
+            });
+        }
+        selected.resize(frame.width * frame.height, false);
+        for span in spans {
+            selected[span.clone()].fill(true);
+        }
+        scratch
+            .set
+            .fill(frame.width, frame.height, bands, |i| selected[i]);
+        let (pixels, place) = scratch
+            .set
+            .densest_window(self.window.width, self.window.height);
+        for span in spans {
+            selected[span.clone()].fill(false);
+        }
+        let area_pixels = u64::from(pixels);
+        exceeds(area_pixels).then_some(OverTheLimit {
+            area_pixels,
+            window: Some(place),
+            bounds,
+        })
+    }
+}
