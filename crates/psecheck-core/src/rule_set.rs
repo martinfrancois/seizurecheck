@@ -570,6 +570,8 @@ pub struct FlashRule {
     pub merge_interval: Option<Interval>,
     /// Which transitions reach the count.
     pub admission: Admission,
+    /// Whether successive small bursts bound the concurrent area in a viewing window.
+    pub bound_concurrent_area: bool,
     /// The largest flash area the rule allows.
     pub area: AreaLimit,
 }
@@ -611,6 +613,12 @@ impl FlashRule {
     #[must_use]
     pub const fn transition_limit(&self) -> u32 {
         self.flash_limit * TRANSITIONS_PER_FLASH
+    }
+
+    pub(crate) fn bounds_concurrent_area(&self) -> bool {
+        self.bound_concurrent_area
+            && matches!(self.area.region, Region::Window { .. })
+            && self.area_test() == AreaTest::FlashArea
     }
 
     /// What the area limit is applied to. Under a synchrony gate the limit
@@ -883,7 +891,21 @@ impl RuleSet {
         let pattern = self
             .pattern
             .map_or(&[][..], |pattern| pattern.interpretations);
-        self.interpretations.iter().chain(pattern)
+        let bounded = self.luminance_flash.bounds_concurrent_area();
+        self.interpretations
+            .iter()
+            .chain(pattern)
+            .map(move |reading| {
+                if reading.is_sampled_flash_area() {
+                    if bounded {
+                        &interpretation::WCAG_FLASH_AREA_IS_COUNTED_PER_PIXEL
+                    } else {
+                        &interpretation::FLASH_AREA_IS_COUNTED_PER_PIXEL
+                    }
+                } else {
+                    reading
+                }
+            })
     }
 
     /// The class of the lenient reading of `interpretation` under this rule

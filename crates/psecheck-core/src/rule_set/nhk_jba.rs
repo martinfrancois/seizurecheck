@@ -156,6 +156,7 @@ pub const NHK_JBA_2020: RuleSet = RuleSet {
     // docs/adr/0211-nhk-jba-holds-pq-and-hlg-content-up-to-200-cd-m2-to-the-sdr-numbers.md
     hdr_numbers_above_cd_m2: Some(SDR_PEAK_CD_M2),
     luminance_flash: FlashRule {
+        bound_concurrent_area: false,
         clause: "rule 1 (2)",
         critical_difference: CriticalDifference {
             least_change_cd_m2: share_of_the_sdr_peak(FLASH_CHANGE_PERCENT),

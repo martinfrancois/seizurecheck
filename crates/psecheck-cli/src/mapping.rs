@@ -1417,6 +1417,11 @@ mod tests {
             "admission",
             "whether the area limit applies to each transition",
         ),
+        (
+            "FlashRule",
+            "bound_concurrent_area",
+            "left out: the WCAG per-pixel area interpretation describes this bound",
+        ),
         ("FlashRule", "area", "the area limit"),
         (
             "RelaxedTier",

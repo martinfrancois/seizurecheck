@@ -348,13 +348,14 @@ exact rational numbers. This is an interpretation, recorded in ADR 0157.
 
 At every frame, the flash area SHALL be the pixels that each exceed the transition limit, counted
 on the whole frame with no border trimmed. Pixels need not flash in step to add up, and the
-transitions of different pixels never add up to one count. This is an interpretation, recorded in
-ADR 0045 and ADR 0036.
+transitions of different pixels never add up to one count. WCAG SHALL also apply its bound on
+successive small bursts. These interpretations are recorded in ADRs 0036, 0045 and 0282.
 
 #### Scenario: Two areas out of step
 
-- **WHEN** two areas that each cover less than a rule set's area limit flash out of step, each
-  pixel with seven runs within one second, and together they cover more than the limit
+- **WHEN** two areas that each cover less than a rule set's area limit flash on alternating frames during
+  overlapping bursts, each pixel with seven runs within one second, and together they cover more
+  than the limit
 - **THEN** the rule set fails
 
 #### Scenario: Different pixels do not share a count

@@ -29,6 +29,7 @@ use crate::conversion::rgb_row_into;
 use crate::flash::admission::{FinePatternFilter, FrameSize, Scratch, SynchronyGate};
 use crate::flash::balance::Boxes;
 use crate::flash::clock::{Clock, ClockError, Edge, FIRST_FRAME_NUMBER, FrameNumber};
+use crate::flash::concurrent::SmallBursts;
 use crate::flash::counting::{Counter, FlashArea, RunReadings};
 use crate::flash::detection::{Direction, Extrema, detect, detect_with_origins};
 use crate::flash::extended::{ExtendedFlashingState, Near};
@@ -537,7 +538,7 @@ impl RuleSetResult {
         self.not_evaluated_for(failure.findings())
             .filter(move |reading| {
                 if synchronized {
-                    reading.id != "flash-area-is-counted-per-pixel"
+                    !reading.is_sampled_flash_area()
                 } else {
                     reading.id != crate::rule_set::SYNCHRONIZED_RED_PACING.id
                 }
@@ -1827,6 +1828,8 @@ struct RuleState {
     /// The window its area limit is measured in, or `None` for the whole
     /// frame.
     window: Option<Window>,
+    /// An upper bound on concurrent flashing for rules that require it.
+    small_bursts: Option<[SmallBursts; 2]>,
     /// Luminance flashes, then red flashes: the order of two failures that
     /// begin at the same frame.
     kinds: [KindState; 2],
@@ -1992,6 +1995,7 @@ impl RuleState {
     )]
     fn measure(
         &self,
+        kind: FlashKind,
         area: FlashArea,
         runs: usize,
         counter: &Counter,
@@ -2003,6 +2007,16 @@ impl RuleState {
         // A red flash has the area limit of the luminance flash.
         let flash = &self.rule_set.luminance_flash;
         let bounds = area.bounds?;
+        if self
+            .small_bursts
+            .as_ref()
+            .is_some_and(|[luminance, red]| match kind {
+                FlashKind::Luminance => luminance.covers(arrival.window_from),
+                FlashKind::Red => red.covers(arrival.window_from),
+            })
+        {
+            return None;
+        }
         let whole_area = OverTheLimit {
             area_pixels: area.pixels,
             bounds,
@@ -2067,7 +2081,16 @@ impl RuleState {
         // A warning rests on no lenient reading.
         let area = counter.flash_area_as_applied(runs, arrival.window_from, bands);
         let near = self
-            .measure(area, runs, counter, arrival, frame, scratch, bands)
+            .measure(
+                FlashKind::Luminance,
+                area,
+                runs,
+                counter,
+                arrival,
+                frame,
+                scratch,
+                bands,
+            )
             .map(|over| Near {
                 area_pixels: over.area_pixels,
                 bounds: over.bounds,
@@ -2399,6 +2422,7 @@ impl Analyzer {
         let region = window.map_or(frame_pixels(self.frame), Window::pixels);
         self.rules.push(RuleState {
             rule_set: *rule_set,
+            small_bursts: SmallBursts::for_rule(rule, region),
             selection,
             photometric_model: model,
             numbers,
@@ -3137,6 +3161,73 @@ impl Analyzer {
         }
     }
 
+    /// Bound motion over the source pictures of all transitions that can
+    /// contribute to the sampled count. A qualified gradual excursion
+    /// between extrema has no fixed lookback.
+    fn bound_concurrent_area(&mut self, number: FrameNumber, window_from: FrameNumber) {
+        let Some(before) = self.code_values.since(number - 1).next() else {
+            return;
+        };
+        for rule in &mut self.rules {
+            let Some(bursts) = &mut rule.small_bursts else {
+                continue;
+            };
+            let detection = &self.detections[rule.detection];
+            let changed = bursts[0].picture_changes(
+                &self.bands,
+                before,
+                self.code_values.now(),
+                self.photometries[detection.photometry].photometer.table(),
+            );
+            for (kind, bursts) in rule.kinds.iter().zip(bursts) {
+                let stage = &self.countings[kind.counting];
+                let stage = stage.stand_in.map_or(stage, |index| &self.countings[index]);
+                // A no-transition arrival leaves the preceding admission plane in place.
+                let admitted = if stage.waiting.is_some_and(|w| w.has_transitions) {
+                    &stage.admitted[..]
+                } else {
+                    &[]
+                };
+                let bounded = kind.kind == FlashKind::Red
+                    || detection.luminance_transition == LuminanceTransition::WithinLookback;
+                let sampled = bounded
+                    && !admitted.is_empty()
+                    && self
+                        .bands
+                        .run(self.bands.of(admitted).collect(), |band| {
+                            band.iter().any(Option::is_some)
+                        })
+                        .contains(&true);
+                let sampled_from =
+                    sampled.then(|| self.clock.oldest_within(detection.lookback, Edge::Inside));
+                let gradual = !bounded && !admitted.is_empty() && {
+                    let previous = self.photometries[detection.photometry]
+                        .luminance
+                        .since(number - 1)
+                        .next()
+                        .expect("the RGB predecessor has luminance");
+                    let jobs = self
+                        .bands
+                        .of(admitted)
+                        .zip(self.bands.of(&detection.extrema))
+                        .zip(self.bands.of(previous))
+                        .collect();
+                    self.bands
+                        .run(jobs, |((admitted, extrema), previous)| {
+                            admitted.iter().zip(extrema).zip(previous).any(
+                                |((transition, state), &old)| {
+                                    transition.is_some() && state.origin() != old
+                                },
+                            )
+                        })
+                        .contains(&true)
+                };
+                let from = bursts.include_sources(number, window_from, sampled_from, gradual);
+                bursts.observe(number, from, changed);
+            }
+        }
+    }
+
     /// Hands the transitions of frame `number`, shown at `at`, to the
     /// admission rule of every counting stage that counts on its own.
     fn admit_transitions(&mut self, number: FrameNumber, at: FrameTime) {
@@ -3183,6 +3274,7 @@ impl Analyzer {
                 &self.bands,
             );
         }
+        self.bound_concurrent_area(number, window_from);
     }
 
     /// Lets every stage whose runs can merge from frame `number` on count on
@@ -3275,6 +3367,7 @@ impl Analyzer {
                             None
                         } else {
                             rule.measure(
+                                state.kind,
                                 area,
                                 runs,
                                 &stage.counter,
@@ -3309,6 +3402,7 @@ impl Analyzer {
                             );
                             if rule
                                 .measure(
+                                    state.kind,
                                     area,
                                     runs,
                                     &stage.counter,
@@ -3812,13 +3906,8 @@ struct Seen {
 /// The interpretations of `rule_set` and of its pattern rule that a result
 /// lists, for what the analysis `seen`.
 fn listed_interpretations(rule_set: &RuleSet, seen: &Seen) -> Vec<Interpretation> {
-    let pattern_interpretations = rule_set
-        .pattern
-        .map_or(&[][..], |pattern| pattern.interpretations);
     rule_set
-        .interpretations
-        .iter()
-        .chain(pattern_interpretations)
+        .all_interpretations()
         .filter(|interpretation| interpretation.relied_on.holds(seen))
         .copied()
         .collect()

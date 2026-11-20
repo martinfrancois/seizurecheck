@@ -240,7 +240,7 @@ fn the_per_pixel_area_caveat_applies_only_to_the_sampled_failure() {
         let failure = one_red(&analysis);
         let caveat = analysis.results[0]
             .not_evaluated_for_flash(&failure)
-            .any(|reading| reading.id == "flash-area-is-counted-per-pixel");
+            .any(|reading| reading.id == "wcag-concurrent-flash-area");
         assert_eq!(caveat, expected);
     }
 }
@@ -339,7 +339,15 @@ fn slow_red_uses_the_configured_whole_frame_area() {
     let mut rule = WCAG_2_3_1;
     rule.luminance_flash.area.region = psecheck_core::rule_set::Region::WholeFrame;
     let video = Video::full_frame(RATE, (0..64).map(slow).collect()).definition();
-    let failure = one_red(&analyse(&video, &[rule]));
+    let analysis = analyse(&video, &[rule]);
+    let failure = one_red(&analysis);
+    let ids: Vec<_> = analysis.results[0]
+        .interpretations
+        .iter()
+        .map(|item| item.id)
+        .collect();
+    assert!(ids.contains(&"flash-area-is-counted-per-pixel"));
+    assert!(!ids.contains(&"wcag-concurrent-flash-area"));
     assert_eq!(failure.window, None);
     assert_eq!(failure.area_pixels, failure.region_pixels);
 }

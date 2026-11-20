@@ -445,6 +445,21 @@ pub(super) const FLASH_AREA_IS_COUNTED_PER_PIXEL: Interpretation = Interpretatio
     applies_to: Findings::FLASHES,
 };
 
+impl Interpretation {
+    pub(crate) fn is_sampled_flash_area(&self) -> bool {
+        self.id == FLASH_AREA_IS_COUNTED_PER_PIXEL.id
+            || self.id == WCAG_FLASH_AREA_IS_COUNTED_PER_PIXEL.id
+    }
+}
+
+pub(super) const WCAG_FLASH_AREA_IS_COUNTED_PER_PIXEL: Interpretation = Interpretation {
+    id: "wcag-concurrent-flash-area",
+    summary: "Each pixel must exceed the transition count within one second. The area check covers that whole second and any earlier pictures needed for the lookback of admitted sampled transitions of the same kind. Regions flashing out of step add up unless every RGB change anywhere in the picture during that interval fits in two successive rectangles at or below the field area limit. A gradual luminance transition measured from an earlier extreme keeps the per-pixel count.",
+    applied_reading: "per-pixel counts with a bound on the area of successive bursts",
+    record: "docs/adr/0282-bound-wcag-area-for-sequential-bursts.md",
+    ..FLASH_AREA_IS_COUNTED_PER_PIXEL
+};
+
 /// The note of step 4 of the four-step procedure on a failure that can come
 /// from motion. psecheck cannot tell which failures do. The wording says what
 /// balances and that all of it counts, and never that a failure is motion,

@@ -91,6 +91,7 @@ pub const OFCOM_ANNEX_1: RuleSet = RuleSet {
     // The text sets no level of light for its numbers for HDR content.
     hdr_numbers_above_cd_m2: None,
     luminance_flash: FlashRule {
+        bound_concurrent_area: false,
         clause: "Annex 1, paragraph 3.1.1",
         critical_difference: CRITICAL_DIFFERENCE,
         // The text has no rule for HDR content. Its SDR limits apply to the

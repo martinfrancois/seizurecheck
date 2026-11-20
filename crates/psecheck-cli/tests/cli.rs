@@ -356,6 +356,8 @@ fn the_summary_names_what_is_not_checked_and_links_what_a_pass_does_not_cover() 
         let output = psecheck([video.as_os_str()]);
 
         assert_eq!(output.status.code(), Some(exit_code), "{}", stderr(&output));
+        assert!(stdout(&output).contains("wcag-concurrent-flash-area, docs/adr/0282-"));
+        assert!(stdout(&output).contains("flash-area-is-counted-per-pixel, docs/adr/0045-"));
         assert!(
             stdout(&output).ends_with(&format!(
                 "\npsecheck does not check flashes on a moving object yet, so a pass says nothing \

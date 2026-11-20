@@ -473,6 +473,12 @@ pub struct Photometer {
     system_gamma: Option<Vec<u32>>,
 }
 
+/// Whether two codes produce different light in one component of this transfer table.
+pub(crate) fn component_changed(table: &[u32], before: u16, now: u16) -> bool {
+    let measured = |code: u16| table[usize::from(code).min(table.len() - 1)];
+    before != now && measured(before) != measured(now)
+}
+
 impl Photometer {
     /// Builds the lookup table of `model` for code values of this depth and
     /// range. This low-level constructor applies the requested model; it

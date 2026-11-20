@@ -13,6 +13,7 @@
 pub(crate) mod admission;
 pub(crate) mod balance;
 pub(crate) mod clock;
+pub(crate) mod concurrent;
 pub(crate) mod counting;
 pub(crate) mod detection;
 pub(crate) mod extended;

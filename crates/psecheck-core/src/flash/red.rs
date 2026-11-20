@@ -6,7 +6,7 @@
 
 use super::clock::FrameNumber;
 use super::detection::Direction;
-use crate::photometry::Photometer;
+use crate::photometry::{Photometer, component_changed};
 use crate::rule_set::ChromaticityDistance;
 
 /// What the red test reads of one frame under one photometric model.
@@ -162,8 +162,7 @@ impl ChannelLeg {
         number: FrameNumber,
         light: &[u32],
     ) -> Option<[u16; 3]> {
-        let measured = |code| light[usize::from(code).min(light.len() - 1)];
-        let changed = |i: usize| before[i] != now[i] && measured(before[i]) != measured(now[i]);
+        let changed = |i: usize| component_changed(light, before[i], now[i]);
         let channel = match (changed(0), changed(1), changed(2)) {
             (false, false, false) => return None,
             (true, false, false) => Channel::Red,

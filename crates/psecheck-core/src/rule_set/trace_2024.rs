@@ -95,6 +95,7 @@ pub const TRACE_2024: RuleSet = RuleSet {
     // The text sets no level of light for its numbers for HDR content.
     hdr_numbers_above_cd_m2: None,
     luminance_flash: FlashRule {
+        bound_concurrent_area: false,
         clause: "main provision, luminance transitions",
         // The reference luminance is relative luminance 1.0 for sRGB and
         // 200 cd/m2 for SDR television: the white of the SDR screen.

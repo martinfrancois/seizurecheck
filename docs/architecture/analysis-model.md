@@ -472,6 +472,13 @@ whole frame:    4 * pixels(flash area) > width * height
 window w x h:   some position (x0, y0) has 4 * pixels(flash area inside the window) > w * h
 ```
 
+The WCAG sampled count includes the whole counting second and the lookback of each admitted transition. A luminance excursion
+from an extreme other than the preceding sample keeps the per-pixel reading. Otherwise WCAG
+checks whether the source pictures split into two successive intervals whose RGB
+changes each fit in a rectangle at or below the area limit. If so, even the span from each pixel’s
+first change to its last gives too little concurrent area. Otherwise the per-pixel reading below
+applies. [ADR 0282](../adr/0282-bound-wcag-area-for-sequential-bursts.md)
+
 A pixel's transitions need not happen at the same time as its neighbours'. Two regions that flash
 out of step add up, as long as each pixel saw more than six transitions in the last second. This
 is Harding FPA's published model, which reports the number of transitions seen by the most active

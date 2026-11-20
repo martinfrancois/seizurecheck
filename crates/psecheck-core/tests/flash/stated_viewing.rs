@@ -222,7 +222,7 @@ fn a_verdict_says_which_viewing_condition_sized_its_window() {
             "red-transition-within-66-ms",
             "luminance-extrema-ignore-subcritical-reversals",
             "runs-in-a-half-open-second",
-            "flash-area-is-counted-per-pixel",
+            "wcag-concurrent-flash-area",
             "ten-degree-field-as-a-square",
             "red-on-linear-light-counted-apart",
         ]

@@ -80,8 +80,8 @@ per pixel and the existing integral-image window measurement.
 Pixels reaching the threshold on different dates can form a genuine gradual flash with
 insufficient evidence for this count. Curved trajectories and excursions beginning outside
 the counting second also remain beyond the certificate. Sampled comparisons cover some
-of these clips. A WCAG pass also retains the sampled counter's historical area interpretation.
-[Sequential-patch reproduction](https://github.com/martinfrancois/psecheck/issues/293)
+of these clips. [ADR 0282](0282-bound-wcag-area-for-sequential-bursts.md) bounds the sampled
+area for successive small bursts. The synchronized count measures its own area.
 
 ### Confirmation
 

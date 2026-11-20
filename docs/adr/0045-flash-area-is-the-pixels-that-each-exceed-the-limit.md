@@ -8,6 +8,8 @@ informed: [martinfrancois, Future maintainers and coding agents working on this 
 
 # Flash area is the set of pixels that each exceed the transition limit
 
+Narrowed by [ADR 0282](0282-bound-wcag-area-for-sequential-bursts.md) for successive small WCAG flashes.
+
 ## Context and Problem Statement
 
 ITU-R BT.1702-3 and Ofcom forbid a sequence of flashes when "the combined area of flashes occurring

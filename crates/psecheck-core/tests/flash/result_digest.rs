@@ -45,8 +45,8 @@ const PINNED: [(RuleSetId, u32, &str); 6] = [
     ),
     (
         RuleSetId::Wcag2_3_1,
-        14,
-        "e568ff4e49854a5426d81dfbd43c2642f2b293a4cbd932f08dbe7b17e43156a6",
+        15,
+        "fd4ac5dd8217dcaeccd439499e63477f5904b0370313845a2ca21cf71fb195a4",
     ),
     (
         RuleSetId::Iso9241_391,
@@ -97,7 +97,7 @@ const FLASH_PART: [(RuleSetId, &str); 6] = [
     ),
     (
         RuleSetId::Wcag2_3_1,
-        "e568ff4e49854a5426d81dfbd43c2642f2b293a4cbd932f08dbe7b17e43156a6",
+        "fd4ac5dd8217dcaeccd439499e63477f5904b0370313845a2ca21cf71fb195a4",
     ),
     (
         RuleSetId::Iso9241_391,

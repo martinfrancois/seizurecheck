@@ -102,6 +102,7 @@ pub const ITU_R_BT1702_3: RuleSet = RuleSet {
     // The text sets no level of light for its numbers for HDR content.
     hdr_numbers_above_cd_m2: None,
     luminance_flash: FlashRule {
+        bound_concurrent_area: false,
         clause: "Annex 1, Guideline 1",
         critical_difference: CRITICAL_DIFFERENCE,
         // Annex 2 Table 1 gives PQ and HLG screen luminance, so the same

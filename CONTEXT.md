@@ -108,8 +108,11 @@ _Avoid_: Flicker, blink, strobe
 
 **Flash area**:
 The pixels that each saw more transitions in the last second than a rule set allows. A rule set
-fails when the flash area is larger than its area limit, in the whole frame or in a window. The
-Trace Center 2024 proposal has no flash area in this sense: it applies its area limit to each
+fails when the flash area is larger than its area limit, in the whole frame or in a window.
+For its sampled count, WCAG tests the whole counting second and the lookback of its admitted sampled transitions.
+It excludes the area if those pictures split into two successive intervals whose changing pixels
+each fit in a rectangle at or below the limit. A luminance transition measured from an earlier
+extreme keeps the per-pixel area for its counting second. The Trace Center 2024 proposal applies its area limit to each
 transition and fails when any pixel then exceeds the count.
 _Avoid_: Flash region, flashing zone
 

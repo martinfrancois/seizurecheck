@@ -363,7 +363,7 @@ fn a_verdict_lists_the_interpretations_it_relied_on() {
             "red-transition-within-66-ms",
             "luminance-extrema-ignore-subcritical-reversals",
             "runs-in-a-half-open-second",
-            "flash-area-is-counted-per-pixel",
+            "wcag-concurrent-flash-area",
             "window-scales-with-the-frame",
             "red-on-linear-light-counted-apart",
         ]

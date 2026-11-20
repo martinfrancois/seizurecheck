@@ -1,0 +1,4 @@
+- [x] Reproduce separated, simultaneous and alternate-frame patches through the public analyzer.
+- [x] Bound concurrent WCAG area for both flash kinds and area-qualified counts.
+- [x] Compare the bound with all splits and the pixel activity spans on a small exhaustive fixture.
+- [x] Document the remaining area interpretation and raise the WCAG analysis version.
