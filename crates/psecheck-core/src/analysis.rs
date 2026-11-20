@@ -3377,6 +3377,10 @@ impl Analyzer {
                     merged: stages().any(|stage| stage.counter.has_merged()),
                     red_against_black: red_detections[rule.red_detection].against_black,
                     viewing_condition,
+                    bounded_stripe_turn: rule
+                        .pattern
+                        .as_ref()
+                        .is_some_and(|state| state.bounded_stripe_turn),
                     fine_pattern_dropped: stages().any(CountingStage::dropped_a_fine_pattern),
                     relaxed_tier: rule.tier.as_ref().is_some_and(|tier| tier.decided),
                     relaxed_duration_from_a_full_ring: rule
@@ -3588,6 +3592,7 @@ struct Seen {
     viewing_condition: ViewingCondition,
     /// Whether a transition was dropped as part of a fine, balanced pattern.
     fine_pattern_dropped: bool,
+    bounded_stripe_turn: bool,
     /// Whether flashing above the flash limit went to a relaxed tier.
     relaxed_tier: bool,
     /// Whether a relaxed tier dated flashing from the first frame of a
@@ -3630,6 +3635,7 @@ impl ReliedOn {
             Self::RedAgainstBlack => seen.red_against_black,
             Self::DefaultViewingCondition => !seen.viewing_condition.is_stated(),
             Self::StatedViewingCondition => seen.viewing_condition.is_stated(),
+            Self::BoundedStripeTurn => seen.bounded_stripe_turn,
             Self::FinePatternDropped => seen.fine_pattern_dropped,
             Self::RelaxedTier => seen.relaxed_tier,
             Self::RelaxedDurationFromTheStartOfTheSecond => seen.relaxed_duration_from_a_full_ring,

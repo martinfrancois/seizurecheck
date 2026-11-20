@@ -468,7 +468,15 @@ pub fn drawn_analysis(
     rule_sets: &[RuleSet],
 ) -> Analysis {
     let times: Vec<i64> = (0..i64::from(frames)).collect();
-    drawn_analysis_at(width, height, [1, 30], &times, grey, rule_sets)
+    drawn_analysis_at(
+        width,
+        height,
+        [1, 30],
+        &times,
+        grey,
+        rule_sets,
+        Ending::Unstated,
+    )
 }
 
 /// What the rule sets with a pattern rule find in the video of [`drawn`] when its frame
@@ -487,17 +495,19 @@ pub fn drawn_at(
         times,
         grey,
         &WITH_A_PATTERN_RULE,
+        Ending::Unstated,
     ))
 }
 
 /// The analysis of the video of [`drawn_at`] against `rule_sets`.
-fn drawn_analysis_at(
+pub fn drawn_analysis_at(
     width: u32,
     height: u32,
     unit: [u32; 2],
     times: &[i64],
     grey: impl Fn(u32, u32, u32) -> u16,
     rule_sets: &[RuleSet],
+    ending: Ending,
 ) -> Analysis {
     let format = FrameFormat {
         width,
@@ -515,7 +525,7 @@ fn drawn_analysis_at(
         let timestamp = Timestamp { pts, time_base };
         Frame::new(format, timestamp, Pixels::PackedRgb(samples)).expect("a drawn frame is valid")
     });
-    analyse_frames(ViewingCondition::Default, frames, rule_sets)
+    analyse_on(ViewingCondition::Default, frames, rule_sets, None, ending)
 }
 
 /// Upright stripes of `period` pixels, half light and half dark, light at column 0.

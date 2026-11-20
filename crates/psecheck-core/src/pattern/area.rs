@@ -69,6 +69,8 @@ pub(crate) struct Pattern {
     /// Per pair count asked for, in the order asked: its pixels in stationary, changing and
     /// flowing tiles.
     pub(crate) counts: Vec<[PixelStats; 3]>,
+    /// Pixel counts at each pair threshold under tile motion alone.
+    pub(crate) tile_only: Vec<[u64; 3]>,
 }
 
 /// The patterns of one frame.
@@ -88,11 +90,25 @@ pub(crate) const fn class_index(class: Class) -> usize {
     }
 }
 
+/// A tile retains its native motion class outside the observed stripe intersections.
+#[derive(Clone, Copy, Debug, Default)]
+struct TileStats {
+    native: PixelStats,
+    changing: PixelStats,
+}
+
+impl TileStats {
+    fn add(&mut self, other: &Self) {
+        self.native.add(&other.native);
+        self.changing.add(&other.changing);
+    }
+}
+
 /// The work buffers of the area stage, kept between frames.
 #[derive(Debug, Default)]
 pub(crate) struct AreaScratch {
     /// Per pair count, per tile.
-    tiles: Vec<Vec<PixelStats>>,
+    tiles: Vec<Vec<TileStats>>,
     labels: Vec<u32>,
     stack: Vec<usize>,
 }
@@ -110,6 +126,7 @@ pub(crate) struct AreaScratch {
 )]
 pub(crate) fn find(
     map: &[MapPixel],
+    claims: &[u8],
     first: &[u32],
     on_screen_from: u32,
     classes: &[Class],
@@ -124,19 +141,35 @@ pub(crate) fn find(
     scratch.tiles.resize_with(pairs.len(), Vec::new);
     for counts in &mut scratch.tiles {
         counts.clear();
-        counts.resize(tiles.count(), PixelStats::default());
+        counts.resize(tiles.count(), TileStats::default());
     }
     out.patterns.clear();
-    let jobs = bands.of(map).zip(bands.of(first)).enumerate().collect();
-    let of_bands = bands.run(jobs, |(band, (map, first))| {
-        let first_row = Bands::first_row(band);
-        BandStats::of(map, first, first_row, on_screen_from, width, tiles, pairs)
+    let jobs = bands
+        .of(map)
+        .zip(bands.of(first))
+        .zip(bands.of(claims))
+        .enumerate()
+        .collect();
+    let of_bands = bands.run(jobs, |(band, ((map, first), claims))| {
+        let pixels = map
+            .iter()
+            .copied()
+            .zip(first.iter().copied())
+            .zip(claims.iter().copied());
+        BandStats::of(
+            pixels,
+            Bands::first_row(band),
+            on_screen_from,
+            width,
+            tiles,
+            pairs,
+        )
     });
     out.not_on_screen = 0;
     for of_band in &of_bands {
         out.not_on_screen += of_band.not_on_screen;
         for (counts, of_band_counts) in scratch.tiles.iter_mut().zip(&of_band.tiles) {
-            of_band_counts.add_into(counts, PixelStats::add);
+            of_band_counts.add_into(counts, TileStats::add);
         }
     }
     let Some(base) = scratch.tiles.first() else {
@@ -145,7 +178,7 @@ pub(crate) fn find(
     let height = map.len() / width;
     scratch.labels.clear();
     scratch.labels.resize(tiles.count(), 0);
-    let counted = |tile: usize| base[tile].pixels > 0;
+    let counted = |tile: usize| base[tile].native.pixels > 0 || base[tile].changing.pixels > 0;
     for start in 0..tiles.count() {
         if !counted(start) || roles[start] != TileRole::Pattern || scratch.labels[start] != 0 {
             continue;
@@ -154,6 +187,7 @@ pub(crate) fn find(
         let mut pattern = Pattern {
             bounds: tile_bounds(start, tiles, width, height),
             counts: vec![[PixelStats::default(); 3]; pairs.len()],
+            tile_only: vec![[0; 3]; pairs.len()],
         };
         scratch.labels[start] = label;
         scratch.stack.push(start);
@@ -184,29 +218,27 @@ pub(crate) fn find(
 /// The sums of the tiles that one band of rows reaches.
 struct BandStats {
     /// Per pair count.
-    tiles: Vec<BandTiles<PixelStats>>,
+    tiles: Vec<BandTiles<TileStats>>,
     /// Pattern pixels of the band that are not on screen yet.
     not_on_screen: u64,
 }
 
 impl BandStats {
-    /// Sums the pattern pixels of the band that starts at row `first_row`, whose map is `map`
-    /// and whose frames of becoming pattern pixels are `first`, as [`find`] does for the frame.
+    /// Sums each mapped pixel with its first frame on screen and current stripe ownership.
     fn of(
-        map: &[MapPixel],
-        first: &[u32],
+        pixels: impl ExactSizeIterator<Item = ((MapPixel, u32), u8)>,
         first_row: usize,
         on_screen_from: u32,
         width: usize,
         tiles: Tiles,
         pairs: &[u8],
     ) -> Self {
-        let rows = map.len() / width;
+        let rows = pixels.len() / width;
         let mut stats = Self {
             tiles: vec![BandTiles::new(tiles, first_row, rows); pairs.len()],
             not_on_screen: 0,
         };
-        for (offset, (&map, &first)) in map.iter().zip(first).enumerate() {
+        for (offset, ((map, first), ownership)) in pixels.enumerate() {
             if map.pairs == 0 {
                 continue;
             }
@@ -217,7 +249,12 @@ impl BandStats {
             let (column, row) = (offset % width, first_row + offset / width);
             for (&least, counts) in pairs.iter().zip(&mut stats.tiles) {
                 if map.pairs >= least {
-                    counts.of(column, row).add_pixel(map, first);
+                    let stats = counts.of(column, row);
+                    if ownership == super::detector::plateau::BOTH_AXES {
+                        stats.changing.add_pixel(map, first);
+                    } else {
+                        stats.native.add_pixel(map, first);
+                    }
                 }
             }
         }
@@ -238,9 +275,16 @@ fn joins(from: TileRole, to: TileRole, index: usize) -> bool {
 }
 
 /// Adds the counted pixels of `tile`, of motion class index `class`, to `pattern`.
-fn add_tile(pattern: &mut Pattern, tile: usize, class: usize, counts: &[Vec<PixelStats>]) {
-    for (sums, counts) in pattern.counts.iter_mut().zip(counts) {
-        sums[class].add(&counts[tile]);
+fn add_tile(pattern: &mut Pattern, tile: usize, class: usize, counts: &[Vec<TileStats>]) {
+    for ((sums, tile_only), counts) in pattern
+        .counts
+        .iter_mut()
+        .zip(&mut pattern.tile_only)
+        .zip(counts)
+    {
+        tile_only[class] += counts[tile].native.pixels + counts[tile].changing.pixels;
+        sums[class].add(&counts[tile].native);
+        sums[class_index(Class::Changing)].add(&counts[tile].changing);
     }
 }
 
@@ -298,6 +342,7 @@ mod tests {
         let mut out = FramePatterns::default();
         find(
             &map,
+            &vec![0; map.len()],
             &firsts,
             on_screen_from,
             &classes,
@@ -348,6 +393,7 @@ mod tests {
                 let mut out = FramePatterns::default();
                 find(
                     &map,
+                    &vec![0; map.len()],
                     &firsts,
                     on_screen_from,
                     &classes,

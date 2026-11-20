@@ -950,6 +950,7 @@ impl RuleSet {
             | LenientReading::PatternRuleLeftOut
             | LenientReading::PatternOverMostOfTheFrame { .. }
             | LenientReading::PatternBreachIsAWarning
+            | LenientReading::TileMotionAlone
             | LenientReading::ChangingTilesApart
             | LenientReading::DurationFromTheOldestRun => None,
         })

@@ -4,7 +4,7 @@
 //! warnings", is the design. A failure or a warning is an unbroken span of frames, like a flash
 //! failure.
 
-use super::area::{PixelStats, class_index};
+use super::area::{Pattern, PixelStats, class_index};
 use super::band::{Band, CHAIN_PERIOD_UNITS};
 use super::detector::Measured;
 use super::motion::Class;
@@ -130,6 +130,8 @@ pub(crate) struct PatternRuleState {
     rule: PatternRule,
     /// The detector it reads.
     pub(crate) detector: usize,
+    /// A reported frame used a bounded stripe turn at a threshold of this rule.
+    pub(crate) bounded_stripe_turn: bool,
     stationary: Spans,
     changing: Spans,
     add_up: Spans,
@@ -145,6 +147,7 @@ impl PatternRuleState {
         Self {
             rule,
             detector,
+            bounded_stripe_turn: false,
             evaluated,
             stationary: Spans::default(),
             changing: Spans::default(),
@@ -196,7 +199,6 @@ impl PatternRuleState {
         } else {
             &[Class::Stationary, Class::Changing, Class::Flowing]
         };
-        let changing_classes: &[Class] = &[Class::Changing];
         let over_most = self.over_most();
         let mut over = [None::<Sighting>, None];
         // Per kind, whether a pattern is over under each combination of the
@@ -210,27 +212,27 @@ impl PatternRuleState {
                 .iter()
                 .map(|stats| stats.pixels)
                 .sum::<u64>();
-            let kinds = [
-                (
-                    sum_of(&pattern.counts[stationary_at], stationary_classes),
-                    self.rule.stationary_area,
-                ),
-                (
-                    sum_of(&pattern.counts[changing_at], changing_classes),
-                    self.rule.changing_area,
-                ),
-            ];
-            let apart = [
-                sum_of(&pattern.counts[stationary_at], &[Class::Stationary]).pixels,
-                kinds[1].0.pixels,
-            ];
-            for (kind, (stats, limit)) in kinds.into_iter().enumerate() {
+            let limits = [self.rule.stationary_area, self.rule.changing_area];
+            let areas = pattern_areas(pattern, stationary_at, changing_at, stationary_classes);
+            if reported {
+                self.bounded_stripe_turn |= [stationary_at, changing_at].into_iter().any(|at| {
+                    pattern.tile_only[at][class_index(Class::Changing)]
+                        != pattern.counts[at][class_index(Class::Changing)].pixels
+                });
+            }
+            for (kind, (area, limit)) in areas.into_iter().zip(limits).enumerate() {
+                let stats = area.applied;
                 totals[kind] += stats.pixels;
                 if limit.is_exceeded(stats.pixels, frame_pixels) {
                     over[kind] = Some(combine(over[kind], stats, pattern.bounds, limit));
                     let most = over_most.map(|(_, area)| area);
-                    let pixels = (stats.pixels, apart[kind]);
-                    let this = PatternReadings::over_under(pixels, limit, most, frame_pixels);
+                    let pixels = (stats.pixels, area.apart);
+                    let this = PatternReadings::over_under(
+                        [pixels, area.tile_only],
+                        limit,
+                        most,
+                        frame_pixels,
+                    );
                     for (any, this) in over_under[kind].iter_mut().zip(this) {
                         *any |= this;
                     }
@@ -397,10 +399,50 @@ impl PatternRuleState {
     }
 }
 
+/// One kind's applied measurement and its pixel counts under the alternate readings.
+struct PatternArea {
+    applied: PixelStats,
+    apart: u64,
+    /// With and without counting changing tiles toward the stationary limit.
+    tile_only: (u64, u64),
+}
+
+fn pattern_areas(
+    pattern: &Pattern,
+    stationary_at: usize,
+    changing_at: usize,
+    stationary_classes: &[Class],
+) -> [PatternArea; 2] {
+    let changing = class_index(Class::Changing);
+    let stationary = class_index(Class::Stationary);
+    let tile_stationary = &pattern.tile_only[stationary_at];
+    let tile_changing = pattern.tile_only[changing_at][changing];
+    let changing_stats = pattern.counts[changing_at][changing];
+    [
+        PatternArea {
+            applied: sum_of(&pattern.counts[stationary_at], stationary_classes),
+            apart: pattern.counts[stationary_at][stationary].pixels,
+            tile_only: (
+                stationary_classes
+                    .iter()
+                    .map(|&c| tile_stationary[class_index(c)])
+                    .sum(),
+                tile_stationary[stationary],
+            ),
+        },
+        PatternArea {
+            applied: changing_stats,
+            apart: changing_stats.pixels,
+            tile_only: (tile_changing, tile_changing),
+        },
+    ]
+}
+
 /// A combination of the lenient readings that change which patterns are
 /// over an area limit.
 #[derive(Clone, Copy, Debug)]
 struct PatternReadings {
+    tile_only: bool,
     /// The changing tiles do not count toward the stationary limit.
     changing_tiles_apart: bool,
     /// A pattern counts only over most of the frame.
@@ -408,52 +450,35 @@ struct PatternReadings {
 }
 
 impl PatternReadings {
-    /// How many combinations there are.
-    const COUNT: usize = 4;
-
-    /// Every combination, in the order of [`Self::index`].
-    const ALL: [Self; Self::COUNT] = [
-        Self {
-            changing_tiles_apart: false,
-            over_most_of_the_frame: false,
-        },
-        Self {
-            changing_tiles_apart: true,
-            over_most_of_the_frame: false,
-        },
-        Self {
-            changing_tiles_apart: false,
-            over_most_of_the_frame: true,
-        },
-        Self {
-            changing_tiles_apart: true,
-            over_most_of_the_frame: true,
-        },
-    ];
+    const APART: usize = 1;
+    const MOST: usize = 2;
+    const TILE_ONLY: usize = 4;
+    const COUNT: usize = 8;
 
     fn index(self) -> usize {
-        usize::from(self.changing_tiles_apart) | usize::from(self.over_most_of_the_frame) << 1
+        (usize::from(self.changing_tiles_apart) * Self::APART)
+            | (usize::from(self.over_most_of_the_frame) * Self::MOST)
+            | (usize::from(self.tile_only) * Self::TILE_ONLY)
     }
 
-    /// Whether a pattern is over `limit` under each combination, in the order of
-    /// [`Self::index`]. `pixels` holds its pixels with its changing tiles and without them, and
-    /// `over_most` the area of most of the frame where the rule set evaluates that reading.
+    /// For each combination, check the area with or without changing tiles and
+    /// with or without the supplemental stripe reading.
     fn over_under(
-        pixels: (u64, u64),
+        pixels: [(u64, u64); 2],
         limit: AreaLimit,
         over_most: Option<AreaLimit>,
         frame_pixels: u64,
-    ) -> [bool; PatternReadings::COUNT] {
-        Self::ALL.map(|readings| {
-            let pixels = if readings.changing_tiles_apart {
-                pixels.1
+    ) -> [bool; Self::COUNT] {
+        core::array::from_fn(|index| {
+            let (together, apart) = pixels[usize::from(index & Self::TILE_ONLY != 0)];
+            let area = if index & Self::APART == 0 {
+                together
             } else {
-                pixels.0
+                apart
             };
-            let most = over_most
-                .filter(|_| readings.over_most_of_the_frame)
-                .is_none_or(|area| area.is_exceeded(pixels, frame_pixels));
-            most && limit.is_exceeded(pixels, frame_pixels)
+            let most = over_most.filter(|_| index & Self::MOST != 0);
+            limit.is_exceeded(area, frame_pixels)
+                && most.is_none_or(|limit| limit.is_exceeded(area, frame_pixels))
         })
     }
 
@@ -473,6 +498,7 @@ impl PatternReadings {
             return false;
         }
         let combination = Self {
+            tile_only: readings.contains(LenientReading::TileMotionAlone),
             changing_tiles_apart: readings.contains(LenientReading::ChangingTilesApart),
             over_most_of_the_frame: over_most.is_some_and(|reading| readings.contains(reading)),
         };
@@ -618,20 +644,51 @@ mod tests {
     use crate::rule_set::NHK_JBA_2020;
 
     #[test]
-    fn a_pattern_over_half_of_the_frame_only_with_its_changing_tiles_needs_both_readings() {
-        // Under NHK/JBA: 45% of the frame in stationary tiles and 10% in changing ones, as one
-        // pattern. With the changing tiles it is over half of the frame, without them it is still
-        // over ITU-R's 40%. Only both readings together take it under its limit.
+    fn tile_motion_and_changing_tiles_apart_combine_at_the_stationary_limit() {
+        // One 55-pixel pattern exceeds the 40% stationary limit and the 50% most-of-frame reading.
         let over_most = NHK_JBA_2020
             .evaluated()
             .map(|(_, reading)| reading)
             .find(|reading| matches!(reading, LenientReading::PatternOverMostOfTheFrame { .. }));
         let apart = Readings::NONE.with(LenientReading::ChangingTilesApart);
         let most = Readings::NONE.with(over_most.expect("NHK/JBA evaluates most of the frame"));
-        let over_under = [true, true, true, false];
+        // The supplement reclassifies ten of the 45 stationary pixels.
+        let stats = |pixels| PixelStats {
+            pixels,
+            ..PixelStats::default()
+        };
+        let pattern = Pattern {
+            bounds: Bounds {
+                left: 0,
+                top: 0,
+                right: 10,
+                bottom: 10,
+            },
+            counts: vec![[stats(35), stats(20), stats(0)]],
+            tile_only: vec![[45, 10, 0]],
+        };
+        let [stationary, _] = pattern_areas(&pattern, 0, 0, &[Class::Stationary, Class::Changing]);
+        let limit = NHK_JBA_2020.pattern.unwrap().stationary_area;
+        let Some(LenientReading::PatternOverMostOfTheFrame { area }) = over_most else {
+            panic!("NHK/JBA evaluates most of the frame")
+        };
+        let over_under = PatternReadings::over_under(
+            [
+                (stationary.applied.pixels, stationary.apart),
+                stationary.tile_only,
+            ],
+            limit,
+            Some(area),
+            100,
+        );
         let breaks = |readings| PatternReadings::breaks(readings, over_under, over_most);
         assert!(breaks(Readings::NONE));
-        assert!(breaks(apart));
+        let tile_only = Readings::NONE.with(LenientReading::TileMotionAlone);
+        assert!(!breaks(apart)); // 35 stationary pixels under the applied motion reading.
+        assert!(breaks(tile_only));
+        assert!(breaks(tile_only.union(most)));
+        assert!(breaks(tile_only.union(apart))); // Tile motion restores 45 stationary pixels.
+        assert!(!breaks(tile_only.union(apart).union(most)));
         assert!(breaks(most));
         assert!(!breaks(apart.union(most)));
         // Leaving the rule out removes it alone.

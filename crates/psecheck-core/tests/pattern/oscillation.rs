@@ -773,26 +773,38 @@ fn retained_turns_preserve_exact_spans_across_support_changes() {
     }
 }
 
+/// Same drawn prefix through frame 120, followed by a hold or a reversal into steady drift.
+fn wide_stripes_after_turn(frame: u32, x: u32, y: u32, drift: bool) -> u16 {
+    if !(96..1_216).contains(&x) || !(96..816).contains(&y) {
+        return 128;
+    }
+    let phase = i64::from(frame.min(120)).rem_euclid(120);
+    let triangle = if phase <= 60 { phase } else { 120 - phase };
+    let offset = (PIXEL * triangle).div_euclid(60) - PIXEL / 2
+        + if drift {
+            17 * i64::from(frame.saturating_sub(120))
+        } else {
+            0
+        };
+    let along =
+        (DIAGONAL * i64::from(x) + DIAGONAL * i64::from(y) + offset).rem_euclid(120 * PIXEL);
+    if along < 60 * PIXEL { 255 } else { 0 }
+}
+
 #[test]
 fn observed_turns_expire_after_diagonal_oscillation_stops() {
+    // The tile-only reading at 7bc72c93 pins these moving-prefix spans independently
+    // of the additional observed turn. Keep their gaps and the separate suffix guard.
+    const TILE_ONLY: [(u64, u64); 4] = [(89, 92), (95, 96), (99, 99), (101, 104)];
+    const ADDITIONAL: (u64, u64) = (64, 88);
+
     // Issue 137: retain the observed turns while the stripes oscillate, then let them expire
     // when the same supported pattern stops. The 38.89% patch stays below the stationary limit.
     let analysis = drawn_analysis(
         1_920,
         1_080,
         240,
-        |frame, x, y| {
-            if !(96..1_216).contains(&x) || !(96..816).contains(&y) {
-                return 128;
-            }
-            // Match the generator's half-pixel triangle, freezing its phase at frame 120.
-            let phase = i64::from(frame.min(120)).rem_euclid(120);
-            let triangle = if phase <= 60 { phase } else { 120 - phase };
-            let offset = (PIXEL * triangle).div_euclid(60) - PIXEL / 2;
-            let along = (DIAGONAL * i64::from(x) + DIAGONAL * i64::from(y) + offset)
-                .rem_euclid(120 * PIXEL);
-            if along < 60 * PIXEL { 255 } else { 0 }
-        },
+        |frame, x, y| wide_stripes_after_turn(frame, x, y, false),
         &WITH_A_PATTERN_RULE,
     );
 
@@ -808,14 +820,141 @@ fn observed_turns_expire_after_diagonal_oscillation_stops() {
         // No failure reaches one second after motion stops at 120. This suffix
         // assertion protects expiry independently of the moving-prefix span pins.
         assert!(spans.iter().all(|&(_, end)| end < 150), "{spans:?}");
-        // The same observed moving-prefix episodes are read on their observation frames,
-        // shifting both endpoints one sample earlier than the former delayed reading.
-        assert_eq!(
-            spans,
-            [(89, 92), (95, 96), (99, 99), (101, 104)],
-            "{}",
-            result.rule_set.id.as_str()
+        let historical: Vec<_> = spans
+            .iter()
+            .filter_map(|&(start, end)| {
+                let start = start.max(TILE_ONLY[0].0);
+                (start <= end).then_some((start, end))
+            })
+            .collect();
+        let added: Vec<_> = spans
+            .iter()
+            .filter_map(|&(start, end)| {
+                let end = end.min(TILE_ONLY[0].0 - 1);
+                (start <= end).then_some((start, end))
+            })
+            .collect();
+        assert_eq!(spans.first(), Some(&(ADDITIONAL.0, TILE_ONLY[0].1)));
+        assert_eq!(historical, TILE_ONLY, "{}", result.rule_set.id.as_str());
+        assert_eq!(added, [ADDITIONAL], "{}", result.rule_set.id.as_str());
+    }
+}
+
+#[test]
+fn a_reversal_into_steady_drift_expires_in_full_and_finite_histories() {
+    use crate::support::Ending;
+    use core::num::NonZeroU64;
+    use psecheck_core::time_range::{Margins, Seconds, TimeRange};
+
+    // Ticks at 120 Hz. Duplicate every fifth picture one tick after it appears.
+    // A span ends on the last failing sample, including a duplicate at 609 or 649.
+    let seconds = |ticks| Seconds::new(ticks, NonZeroU64::new(120).unwrap());
+    let range = TimeRange::new(seconds(496), Some(seconds(660))).unwrap();
+    let margins = Margins::for_rule_sets(&WITH_A_PATTERN_RULE);
+    for (duplicate, ending, expected) in [
+        (
+            false,
+            Ending::Unstated,
+            &[
+                (256, 368),
+                (380, 384),
+                (396, 396),
+                (404, 416),
+                (496, 608),
+                (644, 648),
+            ][..],
+        ),
+        (
+            true,
+            Ending::Range(range, margins),
+            &[(496, 609), (644, 649)][..],
+        ),
+        // This caller supplies only three pictures of preroll. It starts on the
+        // outgoing leg at 121, so the analysis has never observed a reversal.
+        (
+            true,
+            Ending::Range(
+                range,
+                Margins {
+                    from_start: false,
+                    before: seconds(12),
+                    after: margins.after,
+                },
+            ),
+            &[][..],
+        ),
+    ] {
+        let analysis = wide_drift_analysis(duplicate, ending);
+        for result in analysis.results {
+            let actual: Vec<_> = result
+                .pattern
+                .unwrap()
+                .failures
+                .into_iter()
+                .filter(|f| f.kind == PatternKind::Changing)
+                .map(|f| (f.start.timestamp.pts, f.end.timestamp.pts))
+                .collect();
+            assert_eq!(actual, expected, "{}", result.rule_set.id.as_str());
+        }
+    }
+}
+
+fn wide_drift_analysis(
+    duplicate: bool,
+    ending: crate::support::Ending,
+) -> psecheck_core::analysis::Analysis {
+    use crate::support::drawn_analysis_at;
+    let times: Vec<i64> = (0..180)
+        .flat_map(|f| {
+            [Some(4 * f), (duplicate && f % 5 == 2).then_some(4 * f + 1)]
+                .into_iter()
+                .flatten()
+        })
+        .collect();
+    drawn_analysis_at(
+        1920,
+        1080,
+        [1, 120],
+        &times,
+        |i, x, y| {
+            let frame = u32::try_from(times[i as usize] / 4).unwrap();
+            wide_stripes_after_turn(frame, x, y, true)
+        },
+        &WITH_A_PATTERN_RULE,
+        ending,
+    )
+}
+
+#[test]
+fn turns_seen_only_in_preroll_are_absent_from_the_reported_interpretations() {
+    use crate::support::Ending;
+    use core::num::NonZeroU64;
+    use psecheck_core::time_range::{Margins, Seconds, TimeRange};
+
+    // The last supplemental claim is at frame 152. The requested interval
+    // contains the native failure at 161–162 and keeps the earlier turn in preroll.
+    let seconds = |ticks| Seconds::new(ticks, NonZeroU64::new(120).unwrap());
+    let range = TimeRange::new(seconds(612), Some(seconds(660))).unwrap();
+    let analysis = wide_drift_analysis(
+        true,
+        Ending::Range(range, Margins::for_rule_sets(&WITH_A_PATTERN_RULE)),
+    );
+    for result in analysis.results {
+        assert!(
+            !result
+                .interpretations
+                .iter()
+                .any(|reading| reading.id == "bounded-flat-stripe-turns")
         );
+        let spans: Vec<_> = result
+            .pattern
+            .unwrap()
+            .failures
+            .into_iter()
+            .filter(|f| f.kind == PatternKind::Changing)
+            .map(|f| (f.start.timestamp.pts, f.end.timestamp.pts))
+            .collect();
+        assert_eq!(spans, [(644, 649)]);
     }
 }
 
@@ -867,4 +1006,67 @@ fn eighth_pixel_oscillation_survives_changes_in_edge_steepness() {
             );
         }
     }
+}
+
+#[test]
+fn four_second_half_pixel_diagonal_oscillation_is_changing() {
+    let analysis = Layered {
+        frames: 180,
+        ..oscillating(45, 120, PIXEL / 2, 120, rect(96, 96, 1008, 720))
+    }
+    .analysis(&WITH_A_PATTERN_RULE);
+    assert_eq!(found(&analysis).verdicts, ALL_FAIL);
+    for result in &analysis.results {
+        let reading = result
+            .interpretations
+            .iter()
+            .find(|reading| reading.id == "bounded-flat-stripe-turns")
+            .expect("the reported frames use local stripe motion");
+        assert_eq!(
+            reading.record,
+            "docs/adr/0281-count-observed-turns-of-bounded-flat-stripes.md"
+        );
+        let pattern = result.pattern.as_ref().expect("a pattern rule");
+        assert!(
+            pattern.failures.iter().any(|failure| {
+                failure.kind == PatternKind::Changing
+                    && failure.area_pixels > 518_400
+                    && result
+                        .rests_on(failure.lenient)
+                        .any(|reading| reading.id == "bounded-flat-stripe-turns")
+            }),
+            "{}",
+            result.rule_set.id.as_str()
+        );
+    }
+}
+
+#[path = "../fixtures/held_stripes.rs"]
+mod held_stripes;
+use held_stripes::HeldPart;
+
+fn partially_moving(part: HeldPart) -> Verdicts {
+    found(&drawn_analysis(
+        1920,
+        1080,
+        180,
+        |frame, x, y| part.grey(frame, x, y),
+        &WITH_A_PATTERN_RULE,
+    ))
+    .verdicts
+}
+
+#[test]
+fn moving_stripes_above_held_stripes_stay_under_a_quarter() {
+    assert_eq!(partially_moving(HeldPart::LowerHalf), ALL_PASS);
+}
+
+#[test]
+fn moving_ring_around_held_stripes_stays_under_a_quarter() {
+    assert_eq!(partially_moving(HeldPart::Center), ALL_PASS);
+}
+
+#[test]
+fn moving_stripes_beside_stationary_unequal_stripes_stay_under_a_quarter() {
+    assert_eq!(partially_moving(HeldPart::UnequalLowerHalf), ALL_PASS);
 }

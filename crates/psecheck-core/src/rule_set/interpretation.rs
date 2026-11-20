@@ -57,6 +57,8 @@ pub enum ReliedOn {
     StatedViewingCondition,
     /// When a transition was dropped as part of a fine, balanced pattern.
     FinePatternDropped,
+    /// A reported mature pattern gained changing pixels from bounded stripe turns.
+    BoundedStripeTurn,
     /// When more than the area limit had more flashes within one second than
     /// the flash limit, so that a relaxed tier decided.
     RelaxedTier,
@@ -165,6 +167,8 @@ pub enum LenientReading {
     /// The changing tiles of a pattern do not count toward the limit of a
     /// stationary pattern.
     ChangingTilesApart,
+    /// Each mature pixel keeps the motion class of its tile.
+    TileMotionAlone,
     /// A relaxed tier whose ring of a pixel was full of runs of the second
     /// in which flashing first needed the tier dates the flashing from the
     /// oldest of those runs, not from the first frame of the second.
@@ -173,7 +177,7 @@ pub enum LenientReading {
 
 impl LenientReading {
     /// Its place in a [`Readings`].
-    const fn bit(self) -> u8 {
+    const fn bit(self) -> u16 {
         1 << match self {
             Self::LeadingEdgesFramesApart { .. } => 0,
             Self::DirectionNeverExpires => 1,
@@ -183,13 +187,14 @@ impl LenientReading {
             Self::PatternBreachIsAWarning => 5,
             Self::ChangingTilesApart => 6,
             Self::DurationFromTheOldestRun => 7,
+            Self::TileMotionAlone => 8,
         }
     }
 }
 
 /// A set of lenient readings.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct Readings(u8);
+pub struct Readings(u16);
 
 impl Readings {
     /// No reading.
@@ -923,6 +928,16 @@ pub(super) const A_TILE_IS_CHANGING_WHEN_THE_EDGES_OF_ITS_NEIGHBOURHOOD_TURN: In
         applies_to: Findings::PATTERNS,
     };
 
+pub(super) const BOUNDED_FLAT_STRIPE_TURNS: Interpretation = Interpretation {
+    id: "bounded-flat-stripe-turns",
+    summary: "A mature pixel counts as changing where both its row and column place it between moving edges of a flat stripe on a run that reversed less than one second ago.",
+    applied_reading: "bounded stripe turns on both axes count as changing",
+    record: "docs/adr/0281-count-observed-turns-of-bounded-flat-stripes.md",
+    relied_on: ReliedOn::BoundedStripeTurn,
+    lenient: Lenient::Evaluated(LenientReading::TileMotionAlone),
+    applies_to: Findings::PATTERNS,
+};
+
 /// The interpretations of a pattern rule whose text states neither the time on screen nor the
 /// exemption of checkerboards: ITU-R and Ofcom.
 pub(super) const PATTERN_INTERPRETATIONS: &[Interpretation] = &[
@@ -952,4 +967,5 @@ pub(super) const PATTERN_INTERPRETATIONS: &[Interpretation] = &[
     AN_END_TILE_IS_JUDGED_WITH_THE_TILE_AHEAD,
     A_TILE_WHOSE_STRIPES_MOVE_TO_AND_FRO_IS_CHANGING,
     A_TILE_IS_CHANGING_WHEN_THE_EDGES_OF_ITS_NEIGHBOURHOOD_TURN,
+    BOUNDED_FLAT_STRIPE_TURNS,
 ];

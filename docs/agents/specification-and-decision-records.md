@@ -63,6 +63,9 @@ decision? If it does, each decision becomes a record under `docs/adr/` and `adr.
 it does not, `adr.md` says so in a sentence or two. The schema's `adr` step carries the full
 instruction; `openspec instructions adr --change <name>` prints it.
 
+After archiving, resolve links from the archived file. A relative link from its `adr.md` to
+`docs/adr/` starts with `../../../../docs/adr/`.
+
 Work without an OpenSpec change gets the same review before its pull request: go through the
 choices made and write the records they need.
 

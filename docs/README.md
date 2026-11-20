@@ -215,6 +215,7 @@ How regular patterns are measured, summed up in the [pattern model](architecture
 - [ADR 0244](adr/0244-count-single-sample-pulses.md): count single-sample pulses with agreeing neighbours
 - [ADR 0273](adr/0273-scan-retained-pattern-support-on-bands.md): scan retained pattern support on independent bands
 - [ADR 0274](adr/0274-read-motion-evidence-in-its-observation-frame.md): read completed motion evidence in its observation frame and date expiry from that observation
+- [ADR 0281](adr/0281-count-observed-turns-of-bounded-flat-stripes.md) counts observed turns of bounded flat stripes on both axes
 - [ADR 0272](adr/0272-rotate-stripe-level-rows-before-reading.md): rotate stripe-level rows before reading the predecessor
 - [ADR 0245](adr/0245-follow-the-verified-dot-row-for-coherence.md): use the verified dot-row pitch for coherence
 - [ADR 0247](adr/0247-check-coherence-on-adjacent-diagonal-lines.md): check coherence on adjacent diagonal scan lines

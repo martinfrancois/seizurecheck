@@ -11,7 +11,7 @@ use super::interpretation::{
     A_TILE_IS_CHANGING_WHEN_THE_EDGES_OF_ITS_NEIGHBOURHOOD_TURN,
     A_TILE_WHOSE_STRIPES_MOVE_TO_AND_FRO_IS_CHANGING,
     AN_EDGE_TILE_COUNTS_TOWARD_THE_PATTERN_NEXT_TO_IT, AN_END_TILE_IS_JUDGED_WITH_THE_TILE_AHEAD,
-    ANY_STRIPES_COUNT, CHANGING_TILES_COUNT_TOWARD_THE_STATIONARY_LIMIT,
+    ANY_STRIPES_COUNT, BOUNDED_FLAT_STRIPE_TURNS, CHANGING_TILES_COUNT_TOWARD_THE_STATIONARY_LIMIT,
     CLEARLY_DISCERNIBLE_IS_DIFFERENCE_AND_BAND, EVERY_EDGE_NEEDS_THE_CRITICAL_DIFFERENCE,
     FOUR_RULE_SETS_JUDGE_PATTERNS, MOTION_CLASSES_FROM_POLARITY_FLIPS,
     NO_KIND_OF_PICTURE_IS_EXEMPT, PATTERN_AREA_IS_ONE_CONNECTED_PATTERN,
@@ -105,7 +105,7 @@ pub const ISO_9241_391: RuleSet = RuleSet {
     standard: "ISO 9241-391",
     edition: "provisional, from the 2014 draft ISO/DIS 9241-391",
     provisional: true,
-    analysis_version: 30,
+    analysis_version: 31,
     // Annex D only draws a typical curve. The limits and the 200 cd/m2 screen
     // are Ofcom's, so the display is Ofcom's too.
     sdr_video_display: SdrVideoDisplay::OfcomTable,
@@ -176,6 +176,7 @@ pub const ISO_9241_391: RuleSet = RuleSet {
             AN_END_TILE_IS_JUDGED_WITH_THE_TILE_AHEAD,
             A_TILE_WHOSE_STRIPES_MOVE_TO_AND_FRO_IS_CHANGING,
             A_TILE_IS_CHANGING_WHEN_THE_EDGES_OF_ITS_NEIGHBOURHOOD_TURN,
+            BOUNDED_FLAT_STRIPE_TURNS,
         ],
     }),
     extended_flashing: Some(ExtendedFlashing::of_clause("5.2.4")),

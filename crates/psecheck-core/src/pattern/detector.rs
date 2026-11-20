@@ -6,6 +6,8 @@
 //! measured when the next frame arrives, because a pattern pixel is on screen once the frame
 //! that shows it has ended 0.5 s or more after the pixel became one.
 
+pub(super) mod plateau;
+
 use super::area::{self, AreaScratch, FramePatterns};
 use super::band::Band;
 use super::frame_map::{self, Dropped, MapPixel, MapRule, TileRole, Tiles};
@@ -71,6 +73,7 @@ pub(crate) struct PatternDetector {
     returned: Vec<bool>,
     motion: MotionWindow,
     classes: Vec<Class>,
+    plateau: plateau::PlateauMotion,
     pending: Option<Pending>,
     area: AreaScratch,
     found: FramePatterns,
@@ -94,6 +97,7 @@ impl PatternDetector {
             returned: vec![false; pixels],
             motion: MotionWindow::new(tiles, width, pixels),
             classes: Vec::new(),
+            plateau: plateau::PlateauMotion::default(),
             pending: None,
             area: AreaScratch::default(),
             found: FramePatterns::default(),
@@ -117,10 +121,10 @@ impl PatternDetector {
         bands: &Bands,
         staging: &mut Staging,
     ) {
-        let (luminance, dot_pitch) =
+        let (pattern_plane, dot_pitch) =
             super::dot_rows::plane(luminance, &self.band, bands, &mut staging.dot_rows);
         self.chains.scan(
-            luminance,
+            pattern_plane,
             self.key.critical_difference,
             &self.band,
             bands,
@@ -173,7 +177,7 @@ impl PatternDetector {
             before: has_before.then_some(self.before.as_slice()),
             now: &self.map,
             returned: &self.returned,
-            luminance,
+            luminance: pattern_plane,
             width: self.width,
             critical: self.key.critical_difference,
         };
@@ -181,6 +185,13 @@ impl PatternDetector {
         self.motion
             .push_with_turn_memory(number, planes, window_from, turn_from, bands);
         self.motion.classes(&mut self.classes);
+        self.plateau.observe(
+            luminance,
+            self.width,
+            self.key.critical_difference,
+            number,
+            turn_from,
+        );
         self.pending = Some(Pending { number, dropped });
     }
 
@@ -196,6 +207,7 @@ impl PatternDetector {
         let on_screen_from = timeline.newest_before(end, self.key.time_on_screen);
         area::find(
             &self.map,
+            &self.plateau.claim,
             &self.first,
             on_screen_from,
             &self.classes,

@@ -1037,9 +1037,7 @@ What the code has of this today, and where it differs:
 - A failure says which interpretations it rests on: `Failure::lenient` holds the lenient readings
   that each remove it alone, which the result names in `rests_on`, and whether the lenient readings
   the rule set evaluates remove it together. The result gives the verdict under those readings in
-  `verdict_under_lenient_readings`. psecheck evaluates eight lenient readings, the variants of
-  `LenientReading`: four for flashes (leading edges far enough apart, a direction that never
-  expires, no red rule, and the relaxed tier's duration from the oldest run) and four for patterns.
+  `verdict_under_lenient_readings`. The variants of `LenientReading` cover the flash and pattern readings that the analysis evaluates.
   Every other interpretation is classed as having no lenient reading to test, as needing a stage of
   the analysis run a second time, or as already applying the more lenient reading. To evaluate them,
   a run carries a bit for whether it started after a pause, a counting stage of Ofcom keeps the
