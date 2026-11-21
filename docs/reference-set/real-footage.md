@@ -150,6 +150,27 @@ names, as one still image.
 
 ## Current recording refresh
 
+The x86-64 Linux musl archive built from `601f5c0a9d9865a477d03dc50f86a661fab1b616`
+analysed 29 whole files and 26 marked time ranges. Each ran separately through the packaged
+CLI under all six rule sets. All 55 reports matched their input digests. Of the 330 rule-set results,
+275 changed analysis version and every verdict matched the previous recording. ITU-R, Ofcom
+and provisional ISO now use version 33, NHK/JBA uses 32, WCAG uses 15 and Trace uses 12.
+The executable's SHA-256 was `3d1686db4861c89cd5831a6e189154d945baf2937ddebf572937c4ff2b1721f7`.
+
+Nine of the 24 harmless clips fail at least one rule set. The original pass labels differ from
+22 of the 144 verdicts. ITU-R, Ofcom, provisional ISO and NHK/JBA each account for two of
+those differences, WCAG for eight and Trace for six. The footage manifest lists all 22.
+The [motion findings](#1-motion-counts-as-flashing) describe the scenes and the reasons for review.
+
+On the three files with marked ranges, all 209 whole-file failures inside those ranges
+matched the corresponding range reports, including their endpoints, counts and areas.
+The 26 range runs produced no additional failures. Four whole-file WCAG luminance failures
+fall outside the marked ranges. In the DOD recording one spans 251.017–251.218 seconds.
+In *Tears of Steel* the spans are 303.958–304.083, 378.875–378.958 and 512.250–512.292 seconds.
+All four have the same endpoints in the archived WCAG version 12 and 14 measurements.
+
+## Previous recording refresh
+
 On 19 November 2026, the detector at revision
 `9008963ef36bf406cf6d2de3fa05b71798ac1097` checked the 26 flashing ranges, two short whole
 files and three remaining long whole files against the digest-checked local cache. Both tasks
@@ -159,7 +180,7 @@ version fields across 31 records, without changing a verdict or an original expe
 `real-footage.toml`.
 
 Together with the 24 harmless records refreshed for
-[PR 274](https://github.com/martinfrancois/psecheck/pull/274), all 55 pinned records now name
+[PR 274](https://github.com/martinfrancois/psecheck/pull/274), the combined recording in `dba0c140` listed
 ITU-R, Ofcom and ISO analysis version 28, NHK/JBA version 27, WCAG version 13 and Trace version 12.
 The refresh checks recorded verdicts. It is not a new comparison of every failure span between
 ranges and whole files, and does not show that the selected ranges cover every current failure.
@@ -405,8 +426,7 @@ The numbered findings below are what the runs showed. The footage findings in
 
 ### 1. Motion counts as flashing
 
-Eight of the 24 harmless clips fail at least one rule set, and none of them flashes. Two fail the
-broadcast rule sets:
+Two clips fail ITU-R, Ofcom and provisional ISO during sustained motion.
 
 - `tears-of-steel-credits-crawl.mov`: dense columns of small white text scroll up over a dark
   background. ITU-R fails from 0.92 s over 34.9% of the frame; Ofcom and ISO from 0.83 s over
@@ -416,7 +436,9 @@ broadcast rule sets:
   brick facades. Ofcom and ISO fail from 7.71 s over 31.9% of the frame, ITU-R from 7.96 s over
   26.6%, the Trace proposal from 7.5 s, WCAG from 6.96 s over 81% of its window.
 
-Six fail WCAG or the Trace proposal only: a butterfly beating its wings in front of the rabbit
+Seven fail only WCAG, the Trace proposal or both. One is the rotating spoked wheel in
+`dog-cart-1947-4x3.mpg`, which now gives a verdict as described in finding 2. The other six show
+a butterfly beating its wings in front of the rabbit
 (`big-buck-bunny-meadow-1080p60.mp4`, WCAG 43.4% of the window), a bow and arrow moving through a
 close-up (`big-buck-bunny-fade-to-black-1080p30.mp4`, WCAG 29.3%; the fade to black itself
 passes), a swinging branch in the forest (`big-buck-bunny-forest-2160p60.mp4`, Trace 1.1% of the
@@ -441,7 +463,7 @@ What each fail is, judged from the frames and the numbers above:
 | `tears-of-steel-credits-crawl.mov` | ITU-R, Ofcom, ISO (provisional) | Defect: a false alarm. Text that scrolls is not a flash, and ITU-R BT.1702-3 puts motion compensation in the measurement to stop exactly this. |
 | `tears-of-steel-street-pan.mov` | ITU-R, Ofcom, ISO (provisional) | Defect: a false alarm, for the same reason, from a tracking shot. |
 | `tears-of-steel-credits-crawl.mov`, `tears-of-steel-street-pan.mov` | WCAG, and Trace for the pan | The rule working as written, as psecheck reads it. |
-| The six clips that fail only WCAG or Trace | WCAG, Trace | The rule working as written, as psecheck reads it. |
+| The seven clips that fail only WCAG or Trace | WCAG, Trace | The rule working as written, as psecheck reads it. |
 
 "As written" means this. WCAG 2.3.1 defines a flash by opposing changes in relative luminance over
 an area and says nothing about motion. The paper that publishes the Trace proposal states that "no
