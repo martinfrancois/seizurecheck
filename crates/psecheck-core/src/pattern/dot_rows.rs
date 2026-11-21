@@ -4,6 +4,8 @@
 //! puts them in the gaps. Verify both distances throughout a two-tone frame before
 //! joining dots along a row. See docs/adr/0237-follow-the-rows-of-a-turned-dot-lattice.md.
 
+pub(super) mod rectangle;
+
 use super::band::{Band, PERIOD_UNITS};
 use crate::bands::Bands;
 

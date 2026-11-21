@@ -8,6 +8,8 @@ informed: [martinfrancois, Future maintainers and coding agents working on this 
 
 # Follow the rows of a turned dot lattice
 
+Narrowed by [ADR 0285](0285-measure-rows-inside-a-held-dot-rectangle.md), which also tests an enclosed rectangle in a held picture.
+
 ## Context and Problem Statement
 
 The four scan directions miss stationary black and white dot rows at 12 degrees in a full HD

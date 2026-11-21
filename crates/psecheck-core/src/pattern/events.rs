@@ -6,7 +6,7 @@
 
 use super::area::{Pattern, PixelStats, class_index};
 use super::band::{Band, CHAIN_PERIOD_UNITS};
-use super::detector::Measured;
+use super::detector::{HeldPattern, Measured};
 use super::motion::Class;
 use super::timeline::Timeline;
 use super::{
@@ -124,6 +124,13 @@ impl Reported {
     }
 }
 
+#[derive(Default)]
+struct Totals {
+    by_kind: [u64; 2],
+    on_screen: u64,
+    short: u64,
+}
+
 /// The pattern rule of one rule set, with what was found so far.
 #[derive(Debug)]
 pub(crate) struct PatternRuleState {
@@ -134,6 +141,7 @@ pub(crate) struct PatternRuleState {
     pub(crate) bounded_stripe_turn: bool,
     /// A reported frame used a full-frame observation of held textured stripes.
     pub(crate) held_stripes: bool,
+    pub(crate) held_dots: bool,
     stationary: Spans,
     changing: Spans,
     add_up: Spans,
@@ -152,6 +160,7 @@ impl PatternRuleState {
             bounded_stripe_turn: false,
             evaluated,
             held_stripes: false,
+            held_dots: false,
             stationary: Spans::default(),
             changing: Spans::default(),
             add_up: Spans::default(),
@@ -175,30 +184,52 @@ impl PatternRuleState {
 
     /// What the lenient readings the rule set evaluates do to a frame whose patterns of one kind
     /// are over the limit under the combinations of [`PatternReadings`] as `over_under` says.
-    fn lenient(&self, over_under: [bool; PatternReadings::COUNT], held: bool) -> LenientOutcome {
+    fn lenient(
+        &self,
+        over_under: [bool; PatternReadings::COUNT],
+        omit: Option<LenientReading>,
+    ) -> LenientOutcome {
         let over_most = self.over_most().map(|(reading, _)| reading);
         LenientOutcome::of_frame(&self.evaluated, |readings| {
-            (!held || !readings.contains(LenientReading::ScanChainsAlone))
+            omit.is_none_or(|reading| !readings.contains(reading))
                 && PatternReadings::breaks(readings, over_under, over_most)
         })
     }
 
-    /// The hold overlaps all native components. Keep the larger observation and evaluate
+    /// Keep the larger stationary observation and evaluate
     /// whether either one breaks the stationary limit under each lenient reading.
     fn observe_hold(
         &mut self,
         measured: &Measured<'_>,
         reported: bool,
         stationary: &mut Option<Sighting>,
-        on_screen: &mut u64,
-        not_on_screen: &mut u64,
+        totals: &mut Totals,
+        frame_pixels: u64,
     ) {
+        if let Some(dots) = measured
+            .dots
+            .get(measured.pair_index(self.rule.stationary_pairs))
+        {
+            totals.by_kind[0] += dots.mature_added;
+            for &held in &dots.components {
+                self.stationary_hold(
+                    held,
+                    frame_pixels,
+                    reported,
+                    LenientReading::WholeFrameDotProjection,
+                    stationary,
+                );
+            }
+            let changing = &measured.dots[measured.pair_index(self.rule.changing_pairs)];
+            totals.on_screen += changing.mature_added;
+            totals.short = totals.short - changing.short_removed + changing.short_added;
+        }
         let Some(held) = measured.held else { return };
         let stats = held.stats;
         if stats.pairs >= u32::from(self.rule.changing_pairs) {
             if held.mature {
-                *on_screen = stats.pixels;
-                *not_on_screen = 0;
+                totals.on_screen = stats.pixels;
+                totals.short = 0;
             } else {
                 // Pixels already mature at the detector's least pair count retain their
                 // exposure, even when this rule's changing threshold asks for more pairs.
@@ -209,24 +240,46 @@ impl PatternRuleState {
                     .flat_map(|pattern| &pattern.counts[0])
                     .map(|class| class.pixels)
                     .sum::<u64>();
-                *not_on_screen = stats.pixels - native;
+                totals.short = stats.pixels - native;
             }
         }
+        self.stationary_hold(
+            held,
+            stats.pixels,
+            reported,
+            LenientReading::ScanChainsAlone,
+            stationary,
+        );
+    }
+
+    fn stationary_hold(
+        &mut self,
+        held: HeldPattern,
+        frame_pixels: u64,
+        reported: bool,
+        omit: LenientReading,
+        stationary: &mut Option<Sighting>,
+    ) {
+        let stats = held.stats;
         let limit = self.rule.stationary_area;
         if !held.mature
             || stats.pairs < u32::from(self.rule.stationary_pairs)
-            || !limit.is_exceeded(stats.pixels, stats.pixels)
+            || !limit.is_exceeded(stats.pixels, frame_pixels)
         {
             return;
         }
-        self.held_stripes |= reported;
+        if omit == LenientReading::ScanChainsAlone {
+            self.held_stripes |= reported;
+        } else {
+            self.held_dots |= reported;
+        }
         let pixels = (stats.pixels, stats.pixels);
         let most = self.over_most().map(|(_, limit)| limit);
-        let under = PatternReadings::over_under([pixels; 2], limit, most, stats.pixels);
-        let lenient = self.lenient(under, true);
+        let under = PatternReadings::over_under([pixels; 2], limit, most, frame_pixels);
+        let lenient = self.lenient(under, Some(omit));
         let lenient = stationary.map_or(lenient, |native| native.lenient.and(lenient));
         let mut combined = combine(*stationary, stats, held.bounds, limit);
-        if combined.stats.pairs < stats.pairs {
+        if combined.pixels == stats.pixels && combined.stats.pairs < stats.pairs {
             combined.stats = PixelStats {
                 onset: combined.stats.onset,
                 ..stats
@@ -252,11 +305,13 @@ impl PatternRuleState {
         // Per kind, whether a pattern is over under each combination of the
         // lenient readings of the area, see [`PatternReadings`].
         let mut over_under = [[false; PatternReadings::COUNT]; 2];
-        let mut totals = [0_u64, 0];
+        let mut totals = Totals {
+            short: measured.patterns.not_on_screen,
+            ..Totals::default()
+        };
         let mut flowing: Option<Sighting> = None;
-        let mut on_screen = 0;
         for pattern in &measured.patterns.patterns {
-            on_screen += pattern.counts[changing_at]
+            totals.on_screen += pattern.counts[changing_at]
                 .iter()
                 .map(|stats| stats.pixels)
                 .sum::<u64>();
@@ -270,7 +325,7 @@ impl PatternRuleState {
             }
             for (kind, (area, limit)) in areas.into_iter().zip(limits).enumerate() {
                 let stats = area.applied;
-                totals[kind] += stats.pixels;
+                totals.by_kind[kind] += stats.pixels;
                 if limit.is_exceeded(stats.pixels, frame_pixels) {
                     over[kind] = Some(combine(over[kind], stats, pattern.bounds, limit));
                     let most = over_most.map(|(_, area)| area);
@@ -295,17 +350,10 @@ impl PatternRuleState {
         let number = measured.number;
         for (sighting, over_under) in over.iter_mut().zip(over_under) {
             if let Some(sighting) = sighting {
-                sighting.lenient = self.lenient(over_under, false);
+                sighting.lenient = self.lenient(over_under, None);
             }
         }
-        let mut not_on_screen = measured.patterns.not_on_screen;
-        self.observe_hold(
-            measured,
-            reported,
-            &mut over[0],
-            &mut on_screen,
-            &mut not_on_screen,
-        );
+        self.observe_hold(measured, reported, &mut over[0], &mut totals, frame_pixels);
         self.stationary.track(number, over[0], reported);
         self.changing.track(number, over[1], reported);
         let add_up = over
@@ -314,7 +362,7 @@ impl PatternRuleState {
             .then(|| {
                 [self.rule.stationary_area, self.rule.changing_area]
                     .into_iter()
-                    .zip(totals)
+                    .zip(totals.by_kind)
                     .find(|&(limit, total)| limit.is_exceeded(total, frame_pixels))
                     .map(|(limit, total)| plain(total, (0, 0), limit))
             })
@@ -331,11 +379,11 @@ impl PatternRuleState {
             }),
             reported,
         );
-        let short = (!self.rule.text_states_time && limit.is_exceeded(not_on_screen, frame_pixels))
-            .then(|| plain(not_on_screen, (0, 0), limit));
+        let short = (!self.rule.text_states_time && limit.is_exceeded(totals.short, frame_pixels))
+            .then(|| plain(totals.short, (0, 0), limit));
         // Pixels that are on screen once the span ends stayed: the pattern did not leave early,
         // see `docs/adr/0116-a-short-pattern-is-one-that-left-before-its-time-on-screen.md`.
-        if short.is_none() && limit.is_exceeded(on_screen, frame_pixels) {
+        if short.is_none() && limit.is_exceeded(totals.on_screen, frame_pixels) {
             self.short.forget_open();
         }
         self.short.track(number, short, reported);

@@ -1,14 +1,18 @@
-//! Full-frame upright and level textured stripes in repeated luminance planes.
+//! Stationary observations that share the same repeated luminance plane.
 //! Whole-stripe extrema include outliers inside a stripe. See
 //! `docs/adr/0283-measure-full-frame-textured-stripes-in-held-pictures.md`.
 
 #![deny(clippy::float_arithmetic)]
+
+mod dots;
 
 use super::DetectorKey;
 use crate::pattern::area::PixelStats;
 use crate::pattern::band::{Band, CHAIN_PERIOD_UNITS, PERIOD_UNITS};
 use crate::photometry::LUMINANCE_UNITS_PER_CD_M2;
 use crate::rule_set::CriticalDifference;
+use dots::Dots;
+pub(super) use dots::Native;
 
 #[derive(Clone, Copy)]
 struct Range {
@@ -61,12 +65,19 @@ impl Range {
     }
 }
 
-/// A repeated picture, including one with no eligible stripes. A frame change breaks the
+/// A repeated picture, including one with no eligible stationary observation. A frame change breaks the
 /// sequence even if a later picture has exactly the same stripes.
 #[derive(Default, Debug)]
 pub(super) struct Hold {
     last: u32,
-    stripes: Option<PixelStats>,
+    observation: Option<Observation>,
+    onset: u32,
+}
+
+#[derive(Debug)]
+pub(super) enum Observation {
+    Stripes(PixelStats),
+    Dots(Dots),
 }
 
 impl Hold {
@@ -77,16 +88,23 @@ impl Hold {
         width: usize,
         key: DetectorKey,
         band: &Band,
+        pairs: &[u8],
     ) {
         if self.last != number - 1 {
-            self.stripes = stripes(plane, width, key, band, number - 1);
+            self.onset = number - 1;
+            self.observation = stripes(plane, width, key, band, self.onset)
+                .map(Observation::Stripes)
+                .or_else(|| {
+                    Dots::measure(plane, width, key, band, pairs, self.onset).map(Observation::Dots)
+                });
         }
         self.last = number;
     }
 
-    pub(super) fn at(&self, number: u32) -> Option<PixelStats> {
-        self.stripes
-            .filter(|s| (s.onset..=self.last).contains(&number))
+    pub(super) fn at(&mut self, number: u32) -> Option<&mut Observation> {
+        self.observation
+            .as_mut()
+            .filter(|_| (self.onset..=self.last).contains(&number))
     }
 }
 

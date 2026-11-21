@@ -61,6 +61,8 @@ pub enum ReliedOn {
     BoundedStripeTurn,
     /// A reported stationary observation used the full ranges of held stripes.
     HeldStripes,
+    /// A reported stationary failure used a verified dot rectangle.
+    HeldDots,
     /// When more than the area limit had more flashes within one second than
     /// the flash limit, so that a relaxed tier decided.
     RelaxedTier,
@@ -173,6 +175,8 @@ pub enum LenientReading {
     TileMotionAlone,
     /// Only patterns found by the native scan chains count.
     ScanChainsAlone,
+    /// Dot rows are projected only when the whole image verifies.
+    WholeFrameDotProjection,
     /// A relaxed tier whose ring of a pixel was full of runs of the second
     /// in which flashing first needed the tier dates the flashing from the
     /// oldest of those runs, not from the first frame of the second.
@@ -193,6 +197,7 @@ impl LenientReading {
             Self::DurationFromTheOldestRun => 7,
             Self::TileMotionAlone => 8,
             Self::ScanChainsAlone => 9,
+            Self::WholeFrameDotProjection => 10,
         }
     }
 }
@@ -968,6 +973,16 @@ pub(super) const HELD_TEXTURED_STRIPES: Interpretation = Interpretation {
     applies_to: Findings::PATTERNS,
 };
 
+pub(super) const HELD_DOT_RECTANGLE: Interpretation = Interpretation {
+    id: "held-dot-rectangle",
+    summary: "A rectangle in a repeated picture contributes stationary pattern pixels when every sample agrees with one square lattice of disks and the scan finds connected dot rows within it.",
+    applied_reading: "verified rows of held dots count inside their measured rectangle",
+    record: "docs/adr/0285-measure-rows-inside-a-held-dot-rectangle.md",
+    relied_on: ReliedOn::HeldDots,
+    lenient: Lenient::Evaluated(LenientReading::WholeFrameDotProjection),
+    applies_to: Findings::PATTERNS,
+};
+
 pub(super) const BOUNDED_FLAT_STRIPE_TURNS: Interpretation = Interpretation {
     id: "bounded-flat-stripe-turns",
     summary: "A mature pixel counts as changing where both its row and column place it between moving edges of a flat stripe on a run that reversed less than one second ago.",
@@ -1009,4 +1024,5 @@ pub(super) const PATTERN_INTERPRETATIONS: &[Interpretation] = &[
     A_TILE_IS_CHANGING_WHEN_THE_EDGES_OF_ITS_NEIGHBOURHOOD_TURN,
     BOUNDED_FLAT_STRIPE_TURNS,
     HELD_TEXTURED_STRIPES,
+    HELD_DOT_RECTANGLE,
 ];

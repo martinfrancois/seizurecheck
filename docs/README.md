@@ -212,13 +212,14 @@ How regular patterns are measured, summed up in the [pattern model](architecture
 - [ADR 0226](adr/0226-a-tile-whose-stripes-step-one-way-and-back-is-changing.md): a tile
   whose stripes step one way and back within 0.5 s is changing, so stripes that pulse in place
   are changing and a fade, a cut or one step is not, narrowed by ADR 0239
-- [ADR 0237](adr/0237-follow-the-rows-of-a-turned-dot-lattice.md): follow the rows of a turned square lattice of separated dots
+- [ADR 0237](adr/0237-follow-the-rows-of-a-turned-dot-lattice.md): follow the rows of a turned square lattice of separated dots, narrowed by ADR 0285
 - [ADR 0239](adr/0239-follow-pulsing-stripes-two-samples.md): follow a pulse two samples along its stripe, narrowed by ADR 0244
 - [ADR 0244](adr/0244-count-single-sample-pulses.md): count single-sample pulses with agreeing neighbours
 - [ADR 0273](adr/0273-scan-retained-pattern-support-on-bands.md): scan retained pattern support on independent bands
 - [ADR 0274](adr/0274-read-motion-evidence-in-its-observation-frame.md): read completed motion evidence in its observation frame and date expiry from that observation
 - [ADR 0281](adr/0281-count-observed-turns-of-bounded-flat-stripes.md) counts observed turns of bounded flat stripes on both axes
 - [ADR 0283](adr/0283-measure-full-frame-textured-stripes-in-held-pictures.md) measures full-frame textured stripes in held pictures
+- [ADR 0285](adr/0285-measure-rows-inside-a-held-dot-rectangle.md) measures connected rows inside a held dot rectangle
 - [ADR 0272](adr/0272-rotate-stripe-level-rows-before-reading.md): rotate stripe-level rows before reading the predecessor
 - [ADR 0245](adr/0245-follow-the-verified-dot-row-for-coherence.md): use the verified dot-row pitch for coherence
 - [ADR 0247](adr/0247-check-coherence-on-adjacent-diagonal-lines.md): check coherence on adjacent diagonal scan lines

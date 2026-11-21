@@ -975,6 +975,7 @@ impl RuleSet {
             | LenientReading::PatternRuleLeftOut
             | LenientReading::PatternOverMostOfTheFrame { .. }
             | LenientReading::PatternBreachIsAWarning
+            | LenientReading::WholeFrameDotProjection
             | LenientReading::ScanChainsAlone
             | LenientReading::TileMotionAlone
             | LenientReading::ChangingTilesApart

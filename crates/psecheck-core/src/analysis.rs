@@ -3678,6 +3678,7 @@ impl Analyzer {
                         .pattern
                         .as_ref()
                         .is_some_and(|state| state.held_stripes),
+                    held_dots: rule.pattern.as_ref().is_some_and(|state| state.held_dots),
                     bounded_stripe_turn: rule
                         .pattern
                         .as_ref()
@@ -3904,6 +3905,7 @@ struct Seen {
     /// Whether a transition was dropped as part of a fine, balanced pattern.
     fine_pattern_dropped: bool,
     held_stripes: bool,
+    held_dots: bool,
     bounded_stripe_turn: bool,
     /// Whether flashing above the flash limit went to a relaxed tier.
     relaxed_tier: bool,
@@ -3943,6 +3945,7 @@ impl ReliedOn {
             Self::DefaultViewingCondition => !seen.viewing_condition.is_stated(),
             Self::StatedViewingCondition => seen.viewing_condition.is_stated(),
             Self::HeldStripes => seen.held_stripes,
+            Self::HeldDots => seen.held_dots,
             Self::BoundedStripeTurn => seen.bounded_stripe_turn,
             Self::FinePatternDropped => seen.fine_pattern_dropped,
             Self::RelaxedTier => seen.relaxed_tier,

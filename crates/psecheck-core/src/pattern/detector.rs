@@ -49,6 +49,16 @@ pub(super) struct HeldPattern {
     pub(super) mature: bool,
 }
 
+/// A partial held observation at one pair threshold. The two increments contain
+/// only pixels absent from the corresponding native count.
+#[derive(Debug, Default)]
+pub(super) struct DotArea {
+    pub(super) components: Vec<HeldPattern>,
+    pub(super) mature_added: u64,
+    pub(super) short_added: u64,
+    pub(super) short_removed: u64,
+}
+
 /// The patterns of one frame, as the rule sets read them.
 #[derive(Debug)]
 pub(crate) struct Measured<'a> {
@@ -60,6 +70,7 @@ pub(crate) struct Measured<'a> {
     pub(crate) patterns: &'a FramePatterns,
     /// The held full-frame pattern and whether it has reached the time on screen.
     pub(super) held: Option<HeldPattern>,
+    pub(super) dots: Vec<DotArea>,
     /// The pair counts the patterns' pixels are counted at, the detector's.
     pairs: &'a [u8],
 }
@@ -138,7 +149,7 @@ impl PatternDetector {
     /// A repeat also establishes that the pending frame was the first picture of this hold.
     pub(crate) fn repeat(&mut self, number: u32, plane: &[u32]) {
         self.hold
-            .repeat(number, plane, self.width, self.key, &self.band);
+            .repeat(number, plane, self.width, self.key, &self.band, &self.pairs);
     }
 
     /// Scans frame `number`, the newest frame of `timeline`, whose luminance is `luminance`.
@@ -248,24 +259,44 @@ impl PatternDetector {
             &mut self.area,
             &mut self.found,
         );
-        let held = self
-            .hold
-            .at(pending.number)
-            .filter(|_| self.classes.iter().all(|class| *class == Class::Stationary))
-            .map(|stats| {
+        let observation = self.hold.at(pending.number);
+        let (held, dots) = match observation {
+            Some(held::Observation::Stripes(stats))
+                if self.classes.iter().all(|c| *c == Class::Stationary) =>
+            {
                 let bounds = Bounds {
                     left: 0,
                     top: 0,
                     right: u32::try_from(self.width).expect("a frame width"),
                     bottom: u32::try_from(self.map.len() / self.width).expect("a frame height"),
                 };
-                HeldPattern {
-                    stats,
-                    bounds,
-                    mature: stats.onset <= on_screen_from,
-                }
-            });
+                (
+                    Some(HeldPattern {
+                        stats: *stats,
+                        bounds,
+                        mature: stats.onset <= on_screen_from,
+                    }),
+                    Vec::new(),
+                )
+            }
+            Some(held::Observation::Dots(panel)) => (
+                None,
+                panel.areas(&held::Native {
+                    width: self.width,
+                    tiles: self.tiles,
+                    classes: &self.classes,
+                    map: &self.map,
+                    first: &self.first,
+                    area: &self.area,
+                    claims: &self.plateau.claim,
+                    pairs: &self.pairs,
+                    on_screen_from,
+                }),
+            ),
+            _ => (None, Vec::new()),
+        };
         Some(Measured {
+            dots,
             held,
             number: pending.number,
             dropped: pending.dropped,

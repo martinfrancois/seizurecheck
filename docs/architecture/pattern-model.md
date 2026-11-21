@@ -249,6 +249,13 @@ direction crosses fine rows between scan directions and breaks their connected a
 chain of the same polarity in the same scan direction. The coherence threshold and
 checkerboard test apply as before. ADR 0245 records this use of the verified geometry.
 
+In a repeated two-tone picture, the centre patch can supply a pitch for an enclosed panel.
+A coarse sample proposes a square lattice. A common radius must separate every foreground
+sample from every background sample in the ink bounds. The detector measures connected
+rows inside a margin of seven quarters of the fitted pitch on each side. This leaves every
+counted cell and its four disks inside the verified rectangle. Pair thresholds, the viewing
+band and the denominator are the original frame's. [ADR 0285](../adr/0285-measure-rows-inside-a-held-dot-rectangle.md)
+
 ### Edges
 
 Along a line with samples `v[0..n]`, edges come from tracking the extreme of the current stripe.
@@ -476,6 +483,12 @@ Two successive identical luminance planes establish a hold starting at the earli
 
 A held picture with stationary native tiles contributes one full-frame observation at the measured period and pair count. The rule applies its stationary pair limit and time on screen. This observation overlaps the native components, so only the larger area counts. The report evaluates the reading that relies on scan chains alone.
 [ADR 0283](../adr/0283-measure-full-frame-textured-stripes-in-held-pictures.md)
+
+The same hold dates an enclosed dot rectangle. A failure uses the largest single connected
+area under each reading. For warnings, the detector counts native and held pixels once at
+the requested pair threshold. Before the rectangle matures it adds only pixels absent
+from the native immature and mature counts. At maturity it removes the native immature
+pixels covered by those held rows. Native motion keeps its own classification.
 
 ## Text, fences, foliage, water and grain
 
@@ -1139,7 +1152,7 @@ Analysis         failures of kind stationary pattern and changing pattern, and t
 
 | Limit | What happens | Test |
 | --- | --- | --- |
-| Rows of repeated elements between the scan directions | The lattice test searches pitches up to 32 pixels in full-frame two-tone square arrangements on frames at least 64 pixels each way. At 640 by 360, both reported phases of 1.5-pixel dots spaced 3 pixels apart at -23 degrees now fail under all four pattern rule sets. All 196 sampled combinations of seven angles, fourteen pitches and two phases fail, as recorded in ADR 0245. Partial patterns, extra luminances or other lattices still rely on the four scan directions | `dots-square-turned-12` now fails under all four pattern rule sets |
+| Rows of repeated elements between the scan directions | The lattice test searches pitches up to 32 pixels in full-frame two-tone square arrangements on frames at least 64 pixels each way. At 640 by 360, both reported phases of 1.5-pixel dots spaced 3 pixels apart at -23 degrees now fail under all four pattern rule sets. All 196 sampled combinations of seven angles, fourteen pitches and two phases fail, as recorded in ADR 0245. A held rectangle of small disks also qualifies under ADR 0285. Extra luminances, irregular lattices and partial patterns outside both tests rely on the four scan directions | `dots-square-turned-12` now fails under all four pattern rule sets |
 | Checkerboards turned by 10 to 30 degrees | They pass, as upright ones do. With squares of 4 to 40 pixels at most 2.1% of the frame counts: the checkerboard test or the coherence test drops the other tiles | none |
 | Band ends | Stripes up to 8.2% past the coarse end and 8.6% past the fine end can count, depending on their angle. At the fine end a chain counts from a mean period of 3.25 pixels at 1920 x 1080, 0.4% below the band end, before the angle | `band-period-159`, `band-period-23-over-7` |
 | The frame's edge | A strip of surround between a pattern and the frame's edge counts as one more stripe when it is no wider along the scan line than the next stripe of its sense and its period is similar to the next one | `pairs-6-from-frame-edge`, `pairs-6-to-frame-edge` |

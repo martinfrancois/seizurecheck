@@ -1,0 +1,4 @@
+- [x] Measure the positive, gutters, marked bridges, shifted origins, text and corners.
+- [x] Test the existing verdict before integrating the held observation.
+- [x] Count connected rows inside verified cells against the full frame.
+- [x] Record the report reading, analysis versions and measured smoke digest.

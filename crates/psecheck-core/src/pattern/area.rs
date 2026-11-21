@@ -113,6 +113,12 @@ pub(crate) struct AreaScratch {
     stack: Vec<usize>,
 }
 
+impl AreaScratch {
+    pub(super) fn counted(&self, tile: usize) -> bool {
+        self.labels[tile] != 0
+    }
+}
+
 /// Finds the patterns of the frame whose map is `map` and sums their pixels. A pattern pixel
 /// is on screen when it became one at frame `on_screen_from` or before, as `first` holds.
 /// `pairs` are the pair counts asked for, the fewest first: a pattern tile has a pixel with the
@@ -143,7 +149,6 @@ pub(crate) fn find(
         counts.clear();
         counts.resize(tiles.count(), TileStats::default());
     }
-    out.patterns.clear();
     let jobs = bands
         .of(map)
         .zip(bands.of(first))
@@ -172,46 +177,56 @@ pub(crate) fn find(
             of_band_counts.add_into(counts, TileStats::add);
         }
     }
-    let Some(base) = scratch.tiles.first() else {
-        return;
-    };
-    let height = map.len() / width;
-    scratch.labels.clear();
-    scratch.labels.resize(tiles.count(), 0);
-    let counted = |tile: usize| base[tile].native.pixels > 0 || base[tile].changing.pixels > 0;
-    for start in 0..tiles.count() {
-        if !counted(start) || roles[start] != TileRole::Pattern || scratch.labels[start] != 0 {
-            continue;
-        }
-        let label = u32::try_from(out.patterns.len() + 1).expect("fewer patterns than tiles");
-        let mut pattern = Pattern {
-            bounds: tile_bounds(start, tiles, width, height),
-            counts: vec![[PixelStats::default(); 3]; pairs.len()],
-            tile_only: vec![[0; 3]; pairs.len()],
+    scratch.components([width, map.len() / width], tiles, classes, roles, out);
+}
+
+impl AreaScratch {
+    /// Recount connected components after tile roles change. The per-tile pixel
+    /// measurements at each pair threshold stay valid.
+    pub(super) fn components(
+        &mut self,
+        [width, height]: [usize; 2],
+        tiles: Tiles,
+        classes: &[Class],
+        roles: &[TileRole],
+        out: &mut FramePatterns,
+    ) {
+        out.patterns.clear();
+        let Some(base) = self.tiles.first() else {
+            return;
         };
-        scratch.labels[start] = label;
-        scratch.stack.push(start);
-        while let Some(tile) = scratch.stack.pop() {
-            pattern.bounds = pattern
-                .bounds
-                .union(tile_bounds(tile, tiles, width, height));
-            add_tile(
-                &mut pattern,
-                tile,
-                class_index(classes[tile]),
-                &scratch.tiles,
-            );
-            for (index, neighbour) in tiles.neighbours(tile) {
-                if !counted(neighbour) || scratch.labels[neighbour] != 0 {
-                    continue;
-                }
-                if joins(roles[tile], roles[neighbour], index) {
-                    scratch.labels[neighbour] = label;
-                    scratch.stack.push(neighbour);
+        self.labels.clear();
+        self.labels.resize(tiles.count(), 0);
+        let counted = |tile: usize| base[tile].native.pixels > 0 || base[tile].changing.pixels > 0;
+        for start in 0..tiles.count() {
+            if !counted(start) || roles[start] != TileRole::Pattern || self.labels[start] != 0 {
+                continue;
+            }
+            let label = u32::try_from(out.patterns.len() + 1).expect("fewer patterns than tiles");
+            let mut pattern = Pattern {
+                bounds: tile_bounds(start, tiles, width, height),
+                counts: vec![[PixelStats::default(); 3]; self.tiles.len()],
+                tile_only: vec![[0; 3]; self.tiles.len()],
+            };
+            self.labels[start] = label;
+            self.stack.push(start);
+            while let Some(tile) = self.stack.pop() {
+                pattern.bounds = pattern
+                    .bounds
+                    .union(tile_bounds(tile, tiles, width, height));
+                add_tile(&mut pattern, tile, class_index(classes[tile]), &self.tiles);
+                for (index, neighbour) in tiles.neighbours(tile) {
+                    if !counted(neighbour) || self.labels[neighbour] != 0 {
+                        continue;
+                    }
+                    if joins(roles[tile], roles[neighbour], index) {
+                        self.labels[neighbour] = label;
+                        self.stack.push(neighbour);
+                    }
                 }
             }
+            out.patterns.push(pattern);
         }
-        out.patterns.push(pattern);
     }
 }
 
