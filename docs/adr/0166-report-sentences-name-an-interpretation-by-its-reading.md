@@ -8,6 +8,11 @@ informed: [martinfrancois, Future maintainers and coding agents working on this 
 
 # Report sentences name an interpretation by its reading
 
+Narrowed by
+[ADR 0289](0289-the-motion-note-says-that-a-failure-from-motion-alone-may-be-a-false-alarm.md):
+the motion note also says that a failure from motion alone may be a false alarm and that the
+flashing is real where an area lights up and goes dark in place.
+
 ## Context and Problem Statement
 
 [ADR 0165](0165-a-failure-says-which-interpretations-it-rests-on.md) has a failure say which

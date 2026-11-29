@@ -472,12 +472,15 @@ pub(super) const WCAG_FLASH_AREA_IS_COUNTED_PER_PIXEL: Interpretation = Interpre
 
 /// The note of step 4 of the four-step procedure on a failure that can come
 /// from motion. psecheck cannot tell which failures do. The wording says what
-/// balances and that all of it counts, and never that a failure is motion,
-/// see
-/// `docs/adr/0158-a-luminance-flash-failure-says-how-many-of-its-transitions-balance.md`.
+/// balances, that all of it counts, that a failure from motion alone may be
+/// a false alarm, and that flashing is real where an area lights up and goes
+/// dark in place. It never says that a failure is motion, see
+/// `docs/adr/0158-a-luminance-flash-failure-says-how-many-of-its-transitions-balance.md`
+/// and
+/// `docs/adr/0289-the-motion-note-says-that-a-failure-from-motion-alone-may-be-a-false-alarm.md`.
 pub(crate) const MOTION_COUNTS_AS_FLASHING: Interpretation = Interpretation {
     id: "motion-counts-as-flashing",
-    summary: "Transitions are balanced where about as many pixels turned brighter as darker in the same frame. Motion makes such transitions. So do areas that flash in opposite directions, such as words that turn from black to white while their background turns from white to black, or lights that are lit in turn, and so does noise. psecheck counts all of them as flashing, and the verdict is a fail either way. The still frames of the HTML report show which it is.",
+    summary: "Transitions are balanced where about as many pixels turned brighter as darker in the same frame. Motion makes such transitions: a pan, scrolling text or a moving object. So do areas that flash in opposite directions, such as words that turn from black to white while their background turns from white to black, or lights that are lit in turn, and so does noise. psecheck cannot tell them apart and counts all of them as flashing, so the verdict is a fail either way. Where motion alone made them, the failure may be a false alarm. Where an area lights up and goes dark in place, the flashing is real. The still frames of the HTML report show which it is.",
     applied_reading: "motion counts as flashing",
     record: "docs/adr/0140-motion-stays-in-the-flash-count.md",
     relied_on: ReliedOn::ManyTransitionsBalanced,

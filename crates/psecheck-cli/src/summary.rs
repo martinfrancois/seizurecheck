@@ -13,8 +13,13 @@ use psecheck_report::{TimeRange, Verdict, ViewingCondition};
 use crate::mapping::Entry;
 
 /// What a failure's line adds to the share of its balanced transitions. The words of the
-/// interpretation come far below the line, so the line says itself that the share changes nothing.
-const COUNTED_AS_FLASHING: &str = "and psecheck counts them as flashing whatever makes them";
+/// interpretation come far below the line, so the line says itself what the share can mean and
+/// that it changes nothing. A reader who stops at the line must take neither a false alarm for a
+/// flash nor a flash for a false alarm, see
+/// `docs/adr/0289-the-motion-note-says-that-a-failure-from-motion-alone-may-be-a-false-alarm.md`.
+const WHAT_THE_SHARE_CAN_MEAN: &str = "so the failure may be a false alarm if motion alone made \
+                                       them and is real if an area flashes, and psecheck counts \
+                                       them as flashing whatever makes them";
 
 /// What the summary says besides the entries.
 #[derive(Debug)]
@@ -74,7 +79,7 @@ pub fn text(entries: &[Entry], context: &Context<'_>, colour: bool) -> String {
                 .chain(
                     failure
                         .balanced_transitions_in_words()
-                        .map(|share| format!("{share}, {COUNTED_AS_FLASHING}")),
+                        .map(|share| format!("{share}, {WHAT_THE_SHARE_CAN_MEAN}")),
                 )
                 .collect();
             let _ = writeln!(

@@ -12,6 +12,12 @@ Narrowed by [ADR 0166](0166-report-sentences-name-an-interpretation-by-its-readi
 of `motion-counts-as-flashing` also name areas that flash in opposite directions and say that the
 verdict is a fail either way, and the HTML report points at its own still frames.
 
+Narrowed by
+[ADR 0289](0289-the-motion-note-says-that-a-failure-from-motion-alone-may-be-a-false-alarm.md):
+the words also say that a failure from motion alone may be a false alarm and that the flashing is
+real where an area lights up and goes dark in place, and the summary's line for the failure names
+both outcomes in one clause.
+
 ## Context and Problem Statement
 
 psecheck counts the transitions of every pixel, so fast motion can fail a video that does not

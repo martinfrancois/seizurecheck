@@ -117,9 +117,11 @@ How flashes are measured, summed up in the [analysis model](architecture/analysi
 - [ADR 0140](adr/0140-motion-stays-in-the-flash-count.md): motion stays in the flash count until a reading keeps what flashes failing, narrowed by ADR 0158
 - [ADR 0156](adr/0156-a-shift-test-with-a-return-test-is-not-adopted-either.md): a shift test with a return test keeps what flashes failing and is not adopted, and what a third attempt would need
 - [ADR 0178](adr/0178-one-shift-for-the-whole-picture-is-not-adopted-either.md): one shift for the whole picture passes flashes in every form and is not adopted, the pairs of a flash and a motion that give the same frames, and what a fourth attempt would need
-- [ADR 0158](adr/0158-a-luminance-flash-failure-says-how-many-of-its-transitions-balance.md): a luminance flash failure says how many of its transitions balance, and names that motion counts as flashing from an eighth on, narrowed by ADR 0166
+- [ADR 0288](adr/0288-a-flash-measured-on-a-region-is-not-adopted.md): a flash measured on the luminance of a region, in place of the pixel, as a gate or added to it, passes small lights lit in turn or fails areas lit in turn, and is not adopted
+- [ADR 0158](adr/0158-a-luminance-flash-failure-says-how-many-of-its-transitions-balance.md): a luminance flash failure says how many of its transitions balance, and names that motion counts as flashing from an eighth on, narrowed by ADR 0166 and ADR 0289
 - [ADR 0165](adr/0165-a-failure-says-which-interpretations-it-rests-on.md): a failure says which interpretations it rests on, for the eight lenient readings psecheck evaluates, and names the ones it does not evaluate, narrowed by ADR 0166
-- [ADR 0166](adr/0166-report-sentences-name-an-interpretation-by-its-reading.md): a report sentence names an interpretation by the reading psecheck applies, with its identifier in parentheses, and the words of the motion note
+- [ADR 0166](adr/0166-report-sentences-name-an-interpretation-by-its-reading.md): a report sentence names an interpretation by the reading psecheck applies, with its identifier in parentheses, and the words of the motion note, narrowed by ADR 0289
+- [ADR 0289](adr/0289-the-motion-note-says-that-a-failure-from-motion-alone-may-be-a-false-alarm.md): the motion note says that a failure from motion alone may be a false alarm and that the flashing is real where an area lights up and goes dark in place, and the summary's line names both outcomes in one clause
 - [ADR 0263](adr/0263-disclose-first-member-run-dating.md): disclose the prior-transition effect without claiming measured pass dependence
 - [ADR 0159](adr/0159-the-report-names-moving-flashes-and-interlaced-fields-as-not-checked.md):
   the report names flashes on a moving object, and on interlaced files flashes between the two
@@ -564,6 +566,9 @@ UNVERIFIED marks.
   reading kept each false alarm, one shift for the whole picture in six forms, what each form
   measured, the pinned tests it fails, and the pairs of a flash and a motion that give the same
   frames
+- [Motion, fourth attempt](research/motion-fourth-attempt.md): a flash measured on the luminance
+  of a region in four forms, for false alarms from motion and for a flash that moves, what each
+  measured, and the scenes each fails
 - [Language and decoding stack](research/language-and-decoding-stack.md): the language comparison
   and FFmpeg facts
 - [Existing tools](research/existing-tools.md): Harding FPA, PEAT, IRIS and others, and how psecheck

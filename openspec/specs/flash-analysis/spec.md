@@ -1189,15 +1189,19 @@ says so and no line between motion and flashing, as ADR 0158 records.
 ### Requirement: The words of the interpretation claim no cause
 
 The words of `motion-counts-as-flashing` SHALL say that motion, areas that flash in opposite
-directions, lights that are lit in turn and noise all make balanced transitions, that psecheck
-counts all of them as flashing, that the verdict is a fail either way, and that the still frames
-show which it is. They SHALL NOT say that a failure is motion. Refer to ADR 0158 and ADR 0166.
+directions, lights that are lit in turn and noise make balanced transitions, that psecheck counts
+them all as flashing, that the verdict is a fail either way, that a failure from motion alone may
+be a false alarm, that flashing is real where an area lights up and goes dark in place, and that
+the still frames show which it is. They SHALL NOT say that a failure is motion. Refer to ADR 0158,
+0166 and 0289.
 
 #### Scenario: The words
 
 - **WHEN** a failure names `motion-counts-as-flashing`
 - **THEN** its words name motion, areas that flash in opposite directions, lights that are lit in
   turn and noise, the verdict, and the still frames
+- **AND** they say "Where motion alone made them, the failure may be a false alarm. Where an area
+  lights up and goes dark in place, the flashing is real."
 - **AND** they do not say that the failure is motion
 
 #### Scenario: Words that flash against their background

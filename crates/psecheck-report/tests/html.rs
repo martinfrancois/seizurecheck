@@ -250,16 +250,19 @@ fn says_how_many_transitions_are_balanced_under_a_failure_that_names_the_interpr
     let html = html();
 
     // What was measured, that psecheck counts these transitions as flashing whatever makes
-    // them, and that the still frames show which it is.
+    // them, that a failure from motion alone may be a false alarm, that flashing is real where
+    // an area lights up and goes dark in place, and that the still frames show which it is.
     // Inside the HTML report the still frames are those of the report itself.
     assert!(html.contains(
         "<p class=\"relies-on\">61% of the transitions of this failure are balanced. \
          Transitions are balanced where about as many pixels turned brighter as darker in the \
-         same frame. Motion makes such transitions. So do areas that flash in opposite \
-         directions, such as words that turn from black to white while their background turns \
-         from white to black, or lights that are lit in turn, and so does noise. psecheck counts \
-         all of them as flashing, and the verdict is a fail either way. The still frames of this \
-         report show which it is.</p>"
+         same frame. Motion makes such transitions: a pan, scrolling text or a moving object. \
+         So do areas that flash in opposite directions, such as words that turn from black to \
+         white while their background turns from white to black, or lights that are lit in turn, \
+         and so does noise. psecheck cannot tell them apart and counts all of them as flashing, \
+         so the verdict is a fail either way. Where motion alone made them, the failure may be a \
+         false alarm. Where an area lights up and goes dark in place, the flashing is real. The \
+         still frames of this report show which it is.</p>"
     ));
     assert!(!html.contains("the HTML report"));
     // The JSON report keeps the words of the analysis, which the summary prints too.

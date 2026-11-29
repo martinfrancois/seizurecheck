@@ -139,7 +139,7 @@ fn frame_pixels() -> NonZeroU32 {
 
 /// The title of the interpretation a failure names when at least an eighth of its transitions are
 /// balanced, as the analysis words it.
-pub const MOTION_COUNTS_AS_FLASHING: &str = "Transitions are balanced where about as many pixels turned brighter as darker in the same frame. Motion makes such transitions. So do areas that flash in opposite directions, such as words that turn from black to white while their background turns from white to black, or lights that are lit in turn, and so does noise. psecheck counts all of them as flashing, and the verdict is a fail either way. The still frames of the HTML report show which it is.";
+pub const MOTION_COUNTS_AS_FLASHING: &str = "Transitions are balanced where about as many pixels turned brighter as darker in the same frame. Motion makes such transitions: a pan, scrolling text or a moving object. So do areas that flash in opposite directions, such as words that turn from black to white while their background turns from white to black, or lights that are lit in turn, and so does noise. psecheck cannot tell them apart and counts all of them as flashing, so the verdict is a fail either way. Where motion alone made them, the failure may be a false alarm. Where an area lights up and goes dark in place, the flashing is real. The still frames of the HTML report show which it is.";
 
 /// `balanced` of `transitions` transitions of a failure.
 fn balanced(transitions: u64, balanced: u64) -> Option<BalancedTransitions> {

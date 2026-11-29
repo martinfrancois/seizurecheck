@@ -124,9 +124,11 @@ interpretation with its lenient reading and its class.
 
 psecheck counts the transitions of every pixel. When an edge moves across the picture, the pixels
 it crosses turn brighter and darker just as they would in a flash, so a fast pan, a credits crawl
-or a moving object can fail a rule set without anything flashing. psecheck can't tell which
-failures come from motion. [ADR 0140](adr/0140-motion-stays-in-the-flash-count.md) says why it
-counts them all.
+or a moving object can fail a rule set without anything flashing. Such a failure is a false alarm.
+psecheck can't tell which failures come from motion.
+[ADR 0140](adr/0140-motion-stays-in-the-flash-count.md) says why it counts them all. Four attempts
+to keep motion out of the count were measured, and none was adopted. The latest is
+[ADR 0288](adr/0288-a-flash-measured-on-a-region-is-not-adopted.md).
 
 What psecheck measures is a sign. Where a picture moves, about as many pixels turn brighter as turn
 darker in the same frame, close to each other. Where an area flashes, its pixels turn the same way
@@ -137,17 +139,26 @@ failure names the interpretation `motion-counts-as-flashing`, and the HTML repor
 failure, for example:
 
 > 61% of the transitions of this failure are balanced. Transitions are balanced where about as
-> many pixels turned brighter as darker in the same frame. Motion makes such transitions. So do
-> areas that flash in opposite directions, such as words that turn from black to white while their
-> background turns from white to black, or lights that are lit in turn, and so does noise. psecheck
-> counts all of them as flashing, and the verdict is a fail either way. The still frames of this
-> report show which it is.
+> many pixels turned brighter as darker in the same frame. Motion makes such transitions: a pan,
+> scrolling text or a moving object. So do areas that flash in opposite directions, such as words
+> that turn from black to white while their background turns from white to black, or lights that
+> are lit in turn, and so does noise. psecheck cannot tell them apart and counts all of them as
+> flashing, so the verdict is a fail either way. Where motion alone made them, the failure may be
+> a false alarm. Where an area lights up and goes dark in place, the flashing is real. The still
+> frames of this report show which it is.
 
 The summary and the JSON report end the note with "The still frames of the HTML report show which
 it is."
 
-The summary gives the share on the failure's line, with "and psecheck counts them as flashing
+The summary gives the share on the failure's line, with "so the failure may be a false alarm if
+motion alone made them and is real if an area flashes, and psecheck counts them as flashing
 whatever makes them", and the rest with the other interpretations under the rule sets.
+
+To judge such a failure, open the HTML report and look at the still frames of the failure. If the
+picture only moves between them, as a pan or scrolling text does, and no part of it turns bright
+and dark again, the failure may be the false alarm this section describes. The verdict stays a
+fail, and psecheck has no option that turns it into a pass. If an area lights up and goes dark in
+place, treat the failure as real, whatever the share says.
 
 The note never changes a verdict, and it does not say that a failure is motion. Real flashes carry
 it too. The stroboscope on a moving arm in the reference footage is one: its LED flashes fail WCAG

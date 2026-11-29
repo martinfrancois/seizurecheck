@@ -125,6 +125,13 @@ says how many of the transitions of a failure for luminance flashes are balanced
 depends on it.
 _Avoid_: Motion share, motion score, motion transition
 
+**False alarm**:
+A failure for luminance flashes in whose time span nothing flashes, because motion alone made the
+transitions psecheck counted. psecheck cannot tell which failures are false alarms, so a report
+says only that a failure may be one, and only where the failure names the interpretation
+`motion-counts-as-flashing`. The verdict stays a fail.
+_Avoid_: Motion failure
+
 **Red flash**:
 A flash whose transitions go to or from a saturated red and change the colour on the CIE 1976
 chromaticity diagram by the amount the rule set names: more than 0.2, or 0.2 or more under the
