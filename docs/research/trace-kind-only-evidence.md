@@ -86,16 +86,11 @@ without initializing the full Trace catalog. The original-versus-control test pa
 existing detector; no detector change was needed. Existing overall and kind ledgers and
 actual-result pins stay unchanged.
 
-## Broadcast questions remain open
+## The broadcast videos
 
-`broadcast_30fps_combo01/f006_001fl` and `f008_002fl` use the same temporal sequences, but their
-six ITU-R, Ofcom and provisional ISO kind pairs need a standards-specific duration decision.
-Their masks each exceed the full-frame quarter; the unresolved question is applicability of
-the imported endpoint/timing rule, not insufficient target area.
-
-For the applicable authority: does saturated-red A, then saturated-red B, then nonred C at
-30 fps qualify when A-C exceeds 0.2 but B-C does not? Which provision sets the time bound and
-the sampled starting point? Attach the exact source triples above. The Trace proposal's answer
-cannot settle broadcast authority. No original-author rationale for the CSV labels is assumed.
-These two broadcast kind-only cases and all six broadcast overall timing cases remain open
-under [issue 181](https://github.com/martinfrancois/psecheck/issues/181).
+`broadcast_30fps_combo01/f006_001fl` and `f008_002fl` use the same temporal sequences, and their
+masks each exceed the quarter of the full frame.
+[ADR 0287](../adr/0287-the-eight-broadcast-trace-videos-keep-their-measured-failures.md) accepts their
+six ITU-R, Ofcom and provisional ISO kind pairs. The [broadcast evidence](trace-broadcast-evidence.md)
+gives the texts, the distances of the red triples and the controls. No original-author rationale
+for the CSV labels is assumed.

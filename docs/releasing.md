@@ -19,13 +19,18 @@ Keep the evidence against the exact candidate revision:
 
 | Gate | Required evidence | Current limit |
 | --- | --- | --- |
-| Reference expectations | Original expectations, actual outcomes and a reviewed resolution for every overall or kind disagreement, with reproducible source evidence and regression protection | [Trace dispositions](reference-set/trace-disagreements.md) accept nine source-conflict videos, six Trace timing videos and two Trace kind-only videos; six broadcast timing videos and two broadcast kind-only videos remain unresolved |
+| Reference expectations | Original expectations, actual outcomes and a reviewed resolution for every overall or kind disagreement, with reproducible source evidence and regression protection | [Trace dispositions](reference-set/trace-disagreements.md) accept nine source-conflict videos, six Trace timing videos, two Trace kind-only videos, six broadcast timing videos and two broadcast kind-only videos. Every disagreement has a decision record; the owner has not yet reviewed ADR 0287, which the implementing agent decided under the owner's delegation |
 | Own numeric thresholds | Passing generated tests just inside and outside each claimed limit, including patterns, HDR, NHK/JBA and rates other than 30 | The [threshold matrix](reference-set/README.md#synthetic-threshold-tests) records coverage; verify it on the candidate |
 | Documented broadcasts | Expected verdicts on identified real recordings, their independent findings and the evidence linking the recordings to the broadcasts | The owner checked privately held recordings of two documented broadcasts, and both got the expected Ofcom fail of [bulletin 178](https://www.ofcom.org.uk/siteassets/resources/documents/about-ofcom/bulletins/broadcast-bulletins/archive/obb178/obb178.pdf?v=332668) and [bulletin 287](https://www.ofcom.org.uk/__data/assets/pdf_file/0020/51662/issue_287.pdf). Their digests and the evidence linking them to the broadcasts stay with the recordings, outside the repository ([ADR 0286](adr/0286-privately-held-recordings-are-pinned-beside-the-files.md)). Neither recording is shown to be an exact broadcast master, and whole-file failures do not verify the regulator's exact timing. These checks ran on Linux only. They do not mark the gate complete and supply no cross-platform evidence. Repeat the check on the candidate |
 | Identical platforms | Green Linux, macOS and Windows runs on the candidate, with identical whole-reference-set verdicts and matching fingerprints | Local Linux evidence does not replace missing current macOS and Windows runs; see [platform status](agents/local-ci.md) |
 
-The reference gate is not met. A passing exception-ledger test only establishes that every
-observed disagreement is accounted for. It does not resolve an uncertain interpretation.
+Every Trace disagreement has a decision record. The last eight are in
+[ADR 0287](adr/0287-the-eight-broadcast-trace-videos-keep-their-measured-failures.md), which the
+implementing agent decided under the owner's delegation. Its twelve red comparisons rest on
+thinner evidence than its twelve luminance comparisons, and on the owner's priority. The
+reference gate is met when the owner has reviewed that record and the ledger tests pass on the
+candidate. A passing exception-ledger test only establishes that every observed disagreement is
+accounted for. It does not resolve an uncertain interpretation.
 Keep literal agreement totals separate from accepted source-conflict resolutions. The release's
 `reference-results.json` preserves original expectations and actual outcomes; its presence alone
 proves none of the four gates. A run with no verdict or incomplete coverage cannot be recorded

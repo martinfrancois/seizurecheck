@@ -8,6 +8,10 @@ informed: [Future maintainers]
 
 # Resolve two Trace kind disagreements with endpoint controls
 
+Narrowed by [ADR 0287](0287-the-eight-broadcast-trace-videos-keep-their-measured-failures.md),
+which resolves the two broadcast kind-only videos and the six broadcast timing videos this record
+left unresolved.
+
 ## Context and Problem Statement
 
 The original CSV lists `trace24_30fps_combo01/f005_001fl` and `f012_002fl` as failures for

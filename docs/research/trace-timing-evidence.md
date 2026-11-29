@@ -2,8 +2,10 @@
 
 [ADR 0266](../adr/0266-resolve-six-trace-timing-disagreements-from-source-evidence.md) accepts
 these six project dispositions under ADR 0256. Original expectations remain unchanged. This is
-not publisher adjudication and does not resolve the six broadcast videos or four additional
-kind-only disagreements in the [ledger](../reference-set/trace-disagreements.md).
+not publisher adjudication. The six broadcast videos and the four additional kind-only
+disagreements of the [ledger](../reference-set/trace-disagreements.md) have their own evidence:
+the [broadcast evidence](trace-broadcast-evidence.md) and the
+[kind-only evidence](trace-kind-only-evidence.md).
 
 ## What the primary sources distinguish
 
@@ -92,32 +94,17 @@ and the count inside that window, not an isolated-pixel maximum.
 The Trace threshold is applied to each transition. Because the same target mask supplies
 each listed event, every event in a witness has the required area at the same instant.
 
-## What stays unresolved
+## The broadcast videos and one open caption
 
-Six broadcast videos cover eighteen expectations under ITU-R, Ofcom and provisional ISO.
-Their target masks contain 522,240 pixels, above the 518,400 full-frame quarter. Their timing
-traces also distinguish endpoint choices, but Trace's proposal does not establish the broadcast
-standards' intended algorithm. In particular:
+Six broadcast videos cover eighteen expectations under ITU-R, Ofcom and provisional ISO, with the
+same temporal patterns. The Trace proposal does not decide what those three texts mean.
+[ADR 0287](../adr/0287-the-eight-broadcast-trace-videos-keep-their-measured-failures.md) accepts them
+on the texts themselves and on the first edition of the ITU-R text for Ofcom's nine frames. The
+[broadcast evidence](trace-broadcast-evidence.md) has the event gaps, the sources and the
+questions a publisher could still answer.
 
-* Does gray 158->177->194 at 30 fps, `broadcast_30fps_01/f006l034` rows 1..3, qualify when neither
-  adjacent step reaches the critical difference? If duration excludes it, which normative
-  provision sets the bound and its sampled starting point?
-* Does Ofcom's nine-frame pacing allowance mean nine frames at 30 fps or a duration derived from
-  25 fps? In f001y033, f005y036 and the y038 interference target, rising-run frames are
-  [11,21,31,40], with gaps [10,10,9]. In f006l034 they are [12,21,32,41], with gaps [9,11,9].
-  A literal nine-frame allowance and a fixed 360 ms allowance give different answers.
-* For the Trace authors, is 66 ms the intended bound for durations in (60,66] ms despite the
-  figure caption? This separate question does not alter any witness in the six accepted cases.
-
-Relevant primary broadcast sources are
-[Ofcom guidance](https://www.ofcom.org.uk/siteassets/resources/documents/tv-radio-and-on-demand/broadcast-guidance/programme-guidance/broadcast-code-guidance/section-2-guidance-notes.pdf),
-Annex 1, paragraphs 2 through 4, and
-[ITU-R BT.1702-3](https://www.itu.int/dms_pubrec/itu-r/rec/bt/R-REC-BT.1702-3-202311-I!!PDF-E.pdf),
-Annex 1, Guideline 1. Neither supplies the proposed 66 ms sampled algorithm.
-The ISO draft clauses 3.1, 5.2.1 and 5.2.2 do not settle it either; the published 2016 text remains
-unverified and the verdict provisional. The four additional kind-only cases are examined separately in
-[the kind-only evidence](trace-kind-only-evidence.md): two Trace cases are accepted under ADR0268
-and two broadcast cases remain unresolved. No broadcast disposition is accepted here.
+One question for the Trace authors stays open and alters no witness here: is 66 ms the intended
+bound for durations above 60 ms and up to 66 ms, although the caption of Figure 8 says 60 ms?
 
 ## Regression protection
 

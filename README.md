@@ -33,11 +33,11 @@ The analysis lives in the `psecheck-core` library. The `psecheck-testgen` crate 
 Center's 346 test videos to frames in memory, with the expected verdict of each. Of the 334
 videos for the five rule sets they list, the analysis gives the listed verdict on 313. The
 tests name the other 21 and why. Nine have demonstrable source conflicts, and six Trace timing
-cases have source-backed dispositions. Six broadcast timing cases remain unresolved for release
-acceptance. Four additional videos agree
-overall but disagree on the kind of flash: the two Trace cases have source-backed dispositions;
-the two broadcast cases remain unresolved. [Reference dispositions](docs/reference-set/trace-disagreements.md)
-keep the original expectations and distinguish those cases. The owner checks privately held
+cases have source-backed dispositions. Six broadcast timing cases fail where their lists pass,
+because their flashes rise or fall over two frames and psecheck counts a change that takes up to
+66 ms. Four additional videos agree
+overall but disagree on the kind of flash, for the same reason. [Reference dispositions](docs/reference-set/trace-disagreements.md)
+keep the original expectations beside the measured results and give the evidence for each case. The owner checks privately held
 recordings of two documented broadcasts whole, and both get the Ofcom fail that
 [bulletin 178](https://www.ofcom.org.uk/siteassets/resources/documents/about-ofcom/bulletins/broadcast-bulletins/archive/obb178/obb178.pdf?v=332668)
 and [bulletin 287](https://www.ofcom.org.uk/__data/assets/pdf_file/0020/51662/issue_287.pdf)

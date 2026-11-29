@@ -192,9 +192,10 @@ The six Trace-rule timing dispositions are accepted under
 sample from the preceding unchanged sample without rounding 66.666... ms down to 66 ms.
 This is a project disposition, not a publisher-confirmed erratum. Two additional Trace kind-only
 cases are resolved by [ADR 0268](../adr/0268-resolve-two-trace-kind-disagreements-with-endpoint-controls.md).
-The six broadcast timing videos and two broadcast kind-only cases remain unresolved. Applying the Trace reading to ITU-R,
-Ofcom and provisional ISO still needs rule-specific evidence. The original CSVs and all literal
-agreement totals remain unchanged.
+The six broadcast timing videos and two broadcast kind-only cases are accepted under
+[ADR 0287](../adr/0287-the-eight-broadcast-trace-videos-keep-their-measured-failures.md), on
+[evidence from the three broadcast texts](trace-broadcast-evidence.md) and not on the Trace
+proposal. The original CSVs and all literal agreement totals remain unchanged.
 
 Twelve videos are listed as passing and hold changes over two frames at 30 frames per second
 that reach the critical difference only with both steps, and four more are listed as passing for

@@ -460,9 +460,10 @@ Platform, language and decoding:
 Evidence and publication:
 
 - [ADR 0019](adr/0019-go-public-bar.md): the bar for making the repository public, superseded by ADR 0256
-- [ADR 0256](adr/0256-evidence-backed-reference-acceptance.md): evidence-backed reference acceptance within four release gates, narrowed by ADR 0266, ADR 0268 and ADR 0286
-- [ADR 0266](adr/0266-resolve-six-trace-timing-disagreements-from-source-evidence.md): source-backed dispositions for six Trace timing disagreements
-- [ADR 0268](adr/0268-resolve-two-trace-kind-disagreements-with-endpoint-controls.md): two Trace kind dispositions protected by endpoint controls
+- [ADR 0256](adr/0256-evidence-backed-reference-acceptance.md): evidence-backed reference acceptance within four release gates, narrowed by ADR 0266, ADR 0268, ADR 0286 and ADR 0287
+- [ADR 0266](adr/0266-resolve-six-trace-timing-disagreements-from-source-evidence.md): source-backed dispositions for six Trace timing disagreements, narrowed by ADR 0287
+- [ADR 0268](adr/0268-resolve-two-trace-kind-disagreements-with-endpoint-controls.md): two Trace kind dispositions protected by endpoint controls, narrowed by ADR 0287
+- [ADR 0287](adr/0287-the-eight-broadcast-trace-videos-keep-their-measured-failures.md): the eight broadcast Trace videos keep their measured failures, because the broadcast texts do not compare neighbouring frames only
 - [ADR 0031](adr/0031-reference-set-storage.md): where each part of the reference set lives, narrowed by ADR 0286
 - [ADR 0103](adr/0103-rebuilds-of-documented-broadcasts-take-the-weakest-stimulus-the-finding-allows.md):
   rebuilds of documented broadcasts take the weakest stimulus the finding allows

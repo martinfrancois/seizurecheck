@@ -20,7 +20,9 @@ use psecheck_testgen::trace::{
     KindVerdicts, RuleSet as TraceRuleSet, TraceTest, Verdict as TraceVerdict,
 };
 
-use crate::support::{Fail, Pass, analyse_side_by_side, analyse_with_patterns, flash_verdict};
+use crate::support::{
+    BROADCAST, Fail, Pass, analyse_side_by_side, analyse_with_patterns, flash_verdict,
+};
 
 /// The sets whose lists state a result for luminance flashes or red
 /// flashes: every set Trace has published for the five rule sets. The first
@@ -102,8 +104,8 @@ const ROWS_SWAPPED_IN_THE_LIST: &str = "the list swaps the results of two videos
 /// frames count, the video has seven runs within a second, and it fails.
 /// `docs/research/trace-test-media.md` and
 /// `docs/adr/0194-the-66-ms-of-a-transition-start-at-the-first-frame-that-shows-the-change.md`
-/// have the details. ADR0266 accepts the four Trace cases; broadcast applicability
-/// remains unresolved.
+/// have the details. ADR0266 accepts the four Trace cases and ADR0287 the four broadcast
+/// cases, whose rule texts measure the darker image against the brighter one.
 const CHANGE_OVER_TWO_FRAMES: &str =
     "a change over two frames is within the proposal's qualifying duration of 66 ms";
 
@@ -117,7 +119,7 @@ const CHANGE_OVER_TWO_FRAMES: &str =
 /// "a slow change in luminance or color", so a red transition has the 66 ms
 /// of a luminance transition. Eight run starts span exactly one second; seven
 /// fit in a half-open second, so it fails for red. ADR0266 accepts the two Trace
-/// cases from source evidence; broadcast applicability remains unresolved.
+/// cases from source evidence and ADR0287 the two broadcast cases.
 const RED_CHANGE_OVER_TWO_FRAMES: &str =
     "a red change over two frames is within the proposal's qualifying duration of 66 ms";
 
@@ -371,6 +373,196 @@ fn the_two_trace_kind_only_cases_keep_luminance_when_the_red_endpoint_is_removed
     }
 }
 
+/// One of the eight broadcast dispositions of
+/// docs/adr/0287-the-eight-broadcast-trace-videos-keep-their-measured-failures.md.
+struct BroadcastDisposition {
+    set: &'static str,
+    test: &'static str,
+    /// The verdict the list states for luminance flashes. Each list passes red flashes.
+    listed_luminance: TraceVerdict,
+    /// The verdicts the list states for luminance flashes and for red flashes, where it states
+    /// one for each kind.
+    listed_kinds: Option<(TraceVerdict, TraceVerdict)>,
+    /// The kind of flash the list and the analysis disagree on.
+    kind: FlashKind,
+    /// The first frame of the measured failure of that kind.
+    first_frame: u64,
+    /// The interpretations each failure of that kind rests on under ITU-R BT.1702-3, Ofcom and
+    /// ISO 9241-391, in that order. A listed luminance flash failure beside it rests on
+    /// `LUMINANCE_RESTS_ON`.
+    rests_on: [&'static [&'static str]; 3],
+    /// The layer of the control's row, counted from 0, and the row, counted from 1 as in the CSV.
+    layer: usize,
+    row: usize,
+    /// The row next to it whose colour the control gives it.
+    neighbour: usize,
+    colour: [u16; 3],
+}
+
+const NINE_FRAMES: &str = "nine-frames-are-360-ms";
+const ISO_RED: &str = "red-flash-by-the-iso-definition";
+const LUMINANCE_RESTS_ON: [&[&str]; 3] = [&[], &[NINE_FRAMES], &[]];
+const RED_RESTS_ON: [&[&str]; 3] = [&[ISO_RED], &[ISO_RED], &[]];
+
+/// Each control row is one end of a single change that takes two frames. A luminance control
+/// holds the first step of a fall for one more frame, so the fall takes 67 ms. A red control
+/// gives the older of two saturated reds the colour of the newer, so the colour that follows
+/// them is less than 0.2 from both. Neither creates a change of the critical size between
+/// neighbouring frames, and every other transition stays where it is. The controls rest on the
+/// 66 ms of the applied reading: a decision of issue 181 that counts slower changes under these
+/// rule sets changes the controls and leaves the dispositions.
+#[rustfmt::skip]
+const BROADCAST_DISPOSITIONS: [BroadcastDisposition; 8] = [
+    BroadcastDisposition { set: "broadcast_30fps_01", test: "f001y033", listed_luminance: TraceVerdict::Pass, listed_kinds: None, kind: FlashKind::Luminance, first_frame: 40, rests_on: LUMINANCE_RESTS_ON, layer: 0, row: 14, neighbour: 13, colour: [158, 158, 158] },
+    BroadcastDisposition { set: "broadcast_30fps_01", test: "f005y036", listed_luminance: TraceVerdict::Pass, listed_kinds: None, kind: FlashKind::Luminance, first_frame: 40, rests_on: LUMINANCE_RESTS_ON, layer: 0, row: 14, neighbour: 13, colour: [209, 209, 209] },
+    BroadcastDisposition { set: "broadcast_30fps_01", test: "f006l034", listed_luminance: TraceVerdict::Pass, listed_kinds: None, kind: FlashKind::Luminance, first_frame: 41, rests_on: LUMINANCE_RESTS_ON, layer: 0, row: 14, neighbour: 13, colour: [177, 177, 177] },
+    BroadcastDisposition { set: "broadcast_30fps_inf01", test: "f003y038_f005cs035", listed_luminance: TraceVerdict::Pass, listed_kinds: None, kind: FlashKind::Luminance, first_frame: 40, rests_on: LUMINANCE_RESTS_ON, layer: 1, row: 14, neighbour: 13, colour: [234, 234, 234] },
+    BroadcastDisposition { set: "broadcast_30fps_combo01", test: "f001_001p", listed_luminance: TraceVerdict::Pass, listed_kinds: Some((TraceVerdict::Pass, TraceVerdict::Pass)), kind: FlashKind::Red, first_frame: 40, rests_on: RED_RESTS_ON, layer: 0, row: 5, neighbour: 6, colour: [139, 50, 50] },
+    BroadcastDisposition { set: "broadcast_30fps_combo01", test: "f007_001p", listed_luminance: TraceVerdict::Pass, listed_kinds: Some((TraceVerdict::Pass, TraceVerdict::Pass)), kind: FlashKind::Red, first_frame: 40, rests_on: RED_RESTS_ON, layer: 0, row: 5, neighbour: 6, colour: [139, 50, 50] },
+    BroadcastDisposition { set: "broadcast_30fps_combo01", test: "f006_001fl", listed_luminance: TraceVerdict::Fail, listed_kinds: Some((TraceVerdict::Fail, TraceVerdict::Pass)), kind: FlashKind::Red, first_frame: 40, rests_on: RED_RESTS_ON, layer: 0, row: 29, neighbour: 30, colour: [149, 34, 68] },
+    BroadcastDisposition { set: "broadcast_30fps_combo01", test: "f008_002fl", listed_luminance: TraceVerdict::Fail, listed_kinds: Some((TraceVerdict::Fail, TraceVerdict::Pass)), kind: FlashKind::Red, first_frame: 40, rests_on: [&[ISO_RED], &[NINE_FRAMES, ISO_RED], &[]], layer: 0, row: 10, neighbour: 11, colour: [139, 50, 50] },
+];
+
+impl BroadcastDisposition {
+    fn original<'a>(&self, media: &'a TraceMedia) -> &'a TraceTest {
+        media
+            .tests()
+            .find(|test| test.set() == self.set && test.name() == self.test)
+            .expect("a named original Trace definition")
+    }
+
+    /// Where the list fails the video for luminance flashes, `result` holds one luminance flash
+    /// failure, at frame 40 with seven transitions. Where the list passes them, it holds none.
+    fn assert_luminance_as_listed(&self, result: &RuleSetResult) {
+        let luminance: Vec<_> = result
+            .failures
+            .iter()
+            .filter(|failure| failure.kind == FlashKind::Luminance)
+            .map(|failure| (failure.start.frame, failure.transitions))
+            .collect();
+        let listed: &[(u64, u32)] = if self.listed_luminance == TraceVerdict::Fail {
+            &[(40, 7)]
+        } else {
+            &[]
+        };
+        assert_eq!(
+            luminance, listed,
+            "{}/{}, {}",
+            self.set, self.test, result.rule_set.standard
+        );
+    }
+}
+
+/// The lists stay as published and the measured failures stay beside them. Each failure names
+/// the 66 ms among the readings the analysis does not evaluate, which every flash failure does,
+/// and says which evaluated readings it rests on.
+#[test]
+fn the_eight_broadcast_trace_dispositions_keep_the_listed_results_beside_the_measured_failures() {
+    let media = TraceMedia::vendored().expect("the vendored Trace media");
+    for case in &BROADCAST_DISPOSITIONS {
+        let (set, name) = (case.set, case.test);
+        let source = result_of(&media, case.original(&media));
+        assert_eq!(source.expected, case.listed_luminance, "{set}/{name}");
+        assert_eq!(
+            source
+                .expected_kinds
+                .map(|kinds| (kinds.luminance, kinds.red)),
+            case.listed_kinds,
+            "{set}/{name}"
+        );
+        assert_eq!(
+            source.rule_sets,
+            [TraceRuleSet::ItuR, TraceRuleSet::Ofcom, TraceRuleSet::Iso],
+            "{set}/{name}"
+        );
+        let readings = case.rests_on.into_iter().zip(LUMINANCE_RESTS_ON);
+        for (measured, (rests_on, listed_rests_on)) in source.listed().iter().zip(readings) {
+            let standard = measured.rule_set.standard;
+            assert_eq!(flash_verdict(measured), Fail, "{set}/{name}, {standard}");
+            let disputed: Vec<_> = measured
+                .failures
+                .iter()
+                .filter(|failure| failure.kind == case.kind)
+                .collect();
+            assert_eq!(
+                disputed
+                    .first()
+                    .map(|failure| (failure.start.frame, failure.transitions)),
+                Some((case.first_frame, 7)),
+                "{set}/{name}, {standard}"
+            );
+            if case.kind == FlashKind::Red {
+                case.assert_luminance_as_listed(measured);
+            } else {
+                assert_eq!(
+                    disputed.len(),
+                    measured.failures.len(),
+                    "{set}/{name}, {standard}: a failure of another kind"
+                );
+            }
+            for failure in &measured.failures {
+                let expected = if failure.kind == case.kind {
+                    rests_on
+                } else {
+                    listed_rests_on
+                };
+                let found: Vec<_> = measured
+                    .rests_on(failure.lenient)
+                    .map(|reading| reading.id)
+                    .collect();
+                assert_eq!(found, expected, "{set}/{name}, {standard}");
+                assert!(
+                    measured
+                        .not_evaluated_for_flash(failure)
+                        .any(|reading| reading.id == "transition-within-66-ms"),
+                    "{set}/{name}, {standard}: the failure does not name the 66 ms reading"
+                );
+            }
+        }
+    }
+}
+
+/// Each control changes one source row in memory, leaving the original definition and CSV
+/// untouched. Without its one change over two frames, the disputed kind of flash stays within
+/// the limit under the applied reading as it does between neighbouring frames, and the analysis
+/// gives the listed result: no flash failure, or the listed luminance flash failure alone.
+#[test]
+fn the_eight_broadcast_trace_dispositions_agree_with_their_lists_without_one_two_frame_change() {
+    let media = TraceMedia::vendored().expect("the vendored Trace media");
+    for case in &BROADCAST_DISPOSITIONS {
+        let (set, name) = (case.set, case.test);
+        let mut control = media
+            .definition(case.original(&media))
+            .expect("a readable definition");
+        let colours = &mut control.layers[case.layer].colours;
+        assert_eq!(
+            colours[case.neighbour - 1],
+            Some(case.colour),
+            "{set}/{name}"
+        );
+        assert_ne!(colours[case.row - 1], Some(case.colour), "{set}/{name}");
+        colours[case.row - 1] = Some(case.colour);
+        let controlled = analyse_with_patterns(&control, &BROADCAST);
+        assert_eq!(controlled.results.len(), 3, "{set}/{name}");
+        for result in &controlled.results {
+            let standard = result.rule_set.standard;
+            assert!(
+                result
+                    .failures
+                    .iter()
+                    .all(|f| f.kind == FlashKind::Luminance),
+                "{set}/{name}, {standard}: the single-row control still fails for red flashes"
+            );
+            case.assert_luminance_as_listed(result);
+            assert_eq!(
+                flash_verdict(result) == Fail,
+                case.listed_luminance == TraceVerdict::Fail,
+                "{set}/{name}, {standard}"
+            );
+        }
+    }
+}
+
 #[test]
 fn every_expectation_that_is_not_met_has_a_reason_and_names_a_test() {
     for entry in &NOT_MET {
@@ -449,7 +641,7 @@ fn agreement_per_set() {
 /// saturated red (158, 5, 81) of frame 10, and frame 14 shows the saturated
 /// red (149, 34, 68), 0.217 from frame 12 after the (139, 50, 50) of frame
 /// 13. That makes seven runs within 29 frames. ADR0268 accepts the two Trace
-/// kind-only cases using original-versus-control tests; broadcast cases remain open.
+/// kind-only cases using original-versus-control tests, and ADR0287 the two broadcast ones.
 const RED_NOT_AS_LISTED: [(&str, &str); 8] = [
     ("broadcast_30fps_combo01", "f001_001p"),
     ("broadcast_30fps_combo01", "f006_001fl"),

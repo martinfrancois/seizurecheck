@@ -8,6 +8,9 @@ informed: [Future maintainers]
 
 # Resolve six Trace timing disagreements from source evidence
 
+Narrowed by [ADR 0287](0287-the-eight-broadcast-trace-videos-keep-their-measured-failures.md),
+which resolves the broadcast videos and the Ofcom pacing question this record left unresolved.
+
 ## Context and Problem Statement
 
 [Issue 181](https://github.com/martinfrancois/psecheck/issues/181) asks whether transition duration

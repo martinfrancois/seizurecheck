@@ -7,7 +7,8 @@ at upstream commit `ef78542aad496827f25064f57aaf13d6a741ba75` and the recorded r
 psecheck `60cfb366`. The source audit was made against `e81cd87852f6770064ed07aff471891492ae9729`;
 the vendor inputs, flash ledger and recorded Trace outcomes are unchanged between those revisions.
 The later timing audit in [ADR 0266](../adr/0266-resolve-six-trace-timing-disagreements-from-source-evidence.md)
-uses the same unchanged inputs and outcomes. These are project dispositions, not externally
+and the broadcast audit in [ADR 0287](../adr/0287-the-eight-broadcast-trace-videos-keep-their-measured-failures.md)
+use the same unchanged inputs and outcomes. These are project dispositions, not externally
 adjudicated errata.
 
 ## Counts and acceptance status
@@ -24,9 +25,9 @@ sets with applicable published expectations. Counts below concern flashes, as th
 | Overall disagreements | 35 across 21 videos | All listed below |
 | Demonstrable source conflicts | 11 expectations across 9 videos | Accepted under ADR 0256, D1 through D4 |
 | Trace two-frame timing disagreements | 6 expectations across 6 videos | Accepted under ADR 0266, Trace members of T-L and T-R |
-| Broadcast two-frame timing disagreements | 18 expectations across 6 videos | Unresolved for release, broadcast members of T-L and T-R |
+| Broadcast two-frame timing disagreements | 18 expectations across 6 videos | Accepted under ADR 0287, broadcast members of T-L and T-R |
 | Additional Trace kind-only disagreements | 2 pairs across 2 videos | Accepted under ADR 0268 |
-| Additional broadcast kind-only disagreements | 6 pairs across 2 videos | Unresolved for release |
+| Additional broadcast kind-only disagreements | 6 pairs across 2 videos | Accepted under ADR 0287 |
 
 Per-rule agreement is ITU-R 131/138, Ofcom 131/138, provisional ISO 131/138, WCAG 48/52 and
 Trace Center 2024 proposal 166/176. The 792 pinned outcomes also include NHK/JBA results for
@@ -34,9 +35,11 @@ which these lists state no expectation; they are not 792 published expectations.
 
 The union of overall and kind disagreements is 25 videos and 43 video/rule-set pairs.
 `RED_NOT_AS_LISTED` contains eight videos and sixteen red-kind expectations: the four T-R videos
-already included in the overall count plus the four kind-only videos. The reference gate remains
-open. Accepting D1 through D4 and the six Trace timing dispositions adds nothing to the literal
-agreement totals. ADR0268 separately accepts two Trace kind-only cases without changing those totals.
+already included in the overall count plus the four kind-only videos. Every disagreement has a
+decision record. ADR 0287 was decided by the implementing agent under the owner's delegation,
+and the owner reviews it with the four-gate checklist. Accepting D1 through D4, the six Trace
+timing dispositions and the eight broadcast dispositions adds nothing to the literal agreement
+totals. ADR0268 separately accepts two Trace kind-only cases without changing those totals.
 
 ## Exact overall disagreements
 
@@ -163,36 +166,49 @@ The figure's 60 ms caption and the proposal's 66 ms body give the same answer fo
 No rounding down or publisher-confirmed correction is claimed. See the
 [case evidence](../research/trace-timing-evidence.md).
 
-The other six videos and eighteen expectations stay unresolved. ITU-R and Ofcom do not prescribe
-the 66 ms sampled algorithm; ISO remains provisional. Applying the proposal's duration to those
-rules is a separate interpretation. Ofcom's nine-frame pacing allowance also needs a decision
-about its frame-rate meaning, documented with event gaps in the evidence page. ADR0235's WCAG
-luminance change does not resolve any of these non-WCAG expectations.
+[ADR 0287](../adr/0287-the-eight-broadcast-trace-videos-keep-their-measured-failures.md) accepts
+the other six videos and eighteen expectations under ITU-R, Ofcom and provisional ISO. Those texts
+state no duration. They measure the darker image of a flash against the brighter one, and none
+limits the comparison to neighbouring frames, which is how the lists were built. In the `y`
+patterns the rise and fall the lists leave out holds 92 to 95% of the luminance above the
+background of the one before it, which they count. In `l034` all four have the same peak. Ofcom's
+nine frames are frames of 50 Hz television: the first edition of the ITU-R text says ten frames for
+60 Hz, and the lists fail eight videos that a nine-frame allowance at 30 fps would pass. For red,
+ITU-R and Ofcom define neither the saturated red nor a distance, and psecheck takes both from ISO,
+whose provisional text leaves the sampling open. The owner's priority decides the twelve red
+comparisons. The [broadcast evidence](../research/trace-broadcast-evidence.md) has the sources, the
+numbers and the event traces. The decision rejects the reading of neighbouring frames. Whether a
+change slower than 66 ms counts under these rule sets stays in
+[issue 181](https://github.com/martinfrancois/psecheck/issues/181). ADR0235's WCAG luminance
+change does not touch these non-WCAG expectations.
 
 These additional videos agree on an overall fail but disagree on the red kind:
 
 | Set/video | Rules | Listed kind → recorded kind | Disposition |
 | --- | --- | --- | --- |
-| `broadcast_30fps_combo01/f006_001fl` | B × 3 | luminance only → luminance and red | Unresolved |
-| `broadcast_30fps_combo01/f008_002fl` | B × 3 | luminance only → luminance and red | Unresolved |
+| `broadcast_30fps_combo01/f006_001fl` | B × 3 | luminance only → luminance and red | Accepted, ADR0287 |
+| `broadcast_30fps_combo01/f008_002fl` | B × 3 | luminance only → luminance and red | Accepted, ADR0287 |
 | `trace24_30fps_combo01/f005_001fl` | T | luminance only → luminance and red | Accepted, ADR0268 |
 | `trace24_30fps_combo01/f012_002fl` | T | luminance only → luminance and red | Accepted, ADR0268 |
 
 [ADR 0268](../adr/0268-resolve-two-trace-kind-disagreements-with-endpoint-controls.md) accepts
 only the two Trace kind-only cases. The [source traces and public-API controls](../research/trace-kind-only-evidence.md)
 show that replacing one older-red sample removes red failure while preserving luminance failure.
-Both original CSV kind expectations remain unchanged. The two broadcast videos and six kind
-pairs still need standards-specific duration evidence; overall agreement does not settle them.
+Both original CSV kind expectations remain unchanged. ADR 0287 accepts the two broadcast videos
+and their six kind pairs with the same single-row controls, run under the three broadcast rule
+sets. Their evidence is thinner than for luminance, and the record says so.
 
-To resolve the remaining broadcast overall and kind-only groups, record a source-backed decision for each
-affected rule and kind,
-compare the competing endpoint/event traces, and protect the chosen distinction with a regression.
-A decision may retain the applied reading if its evidence resolves the competing reading; external
-adjudication is not required. An unresolved source ambiguity stays open. If the trace exposes an
-implementation defect, correct it without replacing the original expectation. The ledger
-and ADR 0194 alone do not supply that resolution; ADR0266 resolves only its six named Trace cases. Follow-up remains in
-[issue 181](https://github.com/martinfrancois/psecheck/issues/181) and
-[release acceptance issue 245](https://github.com/martinfrancois/psecheck/issues/245).
+A later disagreement gets the same treatment: record a source-backed decision for each affected
+rule and kind, compare the competing endpoint and event traces, and protect the chosen distinction
+with a regression. A decision may retain the applied reading if its evidence resolves the
+competing reading; external adjudication is not required. An unresolved source ambiguity stays
+open. If the trace exposes an implementation defect, correct it without replacing the original
+expectation. The questions a publisher could still answer are in the
+[broadcast evidence](../research/trace-broadcast-evidence.md#what-would-change-the-decision).
+[Issue 181](https://github.com/martinfrancois/psecheck/issues/181) stays open for the upper bound
+of a transition's duration outside WCAG luminance and for WCAG red, and
+[release acceptance issue 245](https://github.com/martinfrancois/psecheck/issues/245) for the
+four gates.
 
 ## Reproduction and regression protection
 
