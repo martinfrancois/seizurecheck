@@ -8,6 +8,9 @@ informed: [martinfrancois, Future maintainers and coding agents working on this 
 
 # The list of real broadcasts is a TOML file, and their files are found by id
 
+Narrowed by [ADR 0286](0286-privately-held-recordings-are-pinned-beside-the-files.md),
+under which a digest may come from a pins file beside the owner's files instead of the list.
+
 ## Context and Problem Statement
 
 [ADR 0031](0031-reference-set-storage.md) keeps copyrighted broadcasts out of the repository: the

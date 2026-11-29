@@ -4,7 +4,8 @@
 //! The files are copyrighted and stay outside the repository. Set `PSECHECK_BROADCASTS` to the
 //! directory that holds them, each named after its id in the list with any extension. For each
 //! listed broadcast the test prints a notice when its file is missing. A file that is present
-//! must match the SHA3-256 digest in the list, and then it must get every verdict the list
+//! must match the SHA3-256 digest pinned for it, in the list or in the directory's `pins.toml`,
+//! and then it must get every verdict the list
 //! expects. `docs/reference-set/README.md` describes the procedure, and
 //! `docs/adr/0104-the-list-of-real-broadcasts-is-a-toml-file-and-their-files-are-found-by-id.md`
 //! the reasons.
@@ -30,6 +31,24 @@ use sha3::{Digest, Sha3_256};
 
 /// The variable that names the directory with the owner's files.
 const DIRECTORY: &str = "PSECHECK_BROADCASTS";
+
+/// The file in that directory that pins the SHA3-256 digests of recordings whose identity stays
+/// out of the repository. Without it a recording the list does not pin fails as unpinned.
+/// `docs/adr/0286-privately-held-recordings-are-pinned-beside-the-files.md` says why.
+const PINS: &str = "pins.toml";
+
+/// The list with the digests of the pins file in `directory` added, or the list as it is when
+/// the directory has no pins file.
+fn pinned_in(list: Broadcasts, directory: &Path) -> Result<Broadcasts, String> {
+    let path = directory.join(PINS);
+    match fs::read_to_string(&path) {
+        Ok(text) => list
+            .pinned(&text)
+            .map_err(|error| format!("{}: {error}", path.display())),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(list),
+        Err(error) => Err(format!("can't read {}: {error}", path.display())),
+    }
+}
 
 /// What became of one listed broadcast.
 enum Outcome {
@@ -132,14 +151,16 @@ fn check(entry: &Broadcast, directory: Option<&Path>) -> Outcome {
     match &entry.sha3_256 {
         None => {
             return Outcome::Wrong(format!(
-                "{} has no digest in the list; if it is the documented broadcast, add \
-                 sha3_256 = \"{actual}\"",
-                path.display()
+                "{} has no pinned digest; if it is the documented broadcast, add {} = \
+                 \"{actual}\" under [sha3_256] in {}",
+                path.display(),
+                entry.id,
+                directory.join(PINS).display()
             ));
         }
-        Some(listed) if *listed != actual => {
+        Some(pinned) if *pinned != actual => {
             return Outcome::Wrong(format!(
-                "{} has the digest {actual}, the list has {listed}",
+                "{} has the digest {actual}, not the pinned {pinned}",
                 path.display()
             ));
         }
@@ -274,8 +295,8 @@ const STAND_IN: &str = "ffv1-gray-8.mkv";
 /// The SHA3-256 digest of the stand-in's bytes, computed with Python's `hashlib.sha3_256`.
 const STAND_IN_DIGEST: &str = "07ee0068aa4d86f249a99a33be5049b7a63e2333ad164db7d47d07cce55c7d78";
 
-/// A list entry for the stand-in, with the digest and the Ofcom verdict given.
-fn stand_in_entry(sha3_256: &str, ofcom: &str) -> Broadcast {
+/// A list of the stand-in alone, with the digest and the Ofcom verdict given.
+fn stand_in_list(sha3_256: &str, ofcom: &str) -> Broadcasts {
     let text = format!(
         r#"
 [[broadcast]]
@@ -302,7 +323,22 @@ states = "none"
 checked = "report"
 "#
     );
-    Broadcasts::parse(&text).expect("a valid entry").all()[0].clone()
+    Broadcasts::parse(&text).expect("a valid entry")
+}
+
+/// A list entry for the stand-in, with the digest and the Ofcom verdict given.
+fn stand_in_entry(sha3_256: &str, ofcom: &str) -> Broadcast {
+    stand_in_list(sha3_256, ofcom).all()[0].clone()
+}
+
+/// Writes `text` as the pins file of `directory`.
+fn write_pins(directory: &Path, text: &str) {
+    fs::write(directory.join(PINS), text).expect("the pins file writes");
+}
+
+/// The stand-in's entry after the pins file of `directory` is read, or why it can't be.
+fn pinned_stand_in(sha3_256: &str, ofcom: &str, directory: &Path) -> Result<Broadcast, String> {
+    pinned_in(stand_in_list(sha3_256, ofcom), directory).map(|list| list.all()[0].clone())
 }
 
 /// A directory of its own for one test, holding the stand-in as `stand-in.mkv`.
@@ -344,8 +380,85 @@ fn a_present_file_without_a_listed_digest_fails_and_names_its_digest() {
     let directory = directory_with_stand_in("no-digest");
     let entry = stand_in_entry("", "pass");
     assert!(
-        matches!(check(&entry, Some(&directory)), Outcome::Wrong(problem) if problem.ends_with(&format!("add sha3_256 = \"{STAND_IN_DIGEST}\"")))
+        matches!(check(&entry, Some(&directory)), Outcome::Wrong(problem)
+            if problem.contains(&format!("add stand-in = \"{STAND_IN_DIGEST}\" under [sha3_256] in "))
+                && problem.ends_with(PINS))
     );
+}
+
+#[test]
+fn a_digest_pinned_beside_the_files_identifies_a_file_the_list_does_not_pin() {
+    let directory = directory_with_stand_in("pinned");
+    write_pins(
+        &directory,
+        &format!("[sha3_256]\nstand-in = \"{STAND_IN_DIGEST}\"\n"),
+    );
+    let passes = pinned_stand_in("", "pass", &directory).expect("the pins file reads");
+    assert!(matches!(check(&passes, Some(&directory)), Outcome::Checked));
+    let fails = pinned_stand_in("", "fail", &directory).expect("the pins file reads");
+    assert!(
+        matches!(check(&fails, Some(&directory)), Outcome::Wrong(problem) if problem == "Ofcom Guidance Notes, Section 2, Annex 1: Pass, the list expects Fail")
+    );
+}
+
+#[test]
+fn a_file_that_differs_from_its_pin_fails() {
+    let directory = directory_with_stand_in("pinned-other");
+    write_pins(
+        &directory,
+        &format!("[sha3_256]\nstand-in = \"{}\"\n", "0".repeat(64)),
+    );
+    let entry = pinned_stand_in("", "pass", &directory).expect("the pins file reads");
+    assert!(
+        matches!(check(&entry, Some(&directory)), Outcome::Wrong(problem) if problem.contains(&format!("has the digest {STAND_IN_DIGEST}, not the pinned 000")))
+    );
+}
+
+#[test]
+fn a_directory_without_a_pins_file_keeps_the_list_as_it_is() {
+    let directory = directory_with_stand_in("no-pins");
+    assert_eq!(
+        pinned_stand_in("", "pass", &directory),
+        Ok(stand_in_entry("", "pass"))
+    );
+}
+
+#[test]
+fn a_pins_file_that_does_not_fit_the_list_is_refused() {
+    let directory = directory_with_stand_in("bad-pins");
+    let digest = format!("\"{STAND_IN_DIGEST}\"");
+    for (list_digest, pins, problem) in [
+        (
+            STAND_IN_DIGEST,
+            format!("[sha3_256]\nstand-in = {digest}\n"),
+            "stand-in has a digest in the list and in the pins file".to_owned(),
+        ),
+        (
+            "",
+            format!("[sha3_256]\nanother = {digest}\n"),
+            "another is pinned but not listed".to_owned(),
+        ),
+        (
+            "",
+            "[sha3_256]\nstand-in = \"ABC\"\n".to_owned(),
+            "stand-in: the digest \"ABC\" is not 64 lowercase hexadecimal digits".to_owned(),
+        ),
+        (
+            "",
+            "[sha3_256]\nstand-in = \"\"\n".to_owned(),
+            "stand-in: the digest \"\" is not 64 lowercase hexadecimal digits".to_owned(),
+        ),
+        (
+            "",
+            format!("[sha256]\nstand-in = {digest}\n"),
+            "not a pins file: ".to_owned(),
+        ),
+    ] {
+        write_pins(&directory, &pins);
+        let refused = pinned_stand_in(list_digest, "pass", &directory)
+            .expect_err("a pins file that does not fit is refused");
+        assert!(refused.contains(&problem), "{pins}: {refused}");
+    }
 }
 
 #[test]
@@ -353,7 +466,7 @@ fn a_present_file_with_another_digest_fails() {
     let directory = directory_with_stand_in("other-digest");
     let entry = stand_in_entry(&"0".repeat(64), "pass");
     assert!(
-        matches!(check(&entry, Some(&directory)), Outcome::Wrong(problem) if problem.contains(&format!("has the digest {STAND_IN_DIGEST}, the list has 000")))
+        matches!(check(&entry, Some(&directory)), Outcome::Wrong(problem) if problem.contains(&format!("has the digest {STAND_IN_DIGEST}, not the pinned 000")))
     );
 }
 
@@ -370,8 +483,14 @@ fn a_present_file_with_its_digest_is_checked_against_the_listed_verdict() {
 
 #[test]
 fn every_present_broadcast_gets_its_documented_verdicts() {
-    let list = Broadcasts::listed().expect("the list in docs/reference-set reads");
+    let listed = Broadcasts::listed().expect("the list in docs/reference-set reads");
     let directory = env::var_os(DIRECTORY).map(PathBuf::from);
+    let list = match directory.as_deref() {
+        Some(directory) => {
+            pinned_in(listed, directory).unwrap_or_else(|problem| panic!("{problem}"))
+        }
+        None => listed,
+    };
     let mut wrong = Vec::new();
     for entry in list.all() {
         match check(entry, directory.as_deref()) {

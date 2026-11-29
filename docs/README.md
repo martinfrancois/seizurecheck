@@ -460,14 +460,16 @@ Platform, language and decoding:
 Evidence and publication:
 
 - [ADR 0019](adr/0019-go-public-bar.md): the bar for making the repository public, superseded by ADR 0256
-- [ADR 0256](adr/0256-evidence-backed-reference-acceptance.md): evidence-backed reference acceptance within four release gates, narrowed by ADR 0266 and ADR 0268
+- [ADR 0256](adr/0256-evidence-backed-reference-acceptance.md): evidence-backed reference acceptance within four release gates, narrowed by ADR 0266, ADR 0268 and ADR 0286
 - [ADR 0266](adr/0266-resolve-six-trace-timing-disagreements-from-source-evidence.md): source-backed dispositions for six Trace timing disagreements
 - [ADR 0268](adr/0268-resolve-two-trace-kind-disagreements-with-endpoint-controls.md): two Trace kind dispositions protected by endpoint controls
-- [ADR 0031](adr/0031-reference-set-storage.md): where each part of the reference set lives
+- [ADR 0031](adr/0031-reference-set-storage.md): where each part of the reference set lives, narrowed by ADR 0286
 - [ADR 0103](adr/0103-rebuilds-of-documented-broadcasts-take-the-weakest-stimulus-the-finding-allows.md):
   rebuilds of documented broadcasts take the weakest stimulus the finding allows
 - [ADR 0104](adr/0104-the-list-of-real-broadcasts-is-a-toml-file-and-their-files-are-found-by-id.md):
-  the list of real broadcasts is a TOML file, and their files are found by id
+  the list of real broadcasts is a TOML file, and their files are found by id, narrowed by ADR 0286
+- [ADR 0286](adr/0286-privately-held-recordings-are-pinned-beside-the-files.md): privately
+  held recordings are pinned beside the files, not in the list
 - [ADR 0130](adr/0130-real-footage-is-downloaded-by-digest-and-its-verdicts-are-pinned.md): real
   footage is downloaded by its digest, and its verdicts are pinned
 - [ADR 0155](adr/0155-the-real-footage-check-reads-time-ranges-side-by-side.md): the real-footage

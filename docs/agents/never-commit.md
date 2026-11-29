@@ -34,8 +34,17 @@ and prefer a restatement there too.
 
 Commit no video, image or audio file unless its licence is open and stated next to it. Broadcast
 footage, clips from streaming services and footage of unknown origin never enter the repository,
-however short. For copyrighted clips that matter as evidence, the repository holds a description
-and a checksum only. [Testing](testing.md) says where the reference set lives.
+however short. For copyrighted clips that matter as evidence, the repository holds a description,
+and a digest only where the digest may be public. [Testing](testing.md) says where the reference
+set lives.
+
+The owner's recordings of documented broadcasts are held privately. Nothing about one of them
+enters the repository, an issue or a pull request: not where it came from, no address, name or
+date of a source, and no digest, size or measured interval of the file. Its digest goes into
+the `pins.toml` beside it, and the evidence that links it to its finding stays in the same
+directory ([ADR 0286](../adr/0286-privately-held-recordings-are-pinned-beside-the-files.md)).
+Results from those recordings may be reported only as the verdict the finding expects and
+whether the recording got it.
 
 ## Private details
 

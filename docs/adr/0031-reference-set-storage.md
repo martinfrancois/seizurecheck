@@ -8,6 +8,9 @@ informed: [Future maintainers and coding agents working on this repository]
 
 # Where each part of the reference set lives
 
+Narrowed by [ADR 0286](0286-privately-held-recordings-are-pinned-beside-the-files.md),
+which keeps the digest of a privately held recording out of the list.
+
 ## Context and Problem Statement
 
 The reference set ([ADR 0015](0015-four-step-procedure-for-interpretations.md), [ADR 0019](0019-go-public-bar.md)) has three

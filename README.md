@@ -37,8 +37,11 @@ cases have source-backed dispositions. Six broadcast timing cases remain unresol
 acceptance. Four additional videos agree
 overall but disagree on the kind of flash: the two Trace cases have source-backed dispositions;
 the two broadcast cases remain unresolved. [Reference dispositions](docs/reference-set/trace-disagreements.md)
-keep the original expectations and distinguish those cases. Whole-file results on privately held recordings of two documented broadcasts
-do not verify the regulator's exact failure timing.
+keep the original expectations and distinguish those cases. The owner checks privately held
+recordings of two documented broadcasts whole, and both get the Ofcom fail that
+[bulletin 178](https://www.ofcom.org.uk/siteassets/resources/documents/about-ofcom/bulletins/broadcast-bulletins/archive/obb178/obb178.pdf?v=332668)
+and [bulletin 287](https://www.ofcom.org.uk/__data/assets/pdf_file/0020/51662/issue_287.pdf)
+record. A whole-file result does not verify the regulator's exact failure timing.
 No published test videos exist for the NHK/JBA guideline, so its limits are held by tests the
 project generates.
 The `psecheck-report` crate writes the JSON report, with a published schema in

@@ -3,7 +3,8 @@
 //!
 //! The files themselves are copyrighted and stay on the owner's storage, as
 //! `docs/adr/0031-reference-set-storage.md` decides. The list says what each clip is, who judged
-//! it and with what result, and the digest of the owner's file once he holds it. The rebuilds of
+//! it and with what result, and the digest of the owner's file where that digest may be public.
+//! [`Broadcasts::pinned`] adds the digests of a pins file kept beside the files. The rebuilds of
 //! [`crate::documented`] take their citation from here, so a finding is cited in one place.
 //! `docs/adr/0104-the-list-of-real-broadcasts-is-a-toml-file-and-their-files-are-found-by-id.md`
 //! says why the list is a TOML file that this crate reads.
@@ -96,8 +97,8 @@ pub struct Broadcast {
     pub rebuilds: Vec<String>,
     /// How someone could lawfully obtain the clip, where a source says.
     pub obtain: String,
-    /// The SHA3-256 digest of the owner's file as 64 lowercase hexadecimal digits, once he
-    /// holds it.
+    /// The SHA3-256 digest of the owner's file as 64 lowercase hexadecimal digits, from the list
+    /// or from a pins file.
     pub sha3_256: Option<String>,
     /// Who judged it and what they found.
     pub finding: Finding,
@@ -154,6 +155,37 @@ impl Broadcasts {
     pub fn get(&self, id: &str) -> Option<&Broadcast> {
         self.broadcasts.iter().find(|broadcast| broadcast.id == id)
     }
+
+    /// The list with the digests of a pins file added to its entries.
+    ///
+    /// A pins file lies beside the owner's recordings and holds one table, `[sha3_256]`, that
+    /// maps an entry's id to the digest of the owner's file. It pins recordings whose identity
+    /// stays out of the repository, as
+    /// `docs/adr/0286-privately-held-recordings-are-pinned-beside-the-files.md` decides.
+    ///
+    /// # Errors
+    ///
+    /// A [`ListError`] when the text is not a pins file, when it pins an id the list does not
+    /// have or an entry the list pins already, or when a digest is not 64 lowercase hexadecimal
+    /// digits.
+    pub fn pinned(mut self, pins: &str) -> Result<Self, ListError> {
+        let file: PinsFile =
+            toml::from_str(pins).map_err(|error| ListError(format!("not a pins file: {error}")))?;
+        for (id, digest) in file.sha3_256 {
+            let entry = self
+                .broadcasts
+                .iter_mut()
+                .find(|broadcast| broadcast.id == id)
+                .ok_or_else(|| ListError(format!("{id} is pinned but not listed")))?;
+            if entry.sha3_256.is_some() {
+                return Err(ListError(format!(
+                    "{id} has a digest in the list and in the pins file"
+                )));
+            }
+            entry.sha3_256 = Some(parse_digest(&id, &digest)?);
+        }
+        Ok(self)
+    }
 }
 
 /// Why a list can't be read.
@@ -193,8 +225,32 @@ struct RawBroadcast {
     finding: Finding,
 }
 
+/// A pins file as it is written, before its ids and digests are checked.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct PinsFile {
+    #[serde(default)]
+    sha3_256: BTreeMap<String, String>,
+}
+
 /// The length of a SHA3-256 digest in hexadecimal digits.
 const DIGEST_DIGITS: usize = 64;
+
+/// Whether a byte is a lowercase hexadecimal digit.
+const fn is_lowercase_hex(byte: u8) -> bool {
+    byte.is_ascii_digit() || matches!(byte, b'a'..=b'f')
+}
+
+/// The digest `text` gives for the entry `id`, which must be 64 lowercase hexadecimal digits.
+fn parse_digest(id: &str, text: &str) -> Result<String, ListError> {
+    if text.len() == DIGEST_DIGITS && text.bytes().all(is_lowercase_hex) {
+        Ok(text.to_owned())
+    } else {
+        Err(ListError(format!(
+            "{id}: the digest {text:?} is not {DIGEST_DIGITS} lowercase hexadecimal digits"
+        )))
+    }
+}
 
 impl RawBroadcast {
     fn into_broadcast(self) -> Result<Broadcast, ListError> {
@@ -217,21 +273,10 @@ impl RawBroadcast {
             };
             expected.insert(rule_set, verdict);
         }
+        // An empty digest in the list means the list pins no file for this entry.
         let sha3_256 = match self.sha3_256.as_str() {
             "" => None,
-            digest
-                if digest.len() == DIGEST_DIGITS
-                    && digest
-                        .bytes()
-                        .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte)) =>
-            {
-                Some(digest.to_owned())
-            }
-            other => {
-                return Err(error(format!(
-                    "the digest {other:?} is not {DIGEST_DIGITS} lowercase hexadecimal digits"
-                )));
-            }
+            digest => Some(parse_digest(&id, digest)?),
         };
         Ok(Broadcast {
             id,

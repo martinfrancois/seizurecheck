@@ -74,9 +74,11 @@ so a new rate or kind of content is added in one place.
 
 The broadcasts are copyrighted, so neither this repository nor the public media repository may
 hold them. [broadcasts.toml](broadcasts.toml) lists 26 of them: what each clip is, who judged it,
-in which bulletin or ruling, where the flashing is, the verdict per rule set the finding supports,
-and the SHA3-256 digest of the owner's copy once he holds one. The header of the file describes
-every field.
+in which bulletin or ruling, where the flashing is, and the verdict per rule set the finding
+supports. The header of the file describes every field. The SHA3-256 digest that identifies the
+owner's recording of a broadcast stays with the recording, in the pins file described below, so
+the list carries no detail of a privately held recording
+([ADR 0286](../adr/0286-privately-held-recordings-are-pinned-beside-the-files.md)).
 
 Each entry has a precision mark for how well the finding's numbers predict a verdict:
 
@@ -107,6 +109,21 @@ the directory the variable `PSECHECK_BROADCASTS` names, and prints one line per 
 or "skipped" with the reason. Without the variable every entry is skipped, which is the normal
 case on every machine but the owner's.
 
+The directory also holds `pins.toml`, which identifies each recording by its SHA3-256 digest:
+
+```toml
+[sha3_256]
+ofcom-obb-287-the-voice-uk-2015 = "<64 lowercase hexadecimal digits>"
+```
+
+The test reads it when it is there. A present file must match the digest pinned for its id,
+in `pins.toml` or in the list. The test fails when `pins.toml` names an id the list lacks,
+pins an entry that the list pins already, gives a digest that is not 64 lowercase hexadecimal
+digits, or holds anything but that one table. The owner keeps the evidence that links each
+recording to its finding in the same directory. Neither the pins nor that evidence enters the
+repository, because they identify a recording that is held privately
+([ADR 0286](../adr/0286-privately-held-recordings-are-pinned-beside-the-files.md)).
+
 Files run sequentially. Each analysis uses up to four workers, capped by the available CPU count,
 with one worker if that count cannot be read. This bounds the catalog's CPU budget when other
 tests run alongside it. It does not shorten the files or change the digest, verdict or failure-kind
@@ -120,8 +137,8 @@ To add a broadcast:
    was obtained.
 2. Run `PSECHECK_BROADCASTS=/path/to/directory ci/run`. `ci/run` mounts the directory read-only
    in the container. The test fails for the new file and prints its digest.
-3. Check that the file is the broadcast the finding describes, then copy the digest into the
-   entry's `sha3_256`.
+3. Check that the file is the broadcast the finding describes, write down in the directory how
+   you checked it, then add the line the test printed to `pins.toml`.
 4. Run the same command again. The file must now get every verdict in `expected`, and for an
    expected fail at least one failure of the kind the finding names. Fix the cause of any
    difference, or record why the finding and psecheck disagree; never change `expected` to

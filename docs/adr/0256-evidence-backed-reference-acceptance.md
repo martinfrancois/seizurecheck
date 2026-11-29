@@ -14,6 +14,9 @@ which resolves six Trace timing dispositions while preserving the four gates and
 Narrowed by [ADR 0268](0268-resolve-two-trace-kind-disagreements-with-endpoint-controls.md),
 which resolves two additional Trace kind-only dispositions with source evidence and public-API controls.
 
+Narrowed by [ADR 0286](0286-privately-held-recordings-are-pinned-beside-the-files.md),
+which keeps the file identity and linking evidence of privately held recordings beside them, outside the repository.
+
 ## Context and Problem Statement
 
 [ADR 0019](0019-go-public-bar.md) requires agreement with every published Trace expectation.
