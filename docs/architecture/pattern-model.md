@@ -538,7 +538,9 @@ at frame f, for a pattern pixel:
 - A pixel is counted from the frame at which it has been on screen for 0.5 s or longer: the
   15th frame in a row at 30 frames per second, the 13th at 25, the 30th at 60.
 - An absence shorter than 0.5 s does not reset `first`. The pixel that returns is a `returned`
-  pixel for the motion test, so a pattern shown in bursts is a flashing pattern.
+  pixel for the motion test, so a pattern shown in bursts is a flashing pattern. Returned
+  pixels do not count in a tile whose
+  [stripes the grey code values show unchanged](#stripes-that-the-grey-code-values-show-unchanged).
 - The verdict of frame `f` needs `t[f + 1]`, so the check of a frame runs when the next frame
   arrives, as the flash check does.
 - The analysis keeps the timestamp of every frame, 8 bytes a frame, in one timeline that every
@@ -550,8 +552,9 @@ at frame f, for a pattern pixel:
 Decision records:
 [ADR 0100](../adr/0100-pattern-motion-classes-from-polarity-flips.md),
 [ADR 0179](../adr/0179-a-tile-whose-stripes-move-to-and-fro-is-changing.md),
-[ADR 0167](../adr/0167-a-tile-is-changing-when-the-edges-of-its-neighbourhood-turn.md) and
-[ADR 0226](../adr/0226-a-tile-whose-stripes-step-one-way-and-back-is-changing.md).
+[ADR 0167](../adr/0167-a-tile-is-changing-when-the-edges-of-its-neighbourhood-turn.md),
+[ADR 0226](../adr/0226-a-tile-whose-stripes-step-one-way-and-back-is-changing.md) and
+[ADR 0292](../adr/0292-turns-and-returns-do-not-count-where-the-stripes-are-shown-unchanged.md).
 
 The texts name three kinds of pattern: stationary, changing (the stripes change direction,
 oscillate, flash or reverse in contrast), and flowing smoothly in one direction, which is
@@ -702,6 +705,7 @@ read pass counts these marks per pattern pixel. It does not update history:
 ends        = the tiles of the first sample of its stripe, the sample before it, its last
               sample and the sample after it, where dl and dr are in reach
 reads turn  = turned[E] lies in the window for a tile E of ends
+reads pulse = pulsing[E] lies in the window for a tile E of ends
 reads agree = agreed[E] is the current frame, for a tile E of ends
 ```
 
@@ -727,7 +731,8 @@ B[d], F[d] = sums of back and forward per direction d over the window
 d*     = the direction with the largest B[d] + F[d]; on a tile with none, no direction
 with   = max(F[d*], B[d*])              against = min(F[d*], B[d*])
 moved  = sum of flip                    deeps = sum of deep
-flash  = sum of returned + sum of pulsed
+flash  = sum of returned + sum of pulsed; without the returned where the tile is unchanged
+         and its flips do not make it flow without them
 
 enough     = present > 0 and 2 * moved >= present
 flashing   = present > 0 and 2 * flash >= present
@@ -743,12 +748,14 @@ turns  = 4 * (sum of resized) <= sum of both and 2 * (moved + moves) >= present
          and with2 > 0 and 4 * against2 > with2
 
 read(k)    = present > 0 and 2 * (pattern pixels of the tile that read k at frame f) >= present
+turned     = turns or read(turn)
 
 flowing    = enough and not flashing and with > 0 and 4 * (with + against) >= moved
              and 4 * against <= with and 4 * deeps <= moved
-             and 4 * (against + against') <= with + with' and not turns
-             and not read(turn) and read(agree)
-changing   = flashing or turns or read(turn) or (enough and not flowing)
+             and 4 * (against + against') <= with + with' and not turned
+             and read(agree)
+changing   = flashing or (turned and not in place) or read(pulse)
+             or (enough and not flowing)
              or (not enough and read(endless))
 stationary = neither
 ```
@@ -846,7 +853,8 @@ nothing.
   shift must be less than half the stripe period. The matched pixel supplies the earlier track.
   [ADR 0239](../adr/0239-follow-pulsing-stripes-two-samples.md)
 - A tile whose pulses within the window reach half of its pattern pixels marks a turn, so the pixels whose stripes end
-  there read it: a tile inside a stripe wider than a tile is changing with its stripe.
+  there read it: a tile inside a stripe wider than a tile is changing with its stripe. It sets `pulsing` at
+  the same frame, which a tile reads whether or not its edges are shown in place.
 - The scan puts an end at the middle between its two stripes, so compression that makes the
   edges of a still picture sharper and softer in turn moves no end. Where a sample of the edge
   lies at the middle itself, it can still cross it (known limits).
@@ -898,6 +906,85 @@ nothing.
   reference clips cannot decide either, because none holds a pattern large enough for its class
   to matter. The values stay in the
   [open points](#open-points-for-measurement-on-real-footage).
+
+### Stripes that the grey code values show unchanged
+
+Lossy compression changes the samples beside an edge from picture to picture. Where such a
+sample lies near the middle between its two stripes, the edge reads one sample further along
+and later back, and the tile reads a turn while the stripes stay where they are. Compression
+can also hide a pattern from the frame map for a frame or two, and its pixels then return. A
+transform coder keeps the sum of the code values over a few samples around an edge, so that sum
+says whether the stripes moved ([ADR 0292](../adr/0292-turns-and-returns-do-not-count-where-the-stripes-are-shown-unchanged.md)).
+
+```text
+code(p)  = the largest code value whose grey is no brighter than L(p) under the detector's
+           photometric model
+held(p)  = p is a pattern pixel at frame f, or was one at a frame g with f - g no longer than
+           the gap that keeps the time on screen; with the polarity of its last showing
+
+along every row and every column:
+edge     = where a run of held light pixels meets a run of held dark ones
+window   = the nearer half of both runs; the middle pixel of an odd run is in no window
+contrast = the code of the last pixel of the window less that of the first, signed so that it
+           is positive when the picture agrees with the polarities
+moved    = the sum over the window of code at f-1 less code at f, at a rising edge, and of
+           code at f less code at f-1 at a falling one
+reference = the first frame with a held pixel after one with none; then each frame at which
+           the reference has left the turn memory, once that frame is read against the old one
+jumped   = the sum over the window of code at f less code at the reference is half the
+           contrast or more, either way
+
+per tile, kind of edge (rising, falling) and axis (rows, columns):
+step     = sum of moved / sum of contrast, each pixel of a window with an equal share of its
+           contrast, in samples; nothing when the contrast is not positive
+jumps    = the contrast of the jumped edges is a quarter or more of the contrast of all of them
+per tile:
+dstep    = change of the mean luminance of its held light pixels since f-1, less that of its
+           held dark pixels, each pixel at the luminance of its code
+
+around   = the tiles within 4 tiles of the tile each way, 9 by 9
+axis     = the axis the edges around cross with more contrast; it changes only when the other
+           one has more than twice as much
+place_a  = the mean of the steps of the rising and the falling edges around, along the axis;
+           nothing unless 64 tiles around hold rising edges and 64 hold falling ones
+
+over the frames of the turn memory, back to the frame after the last one at which the tile had
+nothing to measure for x:
+range(x) = the largest less the smallest of the running sum of x
+
+in place  = range(place_a) < 1/16 sample
+            and range(step) < 1/2 sample and no jumps at any of those frames or at the
+            frame before them, for both kinds, along the axis, in the tile and in each of its
+            8 neighbours that holds a held pixel
+unchanged = in place and range(dstep around) < least change of the critical difference
+            and range(dstep) < that least change in the tile and each such neighbour
+```
+
+- A frame of the memory that gives no step, or one read along another axis, shows nothing: the
+  tile is neither in place nor unchanged. A tile without edges of one kind has none that moved.
+  A tile that holds light pixels only, or dark ones only, has no `dstep` and is never
+  unchanged, so stripes wider than a tile keep their returned pixels.
+- The mean of both kinds of edge is the movement of the stripes. A change of the level of whole
+  stripes moves the rising and the falling edges opposite ways by the same amount and leaves the
+  mean. Chroma noise and clipping at black and white cause such changes at the I-frames of an
+  MPEG-2 encode, by about 1.4 code values, which is 0.06 to 0.087 of a sample for one kind.
+- The floors are psecheck's own. 1/16 of a sample is half of the smallest movement a test pins,
+  an eighth of a pixel. Over one second the four stationary encodes of
+  [issue 205](https://github.com/martinfrancois/psecheck/issues/205) stay within 57/1,024 of a
+  sample and the encodes that move by an eighth of a pixel travel at least 117/1,024. Half a
+  sample is the least movement an edge reading resolves. The least change of the critical
+  difference is the change below which the rule set sees no transition.
+- Lines that move opposite ways cancel in the sum of a tile, so each window is also read alone.
+  Noise moves single windows: in the stationary encodes at most 0.062 of the edges of a tile
+  inside the pattern lie half a sample from the reference, and lines that jump a pixel show
+  all of theirs.
+- Only a turn and returned pixels depend on this. Flips over half of a tile, pulses, stripes
+  without an end in reach and the readings of a flowing tile count as before. The reading only
+  turns a changing tile into a stationary one: a tile that flows by its flips turns as before,
+  and returned pixels count where the tile would flow without them. Changing tiles count
+  toward the limit of a stationary pattern, so neither area limit fails a video by it that
+  passed before. Held full-frame stripes and the rows of a held dot rectangle count only over
+  stationary tiles, so they can add stationary area where a tile turns stationary.
 
 ## Pattern area and verdict
 
@@ -1116,6 +1203,13 @@ frame map, time on screen, motion and area, as the median of 5 frames.
   bytes per pixel, 12 MB at that size. These figures come from the types, and only the 12 bytes
   of the level were measured: 24 MiB more at that size
   ([ADR 0226](../adr/0226-a-tile-whose-stripes-step-one-way-and-back-is-changing.md)).
+- The stage for stripes that the grey code values show unchanged keeps 7 more bytes per pixel,
+  1 for the held polarity and 6 for the grey code values of three frames, and 28 bytes per tile
+  and frame of the turn memory: 15 MB and 7 MB per detector at that size. It reads every pixel
+  of a frame that holds a held pixel, and nothing otherwise. Measured on a full-frame pattern
+  of fine stripes at 1920 x 1080 with three detectors and six threads, the analysis took 9.32 to
+  9.53 s against 8.11 to 8.31 s and 79 MB more
+  ([ADR 0292](../adr/0292-turns-and-returns-do-not-count-where-the-stripes-are-shown-unchanged.md)).
 
 ## Shape of the core
 
@@ -1167,7 +1261,8 @@ Analysis         failures of kind stationary pattern and changing pattern, and t
 | Slow moves of slanted stripes by half a pixel | A tile turns when the edges of its neighbourhood, in one frame or over the window of 0.5 s, agree on a way and later on the other, more than three standard deviations of chance each time, and over the window with at most a quarter of them against the way. At revision 9008963, the 35%-area patch of 45-degree stripes with period 120 pixels fails with two- and three-second cycles, but passes with a four-second cycle. Its mature pattern reaches 541,699 pixels while changing area reaches only 458,258, below the 518,400-pixel threshold. Removing only retained-turn age eligibility in a diagnostic build makes this witness fail, but does not establish correct behavior after motion stops. The bounded reading in [ADR 0281](../adr/0281-count-observed-turns-of-bounded-flat-stripes.md) reaches 522,144 mature changing pixels on the four-second drawing. Other offsets, shapes and smaller movements remain unqualified. See [issue 137 measurements](https://github.com/martinfrancois/psecheck/issues/137#issuecomment-7002042716) and [ADR 0269](../adr/0269-retain-observed-turns-only-while-their-support-corresponds.md). | `half_pixel_diagonal_oscillation_over_a_quarter_is_changing` covers the two-second witness; `four_second_half_pixel_diagonal_oscillation_is_changing` covers the four-second witness |
 | Single-sample pulses with asymmetric neighbours | A single-sample stripe has no level when its adjacent scan samples differ by the critical difference. The hard one-pixel lines at spacings 4 to 20 and the symmetric softened reproduction are covered; arbitrary asymmetric waveforms are not established by those controls. [ADR 0244](../adr/0244-count-single-sample-pulses.md) | The `issue_241_` pulse tests |
 | Stripes that pulse while moving faster than two samples per frame | The pulse track follows a shift of two samples when the previous frame has an exact match. Faster shifts can break that track. [ADR 0239](../adr/0239-follow-pulsing-stripes-two-samples.md) | `issue_234_stripes_pulsing_at_two_pixels_per_frame_are_changing` covers the two-sample case |
-| Still patterns in compressed video | The scan puts the end of a stripe at the first sample past the middle between its two stripes. Where a sample of the edge lies close to that middle, compression that steps the samples at each I-frame moves it across, on many lines at once, and the pattern reads as one that moves to and fro. Of 250 encoded still patterns over 30.6% of the frame, 4 that passed before ADR 0207 fail by it, upright black and white stripes with a period of 20 pixels as MPEG-2 at 3 Mb/s at noise strengths 2 to 16 ([issue 205](https://github.com/martinfrancois/psecheck/issues/205), [ADR 0207](../adr/0207-an-edge-lies-at-the-middle-between-its-two-stripes.md)) | none |
+| Stationary patterns in compressed video | The scan puts the end of a stripe at the first sample past the middle between its two stripes. Where a sample of the edge lies close to that middle, compression that steps the samples at each I-frame moves it across, on many lines at once, and the tile reads a turn. Such a turn does not count where the sums of grey code values show the edges in place ([ADR 0292](../adr/0292-turns-and-returns-do-not-count-where-the-stripes-are-shown-unchanged.md), [stripes that the grey code values show unchanged](#stripes-that-the-grey-code-values-show-unchanged)), and the four MPEG-2 encodes of [issue 205](https://github.com/martinfrancois/psecheck/issues/205) that failed by it pass. That measurement needs fine stripes over at least 8 by 8 tiles. By the geometry of its windows, upright stripes with a period of about 48 pixels or more at 1920 x 1080 leave too many tiles without an edge of one kind, and the 3 tiles along the border of a pattern have too few tiles around them: 600 to 660 border tiles of those encodes stay changing. A frame at which the surroundings give no place shows nothing while it is in the turn memory, so the first second of a pattern can keep the old reading: under NHK/JBA the encode with noise 4 keeps 2,010 changing tiles in its first second against the 2,025 of the limit. There the reading of [ADR 0207](../adr/0207-an-edge-lies-at-the-middle-between-its-two-stripes.md) stands, and a compressed stationary pattern can fail as a changing one. The margin is thin: the four encodes reach 57/1,024 of a sample against the floor of 64, so a harder encode can fail too | `still_stripes_whose_edge_samples_cross_the_middle_stay_stationary` and `still_stripes_that_ripple_for_a_frame_stay_stationary` draw the two mechanisms; the encodes are made outside the repository |
+| Movements that the grey code values do not show | A turn counts in a tile of fine stripes only when the sums of grey code values show that its stripes moved. Stripes that move to and fro by less than 1/16 of a sample, stripes whose two edges move opposite ways by less than half a sample, and bands narrower than 9 tiles that move by less than half a sample opposite ways, or beside bands that stay, are in place by that measurement. So are lines and bands thinner than a tile that move opposite ways and stay within half a sample of where they lay at the reference frame. Where the edge reading saw a turn in them before [ADR 0292](../adr/0292-turns-and-returns-do-not-count-where-the-stripes-are-shown-unchanged.md), it no longer counts. Measured: stripes with a period of 20 pixels in bands of 64 rows that move an eighth of a pixel opposite ways, with edge samples that cross the middle every 15 frames, failed with 604,992 changing pixels and now pass. Without the crossing edge samples the same bands passed before too, and so did stripes that grow a quarter of a pixel wider at each edge and back | `stripes_that_move_an_eighth_of_a_pixel_while_their_edge_samples_cross_the_middle_are_changing` pins an eighth of a pixel over the whole pattern; `bands_that_move_an_eighth_of_a_pixel_opposite_ways_are_not_seen` pins the bands; `lines_that_go_a_pixel_opposite_ways_are_changing` pins lines and thin bands that go a whole pixel |
 | Stripes with fine texture or grain on them | Grain can break the scan chains. The separate held-picture observation covers equal-width upright or level stripes across the full frame with critically separated luminance ranges | 32 textured stripe pairs and their transpose |
 | Interlaced video | Frames are analysed as decoded. Combing on moving edges is a pattern with a period of 2 lines. At the default viewing condition that is inside the band for frames of fewer than about 660 lines, such as standard definition, and outside it for larger ones. The interlaced clip of the reference media passes | the reference clip |
 
@@ -1288,6 +1383,7 @@ The prototype ran on sRGB content at 30 frames per second only. The implementati
 | A checkerboard is a tile with chains of close period in both pairs of crossing directions, on half of its pixels | agent choice; step 2 measured a smaller and a larger value of each constant | [ADR 0097](../adr/0097-checkerboards-are-not-counted.md) |
 | A pattern counts after 0.5 s on screen, under all four | ISO's text; step 1a for the others | [ADR 0098](../adr/0098-a-pattern-counts-once-it-has-been-on-screen-for-half-a-second.md) |
 | An absence shorter than 0.5 s makes a flashing pattern | stricter reading | [ADR 0098](../adr/0098-a-pattern-counts-once-it-has-been-on-screen-for-half-a-second.md) |
+| A turn does not count where the sums of grey code values show the edges of a tile and of its surroundings in place, and returned pixels do not count where they also show the difference between light and dark stripes unchanged | measured on four MPEG-2 encodes of stationary stripes and five whose stripes move by an eighth of a pixel; agent choice for 1/16 and 1/2 of a sample, 9 by 9 tiles and a quarter of a tile's edges for a jump, measured against smaller surroundings and against sums of luminance | [ADR 0292](../adr/0292-turns-and-returns-do-not-count-where-the-stripes-are-shown-unchanged.md) |
 | Area is the pixels of one connected pattern as a share of the frame | the texts' wording; step 1c (Harding FPA, IRIS) | [ADR 0099](../adr/0099-pattern-area-is-the-pixels-of-one-connected-pattern.md) |
 | Patterns are one when their tiles of 16 pixels touch | agent choice; step 2 measured tiles of 8 and of 32 pixels | [ADR 0099](../adr/0099-pattern-area-is-the-pixels-of-one-connected-pattern.md) |
 | Stationary, changing and flowing come from polarity flips over 0.5 s | the texts for the classes; stricter reading for slow drift and for coarse stripes, where steps 1a to 1d give nothing and no clip holds a pattern large enough to decide; agent choice for the shares, with step 2 on a smaller and a larger value of each | [ADR 0100](../adr/0100-pattern-motion-classes-from-polarity-flips.md) |

@@ -19,6 +19,7 @@ mod frame_map;
 mod level;
 mod motion;
 mod scan;
+mod still;
 mod timeline;
 
 pub(crate) use band::Band;
@@ -27,6 +28,7 @@ pub(crate) use detector::{DetectorKey, PatternDetector};
 pub(crate) use events::PatternRuleState;
 pub(crate) use motion::TURN_MEMORY as MOTION_LOOKBACK;
 pub(crate) use scan::Staging;
+pub(crate) use still::GreyCodes;
 pub(crate) use timeline::Timeline;
 
 use crate::analysis::FrameTime;

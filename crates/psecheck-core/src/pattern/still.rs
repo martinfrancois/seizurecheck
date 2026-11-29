@@ -1,0 +1,1208 @@
+//! Whether the stripes around a tile kept their place and their contrast.
+//!
+//! The motion stage reads an edge at the first sample past the middle between two stripes. Lossy
+//! compression changes the samples beside an edge from picture to picture, and where a sample
+//! lies near that middle the edge reads a sample further along and back while the stripes stay
+//! where they are. This stage measures what such changes leave alone: the sum of the grey code
+//! values over the two half stripes that meet at an edge. A stripe that moves by a part of a
+//! sample changes that sum by the same part of the difference between the two stripes, and a
+//! change of the samples beside the edge that keeps the sum does not. Lines that move opposite
+//! ways cancel in the sum of a tile, so the window of each edge is also read alone, against a
+//! reference frame. The motion stage asks it which tiles to believe, see
+//! `docs/adr/0292-turns-and-returns-do-not-count-where-the-stripes-are-shown-unchanged.md`.
+
+use std::collections::VecDeque;
+
+use super::frame_map::{MapPixel, Tiles};
+use crate::bands::{BAND_ROWS, Bands};
+
+// `docs/adr/0292-turns-and-returns-do-not-count-where-the-stripes-are-shown-unchanged.md` has the
+// measurements behind the constants below.
+
+/// The surroundings of a tile reach this many tiles from it each way: 9 tiles by 9.
+const REACH: usize = 4;
+
+/// The surroundings speak for a tile when at least this many of their tiles hold rising edges
+/// and as many hold falling ones. The place of that many tiles together is steadier than a
+/// sixteenth of a sample in the encoded still stripes of issue 205.
+const LEAST_TILES: u32 = 64;
+
+/// One sample along a line, the unit of a place.
+const SAMPLE: i64 = 1 << 16;
+
+/// The edges of one kind in a tile are in place while they stay within half a sample: an edge
+/// that moved less did not pass the sample it lies on.
+const OWN_PLACE: i64 = SAMPLE / 2;
+
+/// The edges of a tile's surroundings are in place while the mean of both kinds stays within a
+/// sixteenth of a sample, half of the eighth that the smallest movement with a test makes.
+const AROUND_PLACE: i64 = SAMPLE / 16;
+
+/// A line changes axis when the stripes cross the other axis more than this many times as often,
+/// so that stripes at 45 degrees, which cross both alike, keep the axis they have.
+const AXIS_CHANGE: i64 = 2;
+
+/// The contrast of an edge is shared among the pixels of its window in this many parts.
+const SHARES: i64 = 1 << 8;
+
+/// A step of a place is at most this, 256 samples. The sum of the steps of a series saturates.
+const LARGEST_STEP: i64 = 1 << 24;
+
+/// The edges of one kind in a tile jumped when the windows of at least one in this many of them,
+/// by contrast, each show their edge half a sample or more from where it lay at the reference
+/// frame. Lines that move opposite ways cancel in the sum of a tile. In the stationary encodes
+/// of issue 205 no tile inside the pattern reaches one in 16.
+const JUMPED_EDGES: i64 = 4;
+
+const HELD: u8 = 1;
+const LIGHT: u8 = 2;
+
+/// The grey code value of a luminance: the largest whose grey is no brighter, and of the
+/// brightest grey the lowest. Compression keeps sums of code values, and the photometric model
+/// gave the detector luminance.
+#[derive(Clone, Debug)]
+pub(crate) struct GreyCodes {
+    /// The luminance of the grey of each code value, which never falls as the code rises.
+    levels: Vec<u32>,
+    /// The lowest code value with the brightest grey. The HDR models give every code value
+    /// above nominal white that grey.
+    brightest: u16,
+    /// A luminance shifted right by this many bits is its bucket.
+    shift: u32,
+    /// Per bucket, how many code values have a grey below the bucket's first luminance.
+    below: Vec<u32>,
+}
+
+/// A luminance has at most this many bits of bucket, 4,096 buckets, so that a bucket of a gamma
+/// curve holds few code values.
+const BUCKET_BITS: u32 = 12;
+
+impl GreyCodes {
+    /// The codes of the greys `levels`, one per code value from 0 on, in units of 1/65,536
+    /// cd/m2.
+    pub(crate) fn new(levels: Vec<u32>) -> Self {
+        let top = levels.iter().copied().max().unwrap_or(0);
+        let shift = top.bit_width().saturating_sub(BUCKET_BITS);
+        let below = (0..=(top >> shift) + 1)
+            .map(|bucket| {
+                let from = u64::from(bucket) << shift;
+                let codes = levels.partition_point(|&level| u64::from(level) < from);
+                u32::try_from(codes).expect("at most 65,536 code values")
+            })
+            .collect();
+        let brightest = levels.partition_point(|&level| level < top);
+        Self {
+            brightest: u16::try_from(brightest).expect("a code value"),
+            levels,
+            shift,
+            below,
+        }
+    }
+
+    fn code(&self, luminance: u32) -> u16 {
+        let bucket = usize::try_from(luminance >> self.shift)
+            .expect("a bucket")
+            .min(self.below.len() - 2);
+        let from = usize::try_from(self.below[bucket]).expect("a code value");
+        let to = usize::try_from(self.below[bucket + 1]).expect("a code value");
+        let not_above = from + self.levels[from..to].partition_point(|&level| level <= luminance);
+        u16::try_from(not_above.saturating_sub(1))
+            .expect("a code value")
+            .min(self.brightest)
+    }
+
+    fn level(&self, code: u16) -> i64 {
+        i64::from(self.levels[usize::from(code)])
+    }
+}
+
+/// What the edges of one kind along one axis add up to in a tile.
+#[derive(Clone, Copy, Debug, Default)]
+struct Edges {
+    /// How far the code values say the edges moved along the axis, times their contrast.
+    moved: i64,
+    /// The contrast of the edges, in [`SHARES`] per pixel of their windows.
+    contrast: i64,
+    /// The pixels of their windows.
+    pixels: u32,
+    /// The contrast of those whose own window shows them half a sample or more from where they
+    /// lay at the reference frame.
+    jumped: i64,
+}
+
+impl Edges {
+    /// What one pixel of a window adds, as [`Read::edges_along`] gives it.
+    fn of_pixel(moved: i64, share: i64, jumped: bool) -> Self {
+        Self {
+            moved,
+            contrast: share,
+            pixels: 1,
+            jumped: if jumped { share } else { 0 },
+        }
+    }
+
+    fn add(&mut self, other: &Self) {
+        self.moved += other.moved;
+        self.contrast += other.contrast;
+        self.pixels += other.pixels;
+        self.jumped += other.jumped;
+    }
+
+    /// Whether enough of the edges jumped, see [`JUMPED_EDGES`].
+    fn jumped(&self) -> bool {
+        self.jumped > 0 && JUMPED_EDGES * self.jumped >= self.contrast
+    }
+
+    /// How far the edges moved since the frame before, in [`SAMPLE`].
+    fn step(&self) -> Option<i64> {
+        (self.contrast > 0).then(|| {
+            let step =
+                i128::from(self.moved) * i128::from(SHARES * SAMPLE) / i128::from(self.contrast);
+            i64::try_from(step.clamp(i128::from(-LARGEST_STEP), i128::from(LARGEST_STEP)))
+                .expect("clamped")
+        })
+    }
+}
+
+/// What the held pixels of one polarity add up to in a tile.
+#[derive(Clone, Copy, Debug, Default)]
+struct Stripes {
+    /// The change of their luminance since the frame before.
+    changed: i64,
+    pixels: u32,
+}
+
+impl Stripes {
+    fn add(&mut self, other: &Self) {
+        self.changed += other.changed;
+        self.pixels += other.pixels;
+    }
+}
+
+const AXES: usize = 2;
+const KINDS: usize = 2;
+
+/// The sums of a tile, or of a tile's surroundings.
+#[derive(Clone, Copy, Debug, Default)]
+struct Sums {
+    /// Per axis, rows then columns, the falling and the rising edges.
+    edges: [[Edges; KINDS]; AXES],
+    /// The dark and the light stripes.
+    stripes: [Stripes; 2],
+}
+
+impl Sums {
+    fn add(&mut self, other: &Self) {
+        for (edges, other) in self
+            .edges
+            .iter_mut()
+            .flatten()
+            .zip(other.edges.iter().flatten())
+        {
+            edges.add(other);
+        }
+        for (stripes, other) in self.stripes.iter_mut().zip(&other.stripes) {
+            stripes.add(other);
+        }
+    }
+
+    /// How far the light stripes brightened more than the dark ones since the frame before.
+    fn step(&self) -> Option<i64> {
+        let [dark, light] = self.stripes;
+        (dark.pixels > 0 && light.pixels > 0).then(|| {
+            light.changed / i64::from(light.pixels) - dark.changed / i64::from(dark.pixels)
+        })
+    }
+}
+
+/// The series a tile keeps of itself: the places of its falling and its rising edges and the
+/// difference between its light and its dark stripes. Then those of its surroundings: the mean
+/// place of both kinds of edge, and the difference.
+const OWN_DIFFERENCE: usize = KINDS;
+const AROUND_PLACE_SERIES: usize = OWN_DIFFERENCE + 1;
+const AROUND_DIFFERENCE: usize = AROUND_PLACE_SERIES + 1;
+const SERIES: usize = AROUND_DIFFERENCE + 1;
+
+/// What a tile knows of one series at one frame.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum Known {
+    /// Nothing to measure: no held edge of the kind, or no held stripe of one polarity.
+    #[default]
+    Absent,
+    /// Its value at the frame.
+    Value,
+    /// Something to measure that the frame did not give: too few tiles, or no contrast.
+    Unmeasured,
+    /// Edges of the kind that jumped at the frame, see [`JUMPED_EDGES`].
+    Jumped,
+}
+
+/// No axis: the tile holds no held pixel.
+const NO_AXIS: u8 = u8::MAX;
+
+/// The series of one tile at one frame.
+#[derive(Clone, Copy, Debug)]
+struct Entry {
+    /// The axis its edges are read along, rows 0 and columns 1, or [`NO_AXIS`].
+    axis: u8,
+    known: [Known; SERIES],
+    /// The sums of the steps since the series began, places in [`SAMPLE`] and differences in
+    /// units of 1/65,536 cd/m2.
+    at: [i32; SERIES],
+}
+
+impl Default for Entry {
+    fn default() -> Self {
+        Self {
+            axis: NO_AXIS,
+            known: [Known::Absent; SERIES],
+            at: [0; SERIES],
+        }
+    }
+}
+
+/// The entries of every tile at one frame.
+#[derive(Debug)]
+struct Kept {
+    number: u32,
+    tiles: Vec<Entry>,
+}
+
+/// What the stage shows of one tile.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct Still {
+    /// The edges of the tile, of its neighbours and of its surroundings stayed in place over
+    /// the turn memory.
+    pub(crate) in_place: bool,
+    /// They stayed in place, and the light and the dark stripes kept their difference.
+    pub(crate) unchanged: bool,
+}
+
+/// One frame as the stage reads it.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Observed<'a> {
+    pub(crate) number: u32,
+    /// The frame map of the frame.
+    pub(crate) map: &'a [MapPixel],
+    /// Per pixel, the last frame at which it was a pattern pixel, 0 for none.
+    pub(crate) last: &'a [u32],
+    /// An absence since this frame is a gap, as for the time on screen.
+    pub(crate) gap_from: u32,
+    /// The oldest frame of the turn memory.
+    pub(crate) memory_from: u32,
+    /// The luminance of the frame, in units of 1/65,536 cd/m2.
+    pub(crate) luminance: &'a [u32],
+    /// The least change of the critical difference, in the same units.
+    pub(crate) least_change: i64,
+}
+
+/// The pixels of one line of the frame: a row, or a column.
+#[derive(Clone, Copy, Debug)]
+struct Line {
+    first: usize,
+    stride: usize,
+    length: usize,
+}
+
+impl Line {
+    fn pixel(self, index: usize) -> usize {
+        self.first + index * self.stride
+    }
+}
+
+/// The code values of the frame and of the frame before, and the polarity of the held pixels.
+#[derive(Clone, Copy, Debug)]
+struct Read<'a> {
+    held: &'a [u8],
+    now: &'a [u16],
+    before: &'a [u16],
+    reference: &'a [u16],
+}
+
+impl Read<'_> {
+    /// Calls `add` for every pixel in the window of an edge of `line` with the pixel, whether
+    /// the edge rises, how far the pixel says the edge moved times the contrast, its share of
+    /// the contrast, and whether the window shows the edge half a sample or more from where it
+    /// lay at the reference frame. An edge lies where a run of held light pixels meets a run of
+    /// held dark ones, and its window is the nearer half of both runs. The middle pixel of a
+    /// run of odd length belongs to neither edge.
+    fn edges_along(self, line: Line, mut add: impl FnMut(usize, bool, i64, i64, bool)) {
+        let mut run_before = None;
+        let mut index = 0;
+        while index < line.length {
+            let polarity = self.held[line.pixel(index)];
+            if polarity == 0 {
+                run_before = None;
+                index += 1;
+                continue;
+            }
+            let start = index;
+            while index < line.length && self.held[line.pixel(index)] == polarity {
+                index += 1;
+            }
+            let run = index - start;
+            if let Some(run_before) = run_before.replace(run) {
+                let (from, to) = (start - run_before / 2, start + run / 2);
+                if from == to {
+                    continue;
+                }
+                let rising = polarity & LIGHT != 0;
+                let code = |index: usize| i64::from(self.now[line.pixel(index)]);
+                let rise = code(to - 1) - code(from);
+                let contrast = if rising { rise } else { -rise };
+                let share = contrast * SHARES / i64::try_from(to - from).expect("a window");
+                let since_reference: i64 = (from..to)
+                    .map(|inside| code(inside) - i64::from(self.reference[line.pixel(inside)]))
+                    .sum();
+                let jumped = contrast > 0 && SAMPLE * since_reference.abs() >= OWN_PLACE * contrast;
+                for inside in from..to {
+                    let pixel = line.pixel(inside);
+                    let change = code(inside) - i64::from(self.before[pixel]);
+                    let moved = if rising { -change } else { change };
+                    add(pixel, rising, moved, share, jumped);
+                }
+            }
+        }
+    }
+}
+
+/// The sums of a tile's surroundings, and how many of their tiles hold edges of each kind along
+/// each axis.
+#[derive(Clone, Copy, Debug, Default)]
+struct Around {
+    sums: Sums,
+    tiles: [[u32; KINDS]; AXES],
+}
+
+/// Whether the stripes around each tile kept their place and their contrast over the frames of
+/// the turn memory.
+#[derive(Debug)]
+pub(crate) struct Stillness {
+    tiles: Tiles,
+    width: usize,
+    grey: GreyCodes,
+    /// Per pixel, [`HELD`] while it is a pattern pixel or was one a gap ago, with [`LIGHT`] when
+    /// its stripe was light at its last showing.
+    held: Vec<u8>,
+    /// The grey code values of the frame before and of the frame.
+    before: Vec<u16>,
+    now: Vec<u16>,
+    /// Whether `now` holds the code values of the frame before the next one.
+    has_codes: bool,
+    /// The code values of frame `reference_at`, the reference frame: the first frame with a
+    /// held pixel after one with none, and then the first frame read after the reference has
+    /// left the turn memory.
+    reference: Vec<u16>,
+    reference_at: u32,
+    sums: Vec<Sums>,
+    around: Vec<Around>,
+    /// The frames of the turn memory and the one before it, oldest first.
+    frames: VecDeque<Kept>,
+    /// The entries of frames that left the memory, for reuse.
+    spare: Vec<Vec<Entry>>,
+    /// Per tile and series, whether it stayed within its floor: scratch of [`Self::show`].
+    within: Vec<[bool; SERIES]>,
+    still: Vec<Still>,
+}
+
+impl Stillness {
+    /// The stage for frames of `pixels` pixels in rows of `width`, with the tiles `tiles` and
+    /// the grey codes of the detector's photometric model.
+    pub(crate) fn new(tiles: Tiles, width: usize, pixels: usize, grey: GreyCodes) -> Self {
+        Self {
+            tiles,
+            width,
+            grey,
+            held: vec![0; pixels],
+            before: vec![0; pixels],
+            now: vec![0; pixels],
+            has_codes: false,
+            reference: vec![0; pixels],
+            reference_at: 0,
+            sums: vec![Sums::default(); tiles.count()],
+            around: vec![Around::default(); tiles.count()],
+            frames: VecDeque::new(),
+            spare: Vec::new(),
+            within: vec![[false; SERIES]; tiles.count()],
+            still: vec![Still::default(); tiles.count()],
+        }
+    }
+
+    /// What the stage shows of every tile at the frame observed last.
+    pub(crate) fn still(&self) -> &[Still] {
+        &self.still
+    }
+
+    /// Observes `frame` on the threads of `bands`. The sums are of whole numbers and add up the
+    /// same in any order, so the result is the same on any number of threads.
+    pub(crate) fn observe(&mut self, frame: Observed<'_>, bands: &Bands) {
+        // The step at the oldest frame of the memory needs the frame before it.
+        while self
+            .frames
+            .front()
+            .is_some_and(|kept| kept.number + 1 < frame.memory_from)
+        {
+            self.spare
+                .extend(self.frames.pop_front().map(|kept| kept.tiles));
+        }
+        if !self.hold(frame, bands) {
+            self.has_codes = false;
+            self.spare
+                .extend(self.frames.drain(..).map(|kept| kept.tiles));
+            self.still.fill(Still::default());
+            return;
+        }
+        self.read_codes(frame, bands);
+        self.sum(bands);
+        self.renew_reference(frame);
+        self.sum_around(bands);
+        self.keep(frame.number);
+        self.show(frame.least_change);
+    }
+
+    /// Holds the polarity of every pattern pixel, and of every pixel that was one a gap ago:
+    /// compression can hide a pattern from the frame map for a frame or two while the stripes
+    /// stay where they are. Returns whether any pixel is held.
+    fn hold(&mut self, frame: Observed<'_>, bands: &Bands) -> bool {
+        let jobs = bands
+            .of_mut(&mut self.held)
+            .zip(bands.of(frame.map))
+            .zip(bands.of(frame.last))
+            .collect();
+        bands
+            .run(jobs, |((held, map), last)| {
+                let mut any = false;
+                for ((held, map), &last) in held.iter_mut().zip(map).zip(last) {
+                    if map.pairs != 0 {
+                        *held = HELD | if map.light() { LIGHT } else { 0 };
+                    } else if last == 0 || last + 1 < frame.gap_from {
+                        *held = 0;
+                    }
+                    any |= *held != 0;
+                }
+                any
+            })
+            .contains(&true)
+    }
+
+    fn read_codes(&mut self, frame: Observed<'_>, bands: &Bands) {
+        core::mem::swap(&mut self.before, &mut self.now);
+        let grey = &self.grey;
+        let jobs = bands
+            .of_mut(&mut self.now)
+            .zip(bands.of(frame.luminance))
+            .collect();
+        bands.run(jobs, |(codes, luminance)| {
+            for (code, &luminance) in codes.iter_mut().zip(luminance) {
+                *code = grey.code(luminance);
+            }
+        });
+        if !self.has_codes {
+            // Nothing was held at the frame before: no pixel changed since.
+            self.before.copy_from_slice(&self.now);
+            self.has_codes = true;
+            self.reference.copy_from_slice(&self.now);
+            self.reference_at = frame.number;
+        }
+    }
+
+    /// Makes the frame the reference frame once the reference has left the turn memory. The
+    /// frame was read against the old reference first, so a jump at this frame shows.
+    fn renew_reference(&mut self, frame: Observed<'_>) {
+        if self.reference_at < frame.memory_from {
+            self.reference.copy_from_slice(&self.now);
+            self.reference_at = frame.number;
+        }
+    }
+
+    /// Sums the edges along rows and columns and the stripes of every tile.
+    fn sum(&mut self, bands: &Bands) {
+        let (tiles, width) = (self.tiles, self.width);
+        let height = self.held.len() / width;
+        let read = Read {
+            held: &self.held,
+            now: &self.now,
+            before: &self.before,
+            reference: &self.reference,
+        };
+        let grey = &self.grey;
+        // Each band of rows gives the sums of the rows of tiles it reaches.
+        let of_rows = bands.run((0..height.div_ceil(BAND_ROWS)).collect(), |band| {
+            let rows = Bands::first_row(band)..(Bands::first_row(band) + BAND_ROWS).min(height);
+            let first = tiles.of(0, rows.start);
+            let mut part = vec![Sums::default(); tiles.of(width - 1, rows.end - 1) + 1 - first];
+            for row in rows {
+                let line = Line {
+                    first: row * width,
+                    stride: 1,
+                    length: width,
+                };
+                for column in 0..width {
+                    let pixel = line.pixel(column);
+                    if read.held[pixel] == 0 {
+                        continue;
+                    }
+                    let light = usize::from(read.held[pixel] & LIGHT != 0);
+                    let stripes = &mut part[tiles.of(column, row) - first].stripes[light];
+                    stripes.changed += grey.level(read.now[pixel]) - grey.level(read.before[pixel]);
+                    stripes.pixels += 1;
+                }
+                read.edges_along(line, |pixel, rising, moved, share, jumped| {
+                    let tile = tiles.of(pixel - line.first, row) - first;
+                    part[tile].edges[0][usize::from(rising)]
+                        .add(&Edges::of_pixel(moved, share, jumped));
+                });
+            }
+            (first, part)
+        });
+        // Each column of tiles gives the sums of its own tiles.
+        let of_columns = bands.run((0..tiles.columns).collect(), |tile_column| {
+            let mut part = vec![[Edges::default(); KINDS]; tiles.rows];
+            let columns = tile_column * tiles.side..((tile_column + 1) * tiles.side).min(width);
+            for column in columns {
+                let line = Line {
+                    first: column,
+                    stride: width,
+                    length: height,
+                };
+                read.edges_along(line, |pixel, rising, moved, share, jumped| {
+                    part[pixel / width / tiles.side][usize::from(rising)]
+                        .add(&Edges::of_pixel(moved, share, jumped));
+                });
+            }
+            part
+        });
+        self.sums.fill(Sums::default());
+        for (first, part) in &of_rows {
+            for (sums, part) in self.sums[*first..].iter_mut().zip(part) {
+                sums.add(part);
+            }
+        }
+        for (tile_column, part) in of_columns.iter().enumerate() {
+            for (tile_row, part) in part.iter().enumerate() {
+                let sums = &mut self.sums[tile_row * tiles.columns + tile_column];
+                for (edges, part) in sums.edges[1].iter_mut().zip(part) {
+                    edges.add(part);
+                }
+            }
+        }
+    }
+
+    /// Sums the tiles within [`REACH`] of every tile.
+    fn sum_around(&mut self, bands: &Bands) {
+        let (columns, rows) = (self.tiles.columns, self.tiles.rows);
+        let sums = &self.sums;
+        let jobs = Bands::of_grid_mut(&mut self.around, columns)
+            .enumerate()
+            .collect();
+        bands.run(jobs, |(band, around)| {
+            let of_rows = (Bands::first_row(band)..).zip(around.chunks_exact_mut(columns));
+            for (row, around) in of_rows {
+                for (column, around) in around.iter_mut().enumerate() {
+                    *around = Around::default();
+                    for near_row in row.saturating_sub(REACH)..(row + REACH + 1).min(rows) {
+                        let near = &sums[near_row * columns..][..columns];
+                        let near =
+                            &near[column.saturating_sub(REACH)..(column + REACH + 1).min(columns)];
+                        for near in near {
+                            around.sums.add(near);
+                            let held = near.edges.iter().flatten();
+                            for (tiles, edges) in around.tiles.iter_mut().flatten().zip(held) {
+                                *tiles += u32::from(edges.pixels > 0);
+                            }
+                        }
+                    }
+                }
+            }
+        });
+    }
+
+    /// Keeps the series of every tile at frame `number`.
+    fn keep(&mut self, number: u32) {
+        let mut entries = self.spare.pop().unwrap_or_default();
+        entries.clear();
+        entries.resize(self.tiles.count(), Entry::default());
+        let before = self.frames.back().map(|kept| kept.tiles.as_slice());
+        for (tile, entry) in entries.iter_mut().enumerate() {
+            let (own, around) = (&self.sums[tile], &self.around[tile]);
+            if own.stripes.iter().all(|stripes| stripes.pixels == 0) {
+                continue;
+            }
+            let before = before.map(|entries| entries[tile]).unwrap_or_default();
+            let axis = axis(&around.sums, before.axis);
+            entry.axis = u8::try_from(axis).expect("an axis");
+            let continued = before.axis == entry.axis;
+            let mut put = |series: usize, present: bool, step: Option<i64>| {
+                if !present {
+                    return;
+                }
+                let from = if continued && before.known[series] != Known::Absent {
+                    before.at[series]
+                } else {
+                    0
+                };
+                let step = step.map(|step| {
+                    i32::try_from(step.clamp(-LARGEST_STEP, LARGEST_STEP)).expect("clamped")
+                });
+                entry.known[series] = step.map_or(Known::Unmeasured, |_| Known::Value);
+                entry.at[series] = from.saturating_add(step.unwrap_or(0));
+            };
+            for (kind, edges) in own.edges[axis].iter().enumerate() {
+                put(kind, edges.pixels > 0, edges.step());
+            }
+            put(
+                OWN_DIFFERENCE,
+                own.stripes.iter().all(|stripes| stripes.pixels > 0),
+                own.step(),
+            );
+            let edges = &around.sums.edges[axis];
+            let enough = around.tiles[axis].iter().all(|&tiles| tiles >= LEAST_TILES);
+            // A change of the level of whole stripes moves the two kinds of edge opposite ways
+            // by the same amount, and their mean stays.
+            let place = edges[0]
+                .step()
+                .zip(edges[1].step())
+                .filter(|_| enough)
+                .map(|(falling, rising)| i64::midpoint(falling, rising));
+            put(
+                AROUND_PLACE_SERIES,
+                edges.iter().all(|edges| edges.pixels > 0),
+                place,
+            );
+            put(
+                AROUND_DIFFERENCE,
+                around.sums.stripes.iter().all(|stripes| stripes.pixels > 0),
+                around.sums.step(),
+            );
+            for (known, edges) in entry.known.iter_mut().zip(&own.edges[axis]) {
+                if edges.jumped() {
+                    *known = Known::Jumped;
+                }
+            }
+        }
+        self.frames.push_back(Kept {
+            number,
+            tiles: entries,
+        });
+    }
+
+    /// Whether series `series` of `tile` stayed within `floor` since the tile last had nothing
+    /// to measure, over the frames kept.
+    fn stayed_within(&self, tile: usize, series: usize, floor: i64) -> bool {
+        let newest = self.frames.back().expect("a frame was kept").tiles[tile];
+        match newest.known[series] {
+            // A tile without edges of one kind has none that moved.
+            Known::Absent => return series < OWN_DIFFERENCE,
+            Known::Unmeasured | Known::Jumped => return false,
+            Known::Value => {}
+        }
+        let (mut low, mut high) = (i32::MAX, i32::MIN);
+        for kept in self.frames.iter().rev() {
+            let entry = &kept.tiles[tile];
+            match entry.known[series] {
+                Known::Absent => break,
+                Known::Value if entry.axis == newest.axis => {
+                    low = low.min(entry.at[series]);
+                    high = high.max(entry.at[series]);
+                }
+                _ => return false,
+            }
+        }
+        i64::from(high) - i64::from(low) < floor
+    }
+
+    /// Shows which tiles are still at the newest frame kept.
+    fn show(&mut self, least_change: i64) {
+        let floors = [
+            OWN_PLACE,
+            OWN_PLACE,
+            least_change,
+            AROUND_PLACE,
+            least_change,
+        ];
+        let newest = &self.frames.back().expect("a frame was kept").tiles;
+        let mut within = core::mem::take(&mut self.within);
+        for (tile, within) in within.iter_mut().enumerate() {
+            *within = if newest[tile].axis == NO_AXIS {
+                [false; SERIES]
+            } else {
+                core::array::from_fn(|series| self.stayed_within(tile, series, floors[series]))
+            };
+        }
+        for (tile, still) in self.still.iter_mut().enumerate() {
+            *still = Still::default();
+            if newest[tile].axis == NO_AXIS {
+                continue;
+            }
+            // The tile and its neighbours that hold a pattern, as the edges a tile reads.
+            let near = || {
+                core::iter::once(tile)
+                    .chain(self.tiles.neighbours(tile).map(|(_, near)| near))
+                    .filter(|&near| newest[near].axis != NO_AXIS)
+                    .map(|near| &within[near])
+            };
+            still.in_place = within[tile][AROUND_PLACE_SERIES]
+                && near().all(|within| within[..KINDS].iter().all(|&within| within));
+            still.unchanged = still.in_place
+                && within[tile][AROUND_DIFFERENCE]
+                && near().all(|within| within[OWN_DIFFERENCE]);
+        }
+        self.within = within;
+    }
+}
+
+/// The axis the edges around a tile are read along, rows 0 or columns 1: the one the stripes
+/// cross more often, and the axis `before` until they cross the other [`AXIS_CHANGE`] times as
+/// often.
+fn axis(around: &Sums, before: u8) -> usize {
+    let crossed =
+        |axis: usize| -> i64 { around.edges[axis].iter().map(|edges| edges.contrast).sum() };
+    let (rows, columns) = (crossed(0), crossed(1));
+    usize::from(match before {
+        0 => columns > AXIS_CHANGE * rows,
+        1 => rows <= AXIS_CHANGE * columns,
+        _ => columns > rows,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{
+        Edges, GreyCodes, HELD, KINDS, Known, LIGHT, Line, NO_AXIS, Observed, Read, SAMPLE, Still,
+        Stillness, Sums, axis,
+    };
+    use crate::bands::Bands;
+    use crate::pattern::frame_map::{MapPixel, Tiles};
+
+    /// The greys of 8-bit code values on a curve that bends as a display's does: the square of
+    /// the code value.
+    fn grey() -> GreyCodes {
+        GreyCodes::new((0..256).map(|code| code * code * 200).collect())
+    }
+
+    #[test]
+    fn a_luminance_reads_as_the_code_value_whose_grey_is_no_brighter() {
+        let grey = grey();
+        for code in 0..=255_u16 {
+            let level = u32::from(code) * u32::from(code) * 200;
+            assert_eq!(grey.code(level), code);
+            assert_eq!(grey.code(level + 1), code);
+        }
+        assert_eq!(grey.code(u32::MAX), 255);
+        // Limited range: every code value below black has the grey of black.
+        let limited = GreyCodes::new(
+            (0_u32..256)
+                .map(|code| code.saturating_sub(16) * 9)
+                .collect(),
+        );
+        assert_eq!(limited.code(0), 16);
+        assert_eq!(limited.code(9), 17);
+        // An HDR model: every code value above white has the grey of white.
+        let clipped = GreyCodes::new((0_u32..256).map(|code| code.min(235) * 9).collect());
+        assert_eq!(clipped.code(234 * 9), 234);
+        assert_eq!(clipped.code(235 * 9), 235);
+    }
+
+    #[test]
+    fn an_edge_jumped_when_its_window_shows_it_half_a_sample_from_the_reference() {
+        let held = [DARK, DARK, DARK, DARK, BRIGHT, BRIGHT, BRIGHT, BRIGHT];
+        let reference = [0, 0, 0, 0, 100, 100, 100, 100];
+        let jumped = |now: [u16; 8]| {
+            let line = Line {
+                first: 0,
+                stride: 1,
+                length: held.len(),
+            };
+            let mut all = Vec::new();
+            // The frame before does not matter: the edge can have come there in small steps.
+            let read = Read {
+                held: &held,
+                now: &now,
+                before: &now,
+                reference: &reference,
+            };
+            read.edges_along(line, |_, _, _, _, jumped| all.push(jumped));
+            assert!(all.iter().all(|&jumped| jumped == all[0]));
+            all[0]
+        };
+        // The light stripe gave 49 of its 100 code values to the dark one, then 50.
+        assert!(!jumped([0, 0, 0, 49, 100, 100, 100, 100]));
+        assert!(jumped([0, 0, 0, 50, 100, 100, 100, 100]));
+        assert!(jumped([0, 0, 0, 0, 50, 100, 100, 100]));
+    }
+
+    #[test]
+    fn the_edges_of_a_tile_jumped_when_a_quarter_of_them_did() {
+        let edges = |jumped: i64| Edges {
+            contrast: 400,
+            jumped,
+            ..Edges::default()
+        };
+        assert!(!edges(99).jumped());
+        assert!(edges(100).jumped());
+        assert!(!Edges::default().jumped());
+    }
+
+    /// The edges of a row of `held` polarities with the code values `now` and `before`, as
+    /// `(pixel, rising, moved, share)`.
+    fn edges(held: &[u8], now: &[u16], before: &[u16]) -> Vec<(usize, bool, i64, i64)> {
+        let mut found = Vec::new();
+        let line = Line {
+            first: 0,
+            stride: 1,
+            length: held.len(),
+        };
+        let read = Read {
+            held,
+            now,
+            before,
+            reference: before,
+        };
+        read.edges_along(line, |pixel, rising, moved, share, _| {
+            found.push((pixel, rising, moved, share));
+        });
+        found
+    }
+
+    const DARK: u8 = HELD;
+    const BRIGHT: u8 = HELD | LIGHT;
+
+    #[test]
+    fn the_window_of_an_edge_is_the_nearer_half_of_both_stripes() {
+        // Four dark pixels, four light ones, five dark ones and one that is not held.
+        let held = [
+            DARK, DARK, DARK, DARK, BRIGHT, BRIGHT, BRIGHT, BRIGHT, DARK, DARK, DARK, DARK, DARK, 0,
+        ];
+        let now = [0, 0, 0, 0, 100, 100, 100, 100, 0, 0, 0, 0, 0, 0];
+        let found = edges(&held, &now, &now);
+        let windows: Vec<_> = found
+            .iter()
+            .map(|&(pixel, rising, ..)| (pixel, rising))
+            .collect();
+        assert_eq!(
+            windows,
+            [
+                (2, true),
+                (3, true),
+                (4, true),
+                (5, true),
+                (6, false),
+                (7, false),
+                (8, false),
+                (9, false),
+            ]
+        );
+        // Each pixel has a quarter of the contrast of 100 code values, in 256 parts.
+        assert!(
+            found
+                .iter()
+                .all(|&(_, _, moved, share)| moved == 0 && share == 6_400)
+        );
+    }
+
+    #[test]
+    fn a_run_beside_a_pixel_that_is_not_held_has_no_edge_there() {
+        let held = [DARK, DARK, 0, BRIGHT, BRIGHT];
+        assert_eq!(edges(&held, &[0, 0, 0, 9, 9], &[0, 0, 0, 9, 9]), []);
+    }
+
+    /// The sums of the edges of one kind in the row.
+    fn kind(held: &[u8], now: &[u16], before: &[u16], kind: bool) -> Edges {
+        let mut sum = Edges::default();
+        for (_, rising, moved, contrast) in edges(held, now, before) {
+            if rising == kind {
+                sum.add(&Edges::of_pixel(moved, contrast, false));
+            }
+        }
+        sum
+    }
+
+    #[test]
+    fn code_values_that_pass_to_the_darker_side_move_an_edge_forward() {
+        let held = [
+            DARK, DARK, DARK, DARK, BRIGHT, BRIGHT, BRIGHT, BRIGHT, DARK, DARK, DARK, DARK,
+        ];
+        let before = [0, 0, 0, 0, 100, 100, 100, 100, 0, 0, 0, 0];
+        // Both edges half a sample further along the row.
+        let now = [0, 0, 0, 0, 50, 100, 100, 100, 50, 0, 0, 0];
+        assert_eq!(kind(&held, &now, &before, true).step(), Some(SAMPLE / 2));
+        assert_eq!(kind(&held, &now, &before, false).step(), Some(SAMPLE / 2));
+        // The light stripe half a sample wider at both ends.
+        let now = [0, 0, 0, 50, 100, 100, 100, 100, 50, 0, 0, 0];
+        assert_eq!(kind(&held, &now, &before, true).step(), Some(-SAMPLE / 2));
+        assert_eq!(kind(&held, &now, &before, false).step(), Some(SAMPLE / 2));
+        // The samples beside the rising edge change and add up to the same.
+        let now = [0, 0, 0, 30, 70, 100, 100, 100, 0, 0, 0, 0];
+        assert_eq!(kind(&held, &now, &before, true).step(), Some(0));
+    }
+
+    /// What the stage shows of the middle tile of a frame of 80 by 80 pixels in tiles of 8,
+    /// after the frames whose rows `row` gives per frame number: upright stripes four pixels
+    /// wide, mapped where `mapped`.
+    fn middle_tile(
+        frames: u32,
+        row: impl Fn(u32, usize) -> u16,
+        mapped: impl Fn(u32) -> bool,
+    ) -> Still {
+        middle_tile_with(frames, row, mapped, 20 << 16)
+    }
+
+    /// [`middle_tile`] with a least change of the critical difference of `least_change`.
+    fn middle_tile_with(
+        frames: u32,
+        row: impl Fn(u32, usize) -> u16,
+        mapped: impl Fn(u32) -> bool,
+        least_change: i64,
+    ) -> Still {
+        let (stage, tile) = stage_after(frames, row, mapped, least_change);
+        stage.still()[tile]
+    }
+
+    /// The stage after the frames of [`middle_tile_with`], and the middle tile.
+    fn stage_after(
+        frames: u32,
+        row: impl Fn(u32, usize) -> u16,
+        mapped: impl Fn(u32) -> bool,
+        least_change: i64,
+    ) -> (Stillness, usize) {
+        const SIDE: usize = 80;
+        let tiles = Tiles::new(8, SIDE, SIDE);
+        let mut stage = Stillness::new(tiles, SIDE, SIDE * SIDE, grey());
+        let bands = Bands::new(SIDE);
+        let mut last = vec![0; SIDE * SIDE];
+        for number in 1..=frames {
+            let map: Vec<MapPixel> = (0..SIDE * SIDE)
+                .map(|pixel| {
+                    let column = pixel % SIDE;
+                    if mapped(number) {
+                        let along = u8::try_from(column % 4).expect("0 to 3");
+                        MapPixel::on_stripe(column % 8 < 4, along, 3 - along)
+                    } else {
+                        MapPixel::default()
+                    }
+                })
+                .collect();
+            let luminance: Vec<u32> = (0..SIDE * SIDE)
+                .map(|pixel| {
+                    let code = u32::from(row(number, pixel % SIDE));
+                    code * code * 200
+                })
+                .collect();
+            for (last, map) in last.iter_mut().zip(&map) {
+                if map.pairs != 0 {
+                    *last = number;
+                }
+            }
+            stage.observe(
+                Observed {
+                    number,
+                    map: &map,
+                    last: &last,
+                    gap_from: number.saturating_sub(15).max(1),
+                    memory_from: number.saturating_sub(30).max(1),
+                    luminance: &luminance,
+                    least_change,
+                },
+                &bands,
+            );
+        }
+        (stage, tiles.of(SIDE / 2, SIDE / 2))
+    }
+
+    /// Light stripes of 200 on columns 0 to 3 of every eight, dark ones of 40.
+    fn stripes(column: usize) -> u16 {
+        if column % 8 < 4 { 200 } else { 40 }
+    }
+
+    const UNCHANGED: Still = Still {
+        in_place: true,
+        unchanged: true,
+    };
+
+    #[test]
+    fn the_surroundings_speak_from_64_tiles_with_edges_of_each_kind() {
+        // 9 by 9 tiles of 8 pixels with stripes 2 pixels wide, so that every tile holds rising
+        // and falling edges of its own. The frame map holds the first `mapped` tiles.
+        const SIDE: usize = 72;
+        let in_place = |mapped: usize| {
+            let tiles = Tiles::new(8, SIDE, SIDE);
+            let mut stage = Stillness::new(tiles, SIDE, SIDE * SIDE, grey());
+            let bands = Bands::new(SIDE);
+            let map: Vec<MapPixel> = (0..SIDE * SIDE)
+                .map(|pixel| {
+                    let (column, row) = (pixel % SIDE, pixel / SIDE);
+                    if tiles.of(column, row) < mapped {
+                        let along = u8::try_from(column % 2).expect("0 or 1");
+                        MapPixel::on_stripe(column % 4 < 2, along, 1 - along)
+                    } else {
+                        MapPixel::default()
+                    }
+                })
+                .collect();
+            let luminance: Vec<u32> = (0..SIDE * SIDE)
+                .map(|pixel| {
+                    if pixel % SIDE % 4 < 2 {
+                        8_000_000
+                    } else {
+                        320_000
+                    }
+                })
+                .collect();
+            let last: Vec<u32> = map.iter().map(|map| u32::from(map.pairs != 0)).collect();
+            for number in 1..=3 {
+                let last: Vec<u32> = last.iter().map(|&shown| shown * number).collect();
+                stage.observe(
+                    Observed {
+                        number,
+                        map: &map,
+                        last: &last,
+                        gap_from: 1,
+                        memory_from: 1,
+                        luminance: &luminance,
+                        least_change: 20 << 16,
+                    },
+                    &bands,
+                );
+            }
+            stage.still()[tiles.of(SIDE / 2, SIDE / 2)].in_place
+        };
+        assert!(in_place(64));
+        assert!(!in_place(63));
+    }
+
+    #[test]
+    fn the_axis_changes_when_the_other_one_is_crossed_more_than_twice_as_often() {
+        let crossed = |rows: i64, columns: i64| {
+            let mut around = Sums::default();
+            around.edges[0][0].contrast = rows;
+            around.edges[1][0].contrast = columns;
+            around
+        };
+        // With no axis before, the one crossed more often; rows on a tie.
+        assert_eq!(axis(&crossed(5, 5), NO_AXIS), 0);
+        assert_eq!(axis(&crossed(5, 6), NO_AXIS), 1);
+        // From rows to columns, and back, only past twice as much.
+        assert_eq!(axis(&crossed(5, 10), 0), 0);
+        assert_eq!(axis(&crossed(5, 11), 0), 1);
+        assert_eq!(axis(&crossed(10, 5), 1), 1);
+        assert_eq!(axis(&crossed(11, 5), 1), 0);
+    }
+
+    #[test]
+    fn stripes_that_stay_are_unchanged() {
+        assert_eq!(
+            middle_tile(40, |_, column| stripes(column), |_| true),
+            UNCHANGED
+        );
+    }
+
+    #[test]
+    fn stripes_whose_samples_beside_an_edge_trade_code_values_are_unchanged() {
+        // In every other frame the first sample of each light stripe gives 30 code values to
+        // the second.
+        let row = |frame: u32, column: usize| match (frame % 2, column % 8) {
+            (1, 0) => 170,
+            (1, 1) => 230,
+            _ => stripes(column),
+        };
+        assert_eq!(middle_tile(40, row, |_| true), UNCHANGED);
+    }
+
+    #[test]
+    fn stripes_that_move_an_eighth_of_a_sample_are_not_in_place() {
+        // From frame 20 on the picture lies an eighth of a sample further along the rows.
+        let row = |frame: u32, column: usize| {
+            let moved = (7 * stripes(column) + stripes(column + 7)) / 8;
+            if frame < 20 { stripes(column) } else { moved }
+        };
+        assert_eq!(middle_tile(19, row, |_| true), UNCHANGED);
+        assert_eq!(middle_tile(20, row, |_| true), Still::default());
+        // A second later the move has left the turn memory.
+        assert_eq!(middle_tile(50, row, |_| true), Still::default());
+        assert_eq!(middle_tile(52, row, |_| true), UNCHANGED);
+    }
+
+    #[test]
+    fn a_jump_at_the_frame_that_renews_the_reference_shows() {
+        // The reference is frame 1, which has left the turn memory at frame 32. From that frame
+        // on the picture lies a sample further along the rows.
+        let row = |frame: u32, column: usize| stripes(column + usize::from(frame >= 32));
+        let kinds = |frames: u32| {
+            let (stage, tile) = stage_after(frames, row, |_| true, 20 << 16);
+            let newest = stage.frames.back().expect("a frame was kept");
+            core::array::from_fn::<_, KINDS, _>(|kind| newest.tiles[tile].known[kind])
+        };
+        assert_eq!(kinds(31), [Known::Value; KINDS]);
+        assert_eq!(kinds(32), [Known::Jumped; KINDS]);
+        // Frame 32 is the reference from then on.
+        assert_eq!(kinds(33), [Known::Value; KINDS]);
+    }
+
+    #[test]
+    fn stripes_that_grow_wider_in_place_are_not_in_place() {
+        // The light stripes take half a sample from the dark ones on both sides: 80 of the 160
+        // code values between the stripes. The two kinds of edge move opposite ways, so their
+        // mean stays, and each kind is held to half a sample on its own.
+        let widened = |to: u16| {
+            move |frame: u32, column: usize| match (frame < 20, column % 8) {
+                (false, 4 | 7) => to,
+                _ => stripes(column),
+            }
+        };
+        assert_eq!(middle_tile(20, widened(120), |_| true), Still::default());
+        assert!(middle_tile(20, widened(119), |_| true).in_place);
+    }
+
+    #[test]
+    fn stripes_that_move_a_sixteenth_of_a_sample_are_not_in_place() {
+        // The first sample of every light stripe gives code values up and the first of every
+        // dark one takes them: both kinds of edge move on by that share of the 160 code values
+        // between the stripes. Ten are a sixteenth of a sample.
+        let moved = |by: u16| {
+            move |frame: u32, column: usize| match (frame < 20, column % 8) {
+                (false, 0) => 200 - by,
+                (false, 4) => 40 + by,
+                _ => stripes(column),
+            }
+        };
+        assert!(middle_tile(20, moved(9), |_| true).in_place);
+        assert_eq!(middle_tile(20, moved(10), |_| true), Still::default());
+    }
+
+    #[test]
+    fn stripes_that_dim_by_the_critical_difference_are_in_place_and_changed() {
+        // Light stripes of 200 are 8,000,000 units; 190 code values are 7,220,000, less by
+        // under 20 cd/m2, and 180 are 6,480,000, less by more.
+        let dimmed = |to: u16| {
+            move |frame: u32, column: usize| match (frame < 20, column % 8) {
+                (false, 0..=3) => to,
+                _ => stripes(column),
+            }
+        };
+        assert_eq!(middle_tile(20, dimmed(190), |_| true), UNCHANGED);
+        let changed = Still {
+            in_place: true,
+            unchanged: false,
+        };
+        assert_eq!(middle_tile(20, dimmed(180), |_| true), changed);
+        // At the limit: a change of exactly the least change is a change.
+        let at = |least_change| middle_tile_with(20, dimmed(190), |_| true, least_change);
+        assert_eq!(at(780_000), changed);
+        assert_eq!(at(780_001), UNCHANGED);
+    }
+
+    #[test]
+    fn stripes_the_frame_map_loses_for_a_frame_stay_held() {
+        // From frame 20 on the picture lies an eighth of a sample further along the rows. The
+        // frame map misses frame 20, and the held pixels still see the move.
+        let row = |frame: u32, column: usize| {
+            let moved = (7 * stripes(column) + stripes(column + 7)) / 8;
+            if frame < 20 { stripes(column) } else { moved }
+        };
+        assert_eq!(middle_tile(22, row, |frame| frame != 20), Still::default());
+        // Away for 20 frames, longer than the gap of 15, the stripes are a new pattern that has
+        // not moved, although frame 20 is still inside the turn memory.
+        let away = |frame| !(20..40).contains(&frame);
+        assert_eq!(middle_tile(45, row, away), UNCHANGED);
+    }
+}

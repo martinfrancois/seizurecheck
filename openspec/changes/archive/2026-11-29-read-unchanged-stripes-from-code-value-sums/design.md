@@ -1,0 +1,11 @@
+# Design
+
+Add a stage between the motion window and the tile classes, in `crates/psecheck-core/src/pattern/still.rs`. The detector hands it the frame map, the frame at which each pixel last was a pattern pixel, the luminance plane and the two frame numbers that bound the gap and the turn memory. The stage gives two flags per tile, and `MotionWindow::classes` reads them.
+
+The photometer lists the luminance of the grey of every code value once per detector. The stage turns a luminance into the largest code value whose grey is no brighter, through a table of 4,096 buckets and a search inside one bucket.
+
+Per frame the stage holds the polarity of the pattern pixels, turns the plane into grey code values, and adds up the change of the code values in the windows of the edges along rows and along columns, per tile. Rows are summed in bands of 16 and columns per column of tiles on the shared worker threads. All sums are whole numbers, so the order of the threads cannot change them. It then sums the tiles within four of each tile and keeps five numbers per tile and frame for the turn memory: the places of the falling and the rising edges, the difference between light and dark, and the mean place and the difference of the surroundings.
+
+A tile is in place when its surroundings stayed within 1/16 of a sample and it and its neighbours within half a sample per kind of edge. Lines that move opposite ways cancel in those sums, so the stage also keeps the code values of a reference frame, renewed once a second, and a kind of edge is not in place while a quarter of its windows show their edge half a sample or more from the reference. It is unchanged when, in addition, the differences stayed within the least change of the critical difference. A frame without a measurement or a change of axis inside the memory shows nothing, and a tile that holds no held pixel starts its series again.
+
+The class of a tile that is stationary by its flips ignores a turn where the tile is in place, and its returned pixels where it is unchanged and would not flow without them. A tile that flows by its flips turns as before, and a pulse read from the ends of the stripes has a mark of its own. Flips over half of the tile, pulses, stripes without an end in reach and the readings of flowing tiles are read as before.

@@ -14,9 +14,11 @@ use super::band::Band;
 use super::frame_map::{self, Dropped, MapPixel, MapRule, TileRole, Tiles};
 use super::motion::{Class, MotionWindow, Planes};
 use super::scan::{Chains, Staging};
+use super::still::{GreyCodes, Observed, Stillness};
 use super::timeline::Timeline;
 use crate::bands::Bands;
 use crate::flash::counting::Bounds;
+use crate::photometry::LUMINANCE_UNITS_PER_CD_M2;
 use crate::rule_set::{CriticalDifference, Interval};
 
 /// What makes two detectors the same.
@@ -105,6 +107,7 @@ pub(crate) struct PatternDetector {
     returned: Vec<bool>,
     motion: MotionWindow,
     classes: Vec<Class>,
+    stillness: Stillness,
     plateau: plateau::PlateauMotion,
     hold: held::Hold,
     pending: Option<Pending>,
@@ -113,7 +116,15 @@ pub(crate) struct PatternDetector {
 }
 
 impl PatternDetector {
-    pub(crate) fn new(key: DetectorKey, band: Band, width: usize, pixels: usize) -> Self {
+    /// A detector for frames of `pixels` pixels in rows of `width`. `grey` holds the grey codes
+    /// of the photometric model whose luminance the detector reads.
+    pub(crate) fn new(
+        key: DetectorKey,
+        band: Band,
+        width: usize,
+        pixels: usize,
+        grey: GreyCodes,
+    ) -> Self {
         let tiles = Tiles::new(band.tile, width, pixels / width);
         Self {
             key,
@@ -130,6 +141,7 @@ impl PatternDetector {
             returned: vec![false; pixels],
             motion: MotionWindow::new(tiles, width, pixels),
             classes: Vec::new(),
+            stillness: Stillness::new(tiles, width, pixels, grey),
             plateau: plateau::PlateauMotion::default(),
             hold: held::Hold::default(),
             pending: None,
@@ -224,7 +236,21 @@ impl PatternDetector {
         let turn_from = timeline.oldest_within(number, super::motion::TURN_MEMORY);
         self.motion
             .push_with_turn_memory(number, planes, window_from, turn_from, bands);
-        self.motion.classes(&mut self.classes);
+        self.stillness.observe(
+            Observed {
+                number,
+                map: &self.map,
+                last: &self.last,
+                gap_from,
+                memory_from: turn_from,
+                luminance,
+                least_change: i64::from(self.key.critical_difference.least_change_cd_m2)
+                    * i64::from(LUMINANCE_UNITS_PER_CD_M2),
+            },
+            bands,
+        );
+        self.motion
+            .classes(self.stillness.still(), &mut self.classes);
         self.plateau.observe(
             luminance,
             self.width,

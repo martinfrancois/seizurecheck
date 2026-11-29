@@ -70,7 +70,8 @@ A pattern pixel SHALL count once the frame that shows it ends 0.5 s or more afte
 that showed it there, on exact timestamps. A frame SHALL end where the next one begins, and the
 last frame where the file says it ends, or after the time between the last two frames where the
 file says nothing, as ADR 0214 records. An absence shorter than 0.5 s SHALL keep the pixel's first
-frame and make it a flashing pattern.
+frame and make it a flashing pattern, unless grey code values show its stripes unchanged
+(ADR 0292).
 
 #### Scenario: One frame short of half a second at each frame rate
 
@@ -101,6 +102,14 @@ frame and make it a flashing pattern.
 - **THEN** it fails under ITU-R BT.1702-3, Ofcom, ISO 9241-391 and the NHK/JBA guideline
 - **AND** with the stripes held for 49/100 s it passes: the stripes the loop ends with last their
   own 0.49 s, not the 2.2 s since the frame before
+
+#### Scenario: Stationary stripes that ripple for a frame
+
+- **WHEN** upright stripes with a period of 20 pixels between code values 255 and 0 cover 29.2%
+  of a 1920 by 1080 frame for 60 frames, and twice a second the two middle samples of every
+  light stripe fall to 235 for one frame
+- **THEN** the video passes under the four rule sets: the pixels that return after such a frame
+  make no flashing pattern
 
 ### Requirement: After a time range the last frame read ends with the margin after it
 
@@ -292,6 +301,7 @@ however long apart, in one frame or over 0.5 s, or its stripes have no end neare
 samples. It SHALL NOT flow unless edges moved with its flips within 0.5 s. ADR 0167 and
 ADR 0220 record these interpretations; the pattern model's Motion section specifies them.
 ADR 0269 additionally governs retained instantaneous reversals.
+Per ADR 0292 a stationary tile whose edges are shown in place reads no turn.
 
 #### Scenario: Stripes that oscillate once a second over a quarter of the frame
 
@@ -411,6 +421,30 @@ ADR 0269 additionally governs retained instantaneous reversals.
   pixel each way with a 60-frame triangle cycle for 150 frames at 30 frames per second
 - **THEN** all four pattern rule sets MUST report an actual changing-pattern failure with
   area greater than 518400 pixels
+
+#### Scenario: Stationary stripes whose edge samples cross the middle
+
+- **WHEN** upright stripes with a period of 20 pixels between code values 255 and 0 cover 29.2%
+  of a 1920 by 1080 frame for 60 frames, the sample at each edge lies on one side of the middle
+  between the stripes in the first 15 frames of every 30 and on the other side in the rest, and
+  the light sample beside it changes by as much the other way, so that the code values around
+  each edge add up to the same in every frame
+- **THEN** the video passes under the four rule sets
+
+#### Scenario: The same stripes moved by an eighth of a pixel
+
+- **WHEN** the picture of those stripes also lies an eighth of a pixel further along the rows in
+  the last 15 frames of every 30
+- **THEN** the video fails under the four rule sets
+
+#### Scenario: Lines that go a pixel opposite ways
+
+- **WHEN** upright stripes with a period of 20 pixels cover 28.1% of a 1920 by 1080 frame for 60
+  frames, and every 15 frames the stripes of every other band of 8 rows go a pixel one way and
+  those of the bands between them a pixel the other way, in one frame or in four, or those of
+  every other row do so in one frame
+- **THEN** the video fails under the four rule sets: the sums of a tile cancel, and the window
+  of each edge shows how far it went
 
 ### Requirement: A stripe whose level steps one way and back within half a second pulses
 

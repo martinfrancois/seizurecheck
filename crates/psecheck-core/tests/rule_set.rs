@@ -162,14 +162,16 @@ fn only_iso_9241_391_is_provisional() {
 /// They raised it again when continuously supported observed turns gained a longer lifetime.
 /// All four count bounded flat stripes whose rows and columns have observed a turn.
 /// They also measure held textured stripes and verified rows inside a held dot rectangle.
+/// They raised it again when a turn stopped counting where the grey code values show the edges
+/// in place, and returned pixels where they show the stripes unchanged.
 #[test]
 fn the_rule_sets_pin_their_analysis_versions() {
     for rule_set in BROADCAST {
-        assert_eq!(rule_set.analysis_version, 33, "{}", rule_set.standard);
+        assert_eq!(rule_set.analysis_version, 34, "{}", rule_set.standard);
     }
     assert_eq!(WCAG_2_3_1.analysis_version, 15);
     assert_eq!(TRACE_2024.analysis_version, 12);
-    assert_eq!(NHK_JBA_2020.analysis_version, 32);
+    assert_eq!(NHK_JBA_2020.analysis_version, 33);
 }
 
 #[test]

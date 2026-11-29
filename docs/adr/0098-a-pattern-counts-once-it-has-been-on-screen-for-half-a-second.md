@@ -8,6 +8,9 @@ informed: [martinfrancois, Future maintainers and coding agents working on this 
 
 # A pattern counts once it has been on screen for half a second
 
+Narrowed by [ADR 0292](0292-turns-and-returns-do-not-count-where-the-stripes-are-shown-unchanged.md): a pixel that returns
+does not count in a tile whose stripes the sums of grey code values show unchanged.
+
 ## Context and Problem Statement
 
 ISO 9241-391 (2014 draft), 5.3.1, restricts a regular pattern only when it lasts 0.5 s or

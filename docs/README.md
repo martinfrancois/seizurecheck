@@ -167,7 +167,7 @@ How regular patterns are measured, summed up in the [pattern model](architecture
 - [ADR 0095](adr/0095-pattern-band-of-0-41-to-18-5-cycles-per-degree.md): stripe pairs count between 0.41 and 18.5 cycles per degree
 - [ADR 0096](adr/0096-find-patterns-by-chains-of-edges-along-scan-lines.md): patterns are chains of edges along scan lines, with the regularity tolerance, narrowed by ADR 0175, ADR 0207, ADR 0219, ADR 0237, ADR 0245, ADR 0247 and ADR 0283
 - [ADR 0097](adr/0097-checkerboards-are-not-counted.md): checkerboards are not counted, narrowed by ADR 0209
-- [ADR 0098](adr/0098-a-pattern-counts-once-it-has-been-on-screen-for-half-a-second.md): a pattern counts after half a second on screen
+- [ADR 0098](adr/0098-a-pattern-counts-once-it-has-been-on-screen-for-half-a-second.md): a pattern counts after half a second on screen, narrowed by ADR 0292
 - [ADR 0214](adr/0214-the-last-frame-lasts-as-long-as-the-file-says.md): the last frame lasts as long as the file says, and after a time range until the end of the margin after it
 - [ADR 0099](adr/0099-pattern-area-is-the-pixels-of-one-connected-pattern.md): pattern area is the pixels of one connected pattern, narrowed by ADR 0175
 - [ADR 0100](adr/0100-pattern-motion-classes-from-polarity-flips.md): stationary, changing and flowing patterns, narrowed by ADR 0176, ADR 0177, ADR 0179 and ADR 0167
@@ -190,7 +190,7 @@ How regular patterns are measured, summed up in the [pattern model](architecture
 - [ADR 0167](adr/0167-a-tile-is-changing-when-the-edges-of-its-neighbourhood-turn.md): a tile
   is changing when the edges of its neighbourhood turn, and flows only with edges that agree,
   so slow oscillations, zooms and stripes that change width are changing, narrowed by ADR 0207,
-  ADR 0218, ADR 0220, ADR 0226, ADR 0269 and ADR 0274
+  ADR 0218, ADR 0220, ADR 0226, ADR 0269, ADR 0274 and ADR 0292
 - [ADR 0269](adr/0269-retain-observed-turns-only-while-their-support-corresponds.md): retain
   observed turns only while their support corresponds, with a separate finite range lookback,
   narrowed by ADR 0274
@@ -222,6 +222,7 @@ How regular patterns are measured, summed up in the [pattern model](architecture
 - [ADR 0281](adr/0281-count-observed-turns-of-bounded-flat-stripes.md) counts observed turns of bounded flat stripes on both axes
 - [ADR 0283](adr/0283-measure-full-frame-textured-stripes-in-held-pictures.md) measures full-frame textured stripes in held pictures
 - [ADR 0285](adr/0285-measure-rows-inside-a-held-dot-rectangle.md) measures connected rows inside a held dot rectangle
+- [ADR 0292](adr/0292-turns-and-returns-do-not-count-where-the-stripes-are-shown-unchanged.md): turns and returned pixels do not count where the sums of grey code values show the stripes unchanged, which passes stationary stripes in MPEG-2 encodes
 - [ADR 0272](adr/0272-rotate-stripe-level-rows-before-reading.md): rotate stripe-level rows before reading the predecessor
 - [ADR 0245](adr/0245-follow-the-verified-dot-row-for-coherence.md): use the verified dot-row pitch for coherence
 - [ADR 0247](adr/0247-check-coherence-on-adjacent-diagonal-lines.md): check coherence on adjacent diagonal scan lines

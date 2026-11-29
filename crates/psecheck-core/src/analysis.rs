@@ -39,7 +39,8 @@ use crate::flash::scene::SceneChanges;
 use crate::flash::tier::RunStrengths;
 use crate::frame::{Frame, FrameError, FrameFormat, Timestamp};
 use crate::pattern::{
-    Band, DetectorKey, PatternDetector, PatternResult, PatternRuleState, Staging, Timeline,
+    Band, DetectorKey, GreyCodes, PatternDetector, PatternResult, PatternRuleState, Staging,
+    Timeline,
 };
 use crate::photometry::{LUMINANCE_UNITS_PER_CD_M2, Photometer, PhotometricModel};
 use crate::rule_set::{
@@ -2559,8 +2560,14 @@ impl Analyzer {
         if let Some(index) = self.patterns.iter().position(|stage| stage.key == key) {
             return index;
         }
-        self.patterns
-            .push(PatternDetector::new(key, band, self.frame.width, pixels));
+        let grey = GreyCodes::new(self.photometries[key.photometry].photometer.grey_levels());
+        self.patterns.push(PatternDetector::new(
+            key,
+            band,
+            self.frame.width,
+            pixels,
+            grey,
+        ));
         self.patterns.len() - 1
     }
 

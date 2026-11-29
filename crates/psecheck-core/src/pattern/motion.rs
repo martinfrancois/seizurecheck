@@ -13,6 +13,7 @@ use super::band::{CHAIN_PERIOD_UNITS, PERIOD_UNITS};
 use super::frame_map::{BandTiles, MapPixel, Tiles};
 use super::level::{Levels, NO_LEVEL};
 use super::scan::{DIRECTIONS, OUT_OF_REACH};
+use super::still::Still;
 use crate::bands::Bands;
 use crate::rule_set::{CriticalDifference, Interval};
 
@@ -96,9 +97,9 @@ const COUNTERS: usize = PULSED + 1;
 struct Seen {
     /// The edges that moved, by [`edge_move`].
     moves: [u32; EDGE_MOVES],
-    /// The pattern pixels whose stripe has an end in a tile that turned or agreed within the
-    /// window, by [`TURNED`] and [`AGREED`], and those whose stripe has no end in reach, by
-    /// [`ENDLESS`].
+    /// The pattern pixels whose stripe has an end in a tile that turned, agreed or pulsed within
+    /// the window, by [`TURNED`], [`AGREED`] and [`PULSING`], and those whose stripe has no end
+    /// in reach, by [`ENDLESS`].
     read: [u32; READINGS],
 }
 
@@ -117,7 +118,10 @@ const EDGE_MOVES: usize = MOVES_PER_DIRECTION * DIRECTIONS.len();
 const FLOW_MOVES: usize = WAYS * DIRECTIONS.len();
 const TURNED: usize = 0;
 const AGREED: usize = 1;
-const MARKS: usize = AGREED + 1;
+/// A tile whose stripes pulse is marked as one that turned, and as one that pulses, which a
+/// tile reads whatever the grey code values show of its edges.
+const PULSING: usize = AGREED + 1;
+const MARKS: usize = PULSING + 1;
 const ENDLESS: usize = MARKS;
 const READINGS: usize = ENDLESS + 1;
 
@@ -193,8 +197,7 @@ fn readable(marked: [u32; MARKS], number: u32, from: u32) -> u8 {
         let from = if kind == AGREED { number } else { from };
         read_from(marked[kind], from)
     };
-    [TURNED, AGREED]
-        .into_iter()
+    (0..MARKS)
         .filter(|&kind| recent(kind))
         .fold(0, |bits, kind| bits | bit(kind))
 }
@@ -1095,8 +1098,9 @@ impl MotionWindow {
                     let marked =
                         endpoints.read(column, width, map, || endpoint_marks(map, marks, tile_at));
                     let read = &mut reads.of_tile(tile_of.of(column, row)).read;
-                    read[TURNED] += u32::from(marked & bit(TURNED) != 0);
-                    read[AGREED] += u32::from(marked & bit(AGREED) != 0);
+                    for (kind, count) in read.iter_mut().take(MARKS).enumerate() {
+                        *count += u32::from(marked & bit(kind) != 0);
+                    }
                 }
             }
             reads
@@ -1214,6 +1218,7 @@ impl MotionWindow {
             let present = self.present[tile];
             if present > 0 && at_least(self.sums[tile][PULSED], RETURNED_SHARE, present) {
                 self.marked[tile][TURNED] = number;
+                self.marked[tile][PULSING] = number;
             }
             if self.moved[tile].iter().any(went_one_way) {
                 self.marked[tile][AGREED] = number;
@@ -1278,31 +1283,47 @@ impl MotionWindow {
         }
     }
 
-    /// The class of every tile at the newest frame, into `out`.
-    pub(crate) fn classes(&self, out: &mut Vec<Class>) {
+    /// The class of every tile at the newest frame, into `out`. `still` holds what the
+    /// stillness stage shows of each tile at that frame.
+    pub(crate) fn classes(&self, still: &[Still], out: &mut Vec<Class>) {
         out.clear();
-        out.extend((0..self.tiles.count()).map(|tile| self.class(tile)));
+        out.extend((0..self.tiles.count()).map(|tile| self.class(tile, still[tile])));
     }
 
     /// The class of `tile`: by its own flips, except that
     ///
     /// * a tile is changing when its stripes turn, or when its pixels read that the edges of
-    ///   their stripes turned;
+    ///   their stripes turned. A stationary tile whose edges `still` shows in place is not:
+    ///   compression moves the sample of an edge across the middle between two stripes that stay
+    ///   where they are. It is changing all the same when its pixels read a pulse;
+    /// * pixels that came back after an absence do not count where `still` shows the stripes
+    ///   unchanged, unless the tile would flow without them: a flowing tile counts toward no
+    ///   limit, and this reading only makes changing tiles stationary, see
+    ///   `docs/adr/0292-turns-and-returns-do-not-count-where-the-stripes-are-shown-unchanged.md`;
     /// * a stationary tile is changing when the stripes of its pixels have no end in reach;
     /// * a flowing tile is changing when its flips and those of the tile its stripes continue
     ///   into go against each other, or when its pixels read no edges that agreed on a way over
     ///   the window: the flips that noise causes at soft edges can have one side, and no edge
     ///   moves with them.
-    fn class(&self, tile: usize) -> Class {
-        let sums = &self.sums[tile];
+    fn class(&self, tile: usize, still: Still) -> Class {
         let present = self.present[tile];
+        let counted = &self.sums[tile];
+        let mut without_returned = *counted;
+        without_returned[RETURNED] = 0;
+        let sums = if still.unchanged && classify(&without_returned, present) != Class::Flowing {
+            &without_returned
+        } else {
+            counted
+        };
         let reads = |kind: usize| at_least(self.seen[tile].read[kind], READ_SHARE, present);
+        let turned = || stripes_turn(sums, present) || reads(TURNED);
         match classify(sums, present) {
-            Class::Stationary | Class::Flowing
-                if present > 0 && (stripes_turn(sums, present) || reads(TURNED)) =>
+            Class::Stationary
+                if present > 0 && ((!still.in_place && turned()) || reads(PULSING)) =>
             {
                 Class::Changing
             }
+            Class::Flowing if present > 0 && turned() => Class::Changing,
             Class::Stationary if present > 0 && reads(ENDLESS) => Class::Changing,
             Class::Flowing if self.turns_against_ahead(tile) || !reads(AGREED) => Class::Changing,
             class => class,
@@ -1446,14 +1467,15 @@ mod tests {
 
     use super::{
         AGREED, BACK, BOTH_ENDS, Class, Counters, DEEP, EDGE_MOVES, ENDLESS, FLIP, FORWARD, MARKS,
-        MOVED_BACK, MOVED_FORWARD, MotionWindow, Planes, RESIZED, RETURNED, RowEndpointMarks,
-        StripeMove, TURNED, TileOf, Track, agreed_way, classify, edge_move, flip, flow_of, follow,
-        stripe_move,
+        MOVED_BACK, MOVED_FORWARD, MotionWindow, PULSING, Planes, RESIZED, RETURNED,
+        RowEndpointMarks, StripeMove, TURNED, TileOf, Track, agreed_way, classify, edge_move, flip,
+        flow_of, follow, stripe_move,
     };
     use crate::bands::Bands;
     use crate::pattern::frame_map::{MapPixel, Tiles};
     use crate::pattern::scan::Direction;
     use crate::pattern::scan::tests::CRITICAL;
+    use crate::pattern::still::Still;
     use crate::photometry::LUMINANCE_UNITS_PER_CD_M2;
 
     /// The direction the stripes of the test frames are found along.
@@ -1681,7 +1703,88 @@ mod tests {
     fn class_reading(sums: Counters, kind: usize, reading: u32) -> Class {
         let mut window = two_tiles(sums, self::sums(0, 0, 0, 0, 0));
         window.seen[0].read[kind] = reading;
-        window.class(0)
+        window.class(0, Still::default())
+    }
+
+    const UNCHANGED: Still = Still {
+        in_place: true,
+        unchanged: true,
+    };
+
+    #[test]
+    fn a_turn_does_not_count_where_the_edges_are_shown_in_place() {
+        let quiet = sums(0, 0, 0, 0, 0);
+        let class = |still| {
+            let mut window = two_tiles(quiet, quiet);
+            window.seen[0].read[TURNED] = 50;
+            window.class(0, still)
+        };
+        let in_place = Still {
+            in_place: true,
+            unchanged: false,
+        };
+        assert_eq!(class(Still::default()), Class::Changing);
+        assert_eq!(class(in_place), Class::Stationary);
+        // Stripes without ends stay changing, and so does a tile half of whose pixels flipped.
+        let mut window = two_tiles(quiet, quiet);
+        window.seen[0].read[ENDLESS] = 50;
+        assert_eq!(window.class(0, in_place), Class::Changing);
+        assert_eq!(
+            two_tiles(sums(50, 0, 0, 0, 0), quiet).class(0, in_place),
+            Class::Changing
+        );
+    }
+
+    #[test]
+    fn a_tile_that_flows_by_its_flips_turns_wherever_its_edges_are_shown() {
+        let class = |still| {
+            let mut window = two_tiles(sums(60, 60, 0, 0, 0), sums(0, 0, 0, 0, 0));
+            window.seen[0].read[TURNED] = 50;
+            window.class(0, still)
+        };
+        assert_eq!(class(Still::default()), Class::Changing);
+        assert_eq!(class(UNCHANGED), Class::Changing);
+    }
+
+    #[test]
+    fn a_pulse_read_from_the_ends_of_the_stripes_counts_where_the_edges_are_shown_in_place() {
+        let quiet = sums(0, 0, 0, 0, 0);
+        let class = |pulsing| {
+            let mut window = two_tiles(quiet, quiet);
+            window.seen[0].read[TURNED] = 50;
+            window.seen[0].read[PULSING] = pulsing;
+            window.class(0, UNCHANGED)
+        };
+        assert_eq!(class(49), Class::Stationary);
+        assert_eq!(class(50), Class::Changing);
+    }
+
+    #[test]
+    fn returned_pixels_count_where_the_tile_would_flow_without_them() {
+        // A flowing tile counts toward no limit, so stripes shown unchanged do not make one.
+        let quiet = sums(0, 0, 0, 0, 0);
+        let flows = two_tiles(sums(60, 60, 0, 0, 0), quiet);
+        assert_eq!(flows.class(0, UNCHANGED), Class::Flowing);
+        let returned = two_tiles(sums(60, 60, 0, 0, 50), quiet);
+        assert_eq!(returned.class(0, UNCHANGED), Class::Changing);
+    }
+
+    #[test]
+    fn returned_pixels_do_not_count_where_the_stripes_are_shown_unchanged() {
+        let returned = sums(0, 0, 0, 0, 50);
+        let class = |in_place, unchanged| {
+            two_tiles(returned, sums(0, 0, 0, 0, 0)).class(
+                0,
+                Still {
+                    in_place,
+                    unchanged,
+                },
+            )
+        };
+        assert_eq!(class(false, false), Class::Changing);
+        // The place alone does not say that the stripes kept their contrast.
+        assert_eq!(class(true, false), Class::Changing);
+        assert_eq!(class(true, true), Class::Stationary);
     }
 
     #[test]
@@ -1818,7 +1921,7 @@ mod tests {
     /// The classes of the nine tiles.
     fn classes(window: &MotionWindow) -> Vec<Class> {
         let mut classes = Vec::new();
-        window.classes(&mut classes);
+        window.classes(&vec![Still::default(); window.tiles.count()], &mut classes);
         classes
     }
 
@@ -1928,7 +2031,7 @@ mod tests {
             // Seven-row tiles cross the sixteen-row bands, including the partial final band.
             let mut window = MotionWindow::new(Tiles::new(7, width, height), width, width * height);
             for (row, marked) in window.marked.as_chunks_mut::<5>().0.iter_mut().enumerate() {
-                marked.fill([[1, 0], [0, 1], [1, 1], [0, 0], [1, 0]][row]);
+                marked.fill([[1, 0, 0], [0, 1, 0], [1, 1, 1], [0, 0, 0], [1, 0, 0]][row]);
             }
             let planes = Planes {
                 before: None,
@@ -1941,18 +2044,18 @@ mod tests {
             window.read_completed(planes, 1, 1, 1, &bands);
             assert_eq!(window.seen.len(), 25);
             for (row, expected) in window.seen.as_chunks::<5>().0.iter().zip([
-                [49, 0, 0],
-                [0, 49, 0],
-                [49, 49, 0],
-                [0, 0, 0],
-                [49, 0, 0],
+                [49, 0, 0, 0],
+                [0, 49, 0, 0],
+                [49, 49, 49, 0],
+                [0, 0, 0, 0],
+                [49, 0, 0, 0],
             ]) {
                 assert!(row.iter().all(|seen| seen.read == expected));
             }
             window.seen.fill(super::Seen::default());
-            window.marked.fill([0, 2]);
+            window.marked.fill([0, 2, 0]);
             window.read_completed(planes, 2, 1, 1, &bands);
-            assert!(window.seen.iter().all(|seen| seen.read == [0, 49, 0]));
+            assert!(window.seen.iter().all(|seen| seen.read == [0, 49, 0, 0]));
         }
     }
 
@@ -1986,7 +2089,7 @@ mod tests {
         assert_eq!(forward.seen[4].moves[edge_move(ROWS, false, true)], 16);
         assert_eq!(forward.seen[4].moves[edge_move(ROWS, true, false)], 0);
         assert_eq!(along_rows(&forward), vec![[1, 1]; 9]);
-        assert_eq!(forward.marked, vec![[0, 2]; 9]);
+        assert_eq!(forward.marked, vec![[0, 2, 0]; 9]);
         // One move is no turn: a slow drift moves every edge one way.
         let drifted = shown(&[STILL, moved(1), moved(1)], 14);
         assert_eq!(classes(&drifted), vec![Class::Stationary; 9]);
@@ -1995,7 +2098,7 @@ mod tests {
         // two moves cancel, so the edges last agreed at frame 2.
         let back = shown(&[STILL, moved(1), STILL, STILL], 14);
         assert_eq!(along_rows(&back), vec![[-1, -1]; 9]);
-        assert_eq!(back.marked, vec![[3, 2]; 9]);
+        assert_eq!(back.marked, vec![[3, 2, 0]; 9]);
         assert_eq!(back.seen[4].read[TURNED], 256);
         assert_eq!(classes(&back), vec![Class::Changing; 9]);
     }
@@ -2049,7 +2152,7 @@ mod tests {
         frames.extend([STILL, STILL]);
         // The move back at frame 103 is alone in its window, also at frame 104.
         let window = shown(&frames, 14);
-        assert_eq!(window.marked, vec![[103, 104]; 9]);
+        assert_eq!(window.marked, vec![[103, 104, 0]; 9]);
         assert_eq!(classes(&window), vec![Class::Changing; 9]);
     }
 
@@ -2130,12 +2233,12 @@ mod tests {
         window.mark_edges(2, 1);
         // The edges went one way along the rows, which hold as many as the diagonal and come
         // first, and each direction keeps its own way, so nothing turned.
-        assert_eq!(window.marked[4], [0, 2]);
+        assert_eq!(window.marked[4], [0, 2, 0]);
         assert_eq!(window.way[4][ROWS], [1, 1]);
         assert_eq!(window.way[4][down_left], [-1, -1]);
         // The same moves the next frame are no turn either.
         window.mark_edges(3, 1);
-        assert_eq!(window.marked[4], [0, 3]);
+        assert_eq!(window.marked[4], [0, 3, 0]);
     }
 
     #[test]
@@ -2259,7 +2362,7 @@ mod tests {
     fn a_tile_without_pattern_pixels_is_stationary_whatever_was_read() {
         let mut window = two_tiles(sums(0, 0, 0, 0, 0), sums(0, 0, 0, 0, 0));
         window.present = vec![0, 100];
-        assert_eq!(window.class(0), Class::Stationary);
+        assert_eq!(window.class(0, Still::default()), Class::Stationary);
     }
 
     #[test]
@@ -2269,14 +2372,14 @@ mod tests {
         let end = sums(60, 60, 0, 0, 0);
         let window = two_tiles(end, sums(100, 40, 40, 20, 0));
         assert_eq!(classify(&end, 100), Class::Flowing);
-        assert_eq!(window.class(0), Class::Changing);
+        assert_eq!(window.class(0, Still::default()), Class::Changing);
         // Together 75 with and 18 against still flow; 19 against do not.
         assert_eq!(
-            two_tiles(end, sums(40, 15, 18, 0, 0)).class(0),
+            two_tiles(end, sums(40, 15, 18, 0, 0)).class(0, Still::default()),
             Class::Flowing
         );
         assert_eq!(
-            two_tiles(end, sums(40, 15, 19, 0, 0)).class(0),
+            two_tiles(end, sums(40, 15, 19, 0, 0)).class(0, Still::default()),
             Class::Changing
         );
     }
@@ -2287,17 +2390,17 @@ mod tests {
         // frame here. The bottom tile turns back, and the top one keeps flowing.
         let end = sums(60, 0, 60, 0, 0);
         assert_eq!(
-            two_tiles(end, sums(100, 40, 40, 20, 0)).class(0),
+            two_tiles(end, sums(100, 40, 40, 20, 0)).class(0, Still::default()),
             Class::Flowing
         );
         // A drift: the tile ahead flips the same way, deep flips or not.
         assert_eq!(
-            two_tiles(sums(60, 60, 0, 0, 0), sums(100, 50, 0, 50, 0)).class(0),
+            two_tiles(sums(60, 60, 0, 0, 0), sums(100, 50, 0, 50, 0)).class(0, Still::default()),
             Class::Flowing
         );
         // A tile ahead that flows the other way turns the tile back too.
         assert_eq!(
-            two_tiles(sums(60, 60, 0, 0, 0), sums(300, 0, 300, 0, 0)).class(0),
+            two_tiles(sums(60, 60, 0, 0, 0), sums(300, 0, 300, 0, 0)).class(0, Still::default()),
             Class::Changing
         );
     }
@@ -2370,27 +2473,27 @@ mod tests {
         assert_eq!(classify(&still, 100), Class::Stationary);
         let window = |moves| two_tiles(moves, still);
         assert_eq!(
-            window(with_moves(still, 40, 11, 0)).class(0),
+            window(with_moves(still, 40, 11, 0)).class(0, Still::default()),
             Class::Changing
         );
         // At most a quarter against the main way is no turn.
         assert_eq!(
-            window(with_moves(still, 40, 10, 0)).class(0),
+            window(with_moves(still, 40, 10, 0)).class(0, Still::default()),
             Class::Stationary
         );
         // Fewer than half of the pattern pixels moved.
         assert_eq!(
-            window(with_moves(still, 30, 19, 0)).class(0),
+            window(with_moves(still, 30, 19, 0)).class(0, Still::default()),
             Class::Stationary
         );
         // Exactly half did.
         assert_eq!(
-            window(with_moves(still, 30, 20, 0)).class(0),
+            window(with_moves(still, 30, 20, 0)).class(0, Still::default()),
             Class::Changing
         );
         // Flips count toward both: 11 back flips and 40 moves forward.
         assert_eq!(
-            window(with_moves(sums(11, 11, 0, 0, 0), 0, 40, 0)).class(0),
+            window(with_moves(sums(11, 11, 0, 0, 0), 0, 40, 0)).class(0, Still::default()),
             Class::Changing
         );
     }
@@ -2401,14 +2504,17 @@ mod tests {
         // of one way have a side, and the stripe moves show both ways.
         let one_sided = sums(60, 0, 30, 0, 0);
         let still = sums(0, 0, 0, 0, 0);
-        assert_eq!(two_tiles(one_sided, still).class(0), Class::Flowing);
         assert_eq!(
-            two_tiles(with_moves(one_sided, 40, 20, 0), still).class(0),
+            two_tiles(one_sided, still).class(0, Still::default()),
+            Class::Flowing
+        );
+        assert_eq!(
+            two_tiles(with_moves(one_sided, 40, 20, 0), still).class(0, Still::default()),
             Class::Changing
         );
         // Moves the same way as the flips leave it flowing.
         assert_eq!(
-            two_tiles(with_moves(one_sided, 0, 60, 0), still).class(0),
+            two_tiles(with_moves(one_sided, 0, 60, 0), still).class(0, Still::default()),
             Class::Flowing
         );
     }
@@ -2417,7 +2523,9 @@ mod tests {
     fn stripes_that_change_width_as_often_as_they_move_are_noise() {
         // 51 moves of both ends, and up to a quarter of that many stripes resized.
         let still = sums(0, 0, 0, 0, 0);
-        let window = |resized| two_tiles(with_moves(still, 40, 11, resized), still).class(0);
+        let window = |resized| {
+            two_tiles(with_moves(still, 40, 11, resized), still).class(0, Still::default())
+        };
         assert_eq!(window(12), Class::Changing);
         assert_eq!(window(13), Class::Stationary);
     }
@@ -2428,7 +2536,7 @@ mod tests {
         let drift = with_moves(sums(20, 20, 0, 0, 0), 300, 0, 0);
         assert_eq!(classify(&drift, 100), Class::Stationary);
         assert_eq!(
-            two_tiles(drift, sums(0, 0, 0, 0, 0)).class(0),
+            two_tiles(drift, sums(0, 0, 0, 0, 0)).class(0, Still::default()),
             Class::Stationary
         );
     }
@@ -2574,6 +2682,7 @@ mod tests {
             window.marked[4][TURNED], 5,
             "the retained pulse sum refreshed the date"
         );
+        assert_eq!(window.marked[4][PULSING], 5);
         window.push_with_turn_memory(
             21,
             Planes {

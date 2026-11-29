@@ -600,6 +600,14 @@ impl Photometer {
         Ok(())
     }
 
+    /// The luminance of the grey of every code value from 0 on, in units of 1/65,536 cd/m2: of
+    /// the pixel whose three components have that code value.
+    pub(crate) fn grey_levels(&self) -> Vec<u32> {
+        (0..=self.bit_depth.max_code())
+            .map(|code| self.luminance([code; 3]))
+            .collect()
+    }
+
     fn light(&self, code: u16) -> u64 {
         let index = usize::from(code.min(self.bit_depth.max_code()));
         u64::from(self.table[index])

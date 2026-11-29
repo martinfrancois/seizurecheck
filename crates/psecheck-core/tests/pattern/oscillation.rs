@@ -328,6 +328,116 @@ fn a_still_pattern_whose_edges_get_sharper_and_softer_stays_stationary() {
     }
 }
 
+/// What the rule sets find in upright stripes with a period of 20 pixels over columns 112 to
+/// 671, 29.2% of the frame, on a grey of 128, for 60 frames. Every edge has one sample between
+/// the two stripes. In the first 15 frames of every 30 that sample is on the light side of the
+/// middle at a rising edge and on the dark side at a falling one; in the rest it is on the other
+/// side, and the light sample beside it changes by as much the other way, so that the code
+/// values of each edge add up to the same in every frame. A reading of the middle alone places
+/// every edge a pixel further along the row and back, as it does in MPEG-2 encodes of still
+/// stripes at their I-frames (issue 205). The picture `moved` 1/8 of a pixel along the row in
+/// the frames whose edges read further on when `moved`.
+fn edge_samples_across_the_middle(moved: bool) -> Verdicts {
+    edge_samples_across_the_middle_moved(|later, _| moved && later)
+}
+
+/// The stripes of [`edge_samples_across_the_middle`], with the picture of row `y` 1/8 of a pixel
+/// further along the row where `moved(later, y)`. `later` says that the frame is one of the last
+/// 15 of every 30, whose edges read further on.
+fn edge_samples_across_the_middle_moved(moved: impl Fn(bool, u32) -> bool) -> Verdicts {
+    drawn(1_920, 1_080, 60, |frame, x, y| {
+        if !(112..672).contains(&x) {
+            return 128;
+        }
+        let later = frame % 30 >= 15;
+        let profile = |along: u32| match (along % 20, later) {
+            (0, false) | (10, true) => 200,
+            (0, true) | (10, false) => 176,
+            (1, false) | (9, true) => 231,
+            (1..=9, _) => 255,
+            _ => 0,
+        };
+        let along = x - 112;
+        if moved(later, y) {
+            (7 * profile(along) + profile(along + 19)) / 8
+        } else {
+            profile(along)
+        }
+    })
+    .verdicts
+}
+
+#[test]
+fn still_stripes_whose_edge_samples_cross_the_middle_stay_stationary() {
+    assert_eq!(edge_samples_across_the_middle(false), ALL_PASS);
+}
+
+#[test]
+fn stripes_that_move_an_eighth_of_a_pixel_while_their_edge_samples_cross_the_middle_are_changing() {
+    assert_eq!(edge_samples_across_the_middle(true), ALL_FAIL);
+}
+
+#[test]
+fn bands_that_move_an_eighth_of_a_pixel_opposite_ways_are_not_seen() {
+    // A known limit, see `docs/what-a-pass-does-not-cover.md`: bands of 64 rows, 4 tiles, take
+    // turns to lie 1/8 of a pixel further along. The place the code values give is the mean
+    // over 9 by 9 tiles, where the bands cancel. A reading that sees them fails this test.
+    let found = edge_samples_across_the_middle_moved(|later, y| later != ((y / 64) % 2 == 1));
+    assert_eq!(found, ALL_PASS);
+}
+
+#[test]
+fn lines_that_go_a_pixel_opposite_ways_are_changing() {
+    // Upright stripes over 28.1% of the frame. Every `half` frames the stripes of every other
+    // band of `rows` rows go a pixel one way and those of the bands between them a pixel the
+    // other way, in `steps` frames, and `half` frames later back. Summed over a tile the two
+    // cancel in the grey code values, and the window of each edge alone shows how far it went.
+    let opposite = |rows: u32, steps: u32, half: u32| {
+        drawn(1_920, 1_080, 60, move |frame, x, y| {
+            if !(112..652).contains(&x) {
+                return 128;
+            }
+            let stripe = |along: u32| if along % 20 < 10 { 255 } else { 0 };
+            // How far the stripes are from where they began, in parts of `steps` of a pixel.
+            let gone = match frame % (2 * half) {
+                at if at < half => (steps - 1).saturating_sub(at),
+                at => (at + 1 - half).min(steps),
+            };
+            let gone = if frame < half { 0 } else { gone };
+            let along = x - 112;
+            let next = along + if (y / rows) % 2 == 1 { 1 } else { 19 };
+            let (here, there) = (stripe(along), stripe(next));
+            u16::try_from(((steps - gone) * here + gone * there) / steps).expect("a grey")
+        })
+        .verdicts
+    };
+    assert_eq!(opposite(8, 1, 15), ALL_FAIL);
+    assert_eq!(opposite(1, 1, 15), ALL_FAIL);
+    // A pixel in four frames: no edge goes half a sample in one frame.
+    assert_eq!(opposite(8, 4, 15), ALL_FAIL);
+    // One jump, at the frame at which the reference frame has left the turn memory.
+    assert_eq!(opposite(8, 1, 30), ALL_FAIL);
+}
+
+#[test]
+fn still_stripes_that_ripple_for_a_frame_stay_stationary() {
+    // Twice a second the two middle samples of every light stripe dip by 20 code values for one
+    // frame, a quarter of the dip an I-frame leaves inside the white stripes of issue 205. A
+    // critical difference without a level for the darker state reads the dip as two more edges,
+    // and the stripes are no regular pattern in that frame.
+    let found = drawn(1_920, 1_080, 60, |frame, x, _| {
+        if !(112..672).contains(&x) {
+            return 128;
+        }
+        match (x - 112) % 20 {
+            4 | 5 if frame % 15 == 0 && frame > 0 => 235,
+            0..=9 => 255,
+            _ => 0,
+        }
+    });
+    assert_eq!(found.verdicts, ALL_PASS);
+}
+
 #[test]
 fn an_oscillating_pattern_under_noise_is_changing() {
     // The same stripes and noise, jumping by 1 pixel to one side and back: a changing pattern

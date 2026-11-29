@@ -8,6 +8,9 @@ informed: [martinfrancois, Future maintainers and coding agents working on this 
 
 # A tile is changing when the edges of its neighbourhood turn
 
+Narrowed by [ADR 0292](0292-turns-and-returns-do-not-count-where-the-stripes-are-shown-unchanged.md): a turn does not
+count in a tile whose edges the sums of grey code values show in place.
+
 Narrowed by [ADR 0274](0274-read-motion-evidence-in-its-observation-frame.md): read completed motion evidence in its observation
 frame and date expiry from that observation, with the existing retention durations.
 
