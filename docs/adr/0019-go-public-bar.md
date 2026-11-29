@@ -10,6 +10,9 @@ informed: [Future maintainers and coding agents working on this repository]
 
 Superseded by [ADR 0256](0256-evidence-backed-reference-acceptance.md), which requires evidence-backed reference resolution and retains the other three gates.
 
+Narrowed by [ADR 0297](0297-the-native-platform-comparison-runs-after-the-repository-is-public-and-before-the-first-release.md),
+which moves the native three-platform comparison after the visibility switch and before the first release.
+
 ## Context and Problem Statement
 
 The owner's brief: "initially private on GitHub, as soon as it works well I'll make it public"

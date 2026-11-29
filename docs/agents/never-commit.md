@@ -1,7 +1,7 @@
 # What must never be committed
 
 Git keeps what it is given. A file that should not be in the repository can't be taken out again
-by a later commit, and the repository will be public one day. Check this page before adding any
+by a later commit, and the repository is public. Check this page before adding any
 file you did not write yourself.
 
 ## The owner's rule
@@ -53,8 +53,7 @@ whether the recording got it.
 - No path that exists on one machine only, and no wording such as "on this host". Docs, comments
   and scripts must work for a maintainer on a different machine. Name the condition, for example
   "on a machine without a C compiler".
-- No private repository's name in anything public, and nothing public that names seizurecheck while it
-  is private.
+- No private repository's name in anything public.
 
 ## If it happened anyway
 

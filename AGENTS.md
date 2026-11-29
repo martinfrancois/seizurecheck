@@ -27,6 +27,10 @@ Before any task, read [Default workflow](docs/agents/default-workflow.md) and fo
 - Until the first release, keep no compatibility with an earlier state of seizurecheck: rename, remove
   or change the format, and write no alias, deprecation or migration.
   [Default workflow](docs/agents/default-workflow.md#before-the-first-release) has the rule.
+- A contributor's pull request for an existing issue waits until the contributor holds that
+  issue: they claim it by commenting `/take`, and the claim bot assigns it. A new feature starts in
+  the Ideas discussions, and only an issue opened after its approval leads to a pull request. A
+  small fix needs no issue. See [CONTRIBUTING.md](CONTRIBUTING.md).
 - When the user corrects a repeatable mistake or states a preference for this repository, write it
   into the page under `docs/agents/` that owns the topic, in the same change. Keep this file short
   and put details in those pages.

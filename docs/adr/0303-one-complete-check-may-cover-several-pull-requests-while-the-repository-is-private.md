@@ -1,5 +1,5 @@
 ---
-status: accepted
+status: superseded by [ADR 0295](0295-the-public-repository-requires-the-three-platform-jobs-before-a-merge.md)
 date: 2026-11-30
 decision-makers: [martinfrancois]
 consulted: [implementing coding agent]
@@ -7,6 +7,10 @@ informed: [Future maintainers and coding agents working on this repository]
 ---
 
 # One complete check may cover several pull requests while the repository is private
+
+Superseded by [ADR 0295](0295-the-public-repository-requires-the-three-platform-jobs-before-a-merge.md): the rule
+ended when the repository became public, and every pull request passes its own complete check
+again.
 
 ## Context and Problem Statement
 
@@ -49,9 +53,9 @@ on. His decision, in point 6 of the issue as he edited it on 2026-11-30: "I allo
 repository is private. It ends when the repository is public: the publication pull request
 removes the rule."
 
-The rule, what a pass of such a check proves and the steps that keep the proof exact are in
-[Default workflow](../agents/default-workflow.md#one-complete-check-for-several-pull-requests),
-and only there. One consequence the steps cannot remove: a fault that one pull request of the
+The rule, what a pass of such a check proves and the steps that keep the proof exact were in
+`docs/agents/default-workflow.md`, and only there, until the publication pull request removed
+them. One consequence the steps cannot remove: a fault that one pull request of the
 group adds and a later one hides stays unseen.
 
 This narrows ADR 0240 for the private phase: the complete `ci/run` may pass on a combined

@@ -34,6 +34,9 @@ concurrency:
 
 jobs:
   check:
+    # The ruleset on main requires the three job names `Check on <os>`; renaming one leaves a
+    # required check that never reports. See
+    # docs/adr/0295-the-public-repository-requires-the-three-platform-jobs-before-a-merge.md
     name: Check on ${{ matrix.os }}
     strategy:
       fail-fast: false
@@ -43,12 +46,12 @@ jobs:
           # An ARM64 machine, so this job is also the evidence for ARM64.
           - macos-15
           - windows-2025
-        # While the repository is private every hosted minute counts against
-        # a small monthly allowance, macOS and Windows at a multiple of the
-        # Linux rate, so those two run only when someone starts the workflow
-        # by hand. The condition reads the
-        # repository's visibility: once it is public, all three run on every
-        # event with no change to this file. See
+        # The condition reads the repository's visibility. On the public
+        # repository it excludes nothing, so all three run on every event. On
+        # a private one every hosted minute counts against a small monthly
+        # allowance, macOS and Windows at a multiple of the Linux rate, so
+        # those two would run only when someone starts the workflow by hand.
+        # See
         # docs/adr/0004-macos-and-windows-jobs-run-on-demand-while-the-repository-is-private.md
         exclude: ${{ fromJSON(github.event_name != 'workflow_dispatch' && github.event.repository.visibility != 'public' && '[{"os":"macos-15"},{"os":"windows-2025"}]' || '[]') }}
     runs-on: ${{ matrix.os }}

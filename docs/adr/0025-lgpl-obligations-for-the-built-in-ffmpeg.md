@@ -58,8 +58,8 @@ a switch to separate library files at several days of work on all five release t
 The owner chose the packaging himself on 2026-12-07
 ([issue 401: how the release programs carry FFmpeg](https://github.com/martinfrancois/seizurecheck/issues/401)).
 On 2026-12-03, asked to confirm the choice, he asked whether it was tied to the repository being
-private. It is not. The part that depends on the private phase is the separate public repository
-that builds FFmpeg ([ADR 0030](0030-ffmpeg-helper-repo-and-platform-verification.md)). Asked again
+private. It is not. The private phase only explains why a separate public repository builds
+FFmpeg ([ADR 0030](0030-ffmpeg-helper-repo-and-platform-verification.md)). Asked again
 whether the downloads should carry FFmpeg inside the program or as separate library files next to
 it, he chose "Inside the program". The licence duties that remain are tracked in
 [issue 399: the licence notices in the release archives](https://github.com/martinfrancois/seizurecheck/issues/399)

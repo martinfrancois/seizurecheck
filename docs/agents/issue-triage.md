@@ -20,7 +20,10 @@ audit by itself yet, so the people and agents who work on issues run it.
 | Area | a label where one fits | `flash`, `pattern`, `decoder`, `testing`, `release` |
 | Marks | a label where it holds | `documented limit`, `release blocker`, `needs triage`, `question` |
 
-The description of each label says what it means: `gh label list`. A `release blocker` always has
+An issue that came in through an issue form carries `needs triage` instead of a status, a
+priority and a size until it is triaged, as
+[New issues from the issue forms](#new-issues-from-the-issue-forms) says. The description of each
+label says what it means: `gh label list`. A `release blocker` always has
 `priority high`.
 
 The audit checks the rules that leave no choice. Which priority, which size, which of the
@@ -71,11 +74,22 @@ the moment it happens, not at the end.
 5. Before you call your work done, run `ci/issue.sh audit` and fix what it lists, until it
    reports nothing.
 
-An account that may not assign people or set a status cannot do these steps itself. For such an
-account `ci/issue.sh start <number> "<note>"` writes a comment on the issue instead, which says
-that you are working on it. Put into the note what a reader should know, for example that a coding
-agent does the work. `ci/issue.sh stop` writes a comment that you stopped. Add what you learned
-in a comment of your own. The owner sets the status and the assignee from those comments.
+An account that may not assign people or set a status cannot do these steps itself. Such an
+account claims the issue with `/take`, as
+[CONTRIBUTING.md](../../CONTRIBUTING.md#solve-an-issue) says: the claim bot assigns it when the
+issue has `help wanted` or `good first issue` and nobody holds it, and otherwise replies with the
+reason. `ci/issue.sh start <number> "<note>"` writes that `/take` comment for such an account,
+with the note on the next line. Put into the note what a reader should know, for example that a
+coding agent does the work. `ci/issue.sh stop` writes a comment that you stopped. Add what you
+learned in a comment of your own.
+
+The claim bots change only the assignee. The owner, or a maintainer, does the rest: after the
+bot assigns a contributor, set In progress and remove `help wanted` and `good first issue`; after
+the reminder bot unassigns a contributor, or a contributor says they stopped, unassign them where
+the bot did not. Then, when nobody else is assigned, set Todo, or Backlog when the issue is
+blocked, and add `help wanted` again unless the issue is blocked or waits for an open issue.
+`ci/issue.sh audit` lists a claimed issue that still has `help wanted`, and a released one that is
+still In progress, or that is ready and unassigned without `help wanted`.
 
 ## Priority
 
@@ -127,6 +141,28 @@ An issue that cannot start because of something outside the issues of this repos
   decision. Judge it when you set the labels, not later.
 - An issue that is blocked, taken or waiting for another issue has neither label.
 
+## New issues from the issue forms
+
+Both issue forms add `needs triage` besides `bug` or `enhancement`, so every issue that comes in
+through them starts with it. Such an issue has no status, no priority and no size yet, and it has
+neither `help wanted` nor `good first issue`, so nobody can claim it with `/take` and nobody
+starts it. The audit lists it until it is triaged:
+
+1. Read the issue. If another issue covers it, close it as a duplicate with a link to that issue.
+   If it asks for something seizurecheck will not do, close it as not planned and say why. Remove
+   `needs triage` from the closed issue too.
+2. Otherwise set one priority, one size, the labels that fit, and `blocked` with its reason or a
+   "blocked by" link where it waits, as for any other issue. Make the title or the body clearer
+   where a reader would have to guess.
+3. Set the status: `ci/issue.sh status <number> backlog`, or `todo` when it is next in line.
+4. Remove the label last, in the same edit that offers the issue when it is ready:
+   `gh issue edit <number> --remove-label "needs triage" --add-label "help wanted"`, with
+   `good first issue` too where it applies, or only `--remove-label "needs triage"` when it is
+   blocked or waits for an issue. The claim bot looks only at `help wanted` and
+   `good first issue`, so an issue offered before this step could be claimed half triaged. An
+   issue loses `needs triage` only here, and it never gets it back.
+5. Run `ci/issue.sh audit`.
+
 ## Creating an issue
 
 1. Search the open and closed issues for the same problem first. If one covers it, add what you
@@ -140,9 +176,6 @@ An issue that cannot start because of something outside the issues of this repos
    in line.
 5. Link the issues it waits for with "blocked by".
 6. Run `ci/issue.sh audit`.
-
-`needs triage` marks an issue whose labels and status nobody has set yet, such as one that came
-in from outside. The audit lists it until somebody sets them and removes the label.
 
 A problem you find that does not belong to your task gets its own issue this way, in the
 repository it lives in. So does every step that is left for the owner: assign it to the owner and

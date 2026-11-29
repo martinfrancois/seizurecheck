@@ -8,6 +8,9 @@ informed: [Future maintainers and coding agents working on this repository]
 
 # macOS and Windows jobs run on demand while the repository is private
 
+Narrowed by [ADR 0295](0295-the-public-repository-requires-the-three-platform-jobs-before-a-merge.md):
+on the public repository a ruleset requires the three jobs before a merge.
+
 ## Context and Problem Statement
 
 seizurecheck must give identical verdicts on Linux, macOS and Windows, and one condition for

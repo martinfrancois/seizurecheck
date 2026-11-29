@@ -39,9 +39,10 @@ Repository setup, written with the first commit:
 - [ADR 0003](adr/0003-run-ci-checks-in-a-pinned-container-image.md): CI checks run in a pinned
   container image
 - [ADR 0004](adr/0004-macos-and-windows-jobs-run-on-demand-while-the-repository-is-private.md):
-  macOS and Windows jobs run on demand while the repository is private
+  macOS and Windows jobs run on demand while the repository is private, narrowed by ADR 0295
 - [ADR 0005](adr/0005-dependency-updates-wait-seven-days-and-arrive-in-weekly-bundles.md):
-  dependency updates wait seven days and arrive in weekly bundles, narrowed by ADR 0321
+  dependency updates wait seven days and arrive in weekly bundles, superseded by ADR 0296,
+  narrowed by ADR 0321
 - [ADR 0006](adr/0006-start-the-workspace-with-a-core-library-and-a-command-line-crate.md): the
   Cargo workspace starts with a core library and a command-line crate
 
@@ -351,7 +352,7 @@ Platform, language and decoding:
 - [ADR 0344](adr/0344-the-linux-archives-carry-a-copy-of-musls-notice-from-the-repository.md): the
   Linux archives carry musl's notice from a copy in the repository, checked when Rust moves
 - [ADR 0030](adr/0030-ffmpeg-helper-repo-and-platform-verification.md): a public FFmpeg helper repository while
-  private
+  private, narrowed by ADR 0297
 - [ADR 0321](adr/0321-a-release-of-the-own-ffmpeg-build-skips-the-wait-when-the-pinning-pull-request-tests-it.md):
   a release of the own FFmpeg build may be pinned without the seven-day wait when the pinning pull
   request tests it, and every patch of the build has an issue that tracks its upstream state,
@@ -577,8 +578,9 @@ Platform, language and decoding:
 
 Evidence and publication:
 
-- [ADR 0019](adr/0019-go-public-bar.md): the bar for making the repository public, superseded by ADR 0256
-- [ADR 0256](adr/0256-evidence-backed-reference-acceptance.md): evidence-backed reference acceptance within four release gates, narrowed by ADR 0266, ADR 0268, ADR 0286, ADR 0287, ADR 0345 and ADR 0347
+- [ADR 0019](adr/0019-go-public-bar.md): the bar for making the repository public, superseded by ADR 0256, narrowed by ADR 0297
+- [ADR 0256](adr/0256-evidence-backed-reference-acceptance.md): evidence-backed reference acceptance within four release gates, narrowed by ADR 0266, ADR 0268, ADR 0286, ADR 0287, ADR 0297, ADR 0345 and ADR 0347
+- [ADR 0297](adr/0297-the-native-platform-comparison-runs-after-the-repository-is-public-and-before-the-first-release.md): the native platform comparison runs after the repository is public and before the first release
 - [ADR 0345](adr/0345-the-platform-comparison-covers-the-files-every-runner-can-fetch.md):
   the platform comparison covers the files every runner can fetch, and the privately held
   recordings count on Linux x86-64 only
@@ -641,13 +643,21 @@ Releases, with the steps in [Releasing](releasing.md):
 How the work is run:
 
 - [ADR 0038](adr/0038-agent-choices-under-the-owners-autonomy-rule.md): what agents may decide alone
-- [ADR 0039](adr/0039-review-loop-then-agent-merges.md): review loop, then the agent merges
+- [ADR 0039](adr/0039-review-loop-then-agent-merges.md): review loop, then the agent merges,
+  narrowed by ADR 0295
+- [ADR 0295](adr/0295-the-public-repository-requires-the-three-platform-jobs-before-a-merge.md):
+  the public repository requires the three platform jobs before a merge
+- [ADR 0296](adr/0296-renovate-opens-one-pull-request-per-update-on-the-public-repository.md):
+  Renovate opens one pull request per update on the public repository, narrowed by ADR 0321
 - [ADR 0303](adr/0303-one-complete-check-may-cover-several-pull-requests-while-the-repository-is-private.md):
-  one complete check may cover several approved pull requests until the repository is public
+  one complete check may cover several approved pull requests until the repository is public,
+  superseded by ADR 0295
 - [ADR 0318](adr/0318-no-compatibility-with-an-earlier-seizurecheck-before-the-first-release.md):
   no compatibility with an earlier seizurecheck before the first release
 - [ADR 0329](adr/0329-the-version-numbers-restart-at-the-first-release.md): `schema_version`, the
   analysis versions and the release results format restart at 1.0, 1 and 1 at the first release
+- [ADR 0327](adr/0327-contributors-claim-an-issue-with-take-through-the-shared-claim-workflows.md):
+  contributors claim an issue with `/take` through the owner's shared claim workflows
 - [ADR 0037](adr/0037-build-order.md): the build order
 
 ## Reference set
@@ -746,7 +756,7 @@ and records, testing, Rust style, dependencies, writing, local CI, issues, and w
 committed.
 
 - [ADR 0240](adr/0240-run-full-ci-after-archiving-the-specification.md): run full CI after
-  archiving the specification, narrowed by ADR 0303
+  archiving the specification, narrowed by ADR 0303 while the repository was private
 - [ADR 0241](adr/0241-focused-container-checks-use-the-ci-warning-flags.md): focused container
   checks use CI's warning flags by default so they can reuse build artifacts
 

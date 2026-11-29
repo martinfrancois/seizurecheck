@@ -9,9 +9,10 @@ informed: [martinfrancois, Future maintainers]
 # Run full CI after archiving the specification
 
 Narrowed by
-[ADR 0303](0303-one-complete-check-may-cover-several-pull-requests-while-the-repository-is-private.md):
-while the repository is private, the complete `ci/run` may pass on a combined branch of several
-approved pull requests, not on the final commit of each.
+[ADR 0303](0303-one-complete-check-may-cover-several-pull-requests-while-the-repository-is-private.md)
+while the repository was private: the complete `ci/run` could pass on a combined branch of several
+approved pull requests, not on the final commit of each. That ended when the repository became
+public.
 
 ## Context and Problem Statement
 

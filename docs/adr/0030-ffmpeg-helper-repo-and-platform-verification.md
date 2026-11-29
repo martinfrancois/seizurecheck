@@ -8,6 +8,9 @@ informed: [Future maintainers and coding agents working on this repository]
 
 # A public helper repository builds FFmpeg for three platforms while seizurecheck is private
 
+Narrowed by [ADR 0297](0297-the-native-platform-comparison-runs-after-the-repository-is-public-and-before-the-first-release.md),
+under which the three green platforms hold the first release, not the visibility switch.
+
 ## Context and Problem Statement
 
 Private repositories on the owner's account have no GitHub Actions minutes, and the development

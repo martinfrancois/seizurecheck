@@ -2,6 +2,8 @@
 
 Rules for everything seizurecheck pins: crates, the Rust toolchain, the tools in `mise.toml`, GitHub
 actions, and the container image. The reasons are in
+[ADR 0296](../adr/0296-renovate-opens-one-pull-request-per-update-on-the-public-repository.md),
+which keeps the pins, the seven-day wait and the security exemption of
 [ADR 0005](../adr/0005-dependency-updates-wait-seven-days-and-arrive-in-weekly-bundles.md).
 
 ## Every version is set in one place
@@ -106,19 +108,20 @@ When you update something by hand, check the release date yourself.
 
 ## Renovate pull requests
 
-While the repository is private, Renovate opens its pull requests on Fridays in two bundles:
+Renovate opens one pull request per update, once the release is seven days old
+([ADR 0296](../adr/0296-renovate-opens-one-pull-request-per-update-on-the-public-repository.md)):
 
-- **Routine dependency updates** holds minor, patch and digest updates. Renovate merges it on its
-  own once the hosted Linux job ran and passed.
-- **Reviewed dependency updates** holds major updates and the ones a check can't judge: the Rust
-  toolchain, OpenSpec, rustup, cargo-about and the FFmpeg libraries. Each comes with a note in the
-  pull request that says what to do by hand. Do that, then run `ci/run`.
+- A minor, patch or digest update merges on its own: Renovate merges it once the three CI jobs
+  ran and passed.
+- A major update, and an update a check can't judge, waits for a person: the Rust toolchain,
+  OpenSpec, rustup, cargo-about and the FFmpeg libraries. Each comes with a note in the pull
+  request that says what to do by hand. Do that, then run `ci/run`.
 
-Security fixes arrive in their own pull requests on any day.
+Security fixes arrive in their own pull requests at once, without the wait.
 
-When the account's hosted minutes are used up, the Linux job fails without running, and Renovate
-merges nothing on its own. That is intended. Run `ci/run` on the branch and merge it when it
-passes. See [Local CI and platforms](local-ci.md).
+Renovate merges nothing whose checks did not run. When a job is missing from a pull request,
+start the workflow on its branch, `gh workflow run ci.yml --ref <branch>`. See
+[Local CI and platforms](local-ci.md).
 
 ## The fuzz target
 
@@ -161,8 +164,9 @@ The reasons are in
 
 ### Moving to another FFmpeg build
 
-Renovate proposes a new release of the build once it is seven days old, in the bundle a person
-reviews. The pull request changes only the tag, and the download fails until the digests follow:
+Renovate proposes a new release of the build once it is seven days old, in a pull request a
+person reviews. The pull request changes only the tag, and the download fails until the digests
+follow:
 
 1. Open `checksums.txt` of the release and copy the `SHA3-256` value of each archive that
    `ffmpeg-pin.toml` lists into that file.
@@ -172,8 +176,8 @@ reviews. The pull request changes only the tag, and the download fails until the
    means the new FFmpeg decodes that fixture to other sample values. Find out why before you
    replace the digest in `crates/seizurecheck-decode/tests/fixtures/digests.txt`: a lossless fixture
    must never change, and a change in a lossy one can move a verdict.
-4. Start the workflow by hand, `gh workflow run ci.yml --ref <branch>`, so that macOS and Windows
-   build and test with their archives. Say in the pull request what ran.
+4. Read the macOS and Windows jobs of the pull request, which build and test with their
+   archives. Say in the pull request what ran.
 
 The crates `ffmpeg-next` and `ffmpeg-sys-next` must fit the FFmpeg version of the build. The
 release notes of the build say which crate version it was tested with.
@@ -241,8 +245,7 @@ as the patch, and link in it what FFmpeg's tracker, mailing list and pull reques
 case. Sending a patch to FFmpeg is the owner's step.
 
 When an FFmpeg release carries the fix, the helper repository drops the patch, seizurecheck pins the
-build of that release, and the pull request that pins it closes the issue. While seizurecheck is private, the helper
-repository must not name it, so the issue lives here.
+build of that release, and the pull request that pins it closes the issue.
 
 ## When the toolchain reaches Rust 1.100
 
@@ -263,7 +266,7 @@ apply the setting, so it is not in the repository yet. In the pull request that 
    days. `CARGO_RESOLVER_INCOMPATIBLE_PUBLISH_AGE=allow` lifts the limit for one command.
 4. Turn on `lockFileMaintenance` in `renovate.json`, so the crates that only `Cargo.lock` names
    get updates too. Until then they move only with a direct update or a security fix.
-5. Supersede ADR 0005 with a record of what was found, and delete this section.
+5. Narrow ADR 0296 with a record of what was found, and delete this section.
 
 ## After an OpenSpec update
 

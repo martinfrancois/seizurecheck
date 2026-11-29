@@ -20,6 +20,9 @@ which keeps the file identity and linking evidence of privately held recordings 
 Narrowed by [ADR 0287](0287-the-eight-broadcast-trace-videos-keep-their-measured-failures.md),
 which records a decision for the eight broadcast dispositions, so that every Trace disagreement has a decision record.
 
+Narrowed by [ADR 0297](0297-the-native-platform-comparison-runs-after-the-repository-is-public-and-before-the-first-release.md),
+under which the owner switches visibility after gates 1 to 3 and the emulated platform evidence, and gate 4 holds the first release.
+
 Narrowed by [ADR 0345](0345-the-platform-comparison-covers-the-files-every-runner-can-fetch.md),
 which says that the whole reference set of gate 4 is the part every runner can fetch, so the privately held recordings count on Linux x86-64 only.
 

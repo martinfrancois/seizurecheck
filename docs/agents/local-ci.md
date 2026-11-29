@@ -16,10 +16,6 @@ ci/run cargo test -p seizurecheck-cli       # one command with the pinned tools
 ci/run openspec status --change <name>  # OpenSpec without a local install
 ```
 
-While the repository is private, one `ci/run` may check several approved pull requests on a
-combined branch. [Default workflow](default-workflow.md#one-complete-check-for-several-pull-requests)
-has the steps and says what such a pass proves.
-
 Focused container commands default to `RUSTFLAGS="-D warnings"`, so Cargo can reuse a CI build
 with the same inputs. To give a focused command other flags, use
 `ci/run env RUSTFLAGS='<flags>' cargo ...`. The full check sets its own warning flags, and
@@ -124,30 +120,34 @@ seizurecheck must give identical verdicts on Linux, macOS and Windows, on x86-64
 workflow has a job for each platform from the first day. `ubuntu-24.04` and `windows-2025` are
 x86-64, and `macos-15` is ARM64.
 
-While the repository is private, hosted minutes are scarce. GitHub gives an account a monthly
-allowance of minutes for its private repositories, and the owner's account often uses it up:
+The repository is public, so GitHub runs these jobs at no cost:
 
-- GitHub schedules the Linux job on every pull request and every push to `main`.
-- The macOS and Windows jobs start only by hand, when minutes are available:
-  `gh workflow run ci.yml --ref <branch>`. They run `ci/check.sh platform`, which fetches the
-  FFmpeg libraries of the platform and runs Clippy and the tests. The other checks read text that
-  is the same everywhere and run in the Linux job only.
+- All three jobs run on every pull request and every push to `main`. The Linux job runs
+  `ci/run`. The macOS and Windows jobs run `ci/check.sh platform`, which fetches the FFmpeg
+  libraries of the platform and runs Clippy and the tests. The other checks read text that is the
+  same everywhere and run in the Linux job only.
+- `gh workflow run ci.yml --ref <branch>` starts all three by hand. A pull request that a
+  workflow opened, such as the release pull request, gets its checks only this way.
+- A ruleset on `main` requires the three jobs, `Check on ubuntu-24.04`, `Check on macos-15` and
+  `Check on windows-2025`, on a branch that is up to date with `main`. GitHub merges a pull
+  request only once all three passed, so arming its auto-merge is fine. Renaming a job or a matrix
+  entry in `ci.yml` needs the same change in the ruleset, or every pull request waits for a check
+  that never reports.
+  [ADR 0295](../adr/0295-the-public-repository-requires-the-three-platform-jobs-before-a-merge.md)
+  has the whole ruleset.
 - The macOS job prints one linker warning: the file of the QTKit framework is ignored because it
   has no ARM64 part. `ffmpeg-sys-next` names that framework for every static macOS build, and
   nothing in seizurecheck uses it. The warning is expected until the crate stops naming it, which
-  [its issue about QTKit](https://github.com/zmwangx/rust-ffmpeg-sys/issues/114) tracks. Any other
-  warning in a job log is a finding.
-- Never arm GitHub's auto-merge on a pull request here. Merge after the checks ran and passed.
+  [its issue about QTKit](https://github.com/zmwangx/rust-ffmpeg-sys/issues/114) tracks. Read the
+  logs of all three jobs before merging: any other warning is a finding.
 
-Once the repository is public, all three jobs run on every pull request and every push to `main`
-without any edit: the workflow reads the repository's visibility. The workflow can only make them
-run. To make them mandatory, the owner sets a ruleset for `main` in the repository settings that
-requires the three jobs, at the time the repository becomes public. The reasons are in
-[ADR 0004](../adr/0004-macos-and-windows-jobs-run-on-demand-while-the-repository-is-private.md).
+The matrix still reads the repository's visibility. On a private repository the macOS and
+Windows jobs would run only when started by hand, as they did before publication
+([ADR 0004](../adr/0004-macos-and-windows-jobs-run-on-demand-while-the-repository-is-private.md)).
 
-Until then, treat anything that can differ by platform with extra care: file paths, line endings,
-floating-point functions, iteration order. [Rust style and determinism](rust-style.md) has the
-rules.
+A local run covers Linux x86-64 only, so treat anything that can differ by platform with extra
+care: file paths, line endings, floating-point functions, iteration order.
+[Rust style and determinism](rust-style.md) has the rules.
 
 ### Real footage on every platform
 
@@ -170,30 +170,18 @@ of broadcasts are never on a runner, and the broadcast test prints a notice for 
 
 Neither input has run on a hosted runner yet. From a local run, `all` adds about 2 h 20 min to the
 Linux and Windows jobs and 1 h 30 min to the macOS job, and `harmless` about 36 and 24 minutes;
-the record has the arithmetic. With macOS minutes counted ten times, `all` costs roughly 1,700
-billed minutes while the repository is private, so use `harmless` to try the workflow and `all`
-once on the candidate.
-
-### Hosted audit
-
-At the end of a batch of merged pull requests, inspect their hosted runs and the jobs on
-`main` with `gh run view <run-id>`. Use the steps and logs to identify the result.
-
-- Fix code or workflow failures through the normal review and local checks. Verify the
-  affected hosted job when a runner is available.
-- Record billing or queue failures that stopped a job before its checks ran as provider
-  failures. Record jobs still in the queue as pending.
-- State which platform checks ran and their results in the pull request or batch record.
-  The local container run covers Linux. Record macOS and Windows separately, including
-  when their checks have yet to run.
+the record has the arithmetic. Use `harmless` to try the workflow and `all` once on the
+candidate. That `all` run is the identical-platforms gate: it runs on the public repository and
+must be green before the first release
+([ADR 0297](../adr/0297-the-native-platform-comparison-runs-after-the-repository-is-public-and-before-the-first-release.md)).
 
 ## The release workflow
 
 `.github/workflows/release.yml` builds the release archives on all five platforms. It runs when a
-release is cut and as a dry run by hand, never on a pull request, so it costs no minutes
-otherwise. Its Linux jobs call `ci/run` like the CI job. [Releasing](../releasing.md) has the
-steps, and [issue 43](https://github.com/martinfrancois/seizurecheck/issues/43) lists what its first
-hosted run must confirm.
+release is cut and as a dry run by hand, never on a pull request. Its Linux jobs call `ci/run`
+like the CI job. [Releasing](../releasing.md) has the steps, and
+[issue 43](https://github.com/martinfrancois/seizurecheck/issues/43) lists what its first hosted run
+must confirm.
 
 ## The decoder on macOS and Windows
 
@@ -208,11 +196,12 @@ platforms. What is verified for it:
   as stored numbers, the choice of the video stream when FFmpeg ranks cover art above it, the
   reading of H.264 frame numbers in `crates/seizurecheck-decode/src/h264.rs`, packets without data,
   the directory handling of `cargo xtask fetch-ffmpeg` with its tests, and 28 fixtures with
-  their digests. An Actions budget on the account stops every hosted job before its first
-  step, so the run could not be repeated.
+  their digests. While the repository was private, an Actions budget on the account stopped
+  every hosted job before its first step, so the run could not be repeated.
 - The workflow, `.cargo/config.toml`, the pin file and the manifests are the ones of that run.
 - macOS x86-64 and Linux ARM64 have a pinned archive and no job.
 
-[Issue 23](https://github.com/martinfrancois/seizurecheck/issues/23) tracks the run that is missing:
-`gh workflow run ci.yml --ref main -R martinfrancois/seizurecheck`, as soon as hosted jobs start
-again or the repository is public. Whoever runs it replaces this list with the result.
+[Issue 23](https://github.com/martinfrancois/seizurecheck/issues/23) tracks the run that is missing.
+The first push to `main` on the public repository runs it, and
+`gh workflow run ci.yml --ref main -R martinfrancois/seizurecheck` starts it by hand. Whoever reads
+its result replaces this list with it.

@@ -1,0 +1,77 @@
+name: Bug report
+description: Report a wrong verdict, a crash, a file seizurecheck can't read, or a mistake in the docs.
+title: "bug: "
+labels: ["bug", "needs triage"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Don't include tokens, private links or local paths of your machine. Don't embed a flashing video or GIF where it plays without a click.
+
+        For a suspected vulnerability, don't open a public issue. Use [private vulnerability reporting](https://github.com/martinfrancois/seizurecheck/security/advisories/new).
+  - type: dropdown
+    id: kind
+    attributes:
+      label: What went wrong?
+      options:
+        - A verdict differs from what the standard's text says
+        - seizurecheck crashed or hung
+        - seizurecheck refused or misread a file
+        - The report or a message is wrong or unclear
+        - The docs are wrong
+        - Build, CI or release
+    validations:
+      required: true
+  - type: textarea
+    id: summary
+    attributes:
+      label: Describe the problem
+    validations:
+      required: true
+  - type: input
+    id: standard
+    attributes:
+      label: Standard and clause
+      description: For a wrong verdict, the rule set and the clause whose text seizurecheck doesn't follow.
+      placeholder: "The rule set, and the clause as the standard numbers it"
+  - type: textarea
+    id: reproduce
+    attributes:
+      label: Command and file
+      description: The exact command. Attach the file only if its licence lets you share it; otherwise describe it and link the public finding or source about it.
+      placeholder: |
+        seizurecheck --json report.json video.mp4
+      render: text
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected result
+    validations:
+      required: true
+  - type: textarea
+    id: actual
+    attributes:
+      label: Actual result
+      description: Paste the summary seizurecheck printed, or attach the JSON report.
+      render: text
+    validations:
+      required: true
+  - type: textarea
+    id: environment
+    attributes:
+      label: Environment
+      placeholder: |
+        - seizurecheck version or commit:
+        - Operating system and architecture:
+        - Release archive or built from source:
+  - type: checkboxes
+    id: ai-assistance
+    attributes:
+      label: AI assistance (if used)
+      options:
+        - label: An AI tool helped prepare this report
+          required: false
+        - label: I understand and reviewed this report
+          required: false

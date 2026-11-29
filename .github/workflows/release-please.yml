@@ -25,9 +25,9 @@ concurrency:
 jobs:
   release-please:
     name: Update the release pull request
-    # While the repository is private there are no public releases (docs/adr/0019-go-public-bar.md)
-    # and every hosted minute counts, so pushes start nothing until the repository is public.
-    # A manual run works at any time.
+    # On the public repository every push to main runs this job. On a private one there are no
+    # public releases (docs/adr/0019-go-public-bar.md) and every hosted minute counts, so pushes
+    # would start nothing there. A manual run works at any time.
     if: github.event.repository.visibility == 'public' || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-24.04
     timeout-minutes: 10

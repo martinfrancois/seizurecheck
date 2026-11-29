@@ -1,14 +1,15 @@
 {
   "$schema": "https://docs.renovatebot.com/renovate-schema.json",
   "description": [
-    "The intent the rules below answer to: every version pinned in this repository is tracked, a new release waits seven days before it is proposed, a security fix is proposed at once, a minor or patch update merges on its own once checks have run and passed, and a major update is always a maintainer's decision. docs/adr/0005-dependency-updates-wait-seven-days-and-arrive-in-weekly-bundles.md gives the reasons, and docs/agents/dependencies.md says how to handle the pull requests.",
-    "Absent is not passing. When the account's hosted minutes for private repositories are used up, the CI job fails without running a step or never reports, and Renovate must not merge then. automergeType pr, platformAutomerge false and ignoreTests false make it wait for checks that ran and passed, and statusCheckWhen stops Renovate's own age check from being the one green status that lets a merge through. When hosted CI did not run, a maintainer or agent runs ci/run on the branch and merges.",
-    "This repository is private. Updates arrive on Fridays in two bundles to keep the number of pull requests low. The pull request that prepares publication switches to the public pattern: no schedule, no bundles, stale branches rebased."
+    "The intent the rules below answer to: every version pinned in this repository is tracked, a new release waits seven days before it is proposed, a security fix is proposed at once, a minor or patch update merges on its own once checks have run and passed, and a major update is always a maintainer's decision. docs/adr/0296-renovate-opens-one-pull-request-per-update-on-the-public-repository.md gives the reasons, and docs/agents/dependencies.md says how to handle the pull requests.",
+    "Absent is not passing. Renovate merges an update itself, and only once the CI jobs ran and passed: automergeType pr, platformAutomerge false and ignoreTests false make it wait for checks that ran, and statusCheckWhen stops Renovate's own age check from being the one green status that lets a merge through. This holds with or without the ruleset on main.",
+    "This repository is public: no schedule and no bundles, one pull request per update, stale branches rebased, and a pull request of its own for each major version of a dependency, not only for the newest."
   ],
   "extends": [
     "config:recommended",
     "helpers:pinGitHubActionDigests",
-    "customManagers:dockerfileVersions"
+    "customManagers:dockerfileVersions",
+    ":rebaseStalePrs"
   ],
   "customManagers": [
     {
@@ -24,15 +25,11 @@
       "versioningTemplate": "regex:^v(?<major>\\d+)\\.(?<minor>\\d+)\\.(?<patch>\\d+)-(?<build>\\d+)$"
     }
   ],
-  "rebaseWhen": "conflicted",
   "reviewers": [
     "martinfrancois"
   ],
   "labels": [
     "dependencies"
-  ],
-  "schedule": [
-    "* * * * 5"
   ],
   "rangeStrategy": "pin",
   "pinDigests": true,
@@ -42,15 +39,15 @@
   "statusCheckWhen": {
     "minimumReleaseAge": "never"
   },
+  "dependencyDashboardApproval": false,
   "automergeType": "pr",
   "platformAutomerge": false,
   "ignoreTests": false,
   "prConcurrentLimit": 0,
   "branchConcurrentLimit": 0,
   "separateMajorMinor": true,
-  "separateMultipleMajor": false,
+  "separateMultipleMajor": true,
   "separateMinorPatch": false,
-  "updateNotScheduled": false,
   "vulnerabilityAlerts": {
     "enabled": true,
     "labels": [
@@ -127,7 +124,7 @@
       "semanticCommitType": "chore",
       "semanticCommitScope": "deps",
       "prBodyNotes": [
-        "Follow the section \"Moving to another FFmpeg build\" in docs/agents/dependencies.md in the same pull request: replace every digest, run `ci/run`, and start the workflow by hand so that macOS and Windows build and test with their archives."
+        "Follow the section \"Moving to another FFmpeg build\" in docs/agents/dependencies.md in the same pull request: replace every digest, run `ci/run`, and read the macOS and Windows jobs, which build and test with their archives."
       ]
     },
     {
@@ -149,38 +146,6 @@
       "addLabels": [
         "major update"
       ]
-    },
-    {
-      "description": "Private repository: one weekly pull request for the updates that may merge on their own.",
-      "matchUpdateTypes": [
-        "minor",
-        "patch",
-        "pin",
-        "pinDigest",
-        "digest"
-      ],
-      "matchJsonata": [
-        "automerge = true"
-      ],
-      "groupName": "Routine dependency updates",
-      "groupSlug": "routine-dependencies"
-    },
-    {
-      "description": "Private repository: one weekly pull request for the updates a person must look at. Automerge stays off for the whole bundle.",
-      "matchUpdateTypes": [
-        "major",
-        "minor",
-        "patch",
-        "pin",
-        "pinDigest",
-        "digest"
-      ],
-      "matchJsonata": [
-        "$not(automerge = true)"
-      ],
-      "groupName": "Reviewed dependency updates",
-      "groupSlug": "reviewed-dependencies",
-      "automerge": false
     }
   ]
 }

@@ -8,6 +8,9 @@ informed: [Future maintainers and coding agents working on this repository]
 
 # Pull requests go through a review loop and the agent merges them once approved
 
+Narrowed by [ADR 0295](0295-the-public-repository-requires-the-three-platform-jobs-before-a-merge.md):
+on the public repository the merge also waits for the three required platform checks.
+
 ## Context and Problem Statement
 
 Agents write most of seizurecheck's code while the owner is away

@@ -7,8 +7,8 @@ records have the reasons.
 [ADR 0019](adr/0019-go-public-bar.md) set a bar of four parts.
 [ADR 0256](adr/0256-evidence-backed-reference-acceptance.md) replaced it with four gates that
 must hold on the release candidate, and later records narrowed single gates. ADR 0019 asked
-for its four parts before the repository becomes public, and ADR 0256 still puts that switch
-after the four gates. The first table takes each part of ADR 0019 to the gate in force and
+for its four parts before the repository becomes public. Under [ADR 0297](adr/0297-the-native-platform-comparison-runs-after-the-repository-is-public-and-before-the-first-release.md)
+the switch comes after gates 1 to 3, and gate 4 holds the first release. The first table takes each part of ADR 0019 to the gate in force and
 gives it one or more of three states:
 
 - **Evidence.** A result at the commit named under
@@ -40,7 +40,7 @@ gives it one or more of three states:
 | 1. Reference expectations | The expected result on every Trace video, for the rule sets its list covers | Gate 1 of ADR 0256: each expectation agrees, or its disagreement has an accepted decision record for that case. [ADR 0266](adr/0266-resolve-six-trace-timing-disagreements-from-source-evidence.md), [ADR 0268](adr/0268-resolve-two-trace-kind-disagreements-with-endpoint-controls.md) and [ADR 0287](adr/0287-the-eight-broadcast-trace-videos-keep-their-measured-failures.md) narrow it | **Evidence**, rows T1 to T5. Every disagreement has an accepted record, see [gate 1](#gate-1-the-trace-disagreements). Run again on the candidate |
 | 2. Own numeric thresholds | Generated tests just above and just below each threshold, for regular patterns, HDR, the NHK/JBA guideline and frame rates other than 30 | Gate 2 of ADR 0256, as ADR 0019 had it | **Evidence**, rows T5 and G1 to G3, for the limits of the [threshold matrix](reference-set/README.md#synthetic-threshold-tests). Some limits still change with the [required work](#required-work-accepted-limits-and-later-work). Run again on the candidate |
 | 3. Documented broadcasts | The expected verdict on a small set of real broadcasts with a documented outcome, whose files stay outside the repository | Gate 3 of ADR 0256, with the identity of each recording kept beside it ([ADR 0286](adr/0286-privately-held-recordings-are-pinned-beside-the-files.md)). [ADR 0347](adr/0347-the-recordings-the-owner-holds-complete-the-broadcast-gate-for-the-first-release.md), which the owner decided on 2026-12-07, narrows it: the recordings he holds complete the gate when the broadcast test passes and prints "checked" for each of them and for at least two, with their limits stated beside the result | **Evidence**, rows B1 to B3, see [gate 3](#gate-3-the-broadcast-evidence). Run again on the candidate, on the owner's machine |
-| 4. Identical platforms | Linux, macOS and Windows green, with identical verdicts on the whole reference set | Gate 4 of ADR 0256, with the candidate revision, the analysis versions and matching result digests kept with the runs. [ADR 0345](adr/0345-the-platform-comparison-covers-the-files-every-runner-can-fetch.md), which the owner decided on 2026-12-07, narrows it: the comparison covers the files every runner can fetch, and the privately held recordings count on Linux x86-64 only | **Blocker**: [issue 23](https://github.com/martinfrancois/seizurecheck/issues/23), with the runs so far in rows P1 to P3, see [gate 4](#gate-4-the-platform-evidence). **Proposed change**: [pull request 316](https://github.com/martinfrancois/seizurecheck/pull/316) moves the run after the repository is public and before the first release, an order the owner chose on 2026-12-01 and puts in force by merging it |
+| 4. Identical platforms | Linux, macOS and Windows green, with identical verdicts on the whole reference set | Gate 4 of ADR 0256, with the candidate revision, the analysis versions and matching result digests kept with the runs. [ADR 0345](adr/0345-the-platform-comparison-covers-the-files-every-runner-can-fetch.md), which the owner decided on 2026-12-07, narrows it: the comparison covers the files every runner can fetch, and the privately held recordings count on Linux x86-64 only. [ADR 0297](adr/0297-the-native-platform-comparison-runs-after-the-repository-is-public-and-before-the-first-release.md), an order the owner chose on 2026-12-01, narrows it too: the run comes after the repository is public and before the first release | **Blocker**: [issue 23](https://github.com/martinfrancois/seizurecheck/issues/23), with the runs so far in rows P1 to P3, see [gate 4](#gate-4-the-platform-evidence) |
 
 ADR 0019 and ADR 0256 keep a comparison with PEAT or the Harding FPA optional. It is not part
 of this checklist.
@@ -164,9 +164,9 @@ beside the files (ADR 0286).
 
 Rows P1 to P3 name the platforms that ran the commit above. Under ADR 0345 the comparison is
 every test of the workspace and the whole real footage on the three platforms. The privately
-held recordings are outside it and count for gate 3 on Linux x86-64. The account's Actions budget stops
-every hosted job of a private repository before its first step, and issue 23 has the record
-of that.
+held recordings are outside it and count for gate 3 on Linux x86-64. While the repository was
+private, the account's Actions budget stopped every hosted job before its first step, and
+issue 23 has the record of that.
 
 Results from earlier commits don't count for this one. The decoder's tests passed on macOS and
 Windows on an early state of the crate, see
@@ -221,8 +221,9 @@ changes. The third is issue 37 above.
    shows only issue 23 and issue 245, which asked for this checklist.
 2. The evidence table is refreshed on the head of `main`.
 3. The owner reads gates 1 to 3 on that table.
-4. The owner makes the repository public. This comes before the platform run only once pull
-   request 316 is merged. Without it, ADR 0256 puts the switch after all four gates.
+4. The owner reads the emulated platform runs that issue 23 records and makes the repository
+   public. The platform run comes after it
+   ([ADR 0297](adr/0297-the-native-platform-comparison-runs-after-the-repository-is-public-and-before-the-first-release.md)).
 5. The release pull request is open, and the rows are run a last time on its head, with the
    hosted run of issue 23 green on the three platforms. The result goes into a comment on the
    release pull request.

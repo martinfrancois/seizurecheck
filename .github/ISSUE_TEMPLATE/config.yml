@@ -1,0 +1,11 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Security vulnerability
+    url: https://github.com/martinfrancois/seizurecheck/security/advisories/new
+    about: Report suspected vulnerabilities privately instead of opening a public issue.
+  - name: Propose a feature
+    url: https://github.com/martinfrancois/seizurecheck/discussions/categories/ideas
+    about: Feature ideas start in Discussions. Once a feature is approved there, I open an issue for it that you can claim with `/take`.
+  - name: Question
+    url: https://github.com/martinfrancois/seizurecheck/discussions
+    about: Ask how to use seizurecheck or how to read its reports.

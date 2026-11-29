@@ -69,6 +69,9 @@ build and hands out its frames with exact timestamps and the colour description.
 damaged file, and a file it cannot read correctly, with the reason and the place. Its tests pass
 on Linux. On macOS and Windows they passed on an earlier state of the crate, and
 [docs/agents/local-ci.md](docs/agents/local-ci.md) says what is unverified there.
+No release exists yet. Verdicts from a build on macOS or Windows are not yet compared with Linux
+on a native machine; that comparison must pass before the first release
+([ADR 0297](docs/adr/0297-the-native-platform-comparison-runs-after-the-repository-is-public-and-before-the-first-release.md)).
 
 ## Install
 
@@ -204,6 +207,12 @@ ci/check.sh
 - [openspec/](openspec/) holds the specifications and the changes to them.
 - [AGENTS.md](AGENTS.md) and [docs/agents/](docs/agents/) are the working rules, for people and
   coding agents alike.
+
+## Contributing
+
+Bug reports and fixes are welcome, above all a video that seizurecheck judges differently from what a
+standard's text says. [CONTRIBUTING.md](CONTRIBUTING.md) says how to report one and how a change
+is made. Report a suspected vulnerability privately, as [SECURITY.md](SECURITY.md) says.
 
 ## Licence
 

@@ -27,7 +27,10 @@ request that adds the record changes the checklist and this page with it.
 The release's `reference-results.json` holds the outcomes on the Trace videos and the real
 footage, and the expectations of the pattern tests and the rebuilds. Its presence alone proves
 none of the four gates. A run with no verdict or incomplete coverage cannot be recorded as a
-complete pass. Review all four gates before the owner changes repository visibility.
+complete pass. The owner makes the repository public after reading gates 1 to 3 and the
+emulated platform evidence. The identical-platforms gate runs once the repository is public, and no tag, release pull request
+merge or archive comes before it is green
+([ADR 0297](adr/0297-the-native-platform-comparison-runs-after-the-repository-is-public-and-before-the-first-release.md)).
 
 ## What a release is
 
@@ -67,10 +70,9 @@ numbers, which a release never changes.
 ## Cut a release
 
 1. Make sure the release pull request is open. release-please keeps it up to date on every push
-   to `main` once the repository is public. While it is private, start it by hand:
-   `gh workflow run release-please.yml --ref main`. The pull request raises the version from the
-   Conventional Commits since the last release and writes `CHANGELOG.md`. The first release is
-   0.1.0.
+   to `main`, and `gh workflow run release-please.yml --ref main` starts it by hand. The pull
+   request raises the version from the Conventional Commits since the last release and writes
+   `CHANGELOG.md`. The first release is 0.1.0.
 2. Run CI on it. GitHub starts no workflow for a pull request that a workflow opened, so start it
    yourself on the pull request's branch:
 
@@ -82,7 +84,8 @@ numbers, which a release never changes.
    check every real-footage file whole. The
    [first-release checklist](first-release-checklist.md) says how this run counts for the
    platform gate. A `ci/run` on a checkout of the branch is one machine's result and does not
-   replace it.
+   replace it. The run also gives the pull request the three checks the ruleset on `main`
+   requires.
 3. Check the real broadcasts the owner holds, as [the reference set](reference-set/README.md)
    says: `SEIZURECHECK_BROADCASTS=/path/to/directory ci/run`.
 4. Check the real footage, every file whole, as
@@ -91,16 +94,15 @@ numbers, which a release never changes.
 5. Do a dry run of the release build on the branch, see below. Before the first release it is
    required, and [issue 43](https://github.com/martinfrancois/seizurecheck/issues/43) lists what
    it must confirm. After that it is optional.
-6. Merge the release pull request with a rebase merge, but only once the repository is public:
-   on a private one the attestation step fails and the version is lost, see below. The push to
-   `main` runs release-please, which creates a draft release with its tag and calls
-   `.github/workflows/release.yml`. That workflow builds and checks the five archives, writes the
-   reference-set results and the checksums, attests the provenance, uploads everything and
-   publishes the draft as the latest release.
+6. Merge the release pull request with a rebase merge. The push to `main` runs release-please,
+   which creates a draft release with its tag and calls `.github/workflows/release.yml`. That
+   workflow builds and checks the five archives, writes the reference-set results and the
+   checksums, attests the provenance, uploads everything and publishes the draft as the latest
+   release.
 
 Nothing needs a secret. The workflow's own token does every step. Build provenance attestations
-need a public repository (or GitHub Enterprise Cloud), so the publishing job fails while the
-repository is private.
+need a public repository (or GitHub Enterprise Cloud). Opening the release pull request needs
+the repository setting "Allow GitHub Actions to create and approve pull requests".
 
 ### When the release build fails
 

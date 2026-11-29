@@ -70,8 +70,7 @@ and the final commit must pass the complete local `ci/run` before merge.
 - Read `git diff --cached --stat` before every commit and account for every file it lists.
 - Commits carry no AI attribution trailer, and pull request text carries no "generated with" line.
 - The pull request says what changes, why, how it was verified with the exact commands and their
-  results, and what is out of scope. Say plainly which checks did not run, such as the macOS and
-  Windows jobs.
+  results, and what is out of scope. Say plainly which checks did not run.
 - A pull request that finishes its issue says `Closes #<number>`; then run
   `ci/issue.sh review <number>`. One that does a part says `Part of #<number>`.
 
@@ -98,15 +97,15 @@ rounds cover changed code and unresolved findings. Stop early when only nits rem
 or empty review is not approval. Fix justified findings and rerun the affected checks before
 the next round. Record the engine, rounds and outcomes in the pull request.
 
-When the review ends in agreement and the complete local `ci/run` passes on the final commit,
-the pull request owner merges without waiting for hosted CI. Rebase onto `main` first if it moved,
-and rerun `ci/run`. Merge by rebase or squash. A review that ends without agreement leaves the
-pull request open, with a comment that states both sides. At the end of the batch, follow the
-[hosted audit](local-ci.md#hosted-audit).
-
-While the repository is private, one complete `ci/run` may cover a group of approved pull
-requests: see
-[One complete check for several pull requests](#one-complete-check-for-several-pull-requests).
+When the review ends in agreement, the complete local `ci/run` passes on the pull request's own
+final commit and the three required checks of `ci.yml` pass on GitHub, the pull request owner
+merges. A check of a branch that combines several pull requests counts for none of them. Rebase onto
+`main` first if it moved, and rerun `ci/run`; the ruleset on `main` refuses a branch that is
+behind it. Merge by rebase or squash. GitHub's auto-merge may be armed, because the ruleset holds
+the merge until the three checks pass
+([ADR 0295](../adr/0295-the-public-repository-requires-the-three-platform-jobs-before-a-merge.md)).
+A review that ends without agreement leaves the pull request open, with a comment that states
+both sides.
 
 After the merge, or when you stop before the issue is done, bring the issue up to date as
 [Issues](issue-triage.md#keep-the-status-true-while-you-work) says, and run `ci/issue.sh audit`.
@@ -140,56 +139,6 @@ tools are the product's job. After the first release, the usual care for release
 applies.
 [ADR 0318](../adr/0318-no-compatibility-with-an-earlier-seizurecheck-before-the-first-release.md) has
 the decision.
-
-## While the repository is private
-
-Nothing public names seizurecheck before the owner publishes it. That covers issues and comments in
-other repositories, package registries, and any other repository's code or docs.
-
-### One complete check for several pull requests
-
-Until the repository is public, whoever merges may check a group of approved pull requests with
-one complete `ci/run`, so that they do not wait in line for a check each. The owner allowed it
-for the private phase only. From the day the repository is public, every pull request passes its
-own complete `ci/run` on its final commit again, as [section 8](#8-review-then-merge) says.
-[ADR 0303](../adr/0303-one-complete-check-may-cover-several-pull-requests-while-the-repository-is-private.md)
-has the decision.
-
-A pass of such a check proves one thing: once every pull request of the group has merged, `main`
-has the tree that passed. It does not prove the commits in between. `main` at one of them was
-never checked, and neither is the tree that a later revert of one of these pull requests leaves,
-so a revert needs its own complete `ci/run`.
-
-The steps keep that proof exact:
-
-1. A pull request is ready when its review ended in agreement, the affected checks pass, its
-   description is final and it holds one commit. Its author tells whoever merges which commit
-   that is, for example in a comment on the pull request, and from then on pushes nothing to the
-   branch.
-2. Read the note of step 4 first. A group that is noted as being merged and not struck out was
-   left halfway: do what step 5 says for it before anything else. Then fetch. Build a local
-   branch from `origin/main` and the recorded commit of each ready pull request, in the order
-   they will merge. Leave out a pull request whose branch no longer ends at its recorded commit,
-   or whose commit does not apply, and check it alone later. Never push the combined branch.
-3. Run one complete `ci/run` on the combined branch.
-4. After a pass, fetch. If `origin/main` moved since step 2, go back to step 2. Note that this
-   group is being merged, in a place the next person to merge reads before they start. Strike the
-   note out after the last merge. Then take the pull requests in that order. Rebase the pull
-   request's own branch onto `origin/main`. The tree of the rebased commit must equal the tree
-   the combined branch had after that pull request. Push it with `--force-with-lease` pinned to
-   the recorded commit. The pushed commit is the recorded one from then on. Squash-merge exactly
-   that commit with `gh pr merge --squash --match-head-commit`, fetch, and compare the tree of
-   `origin/main` with that same tree. The comparison after the last merge is the proof that
-   `main` has the tree that passed.
-5. Stop merging when anything in step 4 goes wrong: a tree differs, a push is rejected, a merge
-   fails, or the work is interrupted. If no pull request of the group has merged yet, strike out
-   the note of step 4 and go back to step 2. If some have, `main` holds a tree that nobody
-   checked: run a complete `ci/run` on `origin/main` as it is before anything else merges. If
-   that check fails, repair `main` first, through a pull request that passes its own complete
-   `ci/run`. Strike out the note of step 4 once `main` has passed. The pull requests that did not
-   merge start again at step 1.
-6. After a failed check of the combined branch, no pull request of the group merges. Check them
-   alone or by halves to find the one that fails.
 
 ## Topic pages
 

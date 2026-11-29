@@ -18,7 +18,7 @@ usage: ci/issue.sh start <number> [note]         take an issue: assign yourself,
        ci/issue.sh audit                         list every open issue that breaks a rule
 
 An account that may not change the issue gets a comment on it from `start` and `stop` instead.
-`start` puts the note into that comment.
+`start` writes `/take`, which the claim workflow answers, and the note on the next line.
 EOF
   exit 2
 }
@@ -111,8 +111,12 @@ start() {
     exit 1
   fi
   if [ "$may_set" != true ]; then
-    gh issue comment "$number" --repo "$repo" --body "I'm working on this now.${note:+ $note}"
-    echo "#$number: this account may not assign or set a status, so a comment says who works on it"
+    # The claim workflow (.github/workflows/claim-issue.yml) assigns the commenter for a line
+    # that reads `/take`, or replies with the reason it cannot.
+    gh issue comment "$number" --repo "$repo" --body "/take${note:+
+$note}"
+    echo "#$number: this account may not assign or set a status, so a /take comment claims it." \
+      "The claim bot's reply on the issue says whether you are assigned."
     return
   fi
   gh issue edit "$number" --repo "$repo" --add-assignee @me \

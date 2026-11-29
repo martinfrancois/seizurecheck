@@ -1,5 +1,5 @@
 ---
-status: accepted
+status: superseded by [ADR 0296](0296-renovate-opens-one-pull-request-per-update-on-the-public-repository.md)
 date: 2026-11-13
 decision-makers: [martinfrancois, "implementing coding agent, for pinning Rust 1.99.1 and leaving Cargo.lock maintenance off, under the owner's instruction to decide alone what is easy to change"]
 consulted: []
@@ -7,6 +7,9 @@ informed: [Future maintainers and coding agents working on this repository]
 ---
 
 # Dependency updates wait seven days and arrive in weekly bundles while the repository is private
+
+Superseded by [ADR 0296](0296-renovate-opens-one-pull-request-per-update-on-the-public-repository.md),
+which keeps the seven-day wait and opens one pull request per update.
 
 Narrowed by
 [ADR 0321](0321-a-release-of-the-own-ffmpeg-build-skips-the-wait-when-the-pinning-pull-request-tests-it.md),
