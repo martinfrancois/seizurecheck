@@ -471,6 +471,12 @@ The result of one analysis of one video, written as JSON for programs or as one 
 people. Both forms hold the same facts.
 _Avoid_: Certificate, result file
 
+**Report digest**:
+The SHA3-256 digest of a JSON report without its `tool_version` field, so that it changes with
+any result but not with the tool version. The smoke test pins one for its generated video, and the
+real-footage results pin one for each whole file.
+_Avoid_: Fingerprint, which identifies the input file
+
 **Time range**:
 The part of a file a check covers when the user gives `--from` or `--to`: the frames whose time
 from the first frame lies between the two, both included. Each verdict then covers the time range

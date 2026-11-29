@@ -8,6 +8,9 @@ informed: [martinfrancois, Future maintainers and coding agents working on this 
 
 # Real footage is downloaded by digest, and its verdicts are pinned
 
+Narrowed by [ADR 0290](0290-pin-the-report-digest-of-each-whole-footage-file.md): each whole file
+also pins the digest of its report.
+
 ## Context and Problem Statement
 
 [ADR 0031](0031-reference-set-storage.md) puts the harmless real footage in a public media

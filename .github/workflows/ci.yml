@@ -8,6 +8,19 @@ on:
   # three platforms there, and the results attach to the branch head, so they
   # show on its pull request.
   workflow_dispatch:
+    inputs:
+      # The real footage each platform checks after the other checks, against the verdicts and
+      # report digests pinned in docs/reference-set/real-footage-results.toml: `all` is the
+      # comparison a release candidate needs, `harmless` a cheaper part of it. See
+      # docs/adr/0290-pin-the-report-digest-of-each-whole-footage-file.md
+      footage:
+        description: Real footage to check whole on every platform
+        type: choice
+        options:
+          - none
+          - harmless
+          - all
+        default: none
 
 permissions:
   contents: read
@@ -39,7 +52,8 @@ jobs:
         # docs/adr/0004-macos-and-windows-jobs-run-on-demand-while-the-repository-is-private.md
         exclude: ${{ fromJSON(github.event_name != 'workflow_dispatch' && github.event.repository.visibility != 'public' && '[{"os":"macos-15"},{"os":"windows-2025"}]' || '[]') }}
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 30
+    # The footage takes longer than the checks: ADR 0290 has the estimated times.
+    timeout-minutes: ${{ inputs.footage == 'all' && 300 || inputs.footage == 'harmless' && 120 || 30 }}
     steps:
       - name: Check out the repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -67,3 +81,24 @@ jobs:
         if: runner.os != 'Linux'
         shell: bash
         run: ci/check.sh platform
+
+      # The task downloads each file by its digest and fails on a verdict, an analysis version or
+      # a report digest that differs from the pinned one. The owner's copies of broadcasts are
+      # never on a runner; the tests above print a notice for each one they skip.
+      - name: Check the real footage in the CI container
+        if: runner.os == 'Linux' && github.event_name == 'workflow_dispatch' && inputs.footage != 'none'
+        env:
+          PSECHECK_CONTAINER_ENGINE: docker
+          PSECHECK_FOOTAGE: ${{ runner.temp }}/footage
+          SELECTION: ${{ inputs.footage == 'harmless' && 'harmless' || '' }}
+        run: |
+          mkdir -p "$PSECHECK_FOOTAGE"
+          ci/run cargo xtask real-footage --whole-file ${SELECTION:+"$SELECTION"}
+
+      - name: Check the real footage
+        if: runner.os != 'Linux' && github.event_name == 'workflow_dispatch' && inputs.footage != 'none'
+        shell: bash
+        env:
+          PSECHECK_FOOTAGE: ${{ runner.temp }}/footage
+          SELECTION: ${{ inputs.footage == 'harmless' && 'harmless' || '' }}
+        run: cargo xtask real-footage --whole-file ${SELECTION:+"$SELECTION"}

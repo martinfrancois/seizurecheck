@@ -8,7 +8,7 @@ It has three kinds of video, and each lives where its licence allows
 | Kind | Where it lives | What the repository holds |
 | --- | --- | --- |
 | Synthetic threshold tests | Rendered when the tests run | The generator and the definitions in `crates/psecheck-testgen`, with a digest per video |
-| Harmless real footage | The public media repository [martinfrancois/pse-reference-media](https://github.com/martinfrancois/pse-reference-media), openly licensed clips only | The commit and the digest of its manifest in [real-footage.toml](real-footage.toml), and the verdicts psecheck gave in [real-footage-results.toml](real-footage-results.toml) |
+| Harmless real footage | The public media repository [martinfrancois/pse-reference-media](https://github.com/martinfrancois/pse-reference-media), openly licensed clips only | The commit and the digest of its manifest in [real-footage.toml](real-footage.toml), and the verdicts psecheck gave and the report digest of each whole file in [real-footage-results.toml](real-footage-results.toml) |
 | Real broadcasts with a documented outcome, most of them failures | The owner's storage | The list [broadcasts.toml](broadcasts.toml) |
 
 Openly licensed footage that flashes stays at its original sources. [real-footage.toml](real-footage.toml)

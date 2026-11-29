@@ -24,6 +24,7 @@ ci/run cargo xtask real-footage sea-waves-pier.webm # one clip by name
 ci/run cargo xtask real-footage --offline           # only what the directory holds
 ci/run cargo xtask real-footage --whole-file        # every file whole, before a release
 ci/run cargo xtask real-footage --jobs 2            # two files side by side instead of four
+ci/run cargo xtask real-footage --program PATH      # a program built before, in place of building one
 ```
 
 The task downloads the media repository's `manifest.json` at the pinned commit and takes each
@@ -48,8 +49,8 @@ scheduling estimate; a three-range timing comparison and its limits are recorded
 [ADR 0271](../adr/0271-order-footage-ranges-by-estimated-prefix-work.md). The output
 and the results come in the order of the lists whatever the number and the start order. Each line
 of its output says `checked` with the time and the verdicts, `skipped` with the reason, `changed`
-for a verdict or analysis version that differs from the results file, or `finding` for a
-difference from the expectation that no finding explains. It ends with a count of checked,
+for a verdict, an analysis version or a report digest that differs from the results file, or
+`finding` for a difference from the expectation that no finding explains. It ends with a count of checked,
 skipped and failed clips, and fails when anything changed or is unexplained.
 
 `ci/run` with `PSECHECK_FOOTAGE` set adds `cargo xtask real-footage --offline harmless` to the
@@ -112,6 +113,16 @@ ci/run cargo xtask real-footage --record --whole-file   # the whole-file results
 A change that alters a verdict also raises that rule set's analysis version
 ([ADR 0032](../adr/0032-tool-version-and-analysis-version-per-standard.md)), so the recorded
 version moves with it.
+
+For each whole file, the results also pin the report digest: the SHA3-256 digest of the JSON
+report without `tool_version`, as the smoke test computes it. Any changed time, area, count or
+word of the report changes it, and so does a new field. A whole file whose digest is not pinned
+also counts as a change. After a change to the report or to any result, record again and say
+which digests changed and why. `--record` writes the digest of each file it checks whole: the
+harmless clips and the two short files that flash. The three long files are checked whole only
+with `--whole-file`, so their digests, like their whole-file verdicts, can lag until such a run.
+The time ranges pin no digest: their reports repeat parts of the whole files, and recording them
+takes hours ([ADR 0290](../adr/0290-pin-the-report-digest-of-each-whole-footage-file.md)).
 
 ### Moving to a new commit of the media repository
 

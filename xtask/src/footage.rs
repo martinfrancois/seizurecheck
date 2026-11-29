@@ -1,5 +1,5 @@
-//! Runs real footage through the `psecheck` command and compares the verdicts with the ones
-//! pinned in the repository.
+//! Runs real footage through the `psecheck` command and compares the verdicts and report digests
+//! with the ones pinned in the repository.
 //!
 //! Two kinds of footage take part. The harmless clips of the public media repository come from
 //! its manifest at the commit [`LIST_FILE`] pins, so the clips' digests live in that manifest
@@ -7,8 +7,10 @@
 //! by address and digest. Every file is kept in the directory [`CACHE_VARIABLE`] names, outside
 //! the checkout, and checked by its SHA3-256 digest before each use. [`RESULTS_FILE`] pins what
 //! psecheck said about each clip, so a change to the analysis shows which real clips changed
-//! verdict. The reasons are in
-//! `docs/adr/0130-real-footage-is-downloaded-by-digest-and-its-verdicts-are-pinned.md`.
+//! verdict, and the digest of the report on each whole file, so that a run on another platform
+//! shows any result that differs. The reasons are in
+//! `docs/adr/0130-real-footage-is-downloaded-by-digest-and-its-verdicts-are-pinned.md` and
+//! `docs/adr/0290-pin-the-report-digest-of-each-whole-footage-file.md`.
 //!
 //! A long file that flashes names the time ranges to check in it, and a run checks those in place
 //! of the whole file unless it is asked for the whole files. Several files are checked side by
@@ -30,8 +32,8 @@ use std::thread;
 
 use serde::{Deserialize, Serialize};
 
-use crate::dist;
 use crate::ffmpeg::{self, cannot, is_digest, is_name, sha3_256_of};
+use crate::{dist, smoke};
 
 /// The list of real footage, from the repository root.
 pub const LIST_FILE: &str = "docs/reference-set/real-footage.toml";
@@ -227,13 +229,19 @@ pub enum Observation {
     Verdicts(BTreeMap<String, RuleSetResult>),
 }
 
-/// The contents of [`RESULTS_FILE`]: the observation of each clip, by its name.
+/// The contents of [`RESULTS_FILE`]: the observation of each clip, by its name, and the report
+/// digest of each whole file. A run's own observations take the same form.
 #[derive(Debug, Default, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Results {
     /// The recorded observation of each whole file or time range.
     #[serde(default)]
     pub(crate) clips: BTreeMap<String, Observation>,
+    /// The digest of the JSON report on each whole file that got verdicts, as
+    /// [`smoke::report_digest`] computes it. A time range has none: why in
+    /// `docs/adr/0290-pin-the-report-digest-of-each-whole-footage-file.md`.
+    #[serde(default)]
+    pub(crate) report_digests: BTreeMap<String, String>,
 }
 
 /// The part of the media repository's manifest this task reads.
@@ -643,6 +651,13 @@ impl Results {
                 }
             }
         }
+        if !self.report_digests.is_empty() {
+            text.push_str("\n[report_digests]\n");
+            for (name, digest) in &self.report_digests {
+                writeln!(text, "{} = {}", key(name), quoted(digest))
+                    .expect("writing to a String cannot fail");
+            }
+        }
         text
     }
 
@@ -650,40 +665,50 @@ impl Results {
     /// list left out. A clip with time ranges keeps the result of its whole file and of each
     /// range, whichever the run checked.
     #[must_use]
-    pub fn recorded(&self, clips: &[Clip], observed: &BTreeMap<String, Observation>) -> Self {
+    pub fn recorded(&self, clips: &[Clip], observed: &Self) -> Self {
         let names = every_part_name(clips);
-        let mut recorded: BTreeMap<String, Observation> = self
-            .clips
-            .iter()
-            .filter(|(name, _)| names.contains(name.as_str()))
-            .map(|(name, observation)| (name.clone(), observation.clone()))
-            .collect();
-        recorded.extend(
-            observed
+        let kept =
+            |name: &String| names.contains(name.as_str()) && !observed.clips.contains_key(name);
+        let mut recorded = Self {
+            clips: self
+                .clips
                 .iter()
-                .map(|(name, observation)| (name.clone(), observation.clone())),
-        );
-        Self { clips: recorded }
+                .filter(|(name, _)| kept(name))
+                .map(|(name, observation)| (name.clone(), observation.clone()))
+                .collect(),
+            report_digests: self
+                .report_digests
+                .iter()
+                .filter(|(name, _)| kept(name))
+                .map(|(name, digest)| (name.clone(), digest.clone()))
+                .collect(),
+        };
+        recorded.clips.extend(observed.clips.clone());
+        recorded
+            .report_digests
+            .extend(observed.report_digests.clone());
+        recorded
     }
 
     /// How the observed clips differ from these results, one line per difference, and the
     /// pinned clips that are no longer in the list.
     #[must_use]
-    pub fn differences(
-        &self,
-        clips: &[Clip],
-        observed: &BTreeMap<String, Observation>,
-    ) -> Vec<String> {
+    pub fn differences(&self, clips: &[Clip], observed: &Self) -> Vec<String> {
         let mut lines = Vec::new();
         let names = every_part_name(clips);
-        for name in self.clips.keys() {
+        let pinned: BTreeSet<&String> = self
+            .clips
+            .keys()
+            .chain(self.report_digests.keys())
+            .collect();
+        for name in pinned {
             if !names.contains(name.as_str()) {
                 lines.push(format!(
                     "{name}: pinned in {RESULTS_FILE} but no longer in the list"
                 ));
             }
         }
-        for (name, now) in observed {
+        for (name, now) in &observed.clips {
             match self.clips.get(name) {
                 None => lines.push(format!("{name}: no result pinned in {RESULTS_FILE}")),
                 Some(pinned) if pinned == now => {}
@@ -694,7 +719,38 @@ impl Results {
                 )),
             }
         }
+        for (name, now) in &observed.report_digests {
+            match self.report_digests.get(name) {
+                None => lines.push(format!("{name}: no report digest pinned in {RESULTS_FILE}")),
+                Some(pinned) if pinned == now => {}
+                Some(pinned) => {
+                    lines.push(format!("{name}: report digest pinned {pinned}, now {now}"));
+                }
+            }
+        }
         lines
+    }
+
+    /// Adds what psecheck said about `part`, and the digest of its report when `part` is a whole
+    /// file.
+    pub fn insert(
+        &mut self,
+        part: &Part<'_>,
+        observation: Observation,
+        report_digest: Option<String>,
+    ) {
+        if let (None, Some(digest)) = (part.range, report_digest) {
+            self.report_digests.insert(part.name(), digest);
+        }
+        self.clips.insert(part.name(), observation);
+    }
+}
+
+/// The digest of the report psecheck wrote when it gave verdicts, from its exit code and output.
+pub fn report_digest(code: Option<i32>, stdout: &str) -> Result<Option<String>, String> {
+    match code {
+        Some(EXIT_PASS | EXIT_FAIL) => smoke::report_digest(stdout).map(Some),
+        _ => Ok(None),
     }
 }
 
@@ -864,13 +920,13 @@ impl Clip {
 }
 
 /// Runs `psecheck --threads <threads> --json - <path>`, with `--from` and `--to` for a time
-/// range, and reads what it says.
+/// range, and reads what it says and the digest of its report.
 pub fn run_psecheck(
     psecheck: &Path,
     path: &Path,
     part: &Part<'_>,
     threads: NonZeroUsize,
-) -> Result<Observation, String> {
+) -> Result<(Observation, Option<String>), String> {
     let mut command = Command::new(psecheck);
     command.args(["--threads", &threads.to_string()]);
     if let Some(range) = part.range {
@@ -881,13 +937,15 @@ pub fn run_psecheck(
         .arg(path)
         .output()
         .map_err(|error| format!("cannot start {}: {error}", psecheck.display()))?;
-    observation(
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let seen = observation(
         output.status.code(),
-        &String::from_utf8_lossy(&output.stdout),
+        &stdout,
         &String::from_utf8_lossy(&output.stderr),
         &path.display().to_string(),
         &part.clip.name,
-    )
+    )?;
+    Ok((seen, report_digest(output.status.code(), &stdout)?))
 }
 
 /// Runs `work` on every task, up to `jobs` at a time, and a task that is `alone` with no other
@@ -1086,6 +1144,17 @@ time_ranges = [
             .collect()
     }
 
+    /// Results with these observations and these report digests.
+    fn results(clips: BTreeMap<String, Observation>, digests: &[(&str, &str)]) -> Results {
+        Results {
+            clips,
+            report_digests: digests
+                .iter()
+                .map(|(name, digest)| ((*name).to_owned(), (*digest).to_owned()))
+                .collect(),
+        }
+    }
+
     /// A directory of its own for one test, removed when the value is dropped.
     struct Scratch(PathBuf);
 
@@ -1264,8 +1333,8 @@ time_ranges = [
 
     #[test]
     fn reports_every_change_from_the_pinned_results() {
-        let pinned = Results {
-            clips: observed(&[
+        let pinned = results(
+            observed(&[
                 (
                     "meadow.mp4",
                     verdicts(&[
@@ -1282,7 +1351,8 @@ time_ranges = [
                     verdicts(&[("itu-r-bt1702-3", Verdict::Pass, 3)]),
                 ),
             ]),
-        };
+            &[],
+        );
         let now = observed(&[
             (
                 "meadow.mp4",
@@ -1303,7 +1373,7 @@ time_ranges = [
             ),
         ]);
         assert_eq!(
-            pinned.differences(&clips(), &now),
+            pinned.differences(&clips(), &results(now, &[])),
             vec![
                 "gone.mp4: pinned in docs/reference-set/real-footage-results.toml but no longer in the list".to_owned(),
                 "meadow.mp4: pinned itu-r-bt1702-3 pass (3), wcag-2-3-1 fail (2), now itu-r-bt1702-3 pass (3), wcag-2-3-1 pass (3)".to_owned(),
@@ -1314,29 +1384,31 @@ time_ranges = [
 
     #[test]
     fn recording_replaces_the_observed_clips_keeps_skipped_ones_and_drops_unlisted_ones() {
-        let pinned = Results {
-            clips: observed(&[
+        let pinned = results(
+            observed(&[
                 ("meadow.mp4", verdicts(&[("wcag-2-3-1", Verdict::Fail, 2)])),
                 ("clock.webp", verdicts(&[("wcag-2-3-1", Verdict::Pass, 2)])),
                 ("gone.mp4", verdicts(&[("wcag-2-3-1", Verdict::Pass, 2)])),
             ]),
-        };
+            &[],
+        );
         let now = observed(&[("meadow.mp4", verdicts(&[("wcag-2-3-1", Verdict::Pass, 3)]))]);
         assert_eq!(
-            pinned.recorded(&clips(), &now),
-            Results {
-                clips: observed(&[
+            pinned.recorded(&clips(), &results(now, &[])),
+            results(
+                observed(&[
                     ("meadow.mp4", verdicts(&[("wcag-2-3-1", Verdict::Pass, 3)])),
                     ("clock.webp", verdicts(&[("wcag-2-3-1", Verdict::Pass, 2)])),
                 ]),
-            }
+                &[],
+            )
         );
     }
 
     #[test]
     fn writes_results_that_read_back_the_same() {
-        let results = Results {
-            clips: observed(&[
+        let written = results(
+            observed(&[
                 (
                     "meadow.mp4",
                     verdicts(&[
@@ -1351,15 +1423,140 @@ time_ranges = [
                     },
                 ),
             ]),
-        };
-        let text = results.to_text();
+            &[("meadow.mp4", DIGEST_A)],
+        );
+        let text = written.to_text();
         assert!(
             text.contains(
                 "\n[clips.\"meadow.mp4\"]\nitu-r-bt1702-3 = { verdict = \"pass\", analysis_version = 3 }\n"
             ),
             "{text}"
         );
-        assert_eq!(Results::parse(&text), Ok(results));
+        assert!(
+            text.ends_with(&format!(
+                "\n[report_digests]\n\"meadow.mp4\" = \"{DIGEST_A}\"\n"
+            )),
+            "{text}"
+        );
+        assert_eq!(Results::parse(&text), Ok(written));
+    }
+
+    #[test]
+    fn a_whole_file_whose_report_digest_differs_or_is_not_pinned_is_a_change() {
+        let passing = || verdicts(&[("itu-r-bt1702-3", Verdict::Pass, 3)]);
+        let pinned = results(
+            observed(&[
+                ("meadow.mp4", passing()),
+                ("clock.webp", passing()),
+                ("storm.webm", passing()),
+            ]),
+            &[
+                ("meadow.mp4", DIGEST_A),
+                ("clock.webp", DIGEST_B),
+                ("gone.mp4", DIGEST_C),
+            ],
+        );
+        let now = results(
+            observed(&[
+                ("meadow.mp4", passing()),
+                ("clock.webp", passing()),
+                ("storm.webm", passing()),
+            ]),
+            &[
+                ("meadow.mp4", DIGEST_A),
+                ("clock.webp", DIGEST_C),
+                ("storm.webm", DIGEST_B),
+            ],
+        );
+        assert_eq!(
+            pinned.differences(&clips(), &now),
+            [
+                "gone.mp4: pinned in docs/reference-set/real-footage-results.toml but no longer in the list".to_owned(),
+                format!("clock.webp: report digest pinned {DIGEST_B}, now {DIGEST_C}"),
+                "storm.webm: no report digest pinned in docs/reference-set/real-footage-results.toml".to_owned(),
+            ]
+        );
+    }
+
+    #[test]
+    fn recording_replaces_the_report_digests_of_the_observed_files_and_keeps_skipped_ones() {
+        let passing = || verdicts(&[("itu-r-bt1702-3", Verdict::Pass, 3)]);
+        let pinned = results(
+            observed(&[
+                ("meadow.mp4", passing()),
+                ("clock.webp", passing()),
+                ("storm.webm", passing()),
+            ]),
+            &[
+                ("meadow.mp4", DIGEST_A),
+                ("clock.webp", DIGEST_B),
+                ("storm.webm", DIGEST_C),
+                ("gone.mp4", DIGEST_C),
+            ],
+        );
+        let refused = Observation::NoVerdict {
+            no_verdict: "error".to_owned(),
+        };
+        let now = results(
+            observed(&[("meadow.mp4", passing()), ("clock.webp", refused.clone())]),
+            &[("meadow.mp4", DIGEST_B)],
+        );
+        assert_eq!(
+            pinned.recorded(&clips(), &now),
+            results(
+                observed(&[
+                    ("meadow.mp4", passing()),
+                    ("clock.webp", refused),
+                    ("storm.webm", passing()),
+                ]),
+                &[("meadow.mp4", DIGEST_B), ("storm.webm", DIGEST_C)],
+            )
+        );
+    }
+
+    #[test]
+    fn a_run_keeps_the_report_digest_of_a_whole_file_and_not_of_a_time_range() {
+        let clips = clips();
+        let storm = clips
+            .iter()
+            .find(|clip| clip.name == "storm.webm")
+            .expect("the sample lists storm.webm");
+        let mut seen = Results::default();
+        for part in storm.parts(false).iter().chain(&storm.parts(true)) {
+            seen.insert(part, verdicts(&[]), Some(DIGEST_A.to_owned()));
+        }
+        assert_eq!(
+            seen.report_digests,
+            BTreeMap::from([("storm.webm".to_owned(), DIGEST_A.to_owned())])
+        );
+        assert_eq!(seen.clips.len(), 3);
+    }
+
+    #[test]
+    fn the_report_digest_leaves_out_the_tool_version_and_a_refusal_has_none() {
+        let report = |tool: &str, verdict: &str| {
+            format!(
+                r#"{{"tool_version": "{tool}", "rule_sets": [{{"id": "wcag-2-3-1", "verdict": "{verdict}", "analysis_version": 2}}]}}"#
+            )
+        };
+        // The SHA3-256 digests of `{"rule_sets":[{"analysis_version":2,"id":"wcag-2-3-1",
+        // "verdict":"pass"}]}` and of the same text with "fail".
+        let passing = "b7e88f95b9e4edc5728cef03030352b7547d519f102e320ea287fb74f964c9b1";
+        let failing = "e5bc24bd84efe38e865b04725340246fa36bc52bdc178af12a0fd5e05eb2f6cc";
+        let digest = |code, text: &str| report_digest(Some(code), text);
+        assert_eq!(
+            digest(0, &report("0.1.0", "pass")),
+            Ok(Some(passing.to_owned()))
+        );
+        assert_eq!(
+            digest(0, &report("0.2.0", "pass")),
+            Ok(Some(passing.to_owned()))
+        );
+        assert_eq!(
+            digest(1, &report("0.1.0", "fail")),
+            Ok(Some(failing.to_owned()))
+        );
+        assert_eq!(digest(2, ""), Ok(None));
     }
 
     #[test]
@@ -1575,24 +1772,26 @@ time_ranges = [
     fn recording_ranges_keeps_the_result_of_the_whole_file_and_the_other_way_round() {
         let whole = verdicts(&[("wcag-2-3-1", Verdict::Fail, 2)]);
         let range = verdicts(&[("wcag-2-3-1", Verdict::Fail, 3)]);
-        let pinned = Results {
-            clips: observed(&[
+        let pinned = results(
+            observed(&[
                 ("storm.webm", whole.clone()),
                 ("storm.webm from 9 to 10", whole.clone()),
             ]),
-        };
+            &[],
+        );
         let now = observed(&[("storm.webm from 0:01 to 0:03", range.clone())]);
         assert_eq!(
-            pinned.recorded(&clips(), &now),
-            Results {
-                clips: observed(&[
+            pinned.recorded(&clips(), &results(now, &[])),
+            results(
+                observed(&[
                     ("storm.webm", whole),
                     ("storm.webm from 0:01 to 0:03", range),
                 ]),
-            }
+                &[],
+            )
         );
         assert_eq!(
-            pinned.differences(&clips(), &BTreeMap::new()),
+            pinned.differences(&clips(), &Results::default()),
             [
                 "storm.webm from 9 to 10: pinned in docs/reference-set/real-footage-results.toml but no longer in the list"
             ]

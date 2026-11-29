@@ -9,7 +9,6 @@ mod release;
 mod results;
 mod smoke;
 
-use std::collections::BTreeMap;
 use std::env;
 use std::fs;
 use std::num::NonZeroUsize;
@@ -48,7 +47,7 @@ fn main() -> ExitCode {
             );
             eprintln!("{}", release::USAGE);
             eprintln!(
-                "  real-footage  run the clips of {} through psecheck and compare the verdicts with {}",
+                "  real-footage  run the clips of {} through psecheck and compare the verdicts and report digests with {}",
                 footage::LIST_FILE,
                 footage::RESULTS_FILE
             );
@@ -59,7 +58,8 @@ fn main() -> ExitCode {
 }
 
 const REAL_FOOTAGE_USAGE: &str = "
-cargo xtask real-footage [--offline] [--record] [--whole-file] [--jobs N] [harmless|flashing|CLIP...]
+cargo xtask real-footage [--offline] [--record] [--whole-file] [--jobs N] [--program PATH]
+                         [harmless|flashing|CLIP...]
 
   The directory named by PSECHECK_FOOTAGE keeps the clips. Missing clips are downloaded and
   checked by digest; with --offline they are skipped. --record writes what psecheck said into
@@ -67,7 +67,8 @@ cargo xtask real-footage [--offline] [--record] [--whole-file] [--jobs N] [harml
   A clip with time ranges in the list is checked in those ranges; --whole-file checks every
   clip whole instead, as before a release. --jobs N checks up to N files side by side (default
   4, or one per processor when there are fewer), each on an equal share of the processors; a
-  file with frames larger than 1080p is checked alone, on all of them.";
+  file with frames larger than 1080p is checked alone, on all of them. --program PATH checks
+  that program, such as the one of a release archive, in place of building one.";
 
 const BENCHMARK_USAGE: &str = "
 cargo xtask benchmark <base directory> <head directory>
@@ -198,6 +199,8 @@ struct FootageRun {
     whole_file: bool,
     /// The files side by side, when the run names a number.
     jobs: Option<NonZeroUsize>,
+    /// A program built before, which the run checks in place of building its own.
+    program: Option<PathBuf>,
     selection: Vec<String>,
 }
 
@@ -207,6 +210,7 @@ fn footage_run(arguments: Vec<String>) -> Result<FootageRun, String> {
         record: false,
         whole_file: false,
         jobs: None,
+        program: None,
         selection: Vec::new(),
     };
     let mut arguments = arguments.into_iter();
@@ -222,6 +226,13 @@ fn footage_run(arguments: Vec<String>) -> Result<FootageRun, String> {
                         .parse()
                         .map_err(|_| format!("--jobs {count}: give a whole number above 0"))?,
                 );
+            }
+            "--program" => {
+                let path = arguments.next().unwrap_or_default();
+                if path.is_empty() {
+                    return Err("--program: give the path of a psecheck program".to_owned());
+                }
+                run.program = Some(PathBuf::from(path));
             }
             option if option.starts_with('-') => {
                 return Err(format!("unknown option {option}"));
@@ -291,33 +302,33 @@ fn checked_footage(run: &FootageRun) -> Result<bool, String> {
     if run.record {
         footage::write(
             &results_path,
-            &pinned.recorded(&clips, &observed.clips).to_text(),
+            &pinned.recorded(&clips, &observed.results).to_text(),
         )?;
         println!(
             "recorded {} clip(s) in {}",
-            observed.clips.len(),
+            observed.results.clips.len(),
             footage::RESULTS_FILE
         );
     } else {
-        let differences = pinned.differences(&clips, &observed.clips);
+        let differences = pinned.differences(&clips, &observed.results);
         for difference in &differences {
             eprintln!("changed  {difference}");
         }
         if !differences.is_empty() {
             matched = false;
             eprintln!(
-                "The verdicts differ from {}. Find out why, then record them with --record and say in the pull request which clips changed.",
+                "The verdicts or report digests differ from {}. Find out why, then record them with --record and say in the pull request which clips changed.",
                 footage::RESULTS_FILE
             );
         }
     }
-    for problem in list.unexplained(&clips, &observed.clips) {
+    for problem in list.unexplained(&clips, &observed.results.clips) {
         matched = false;
         eprintln!("finding  {problem}");
     }
     println!(
         "{} checked, {} skipped, {} error(s)",
-        observed.clips.len(),
+        observed.results.clips.len(),
         observed.skipped,
         observed.problems.len()
     );
@@ -326,7 +337,7 @@ fn checked_footage(run: &FootageRun) -> Result<bool, String> {
 
 /// What a run of the selected clips gave.
 struct Observed {
-    clips: BTreeMap<String, footage::Observation>,
+    results: footage::Results,
     skipped: usize,
     problems: Vec<String>,
 }
@@ -339,7 +350,7 @@ fn observe(
     run: &FootageRun,
 ) -> Result<Observed, String> {
     let mut observed = Observed {
-        clips: BTreeMap::new(),
+        results: footage::Results::default(),
         skipped: 0,
         problems: Vec::new(),
     };
@@ -361,7 +372,10 @@ fn observe(
     if present.is_empty() {
         return Ok(observed);
     }
-    let program = footage::build_psecheck(repository())?;
+    let program = match &run.program {
+        Some(program) => program.clone(),
+        None => footage::build_psecheck(repository())?,
+    };
     let processors = thread::available_parallelism().unwrap_or(NonZeroUsize::MIN);
     let jobs = run
         .jobs
@@ -393,14 +407,14 @@ fn observe(
             )
         },
         |(part, _), (outcome, took)| match outcome {
-            Ok(observation) => {
+            Ok((observation, report_digest)) => {
                 println!(
                     "checked  {} in {:.1} s: {}",
                     part.name(),
                     took.as_secs_f64(),
                     footage::describe(&observation)
                 );
-                observed.clips.insert(part.name(), observation);
+                observed.results.insert(part, observation, report_digest);
             }
             Err(problem) => observed
                 .problems
@@ -416,8 +430,9 @@ mod tests {
     use std::path::{Path, PathBuf};
 
     use regex::Regex;
+    use yaml_rust2::{Yaml, YamlLoader};
 
-    use super::repository;
+    use super::{footage_run, repository};
 
     /// The Rust files under `directory`, at any depth.
     fn rust_files_under(directory: &Path) -> Vec<PathBuf> {
@@ -443,6 +458,62 @@ mod tests {
                     .windows(2)
                     .any(|pair| pair[0] == "--env" && pair[1].split('=').next() == Some(name))
             })
+    }
+
+    #[test]
+    fn the_footage_task_checks_a_program_it_is_given_in_place_of_its_own() {
+        let words = |text: &str| text.split_whitespace().map(str::to_owned).collect();
+        let run = footage_run(words("--whole-file --program /tmp/psecheck harmless"))
+            .expect("valid options");
+        assert_eq!(run.program, Some(PathBuf::from("/tmp/psecheck")));
+        assert!(run.whole_file);
+        assert_eq!(run.selection, ["harmless"]);
+        assert_eq!(
+            footage_run(words("--program")).map(|run| run.program),
+            Err("--program: give the path of a psecheck program".to_owned())
+        );
+        assert_eq!(footage_run(words("")).map(|run| run.program), Ok(None));
+    }
+
+    #[test]
+    fn a_manual_ci_run_can_check_the_real_footage_whole_on_every_platform() {
+        let text = fs::read_to_string(repository().join(".github/workflows/ci.yml"))
+            .expect("the CI workflow is readable");
+        let workflow = &YamlLoader::load_from_str(&text).expect("the workflow is YAML")[0];
+        let input = &workflow["on"]["workflow_dispatch"]["inputs"]["footage"];
+        assert_eq!(input["default"].as_str(), Some("none"));
+        let options: Vec<&str> = input["options"]
+            .as_vec()
+            .expect("the input lists its options")
+            .iter()
+            .filter_map(Yaml::as_str)
+            .collect();
+        assert_eq!(options, ["none", "harmless", "all"]);
+        let steps = workflow["jobs"]["check"]["steps"]
+            .as_vec()
+            .expect("the check job has steps");
+        let footage: Vec<(&str, &str)> = steps
+            .iter()
+            .filter_map(|step| Some((step["if"].as_str()?, step["run"].as_str()?)))
+            .filter(|(_, run)| run.contains("cargo xtask real-footage --whole-file"))
+            .collect();
+        // One step in the CI container on Linux, one with the runner's Rust elsewhere, both only
+        // when a run by hand asks for footage.
+        assert_eq!(footage.len(), 2, "{footage:?}");
+        for (condition, _) in &footage {
+            assert!(
+                condition.contains("github.event_name == 'workflow_dispatch'")
+                    && condition.contains("inputs.footage != 'none'"),
+                "{condition}"
+            );
+        }
+        assert!(footage.iter().any(|(condition, run)| {
+            condition.contains("runner.os == 'Linux'")
+                && run.contains("ci/run cargo xtask real-footage")
+        }));
+        assert!(footage.iter().any(|(condition, run)| {
+            condition.contains("runner.os != 'Linux'") && !run.contains("ci/run")
+        }));
     }
 
     #[test]

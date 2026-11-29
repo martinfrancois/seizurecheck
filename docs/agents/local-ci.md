@@ -37,9 +37,9 @@ broadcasts read-only, for the test that checks them; see
 
 `PSECHECK_FOOTAGE=/path/to/directory ci/run` mounts the directory that keeps the real footage
 and adds a last check, `cargo xtask real-footage --offline harmless`, which runs the harmless
-clips already in that directory through the command and compares the verdicts with the pinned
-ones. [Real footage](../reference-set/real-footage.md#running-it) says how long it took. Fill the
-directory once with
+clips already in that directory through the command and compares the verdicts and report
+digests with the pinned ones. [Real footage](../reference-set/real-footage.md#running-it) says
+how long it took. Fill the directory once with
 `PSECHECK_FOOTAGE=/path/to/directory ci/run cargo xtask real-footage harmless`; see
 [Real footage](../reference-set/real-footage.md).
 
@@ -138,6 +138,31 @@ requires the three jobs, at the time the repository becomes public. The reasons 
 Until then, treat anything that can differ by platform with extra care: file paths, line endings,
 floating-point functions, iteration order. [Rust style and determinism](rust-style.md) has the
 rules.
+
+### Real footage on every platform
+
+The release gate for identical platforms needs more than `ci/check.sh platform`: the same results
+on the real footage. A run by hand chooses it with the input `footage`:
+
+```sh
+gh workflow run ci.yml --ref <branch> -f footage=all       # every file whole, for a release candidate
+gh workflow run ci.yml --ref <branch> -f footage=harmless  # the 24 harmless clips only
+```
+
+After the other checks, each job runs `cargo xtask real-footage --whole-file`, in the CI container
+on Linux. It downloads each file by its digest and compares the verdicts, the analysis versions
+and the report digests with `docs/reference-set/real-footage-results.toml`, which a Linux x86-64
+run recorded. A job fails on any difference and names the file. When the Linux job fails in the
+same way as the other two, the pins are stale: record them again as
+[Real footage](../reference-set/real-footage.md#when-the-results-change) says. The owner's copies
+of broadcasts are never on a runner, and the broadcast test prints a notice for each one it skips.
+[ADR 0290](../adr/0290-pin-the-report-digest-of-each-whole-footage-file.md) has the reasons.
+
+Neither input has run on a hosted runner yet. From a local run, `all` adds about 2 h 20 min to the
+Linux and Windows jobs and 1 h 30 min to the macOS job, and `harmless` about 36 and 24 minutes;
+the record has the arithmetic. With macOS minutes counted ten times, `all` costs roughly 1,700
+billed minutes while the repository is private, so use `harmless` to try the workflow and `all`
+once on the candidate.
 
 ### Hosted audit
 
