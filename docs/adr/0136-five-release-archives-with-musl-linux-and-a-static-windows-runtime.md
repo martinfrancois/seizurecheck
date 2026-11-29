@@ -8,6 +8,10 @@ informed: [martinfrancois, Future maintainers and coding agents working on this 
 
 # Five release archives, with musl for Linux and the static C runtime for Windows
 
+Narrowed by [ADR 0294](0294-the-macos-and-windows-programs-ship-unsigned.md): the owner decided
+that the macOS and Windows programs stay unsigned, which settles the signing question this record
+leaves to [issue 44 about signing the macOS programs](https://github.com/martinfrancois/psecheck/issues/44).
+
 ## Context and Problem Statement
 
 The FFmpeg helper's release `v9.0.2-1` has eight archives: Linux with glibc and with musl, each

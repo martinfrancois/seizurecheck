@@ -251,6 +251,7 @@ fails until both are there.
 
 - [Issue 43](https://github.com/martinfrancois/psecheck/issues/43): what the first hosted run
   must confirm, on every platform and for publishing.
-- [Issue 44](https://github.com/martinfrancois/psecheck/issues/44): signing and notarising the
-  macOS programs needs the owner's Apple account. Until then `release/README.txt` says how to
-  remove the quarantine mark.
+- [Issue 310](https://github.com/martinfrancois/psecheck/issues/310): a Homebrew tap, after the
+  first release. The macOS and Windows programs stay unsigned
+  ([ADR 0294](adr/0294-the-macos-and-windows-programs-ship-unsigned.md)), and
+  `release/README.txt` says how to remove the quarantine mark and unblock the Windows program.

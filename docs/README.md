@@ -496,7 +496,10 @@ Releases, with the steps in [Releasing](releasing.md):
 - [ADR 0135](adr/0135-release-archives-are-built-by-an-xtask-not-by-dist.md): release archives are
   built by `cargo xtask dist`, not by dist
 - [ADR 0136](adr/0136-five-release-archives-with-musl-linux-and-a-static-windows-runtime.md): five
-  archives, musl for Linux and the static C runtime for Windows, and what each holds
+  archives, musl for Linux and the static C runtime for Windows, and what each holds, narrowed by
+  ADR 0294
+- [ADR 0294](adr/0294-the-macos-and-windows-programs-ship-unsigned.md): the macOS and Windows
+  programs ship unsigned
 - [ADR 0137](adr/0137-release-please-opens-the-release-pull-request-and-starts-the-release-build.md):
   release-please opens the release pull request and starts the release build
 - [ADR 0138](adr/0138-every-release-archive-checks-a-generated-video-against-a-pinned-digest.md):
