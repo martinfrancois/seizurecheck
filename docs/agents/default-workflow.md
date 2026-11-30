@@ -25,6 +25,10 @@ Done when you can say which specs, records and glossary terms the task touches.
 Either way, one pull request holds one cohesive change. Work that does not belong to it goes into
 its own issue and pull request.
 
+When the task has an issue, take it now, before the first change: `ci/issue.sh start <number>`.
+[Issues](issue-triage.md) says what that does and how the issue's status follows the work from
+here to the merge.
+
 ## 3. Branch
 
 Work on a branch off the latest `main`, named `<type>/<short-name>` with a Conventional Commits
@@ -68,6 +72,8 @@ and the final commit must pass the complete local `ci/run` before merge.
 - The pull request says what changes, why, how it was verified with the exact commands and their
   results, and what is out of scope. Say plainly which checks did not run, such as the macOS and
   Windows jobs.
+- A pull request that finishes its issue says `Closes #<number>`; then run
+  `ci/issue.sh review <number>`. One that does a part says `Part of #<number>`.
 
 ## 8. Review, then merge
 
@@ -89,6 +95,9 @@ and rerun `ci/run`. Merge by rebase or squash. A review that ends without agreem
 pull request open, with a comment that states both sides. At the end of the batch, follow the
 [hosted audit](local-ci.md#hosted-audit).
 
+After the merge, or when you stop before the issue is done, bring the issue up to date as
+[Issues](issue-triage.md#keep-the-status-true-while-you-work) says, and run `ci/issue.sh audit`.
+
 ## While the repository is private
 
 Nothing public names psecheck before the owner publishes it. That covers issues and comments in
@@ -103,3 +112,4 @@ other repositories, package registries, and any other repository's code or docs.
 - [Documentation and writing](documentation-and-writing.md)
 - [Local CI and platforms](local-ci.md)
 - [What must never be committed](never-commit.md)
+- [Issues: status, labels and triage](issue-triage.md)

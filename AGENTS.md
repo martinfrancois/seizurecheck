@@ -18,6 +18,9 @@ Before any task, read [Default workflow](docs/agents/default-workflow.md) and fo
 - A choice that the code alone can't explain gets a decision record in `docs/adr/` in the same
   pull request, before anyone asks for it.
 - Run `ci/run` before you call work done. It runs what CI runs.
+- Take the issue you work on before the first change, with `ci/issue.sh start <number>`, and
+  move its status at each step of the work. An issue you create gets its labels and its status
+  when you create it. [Issues](docs/agents/issue-triage.md) has the steps.
 - Nothing that may not be shared goes into the repository, in any form. No standards document or
   extract of one goes in either, whatever its licence. Restate a standard's rule in your own words
   and cite the clause.
@@ -48,3 +51,5 @@ Before any task, read [Default workflow](docs/agents/default-workflow.md) and fo
   workspace's crates.
 - [What must never be committed](docs/agents/never-commit.md): read before adding a file you did
   not write yourself.
+- [Issues: status, labels and triage](docs/agents/issue-triage.md): read before you start work on
+  an issue, create or relabel one, or triage the open issues.

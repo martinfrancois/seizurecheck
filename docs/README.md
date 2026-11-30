@@ -610,7 +610,8 @@ UNVERIFIED marks.
 ## Agent and contributor guidance
 
 [agents/](agents/) holds the working rules for people and coding agents: the default workflow, specs
-and records, testing, Rust style, dependencies, writing, local CI, and what must never be committed.
+and records, testing, Rust style, dependencies, writing, local CI, issues, and what must never be
+committed.
 
 - [ADR 0240](adr/0240-run-full-ci-after-archiving-the-specification.md): run full CI after archiving the specification
 - [ADR 0241](adr/0241-focused-container-checks-use-the-ci-warning-flags.md): focused container
@@ -621,3 +622,6 @@ and records, testing, Rust style, dependencies, writing, local CI, and what must
 
 - [ADR 0255](adr/0255-typed-unsupported-decoding-is-not-damage.md): preserve typed unsupported
   decoding as not read, separate from damage
+
+- [ADR 0301](adr/0301-an-issue-shows-its-state-through-its-status-field.md): an issue shows its
+  state through GitHub's status field, and labels say its priority, its size and why it waits
