@@ -159,13 +159,48 @@ the HTML reports, which never animate. For each failure, FFmpeg cut the failing 
 contact sheet: every frame of the failing window side by side, cropped to the window the report
 names, as one still image.
 
-## Current recording refresh
+## Recording refresh of 30 November 2026
+
+On 30 November 2026, a Linux x86-64 GNU build of the detector at revision
+`6fc411ac70c22e58723b8ba1a0d1b371b8343f7a` recorded all 55 entries again: the 26 marked time
+ranges and the 29 whole files, with `cargo xtask real-footage --offline --record` and the same
+with `--whole-file`, one file group at a time. Every run ended with no skips or errors. Of the
+330 rule-set results, 275 changed analysis version and every verdict matched the previous
+recording. ITU-R, Ofcom and provisional ISO then used version 34, NHK/JBA 33, WCAG 16 and
+Trace 12. The versions rose with [PR 308](https://github.com/martinfrancois/psecheck/pull/308)
+for the pattern check and [PR 309](https://github.com/martinfrancois/psecheck/pull/309) for WCAG
+red flashes.
+
+All 29 report digests changed. Every report names the analysis versions and lists the
+interpretations. PR 308 reworded the two on the pattern check and PR 309 the one on red
+flashes.
+
+The whole-file reports of the previous recording are older than
+[PR 306](https://github.com/martinfrancois/psecheck/pull/306), which reworded the interpretation
+on balanced transitions. Compared with them, 173 of the 174 rule-set results are equal in
+everything but the analysis version and the interpretations: the same failures, warnings,
+transition counts and evidence notes. The one that differs is the WCAG result of the DOD
+recording. It has one more stretch in which it counts one red transition, from 63.030 to 63.864
+seconds, and two such stretches end one frame later, at 61.295 instead of 61.261 seconds and at
+102.102 instead of 102.069 seconds. Its four failures are the same.
+
+The x86-64 Linux musl archive built from `6b5d2e89b9c3ddd9481af3325b9234c11ba306e0` then checked
+the 29 whole files against this recording: 29 checked, no skips or errors, and every verdict,
+analysis version and report digest equal. The executable's SHA-256 was
+`da79511d0461becadc2e72b7bf09a93415bcfea17033fd187d8c439a45c73ca9`. Between `6fc411ac` and
+`6b5d2e89` only documentation and one test file changed.
+
+This refresh compared only the verdicts of the time ranges, not their failures with those of
+the whole files. The whole-file failures are those of the previous recording, but its
+comparison below was made at the earlier analysis versions.
+
+## Recording refresh of 20 November 2026
 
 The x86-64 Linux musl archive built from `601f5c0a9d9865a477d03dc50f86a661fab1b616`
 analysed 29 whole files and 26 marked time ranges. Each ran separately through the packaged
 CLI under all six rule sets. All 55 reports matched their input digests. Of the 330 rule-set results,
 275 changed analysis version and every verdict matched the previous recording. ITU-R, Ofcom
-and provisional ISO now use version 33, NHK/JBA uses 32, WCAG uses 15 and Trace uses 12.
+and provisional ISO then used version 33, NHK/JBA 32, WCAG 15 and Trace 12.
 The executable's SHA-256 was `3d1686db4861c89cd5831a6e189154d945baf2937ddebf572937c4ff2b1721f7`.
 
 Nine of the 24 harmless clips fail at least one rule set. The original pass labels differ from
@@ -180,7 +215,7 @@ fall outside the marked ranges. In the DOD recording one spans 251.017–251.218
 In *Tears of Steel* the spans are 303.958–304.083, 378.875–378.958 and 512.250–512.292 seconds.
 All four have the same endpoints in the archived WCAG version 12 and 14 measurements.
 
-## Previous recording refresh
+## Recording refresh of 19 November 2026
 
 On 19 November 2026, the detector at revision
 `08a6608b02488b83f347f0af4d90b83e81b7452a` checked the 26 flashing ranges, two short whole
