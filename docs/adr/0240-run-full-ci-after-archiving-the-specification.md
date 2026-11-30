@@ -8,6 +8,11 @@ informed: [martinfrancois, Future maintainers]
 
 # Run full CI after archiving the specification
 
+Narrowed by
+[ADR 0303](0303-one-complete-check-may-cover-several-pull-requests-while-the-repository-is-private.md):
+while the repository is private, the complete `ci/run` may pass on a combined branch of several
+approved pull requests, not on the final commit of each.
+
 ## Context and Problem Statement
 
 The workflow ran full CI, archived the OpenSpec change, and ran full CI again. Archiving merges

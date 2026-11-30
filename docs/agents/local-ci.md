@@ -16,6 +16,10 @@ ci/run cargo test -p psecheck-cli       # one command with the pinned tools
 ci/run openspec status --change <name>  # OpenSpec without a local install
 ```
 
+While the repository is private, one `ci/run` may check several approved pull requests on a
+combined branch. [Default workflow](default-workflow.md#one-complete-check-for-several-pull-requests)
+has the steps and says what such a pass proves.
+
 Focused container commands default to `RUSTFLAGS="-D warnings"`, so Cargo can reuse a CI build
 with the same inputs. To give a focused command other flags, use
 `ci/run env RUSTFLAGS='<flags>' cargo ...`. The full check sets its own warning flags, and

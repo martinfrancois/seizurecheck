@@ -521,6 +521,8 @@ How the work is run:
 
 - [ADR 0038](adr/0038-agent-choices-under-the-owners-autonomy-rule.md): what agents may decide alone
 - [ADR 0039](adr/0039-review-loop-then-agent-merges.md): review loop, then the agent merges
+- [ADR 0303](adr/0303-one-complete-check-may-cover-several-pull-requests-while-the-repository-is-private.md):
+  one complete check may cover several approved pull requests until the repository is public
 - [ADR 0037](adr/0037-build-order.md): the build order
 
 ## Reference set
@@ -615,7 +617,8 @@ UNVERIFIED marks.
 and records, testing, Rust style, dependencies, writing, local CI, issues, and what must never be
 committed.
 
-- [ADR 0240](adr/0240-run-full-ci-after-archiving-the-specification.md): run full CI after archiving the specification
+- [ADR 0240](adr/0240-run-full-ci-after-archiving-the-specification.md): run full CI after
+  archiving the specification, narrowed by ADR 0303
 - [ADR 0241](adr/0241-focused-container-checks-use-the-ci-warning-flags.md): focused container
   checks use CI's warning flags by default so they can reuse build artifacts
 
