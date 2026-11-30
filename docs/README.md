@@ -177,6 +177,7 @@ How regular patterns are measured, summed up in the [pattern model](architecture
 - [ADR 0100](adr/0100-pattern-motion-classes-from-polarity-flips.md): stationary, changing and flowing patterns, narrowed by ADR 0176, ADR 0177, ADR 0179 and ADR 0167
 - [ADR 0116](adr/0116-a-short-pattern-is-one-that-left-before-its-time-on-screen.md): a short pattern is one that left before its time on screen
 - [ADR 0117](adr/0117-turning-patterns-and-pans-across-unequal-stripes-stay-partly-changing.md): turning patterns and pans across unequal stripes stay partly changing, narrowed by ADR 0175
+- [ADR 0293](adr/0293-returned-pixels-keep-counting-under-a-pan.md): returned pixels keep counting under a pan across an irregular fence, and three readings that leave them out are not adopted
 - [ADR 0126](adr/0126-the-pattern-scan-hands-out-16-lines-of-a-direction-at-a-time.md): the
   pattern scan hands out 16 lines of a direction at a time, so it runs on bands of rows
 - [ADR 0175](adr/0175-a-tile-at-the-edge-of-a-pattern-counts-toward-the-pattern-next-to-it.md): a
@@ -567,6 +568,9 @@ UNVERIFIED marks.
 - [Pattern prototype](research/pattern-prototype.md): what a prototype of the pattern model
   measured on generated videos and on the reference clips, with the candidate values that lost
   and the definition of every generated test
+- [Returned pixels under a pan](research/pan-returned-pixels.md): three readings for the pan
+  across a photographed fence, the clips and numbers they were measured with, and what a later
+  attempt has to explain
 - [Motion prototype](research/motion-prototype.md): what was tried to keep motion out of the
   flash count, what each candidate measured on real footage, and why none was adopted
 - [Motion, second attempt](research/motion-second-attempt.md): a shift test with a return test,
