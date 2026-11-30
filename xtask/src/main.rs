@@ -8,6 +8,7 @@ mod footage;
 mod release;
 mod results;
 mod smoke;
+mod test_memory;
 
 use std::env;
 use std::fs;
@@ -29,6 +30,7 @@ fn main() -> ExitCode {
             release::run(task, repository(), env::args().skip(2).collect())
         }
         Some("real-footage") => real_footage(env::args().skip(2).collect()),
+        Some("test-memory") => test_memory(),
         _ => {
             eprintln!("usage: cargo xtask <task>");
             eprintln!();
@@ -52,6 +54,11 @@ fn main() -> ExitCode {
                 footage::RESULTS_FILE
             );
             eprintln!("{REAL_FOOTAGE_USAGE}");
+            eprintln!(
+                "  test-memory   print the value of {} that the complete check gives the flash \
+                 and pattern tests on this machine",
+                test_memory::VARIABLE
+            );
             ExitCode::from(EXIT_USAGE)
         }
     }
@@ -142,6 +149,18 @@ fn check_adr() -> ExitCode {
         adr::DIRECTORY
     );
     ExitCode::FAILURE
+}
+
+/// Prints the limit alone on standard output, for `ci/check.sh` to export, and where it comes
+/// from on standard error.
+fn test_memory() -> ExitCode {
+    let (megabytes, basis) = test_memory::of_this_machine();
+    eprintln!(
+        "{}={megabytes} for the flash and pattern tests ({basis})",
+        test_memory::VARIABLE
+    );
+    println!("{megabytes}");
+    ExitCode::SUCCESS
 }
 
 fn fetch_ffmpeg() -> ExitCode {

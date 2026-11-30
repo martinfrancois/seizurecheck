@@ -52,8 +52,9 @@ and the FFmpeg libraries in named volumes, so the checkout stays clean, a second
 the FFmpeg libraries are downloaded once per checkout. Set `PSECHECK_CONTAINER_ENGINE` to choose
 between the two engines, and `CARGO_BUILD_JOBS` to limit parallel compiler jobs on a shared
 machine. `PSECHECK_TEST_MEMORY_MB` sets the memory the flash and pattern tests of the core
-analyse within, 1.8 GB unless set; [Testing](testing.md#tests-give-the-same-result-everywhere)
-says what it does. `PSECHECK_WRITE_SCHEMA`, `PSECHECK_WRITE_EXAMPLE_JSON` and
+analyse within. Unset, a single test command uses 1.8 GB, and the complete check takes a limit
+from the processors and the free memory of the machine and prints it;
+[Testing](testing.md#tests-give-the-same-result-everywhere) says what the limit does. `PSECHECK_WRITE_SCHEMA`, `PSECHECK_WRITE_EXAMPLE_JSON` and
 `PSECHECK_WRITE_EXAMPLE_HTML` make the report crate's tests write their pinned files again;
 [Testing](testing.md#pinned-outputs-of-the-report-crate) says when. `ci/run` passes each of these
 variables into the container, and a test of `xtask` fails when a test program under
@@ -83,7 +84,7 @@ The checks, in the order `ci/check.sh` runs them:
 | Shell script lint | `shellcheck` on `ci/check.sh`, `ci/run`, `ci/in-container.sh`, `ci/issue.sh`, the script that generates the decoder fixtures and the Trace vendoring script |
 | FFmpeg libraries in place | `cargo xtask fetch-ffmpeg`, which downloads once and then does nothing |
 | Lints | `cargo clippy --locked --workspace --all-targets`, warnings are errors |
-| Tests | `cargo test --locked --workspace` |
+| Tests | `cargo test --locked --workspace`, under the memory limit `cargo xtask test-memory` prints when `PSECHECK_TEST_MEMORY_MB` is unset |
 | The program's report | `cargo xtask smoke-test`: the program's JSON report on a generated video has the digest pinned in `xtask/src/smoke.rs` |
 | Real footage, only where `PSECHECK_FOOTAGE` is set | `cargo xtask real-footage --offline harmless` |
 | The fuzz target is formatted, its lockfile is current, and it builds | `cargo fmt --check`, `cargo fetch --locked` and `cargo fuzz build -s none` on `crates/psecheck-decode/fuzz`, not in `ci/check.sh platform`; see [Testing](testing.md#fuzzing-the-decoder) |

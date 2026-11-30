@@ -13,6 +13,11 @@ Narrowed by
 the Trace tests of the flash program start four threads per 1.8 GB of the limit, no longer four at
 any limit.
 
+Narrowed by
+[ADR 0305](0305-the-complete-check-takes-the-test-memory-limit-from-the-machine.md):
+when the variable is unset, the complete check takes its limit from the processors and the free
+memory of the machine, and a test command started on its own keeps 1.8 GB.
+
 ## Context and Problem Statement
 
 The flash and pattern test programs of the core decide the time of the full check. Both run their

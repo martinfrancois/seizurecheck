@@ -84,10 +84,22 @@ Those memory limits are 1.8 GB unless `PSECHECK_TEST_MEMORY_MB` sets another, bo
 1,000,000 bytes, such as `PSECHECK_TEST_MEMORY_MB=5400 ci/run`; `ci/run` passes it into the
 container. A larger limit lets more analyses run at once, each on fewer threads, and changes no
 result. A value the tests cannot read, such as `5.4` or `5400MB`, fails every test that analyses
-through the limit. Leave it unset on a machine with little memory and on hosted CI.
+through the limit.
 [ADR 0187](../adr/0187-the-memory-limit-of-the-test-analyses-can-be-raised-from-the-environment.md)
-has the time and peak memory of both programs at several limits, and the value it chose for a
-machine with 24 processors and 30 GB.
+has the time and peak memory of both programs at several limits.
+
+The complete check sets the variable itself when nobody did. `ci/check.sh` asks
+`cargo xtask test-memory`, which allows 900 MB for each processor the check may run on, at most
+half of the memory that is free, at most the share of that memory the check has of the machine's
+processors, at most 7,200 MB and never less than 1.8 GB, and the log of the check shows the
+value with the processors and the memory it came from. On eight of 24 processors with 21.6 GB or
+more free that is 7,200 MB, under which the two programs held up to 6.1 GB; with 19 GB free it
+is 6,333 MB. Checks that share their
+processors and start at the same moment each count the same free memory, so whoever starts
+several on the same processors sets the variable for them. Otherwise set it only to check under
+another limit. A single `cargo test` command keeps 1.8 GB.
+[ADR 0305](../adr/0305-the-complete-check-takes-the-test-memory-limit-from-the-machine.md)
+has the measurements.
 
 ## Reference disagreements
 

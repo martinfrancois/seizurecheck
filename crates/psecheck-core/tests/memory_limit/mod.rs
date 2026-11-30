@@ -6,7 +6,7 @@ use std::env::{self, VarError};
 use std::sync::OnceLock;
 
 /// The environment variable that sets the limit, in megabytes of 1,000,000 bytes.
-const VARIABLE: &str = "PSECHECK_TEST_MEMORY_MB";
+pub const VARIABLE: &str = "PSECHECK_TEST_MEMORY_MB";
 
 /// The limit when the variable is not set, small enough for a hosted CI runner. See
 /// `docs/adr/0118-the-flash-tests-analyse-without-the-pattern-check-within-a-1-8-gb-limit.md`.

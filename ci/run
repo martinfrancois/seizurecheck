@@ -68,7 +68,8 @@ fi
 # SOURCE_DATE_EPOCH, when set, is the time `cargo xtask dist` gives every file of a release
 # archive (docs/releasing.md).
 # PSECHECK_TEST_MEMORY_MB, when set, is the memory the flash and pattern tests of the core
-# analyse within, in place of 1.8 GB (docs/agents/testing.md).
+# analyse within, in place of 1.8 GB for a single command and of the limit ci/check.sh works out
+# for the complete check (docs/agents/testing.md).
 # PSECHECK_WRITE_SCHEMA, PSECHECK_WRITE_EXAMPLE_JSON and PSECHECK_WRITE_EXAMPLE_HTML, when set,
 # make the report crate's tests write the pinned schema and example reports again
 # (docs/agents/testing.md).

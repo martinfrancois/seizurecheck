@@ -40,6 +40,21 @@ third_party_is_current() {
   return "$status"
 }
 
+# The flash and pattern tests of the core run their analyses within a memory limit, 1.8 GB unless
+# PSECHECK_TEST_MEMORY_MB names another. Under a larger one more analyses run side by side, and
+# the two test programs, which take most of this script's time, finish sooner. When the caller
+# named no limit, the task works one out from the processors and the free memory of this
+# machine. Without these lines every machine checks under 1.8 GB again. See
+# docs/adr/0305-the-complete-check-takes-the-test-memory-limit-from-the-machine.md
+test_memory_limit() {
+  # An empty value is a value: the tests refuse it, as they refuse any other that is no number.
+  if [ -z "${PSECHECK_TEST_MEMORY_MB+set}" ]; then
+    printf '\n==> cargo xtask test-memory\n'
+    PSECHECK_TEST_MEMORY_MB="$(cargo xtask test-memory)"
+    export PSECHECK_TEST_MEMORY_MB
+  fi
+}
+
 portable_checks() {
   step cargo fmt --all --check
   step cargo xtask check-adr
@@ -57,6 +72,7 @@ platform_checks() {
   # them once and does nothing on a later run.
   step cargo xtask fetch-ffmpeg
   step cargo clippy --locked --workspace --all-targets
+  test_memory_limit
   step cargo test --locked --workspace
   # The program of this platform gives the report the release archives must give, see
   # docs/adr/0138-every-release-archive-checks-a-generated-video-against-a-pinned-digest.md
