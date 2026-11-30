@@ -360,7 +360,12 @@ Platform, language and decoding:
 - [ADR 0186](adr/0186-mpeg-video-gets-a-verdict-only-inside-a-set-psecheck-reads-itself.md):
   MPEG-1 and MPEG-2 video gets a verdict only when psecheck has read every start code, header and
   slice start of the stream itself and found each inside a stated set; a refusal says whether the
-  file is damaged or psecheck does not read its layout; narrowed by ADR 0183 and ADR 0198
+  file is damaged or psecheck does not read its layout; narrowed by ADR 0183, ADR 0198 and
+  ADR 0299
+- [ADR 0299](adr/0299-the-closed-mark-of-an-mpeg-group-is-checked-through-ffmpegs-motion-vectors.md):
+  the `closed_gop` mark of an MPEG group is checked through the motion vectors FFmpeg exports for
+  the B pictures it decodes before the stream's second I or P picture, and a stream whose mark is
+  false for one of them gets no verdict
 - [ADR 0183](adr/0183-zero-stuffing-is-judged-by-the-order-the-pictures-are-shown-in.md):
   zero bytes after the last slice of an MPEG-1 or MPEG-2 picture stay in the packet and count as
   stuffing where the pictures shown around them are numbered without a gap, so video at a

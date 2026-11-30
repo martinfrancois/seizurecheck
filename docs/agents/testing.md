@@ -167,8 +167,10 @@ The reference set has three parts, and each is stored differently.
 
 The files that `psecheck-decode` is tested with are generated, never collected:
 `crates/psecheck-decode/tests/fixtures/generate.sh` renders the workspace's own test picture,
-encodes it with a fixed FFmpeg, and one file with a fixed GStreamer, in a container and damages
-copies. The README beside it says how to regenerate and what the licence is.
+encodes it with a fixed FFmpeg, and two files with a fixed GStreamer, in a container and damages
+copies. Where a test needs motion the test picture lacks, such as B pictures or a scene change
+between chosen pictures, the script uses that FFmpeg's `testsrc2` source instead. The README beside
+it says how to regenerate and what the licence is.
 
 - A new decoder behaviour gets a fixture from that script, a line in `digests.txt`, and a test
   that states a literal expected value.

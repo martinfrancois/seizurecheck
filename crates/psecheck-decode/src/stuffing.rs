@@ -418,8 +418,9 @@ struct Ending {
     /// The number of the packet, when zero bytes that need to be shown to be stuffing follow its
     /// last slice.
     zeros: Option<u64>,
-    /// Whether its picture rests on `closed_gop`.
-    rests_on_closed_gop: bool,
+    /// Whether FFmpeg decodes its B picture with a grey frame in place of the picture before
+    /// its group, which the group's closed mark says the picture does not need.
+    grey_forward_reference: bool,
 }
 
 /// How a packet goes to FFmpeg.
@@ -431,9 +432,11 @@ pub(crate) struct Sending {
     /// Whether the packet has zero bytes after its last slice that psecheck took for stuffing
     /// on what the stream shows.
     pub(crate) read_as_stuffing: bool,
-    /// Whether the packet holds a B picture that FFmpeg decodes without its forward reference
-    /// because its group is marked `closed_gop`.
-    pub(crate) rests_on_closed_gop: bool,
+    /// Whether the packet holds a B picture before the stream's second I or P picture in a
+    /// group marked closed, which FFmpeg decodes with a grey frame in place of the picture
+    /// before the group. Why:
+    /// `docs/adr/0299-the-closed-mark-of-an-mpeg-group-is-checked-through-ffmpegs-motion-vectors.md`.
+    pub(crate) grey_forward_reference: bool,
 }
 
 /// What is left out at the two ends of an MPEG-1 or MPEG-2 recording that was cut out of a
@@ -551,7 +554,7 @@ impl<P: AsRef<[u8]>> HeldPackets<P> {
                 presentation: None,
                 without_end_code: None,
                 zeros: None,
-                rests_on_closed_gop: false,
+                grey_forward_reference: false,
             };
             self.queue.push_back((packet, Ok(passing)));
             return;
@@ -613,8 +616,8 @@ impl<P: AsRef<[u8]>> HeldPackets<P> {
             presentation: syntax.presentation(),
             without_end_code: facts.end_code.then(|| data.len() - SEQUENCE_END_CODE.len()),
             zeros: shown.read(&facts),
-            rests_on_closed_gop: facts.forward_reference
-                == ForwardReference::GreyOnTheWordOfClosedGop,
+            grey_forward_reference: facts.forward_reference
+                == ForwardReference::GreyForAClosedGroup,
         });
         if let Ok(facts) = &read {
             self.follow_display_order(facts);
@@ -748,7 +751,7 @@ impl<P: AsRef<[u8]>> HeldPackets<P> {
         Some(Ok(Sending {
             length: ending.without_end_code,
             read_as_stuffing,
-            rests_on_closed_gop: ending.rests_on_closed_gop,
+            grey_forward_reference: ending.grey_forward_reference,
         }))
     }
 }
@@ -1395,7 +1398,7 @@ mod tests {
     const WHOLE: Sending = Sending {
         length: None,
         read_as_stuffing: false,
-        rests_on_closed_gop: false,
+        grey_forward_reference: false,
     };
 
     /// A packet sent whole whose zero bytes are stuffing.
@@ -1956,7 +1959,7 @@ mod tests {
     }
 
     #[test]
-    fn a_b_picture_that_rests_on_closed_gop_is_sent_with_that_note() {
+    fn a_b_picture_before_the_second_reference_picture_of_a_closed_group_is_sent_marked() {
         let closed = testing::Group {
             closed: true,
             ..testing::Group::default()
@@ -1964,18 +1967,15 @@ mod tests {
         let mut held = HeldPackets::mpeg(&[]);
         held.hold([mpeg2_headers(), closed.bytes(), mpeg2_picture(0, I)].concat());
         held.hold(mpeg2_picture(1, B));
+        held.hold(mpeg2_picture(2, P));
+        held.hold(mpeg2_picture(3, B));
         let sent: Vec<_> = std::iter::from_fn(|| held.release())
             .map(|(_, sending)| sending)
             .collect();
-        assert_eq!(
-            sent,
-            [
-                Ok(WHOLE),
-                Ok(Sending {
-                    rests_on_closed_gop: true,
-                    ..WHOLE
-                })
-            ]
-        );
+        let grey = Sending {
+            grey_forward_reference: true,
+            ..WHOLE
+        };
+        assert_eq!(sent, [Ok(WHOLE), Ok(grey), Ok(WHOLE), Ok(WHOLE)]);
     }
 }

@@ -74,7 +74,11 @@ does not write the last two frames of a stream that has no sequence end code.
 
 The first two frames of the `omneon` stream are the B pictures decoded on the word of a closed
 group. They differ from libmpeg2's by 0.02 each, like the frames after them, so the mark is true
-in this sample.
+in this sample. Since
+[ADR 0299](../adr/0299-the-closed-mark-of-an-mpeg-group-is-checked-through-ffmpegs-motion-vectors.md)
+psecheck checks the mark itself: on 2026-11-30 FFmpeg exported no motion vector from the picture
+before for either B picture, and the sample passed under every rule set with no interpretation
+about the mark.
 
 `mpeg2/tcela-6.bits` is a conformance stream with concealment motion vectors and one slice for
 each macroblock.

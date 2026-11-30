@@ -787,6 +787,25 @@ fn a_layout_psecheck_does_not_read_is_not_called_damage() {
 }
 
 #[test]
+fn a_b_picture_that_predicts_from_before_a_group_marked_closed_gets_no_verdict() {
+    let file = fixture("damaged-b-pictures-predicting-forward-in-a-closed-group.m2v");
+
+    let output = psecheck([file.as_os_str()]);
+
+    assert_no_verdict(&output);
+    assert_eq!(
+        stderr(&output),
+        format!(
+            "psecheck: {}: the file is damaged at frame 1, at or shortly before the packet at \
+             byte 1031: a B picture at the start of the stream predicts from a picture before \
+             its group of pictures, which was not decoded, although the group is marked closed. \
+             There is no verdict.\n",
+            file.display()
+        )
+    );
+}
+
+#[test]
 fn a_file_whose_container_states_a_crop_gets_no_verdict() {
     for name in [
         "container-crop-over-a-flashing-border.mkv",

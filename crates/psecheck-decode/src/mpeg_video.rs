@@ -725,17 +725,20 @@ pub(crate) struct PacketFacts {
     pub(crate) forward_reference: ForwardReference,
 }
 
-/// Where the forward reference of a picture comes from. The stream does not hold it for a B
-/// picture between the first two reference pictures of the stream.
+/// Where the forward reference of a picture comes from. The packets the decoder reads do not hold
+/// it for a B picture between the first two reference pictures among them, even where the file
+/// stores it before an edit list's start.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum ForwardReference {
-    /// The stream holds it, or the picture has none.
+    /// The packets hold it, or the picture has none.
     InTheStream,
-    /// The stream does not hold it, and the group is marked `closed_gop`. FFmpeg decodes the
+    /// The packets do not hold it, and the group is marked `closed_gop`. FFmpeg decodes the
     /// picture with a grey frame in its place, which shows the right picture only if the flag
-    /// is true.
-    GreyOnTheWordOfClosedGop,
-    /// The stream does not hold it, and the group is not marked `closed_gop`. FFmpeg leaves
+    /// is true. The decoder refuses the picture when FFmpeg's motion vectors show that one of
+    /// its macroblocks predicts from that frame. Why:
+    /// `docs/adr/0299-the-closed-mark-of-an-mpeg-group-is-checked-through-ffmpegs-motion-vectors.md`.
+    GreyForAClosedGroup,
+    /// The packets do not hold it, and the group is not marked `closed_gop`. FFmpeg leaves
     /// the picture out.
     Missing,
 }
@@ -1468,7 +1471,7 @@ impl Syntax {
         }
         Ok(match (before_the_second_reference, self.closed) {
             (false, _) => ForwardReference::InTheStream,
-            (true, true) => ForwardReference::GreyOnTheWordOfClosedGop,
+            (true, true) => ForwardReference::GreyForAClosedGroup,
             (true, false) => ForwardReference::Missing,
         })
     }
@@ -3641,7 +3644,7 @@ mod tests {
         ];
         let (held, grey, missing) = (
             ForwardReference::InTheStream,
-            ForwardReference::GreyOnTheWordOfClosedGop,
+            ForwardReference::GreyForAClosedGroup,
             ForwardReference::Missing,
         );
         assert_eq!(
@@ -4781,7 +4784,7 @@ mod tests {
         assert_eq!(
             configured(&configuration, &[mpeg2_picture(0, I), mpeg2_picture(1, B)])
                 .map(|facts| facts.forward_reference),
-            Ok(ForwardReference::GreyOnTheWordOfClosedGop)
+            Ok(ForwardReference::GreyForAClosedGroup)
         );
         // The stream's own group header replaces it.
         assert_eq!(

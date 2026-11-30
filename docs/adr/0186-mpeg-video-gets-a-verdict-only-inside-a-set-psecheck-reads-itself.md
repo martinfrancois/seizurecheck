@@ -18,7 +18,11 @@ FFmpeg's decoder without the error detection `bitstream`, and by
 [ADR 0198](0198-an-mpeg-recording-cut-out-of-a-longer-stream-is-analysed-between-its-cuts.md),
 which reads a stream that starts inside a sequence from its first sequence header on, reads a
 first packet without a sequence header with the decoder configuration only when the container
-stores it, and leaves out a last picture that stops before its last macroblock row.
+stores it, and leaves out a last picture that stops before its last macroblock row, and by
+[ADR 0299](0299-the-closed-mark-of-an-mpeg-group-is-checked-through-ffmpegs-motion-vectors.md),
+which checks the `closed_gop` mark through FFmpeg's motion vectors in place of taking it at its
+word, refuses a stream whose mark is false for a B picture it decodes before its second I or P
+picture, and drops the interpretation `closed-gop-flag-taken-at-its-word`.
 
 ## Context and Problem Statement
 

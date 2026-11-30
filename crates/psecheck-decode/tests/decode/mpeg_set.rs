@@ -154,9 +154,11 @@ fn a_picture_cut_short_is_damage() {
         "the last macroblock row of a picture has no slice: the picture is cut short"
     );
     // An MPEG-1 slice may go on into the next rows, so psecheck does not look for a slice in
-    // each. FFmpeg finds the macroblocks no slice decoded.
-    let message = damage("damaged-last-slice-missing.m1v");
-    assert!(message.contains("Warning MVs not available"), "{message}");
+    // each. FFmpeg finds the macroblocks no slice decoded, and `explode` fails the packet.
+    assert_eq!(
+        damage("damaged-last-slice-missing.m1v"),
+        "Invalid data found when processing input"
+    );
 }
 
 #[test]
@@ -178,36 +180,145 @@ fn zero_bytes_before_a_start_code_of_the_headers_are_stuffing() {
     }
 }
 
-/// How many frames a fixture decodes to, how many of its B pictures rest on `closed_gop`, and
-/// how many FFmpeg left out for the lack of a picture to predict from.
-fn frames_and_b_pictures_at_the_start(name: &str) -> (usize, u64, u64) {
+/// How many frames a fixture decodes to, and how many of its B pictures FFmpeg left out for the
+/// lack of a picture to predict from.
+fn frames_and_b_pictures_left_out(name: &str) -> (usize, u64) {
     let mut video = VideoFile::open(fixture(name)).expect("the fixture opens");
     let mut frames = 0;
     for frame in &mut video {
         frame.expect("the fixture decodes");
         frames += 1;
     }
-    let notes = video.notes();
-    (
-        frames,
-        notes.closed_gop_pictures,
-        notes.b_pictures_without_a_forward_reference,
-    )
+    (frames, video.notes().b_pictures_without_a_forward_reference)
 }
 
 #[test]
 fn a_b_picture_before_the_second_reference_picture_is_decoded_only_in_a_closed_group() {
     // The stream stores I1 B0 P3 B2 I1 B0. In an open group FFmpeg leaves out the first B
     // picture, which predicts from a picture before the stream, and the notes count it as left
-    // out. In a group marked closed it decodes that picture, and the notes count it as decoded
-    // on the word of the mark.
+    // out.
     assert_eq!(
-        frames_and_b_pictures_at_the_start("mpeg2-starting-with-an-open-group.m2v"),
-        (5, 0, 1)
+        frames_and_b_pictures_left_out("mpeg2-starting-with-an-open-group.m2v"),
+        (5, 1)
     );
+    assert_eq!(frames_and_b_pictures_left_out("mpeg2.m2v"), (9, 0));
+    // These start with I6 B4 B5 in a group marked closed, and every macroblock of B4 and B5
+    // predicts from I6 alone: in the first two, two of each picture by being skipped, in the
+    // interlaced one some with field prediction. The mark is true, and FFmpeg decodes both
+    // pictures.
+    for name in [
+        "mpeg1-b-pictures-predicting-backward-in-a-closed-group.m1v",
+        "mpeg2-b-pictures-predicting-backward-in-a-closed-group.m2v",
+        "mpeg2-field-predicted-b-pictures-predicting-backward-in-a-closed-group.m2v",
+    ] {
+        assert_eq!(frames_and_b_pictures_left_out(name), (8, 0), "{name}");
+    }
+}
+
+#[test]
+fn a_b_picture_without_motion_vectors_first_in_a_closed_group_is_not_read() {
+    // The stream with a true mark above, with B4 written by hand as intra macroblocks only.
+    // FFmpeg gives a picture without predictions no motion vectors, and psecheck cannot tell it
+    // from a picture whose vectors FFmpeg could not keep.
+    let (decoded, error) =
+        error_of("unproven-b-picture-of-intra-macroblocks-first-in-a-closed-group.m1v");
+    assert_eq!(decoded, 0);
     assert_eq!(
-        frames_and_b_pictures_at_the_start("mpeg2-b-picture-first-in-a-group-marked-closed.m2v"),
-        (6, 1, 0)
+        error,
+        DecodeError::NotRead {
+            position: Position {
+                frame: 0,
+                byte: Some(1002),
+            },
+            reason: "FFmpeg gave no motion vectors psecheck can read for a B picture at the \
+                     start of the stream in a group marked closed, so psecheck cannot show that \
+                     the picture does not predict from a picture before its group"
+                .to_owned(),
+        }
     );
-    assert_eq!(frames_and_b_pictures_at_the_start("mpeg2.m2v"), (9, 0, 0));
+}
+
+#[test]
+fn pictures_before_the_start_of_an_edit_list_may_be_predicted_from() {
+    // The file stores I0 P3 B1 B2 and its edit list starts at B1. FFmpeg decodes I0 and does not
+    // return it, so B1 is the first frame and rightly predicts from I0.
+    assert_eq!(
+        frames_and_b_pictures_left_out(
+            "mpeg2-edit-list-starting-at-a-b-picture-after-its-i-picture.mp4"
+        ),
+        (11, 0)
+    );
+    // The second group of the MPEG-2 stream with a true mark above, I6 B4 B5, in an MP4 file
+    // whose edit list starts at I6. FFmpeg decodes B4 and B5, which predict from I6 alone, and
+    // does not return them.
+    assert_eq!(
+        frames_and_b_pictures_left_out(
+            "mpeg2-edit-list-hiding-b-pictures-predicting-backward-in-a-closed-group.mp4"
+        ),
+        (6, 0)
+    );
+}
+
+#[test]
+fn a_b_picture_that_predicts_from_before_a_group_marked_closed_is_damage() {
+    // The first three start as above, but every macroblock of B4 and B5 predicts from the
+    // picture before I6. The fourth is mpeg2.m2v from its second group on, I1 B0 P3 B2, with the
+    // group marked closed: 5 of the 8 macroblocks of B0 predict from the picture before I1.
+    // FFmpeg would show grey in their place. Each comes with the frames yielded before the
+    // damage and the byte of the packet it is at.
+    for (name, decoded_before, byte) in [
+        (
+            "damaged-b-pictures-predicting-forward-in-a-closed-group.m1v",
+            0,
+            1002,
+        ),
+        (
+            "damaged-b-pictures-predicting-forward-in-a-closed-group.m2v",
+            0,
+            1031,
+        ),
+        (
+            "damaged-field-predicted-b-pictures-predicting-forward-in-a-closed-group.m2v",
+            0,
+            1359,
+        ),
+        (
+            "damaged-b-picture-first-in-a-group-marked-closed.m2v",
+            0,
+            218,
+        ),
+        // I6 B4 B5 too, but B4 predicts from I6 only and is yielded, and every macroblock of B5
+        // predicts from the picture before I6.
+        (
+            "damaged-b-picture-predicting-forward-after-one-predicting-backward-in-a-closed-group.m2v",
+            1,
+            1247,
+        ),
+        // The second group of the MPEG-2 stream above, I6 B4 B5, in an MP4 file whose edit list
+        // starts at I6. FFmpeg decodes B4 and B5 and does not return them, but an edit list
+        // may start inside the time a picture is shown for, so the decoder checks them too and
+        // stops at B4.
+        (
+            "damaged-edit-list-hiding-b-pictures-predicting-forward-in-a-closed-group.mp4",
+            0,
+            1075,
+        ),
+    ] {
+        let (decoded, error) = error_of(name);
+        assert_eq!(u64::try_from(decoded), Ok(decoded_before), "{name}");
+        assert_eq!(
+            error,
+            DecodeError::Damaged {
+                position: Position {
+                    frame: decoded_before,
+                    byte: Some(byte),
+                },
+                message: "a B picture at the start of the stream predicts from a picture before \
+                          its group of pictures, which was not decoded, although the group is \
+                          marked closed"
+                    .to_owned(),
+            },
+            "{name}"
+        );
+    }
 }

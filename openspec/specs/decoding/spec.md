@@ -1215,29 +1215,62 @@ be not read, not damage. Why:
 
 ### Requirement: B pictures before the second reference picture of a stream
 
-The decoder SHALL yield B pictures that stand before the second I or P picture of an MPEG-1 or
-MPEG-2 stream when the last group of pictures header marks its group closed, and SHALL leave
-them out when the group is open. Its notes SHALL count each kind. Both are interpretations,
-settled in
-`docs/adr/0186-mpeg-video-gets-a-verdict-only-inside-a-set-psecheck-reads-itself.md` and
-`docs/adr/0198-an-mpeg-recording-cut-out-of-a-longer-stream-is-analysed-between-its-cuts.md`.
+The decoder SHALL check the vectors of each B picture it decodes before the second I or P picture
+of an MPEG-1 or MPEG-2 stream in a group marked closed, shown or not. It SHALL end with damage when
+one predicts from the picture before the group, refuse them as not read when it cannot read their
+vectors, else yield those whose packets FFmpeg's demuxer did not flag for discard (ADR 0299). It
+SHALL leave such B pictures of an open group out and count them, an interpretation of ADR 0186 and
+0198.
 
 #### Scenario: An open group at the start
 
-- **WHEN** a stream starts with an open group that stores the pictures I1 B0 P3 B2
-- **THEN** 5 frames of its 6 pictures are yielded, no B picture is counted as decoded on the
-  word of the mark, and 1 is counted as left out
+- **WHEN** a stream of 6 pictures starts with an open group that stores the pictures I1 B0 P3 B2
+- **THEN** 5 frames of its 6 pictures are yielded, and 1 B picture is counted as left out
 
 #### Scenario: A group marked closed at the start
 
-- **WHEN** the same stream has `closed_gop` set in its first group of pictures header
-- **THEN** 6 frames are yielded, 1 B picture is counted as decoded on the word of the mark, and
-  none as left out
+- **WHEN** the same stream has `closed_gop` set in its first group of pictures header, and B0
+  has macroblocks that predict from the picture before the group, which the file does not hold
+- **THEN** no frame is yielded, and the decoder ends with damage at the first frame, at the
+  packet of B0, saying that a B picture at the start of the stream predicts from a picture before
+  its group of pictures, which was not decoded, although the group is marked closed
+
+#### Scenario: A closed group whose B pictures predict backward
+
+- **WHEN** an MPEG-1 or an MPEG-2 elementary stream of 8 pictures starts with the pictures
+  I6 B4 B5 in a group marked closed, and B4 and B5 predict from I6 only
+- **THEN** all 8 frames of the stream are yielded, and no B picture is counted as left out
+- **AND** with a macroblock of B4 that predicts from the picture before the group, the decoder
+  ends with the same damage at the packet of B4
+- **AND** with B4 predicting from I6 only and a macroblock of B5 that predicts from the picture
+  before the group, B4 is yielded and the decoder ends with that damage at the packet of B5
+
+#### Scenario: A closed group whose first B picture has no motion vectors
+
+- **WHEN** a stream starts with a group marked closed, and the decoding library gives no motion
+  vectors for its first B picture before the second I or P picture in decoding order, as it
+  does for a picture of intra macroblocks only
+- **THEN** no frame is yielded, and the decoder says at the first frame that it does not read
+  the video, because nothing shows that the picture does not predict from a picture before its
+  group
+
+#### Scenario: An edit list that starts after the first picture
+
+- **WHEN** an MP4 file without fragments stores the pictures I0 P3 B1 B2 and more, its edit list
+  starts at B1 and holds 11 pictures, and B1 predicts from I0, which the decoding library decodes
+  and does not return
+- **THEN** all 11 frames the edit list holds are yielded, and no B picture is counted as left
+  out
+- **AND** when another such file stores I6 B4 B5 and more in a group marked closed, its edit list
+  starts at I6 and holds 6 pictures, I6 is the first picture the decoding library decodes, and B4
+  and B5 predict from I6 only, all 6 frames are yielded
+- **AND** when B4 predicts from the picture before the group instead, the decoder ends with
+  damage at the packet of B4, although the edit list leaves B4 and B5 out
 
 #### Scenario: B pictures later in the stream
 
 - **WHEN** B pictures follow the second I or P picture of a stream
-- **THEN** no B picture is counted either way
+- **THEN** no B picture is counted as left out, and none is checked against the mark
 
 ### Requirement: An error about a stream that is never the video
 

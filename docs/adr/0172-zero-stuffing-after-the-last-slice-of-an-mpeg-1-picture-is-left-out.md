@@ -242,7 +242,10 @@ existed changes ([ADR 0032](0032-tool-version-and-analysis-version-per-standard.
   left out and FFmpeg reads the slice before past its end (`overread`); in place of other slices,
   FFmpeg's error concealment logs `Warning MVs not available` at error level for the rows
   without data. That second message depends on how FFmpeg conceals, so a new FFmpeg version needs
-  the fixture checked again.
+  the fixture checked again. Since
+  [ADR 0299](0299-the-closed-mark-of-an-mpeg-group-is-checked-through-ffmpegs-motion-vectors.md)
+  the decoder keeps FFmpeg's motion vector table, so the concealment no longer logs that
+  message, and `explode` fails the packet instead.
 * Good, because a file whose zero bytes are not shown to be stuffing decodes as it did before
   the rule, refused or not, and `bitstream` stays on for MPEG-1 with all its other checks.
 * Good, because every verdict on a file with stuffing left out says so, with the count and the

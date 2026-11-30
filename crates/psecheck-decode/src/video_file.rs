@@ -651,9 +651,6 @@ impl VideoFile {
             self.notes.packets_without_data += source.packets_without_data() - without_data;
             // An MPEG stream is read in one pass, so its source holds the whole count.
             self.notes.zero_stuffing = source.zero_stuffing().or(self.notes.zero_stuffing);
-            self.notes.closed_gop_pictures = source
-                .closed_gop_pictures()
-                .max(self.notes.closed_gop_pictures);
             let left_out = source.left_out();
             self.notes.packets_before_the_first_sequence_header = left_out
                 .packets_before_the_first_sequence_header

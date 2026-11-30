@@ -218,12 +218,15 @@ fn a_sequence_header_overwritten_with_zeros_is_refused() {
 fn a_slice_overwritten_with_zeros_is_refused() {
     // Zeros in place of the first slice follow the picture header. Zeros in place of the second
     // follow the first slice, and the pictures around them are numbered without a gap, so they
-    // read as stuffing; FFmpeg then finds no macroblocks for the second row.
+    // read as stuffing; FFmpeg then finds no macroblocks for the second row, and `explode`
+    // fails the packet.
     assert_eq!(
         not_read("damaged-zeros-for-the-first-slice-of-a-picture.m1v"),
         "4 or more zero bytes follow a picture header, where psecheck cannot tell stuffing from \
          a part of the stream overwritten with zeros"
     );
-    let message = damage("damaged-zeros-for-the-last-slice-of-a-picture.m1v");
-    assert!(message.contains("MVs not available"), "{message}");
+    assert_eq!(
+        damage("damaged-zeros-for-the-last-slice-of-a-picture.m1v"),
+        "Invalid data found when processing input"
+    );
 }

@@ -17,6 +17,7 @@ mod log;
 
 use std::cell::{Cell, RefCell};
 use std::ffi::{CStr, CString, c_int};
+use std::mem::offset_of;
 use std::path::Path;
 use std::sync::{Arc, Once};
 use std::{ptr, slice};
@@ -26,7 +27,7 @@ use ffmpeg_sys_next as sys;
 
 use ffmpeg::packet::{Mut as _, Ref as _};
 use ffmpeg::util::frame::video::Video;
-use ffmpeg::{Dictionary, Packet, codec, color, decoder, format, media};
+use ffmpeg::{Dictionary, Packet, codec, color, decoder, format, frame, media, picture};
 use psecheck_core::frame::FieldOrder;
 use psecheck_core::presentation::{ChromaFieldLayout, IntervalOrigin};
 
@@ -148,6 +149,31 @@ const ERROR_DETECTION: &str = "+crccheck+bitstream+buffer";
 /// and psecheck reads the bytes after them itself. Why:
 /// `docs/adr/0183-zero-stuffing-is-judged-by-the-order-the-pictures-are-shown-in.md`.
 const MPEG_VIDEO_ERROR_DETECTION: &str = "-bitstream+compliant+explode";
+
+/// The option that makes the MPEG-1 and MPEG-2 video decoder attach to the frames it returns while
+/// decoding the motion vectors of their macroblocks, and its value. psecheck reads them for the B
+/// pictures FFmpeg decodes with a grey frame in place of the picture before their group
+/// ([`LeadingB`]). Without it no such picture has vectors, and each is refused. Why:
+/// `docs/adr/0299-the-closed-mark-of-an-mpeg-group-is-checked-through-ffmpegs-motion-vectors.md`.
+const MOTION_VECTOR_EXPORT: (&str, &str) = ("export_side_data", "mvs");
+
+/// Why a B picture that FFmpeg decoded with a grey frame in place of its forward reference is
+/// refused.
+const PREDICTS_FROM_BEFORE_A_CLOSED_GROUP: &str = "a B picture at the start of the stream \
+    predicts from a picture before its group of pictures, which was not decoded, \
+    although the group is marked closed";
+
+/// Why a B picture that FFmpeg decoded with a grey frame in place of its forward reference, and
+/// for which it gave no motion vectors, is not read.
+const NO_VECTORS_FOR_A_CLOSED_GROUP: &str = "FFmpeg gave no motion vectors psecheck can read \
+    for a B picture at the start of the stream in a group marked closed, so psecheck cannot show that the picture \
+    does not predict from a picture before its group";
+
+/// Why a B picture that FFmpeg decodes with a grey frame in place of its forward reference is not
+/// read when the next frame FFmpeg returns is not that picture.
+const GREY_B_NOT_RETURNED: &str = "FFmpeg did not return a B picture at the start of the stream \
+    in a group marked closed as the next frame, so psecheck cannot check that the picture does \
+    not predict from a picture before its group";
 
 /// The option that makes the AV1 decoder hold a file to the format's rules where FFmpeg's error
 /// detection does not reach. FFmpeg hands it on to dav1d, which then checks at the end of each
@@ -563,9 +589,12 @@ pub(crate) struct Source {
     held: HeldPackets<Held>,
     /// The pictures read with zero bytes after their last slice that psecheck took for stuffing.
     zero_stuffing: Option<ZeroStuffing>,
-    /// The B pictures sent that FFmpeg decodes without their forward reference because their
-    /// group is marked `closed_gop`.
-    closed_gop_pictures: u64,
+    /// Whether the decoder still exports motion vectors: from the start of an MPEG-1 or MPEG-2
+    /// stream until FFmpeg returns its first frame that is not a B picture.
+    exporting_motion_vectors: bool,
+    /// The B picture sent last that FFmpeg decodes with a grey frame in place of the picture
+    /// before its group, until FFmpeg returns it.
+    awaited_grey_b: Option<GreyB>,
     /// What the container states about the length of the video, and how far the packets read
     /// reach towards it.
     stated: Statement,
@@ -709,7 +738,8 @@ impl Source {
             index: None,
             packet_rule,
             zero_stuffing: None,
-            closed_gop_pictures: 0,
+            exporting_motion_vectors: mpeg_video,
+            awaited_grey_b: None,
             stated,
             reached: Reached::default(),
             held: if mpeg_video && configured_by_the_container {
@@ -850,11 +880,6 @@ impl Source {
         self.zero_stuffing
     }
 
-    /// The B pictures read so far that rest on the `closed_gop` flag of their group.
-    pub(crate) fn closed_gop_pictures(&self) -> u64 {
-        self.closed_gop_pictures
-    }
-
     /// What was left out so far at the two ends of an MPEG recording cut out of a longer stream.
     pub(crate) fn left_out(&self) -> LeftOut {
         self.held.left_out()
@@ -909,6 +934,61 @@ impl Source {
     /// frames.
     fn timed_by_the_decoding_order(&self) -> bool {
         self.facts.container == AVI && self.held.is_mpeg1()
+    }
+
+    /// The B picture to check in the next frame FFmpeg returns, for a packet about to be sent:
+    /// one that FFmpeg decodes with a grey frame in place of the picture before its group.
+    /// FFmpeg returns a B picture as soon as it has decoded it, so a packet sent before that
+    /// frame came is not read. A picture before the start of an MP4 edit list is checked too:
+    /// an edit may start inside the time it is shown for, and FFmpeg still leaves it out. Why:
+    /// `docs/adr/0299-the-closed-mark-of-an-mpeg-group-is-checked-through-ffmpegs-motion-vectors.md`.
+    fn grey_b_to_await(
+        &self,
+        grey_forward_reference: bool,
+        packet: &mut Packet,
+    ) -> Result<Option<GreyB>, Fault> {
+        if self.awaited_grey_b.is_some() {
+            return Err(self.not_read(GREY_B_NOT_RETURNED.to_owned()));
+        }
+        if !grey_forward_reference {
+            return Ok(None);
+        }
+        let hidden = is_discarded(packet);
+        if hidden {
+            // FFmpeg then returns the frame for the check, and the decoder leaves it out as
+            // FFmpeg would have.
+            // SAFETY: the packet is valid, and `flags` is a plain integer.
+            unsafe {
+                (*packet.as_mut_ptr()).flags &= !(sys::AV_PKT_FLAG_DISCARD as c_int);
+            }
+        }
+        Ok(Some(GreyB {
+            pts: packet.pts(),
+            hidden,
+        }))
+    }
+
+    /// Checks the frame FFmpeg returned after the packet of a B picture that it decoded with a
+    /// grey frame in place of the picture before its group.
+    fn check_grey_b(&self, frame: &Video, grey_b: GreyB) -> Result<(), Fault> {
+        if frame.kind() != picture::Type::B || frame.pts() != grey_b.pts {
+            return Err(self.not_read(GREY_B_NOT_RETURNED.to_owned()));
+        }
+        // The vectors of a damaged frame show nothing, and a hidden one never reaches `picture`.
+        if marked_damaged(frame) {
+            return Err(self.fault(MARKED_DAMAGED.to_owned()));
+        }
+        let vectors = frame.side_data(frame::side_data::Type::MotionVectors);
+        // SAFETY: the side data holds `size` bytes at `data`, and FFmpeg writes `source` of each
+        // vector it stores (`add_mb` in `libavcodec/mpegutils.c`).
+        let leading_b = unsafe { LeadingB::of(vectors.as_ref().map(raw_bytes)) };
+        match leading_b {
+            LeadingB::FromItsGroup => Ok(()),
+            LeadingB::FromBefore => Err(self.fault(PREDICTS_FROM_BEFORE_A_CLOSED_GROUP.to_owned())),
+            LeadingB::WithoutVectors => {
+                Err(self.not_read(NO_VECTORS_FOR_A_CLOSED_GROUP.to_owned()))
+            }
+        }
     }
 
     fn fault(&self, message: String) -> Fault {
@@ -994,10 +1074,19 @@ impl Source {
             match received {
                 Ok(()) => {
                     self.check()?;
+                    if let Some(grey_b) = self.awaited_grey_b.take() {
+                        self.check_grey_b(&frame, grey_b)?;
+                        if grey_b.hidden {
+                            continue;
+                        }
+                    }
                     return self.picture(frame).map(Some);
                 }
                 Err(ffmpeg::Error::Eof) => {
                     self.check()?;
+                    if self.awaited_grey_b.is_some() {
+                        return Err(self.not_read(GREY_B_NOT_RETURNED.to_owned()));
+                    }
                     if let Some((pts, _)) = self
                         .mpeg_timestamps
                         .as_ref()
@@ -1035,7 +1124,6 @@ impl Source {
                     });
                     stuffing.pictures += 1;
                 }
-                self.closed_gop_pictures += u64::from(sending.rests_on_closed_gop);
                 if let Some(start_codes) = self.start_codes.get_mut() {
                     start_codes.send(held.as_ref(), held.byte);
                 }
@@ -1073,6 +1161,8 @@ impl Source {
                 if let Some(timestamps) = &mut self.mpeg_timestamps {
                     timestamps.sent(held.packet.pts(), self.held.released_presentation());
                 }
+                self.awaited_grey_b =
+                    self.grey_b_to_await(sending.grey_forward_reference, &mut held.packet)?;
                 let sent = self.decoder.send_packet(&held.packet);
                 return sent
                     .map_err(|error| self.failed(error))
@@ -1265,10 +1355,9 @@ impl Source {
         // no enumerator must never be read as the Rust enum. A C enum with these values is
         // stored as an `int` or an `unsigned int` on every platform the bindings are built
         // for, so each field is read as the `c_int` it has the size of.
-        let (error_flags, duration, repeated_fields, alpha_mode, primaries, transfer, space, range) = unsafe {
+        let (duration, repeated_fields, alpha_mode, primaries, transfer, space, range) = unsafe {
             let raw = frame.as_ptr();
             (
-                (*raw).decode_error_flags,
                 (*raw).duration,
                 (*raw).repeat_pict,
                 (&raw const (*raw).alpha_mode).cast::<c_int>().read(),
@@ -1292,9 +1381,22 @@ impl Source {
                 sys::AVColorRange::from(range) as c_int
             }),
         };
-        if frame.is_corrupt() || error_flags != 0 {
-            return Err(self
-                .fault("the decoder marks the frame as damaged or as partly made up".to_owned()));
+        if marked_damaged(&frame) {
+            return Err(self.fault(MARKED_DAMAGED.to_owned()));
+        }
+        if self.exporting_motion_vectors && frame.kind() != picture::Type::B {
+            self.exporting_motion_vectors = false;
+            // FFmpeg returns the first I or P picture after every B picture before the stream's
+            // second I or P picture, so no B picture with a grey frame in place of its forward
+            // reference follows. The export slowed the decoding of the MPEG footage of the
+            // reference set by about 5 %. FFmpeg reads the flag again for each frame it returns
+            // while decoding (`ff_print_debug_info2` in `libavcodec/mpegutils.c`).
+            // SAFETY: the context is valid and open, and `export_side_data` is a plain integer
+            // that no other thread reads.
+            unsafe {
+                (*self.decoder.as_mut_ptr()).export_side_data &=
+                    !(sys::AV_CODEC_EXPORT_DATA_MVS as c_int);
+            }
         }
         let pixel_format = frame.format();
         let layout = match &self.layout {
@@ -1743,6 +1845,8 @@ unsafe fn open_decoder(
         error_detection.push_str(MPEG_VIDEO_ERROR_DETECTION);
         let (debug, start_codes) = mpeg_start_codes::DEBUG_OPTION;
         options.set(debug, start_codes);
+        let (export, motion_vectors) = MOTION_VECTOR_EXPORT;
+        options.set(export, motion_vectors);
     }
     if codec_id == codec::Id::AV1 {
         let (strict, level) = AV1_STRICT_OPTION;
@@ -1753,6 +1857,101 @@ unsafe fn open_decoder(
         .open_as_with(codec, options)
         .and_then(decoder::Opened::video)
         .map_err(unreadable)
+}
+
+/// A B picture sent to FFmpeg that it decodes with a grey frame in place of the picture before
+/// its group.
+#[derive(Clone, Copy)]
+struct GreyB {
+    /// The presentation time of its packet, which FFmpeg gives the frame.
+    pts: Option<i64>,
+    /// Whether the container marks the packet as discarded, so that FFmpeg would not return the
+    /// frame.
+    hidden: bool,
+}
+
+/// What the motion vectors FFmpeg exported for a B picture at the start of an MPEG-1 or MPEG-2
+/// stream show. FFmpeg attaches one motion vector for each prediction of a macroblock, two for
+/// field prediction, with `source` below 0 for a prediction from the picture shown before, and none
+/// for an intra macroblock (`ff_print_debug_info2` and `add_mb` in `libavcodec/mpegutils.c`). It
+/// takes each macroblock's directions from the table that a skipped macroblock copies the
+/// macroblock before into, so a skipped macroblock has its vector too (`mpeg_decode_mb` in
+/// `libavcodec/mpeg12dec.c`). Why:
+/// `docs/adr/0299-the-closed-mark-of-an-mpeg-group-is-checked-through-ffmpegs-motion-vectors.md`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum LeadingB {
+    /// Every vector predicts from the picture after, in the group.
+    FromItsGroup,
+    /// A vector predicts from the picture before, which was not decoded.
+    FromBefore,
+    /// FFmpeg attached no vectors psecheck can read. It attaches none for a picture of intra
+    /// macroblocks only, and when it cannot allocate them, and the two look the same. Bytes that
+    /// do not divide into whole vectors are not read either.
+    WithoutVectors,
+}
+
+impl LeadingB {
+    /// Reads the frame's `AV_FRAME_DATA_MOTION_VECTORS` side data, an array of `AVMotionVector`
+    /// given as its first byte and its length, when the frame has it. Only the `source` field of
+    /// each vector is read: FFmpeg writes the fields one by one, so the padding between them may
+    /// be uninitialised, and the array is never read as a slice of bytes.
+    ///
+    /// # Safety
+    ///
+    /// Where given, the pointer must point at that many readable bytes in which the `source` field
+    /// of every whole vector is initialised.
+    unsafe fn of(vectors: Option<(*const u8, usize)>) -> Self {
+        let size = size_of::<sys::AVMotionVector>();
+        let Some((first, length)) =
+            vectors.filter(|&(first, length)| !first.is_null() && length > 0 && length % size == 0)
+        else {
+            return Self::WithoutVectors;
+        };
+        // `source` is an `int32_t` in `libavutil/motion_vector.h`.
+        let source_offset = offset_of!(sys::AVMotionVector, source);
+        let from_before = (0..length / size).any(|index| {
+            // SAFETY: the field lies inside the vector `index`, inside the bytes the caller
+            // vouches for, and it is initialised; it may be unaligned.
+            let source = unsafe {
+                first
+                    .add(index * size + source_offset)
+                    .cast::<i32>()
+                    .read_unaligned()
+            };
+            source < 0
+        });
+        if from_before {
+            Self::FromBefore
+        } else {
+            Self::FromItsGroup
+        }
+    }
+}
+
+/// The first byte and the length of the data of a frame's side data.
+fn raw_bytes(side: &frame::SideData) -> (*const u8, usize) {
+    // SAFETY: the side data is valid while the frame it belongs to lives.
+    let raw = unsafe { &*side.as_ptr() };
+    (raw.data.cast_const(), raw.size)
+}
+
+/// Why a frame that the decoder marks as damaged is refused.
+const MARKED_DAMAGED: &str = "the decoder marks the frame as damaged or as partly made up";
+
+/// Whether the decoder marks the frame as damaged, or as partly made up by its error concealment.
+fn marked_damaged(frame: &Video) -> bool {
+    // SAFETY: the frame is valid, and `decode_error_flags` is a plain integer.
+    let error_flags = unsafe { (*frame.as_ptr()).decode_error_flags };
+    frame.is_corrupt() || error_flags != 0
+}
+
+/// Whether the container marks the packet as discarded, so that FFmpeg decodes it and returns no
+/// frame for it (`decode_simple_internal` in `libavcodec/decode.c`). FFmpeg's MP4 demuxer does so
+/// for a sample outside the edit list and for the samples of fragments that overlap in time.
+fn is_discarded(packet: &Packet) -> bool {
+    // SAFETY: the packet is valid, and `flags` is a plain integer.
+    let flags = unsafe { (*packet.as_ptr()).flags };
+    flags & sys::AV_PKT_FLAG_DISCARD as c_int != 0
 }
 
 /// Whether the codec is MPEG-1 or MPEG-2 video. FFmpeg decodes both with one decoder, which
@@ -2150,6 +2349,56 @@ pub(crate) fn version() -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The side data of motion vectors whose `source` fields hold `sources`, all else zero.
+    fn motion_vectors(sources: &[i32]) -> Vec<u8> {
+        let size = size_of::<sys::AVMotionVector>();
+        let source_offset = offset_of!(sys::AVMotionVector, source);
+        let mut bytes = vec![0; size * sources.len()];
+        for (vector, source) in bytes.chunks_exact_mut(size).zip(sources) {
+            vector[source_offset..source_offset + size_of::<i32>()]
+                .copy_from_slice(&source.to_ne_bytes());
+        }
+        bytes
+    }
+
+    #[test]
+    fn a_frame_is_marked_damaged_by_its_flag_or_its_error_flags() {
+        let mut frame = Video::new(format::Pixel::YUV420P, 16, 16);
+        assert!(!marked_damaged(&frame));
+        // SAFETY: the frame is valid, and the field is a plain integer.
+        unsafe {
+            (*frame.as_mut_ptr()).decode_error_flags =
+                sys::FF_DECODE_ERROR_CONCEALMENT_ACTIVE as c_int;
+        }
+        assert!(marked_damaged(&frame));
+        // SAFETY: as above.
+        unsafe {
+            (*frame.as_mut_ptr()).decode_error_flags = 0;
+            (*frame.as_mut_ptr()).flags |= sys::AV_FRAME_FLAG_CORRUPT as c_int;
+        }
+        assert!(marked_damaged(&frame));
+    }
+
+    fn judged(bytes: &[u8]) -> LeadingB {
+        // SAFETY: every byte of the slice is initialised.
+        unsafe { LeadingB::of(Some((bytes.as_ptr(), bytes.len()))) }
+    }
+
+    #[test]
+    fn a_leading_b_picture_is_judged_by_the_sources_of_its_vectors() {
+        assert_eq!(judged(&motion_vectors(&[1, 1, 1])), LeadingB::FromItsGroup);
+        assert_eq!(judged(&motion_vectors(&[1, -1, 1])), LeadingB::FromBefore);
+        // A picture of intra macroblocks only and an allocation that failed look the same.
+        // SAFETY: no bytes are given.
+        assert_eq!(unsafe { LeadingB::of(None) }, LeadingB::WithoutVectors);
+        assert_eq!(judged(&[]), LeadingB::WithoutVectors);
+        // Bytes that are not whole vectors are not read as vectors from the group.
+        let mut cut = motion_vectors(&[1]);
+        cut.push(0);
+        assert_eq!(judged(&cut), LeadingB::WithoutVectors);
+        assert_eq!(judged(&[0]), LeadingB::WithoutVectors);
+    }
 
     fn mpeg_test_facts() -> FrameFacts {
         let path = Path::new(env!("CARGO_MANIFEST_DIR"))

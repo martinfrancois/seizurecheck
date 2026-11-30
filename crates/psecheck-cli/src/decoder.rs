@@ -59,7 +59,6 @@ pub fn interpretations(
         ));
     }
     found.extend(zero_stuffing(notes));
-    found.extend(decoded_on_the_word_of_a_closed_group(notes));
     found.extend(left_out_at_the_start(notes));
     found.extend(b_pictures_left_out(notes));
     found.extend(last_picture_left_out(notes));
@@ -297,19 +296,6 @@ fn zero_stuffing(notes: &Notes) -> Option<Interpretation> {
     ))
 }
 
-/// The B pictures at the start of an MPEG video that were decoded because their group of
-/// pictures is marked closed.
-fn decoded_on_the_word_of_a_closed_group(notes: &Notes) -> Option<Interpretation> {
-    (notes.closed_gop_pictures > 0).then(|| {
-        interpretation(
-            "closed-gop-flag-taken-at-its-word",
-            "B pictures at the start of the MPEG video decoded as their closed group says",
-            closed_gop_title(notes.closed_gop_pictures),
-            "docs/adr/0186-mpeg-video-gets-a-verdict-only-inside-a-set-psecheck-reads-itself.md",
-        )
-    })
-}
-
 /// The record that decides what psecheck leaves out of an MPEG recording cut out of a longer
 /// stream, which each interpretation of what was left out points to.
 const CUT_RECORDINGS_RECORD: &str =
@@ -379,22 +365,6 @@ fn last_picture_left_out(notes: &Notes) -> Option<Interpretation> {
     })
 }
 
-/// What the report says of B pictures decoded on the word of `closed_gop`.
-fn closed_gop_title(pictures: u64) -> String {
-    let (them, their, they_are) = if pictures == 1 {
-        ("it", "its", "the picture is")
-    } else {
-        ("them", "their", "the pictures are")
-    };
-    format!(
-        "{} at the start of the MPEG video {} decoded without the picture before {them}, \
-         because {their} group of pictures is marked closed. psecheck does not read how \
-         {they_are} coded, so it did not check that mark.",
-        count(pictures, "B picture", "B pictures"),
-        were(pictures),
-    )
-}
-
 /// An interpretation of the decoder, with the reading it applies in the few words that the
 /// sentences of a report name it by. It decides which pictures the analysis reads, so its
 /// lenient reading needs the file decoded again, which psecheck does not do, see
@@ -453,7 +423,7 @@ mod tests {
     };
     use psecheck_report::Interpretation;
 
-    use super::{closed_gop_title, has_interlaced_frames, interpretations};
+    use super::{has_interlaced_frames, interpretations};
     use crate::mapping::Clock;
 
     /// Ticks of 1/90,000 s from the first frame, as the MP4 files made from HLS segments have.
@@ -508,7 +478,6 @@ mod tests {
                 pictures: 7,
                 first_byte: Some(8),
             }),
-            closed_gop_pictures: 9,
             packets_before_the_first_sequence_header: 10,
             b_pictures_without_a_forward_reference: 11,
             last_picture_cut_short: true,
@@ -529,7 +498,6 @@ mod tests {
                 "frame-delays-rounded",
                 "short-frame-delays-shown-for-100-ms",
                 "zero-bytes-read-as-stuffing",
-                "closed-gop-flag-taken-at-its-word",
                 "start-of-a-cut-recording-left-out",
                 "b-pictures-before-the-first-i-picture-left-out",
                 "cut-last-picture-left-out",
@@ -682,22 +650,6 @@ mod tests {
             "6 frames had a stored time that was not after the time of the frame before, and the \
              decoder placed them one frame after the frame before by the decoding times the file \
              gives, between 0:00.24 and 0:25.64."
-        );
-    }
-
-    #[test]
-    fn the_b_pictures_that_rest_on_a_closed_group_are_counted() {
-        assert_eq!(
-            closed_gop_title(1),
-            "1 B picture at the start of the MPEG video was decoded without the picture before \
-             it, because its group of pictures is marked closed. psecheck does not read how \
-             the picture is coded, so it did not check that mark."
-        );
-        assert_eq!(
-            closed_gop_title(2),
-            "2 B pictures at the start of the MPEG video were decoded without the picture \
-             before them, because their group of pictures is marked closed. psecheck does not \
-             read how the pictures are coded, so it did not check that mark."
         );
     }
 

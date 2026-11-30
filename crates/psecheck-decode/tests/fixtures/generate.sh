@@ -1597,17 +1597,114 @@ group_header=$(bytes_before "$mpeg2" 0 000001b8)
   head -c 2 /dev/zero
   tail -c "+$((group_header + 1))" "$mpeg2"
 } >"$media/mpeg2-zero-bytes-before-the-first-group-header.m2v"
+# Copies a stream or a file with closed_gop set in the group header of its first packet.
+# Arguments: the stream or file, the name of the copy.
+marked_closed() {
+  local group_header
+  group_header=$(bytes_before "$1" 0 000001b8)
+  packet "$1" 0
+  rewritten "$1" "$((offset + group_header + 7))" 255 64 "$2"
+}
 # mpeg2.m2v from its second group on, which is open and stores the pictures I1 B0 P3 B2: FFmpeg
 # leaves out the B picture before the second reference picture of a stream. The second copy sets
 # closed_gop in the group header, the second bit of the fourth byte after its start code, and
-# FFmpeg decodes that B picture without the picture it predicts from. The encoder coded it in an
-# open group, so the flag is not true here: the file pins that the decoder counts such a picture,
-# not what it shows.
+# FFmpeg decodes that B picture with a grey frame in place of the picture it predicts from. The
+# encoder coded it in an open group, and 5 of its 8 macroblocks predict from that picture, so
+# the mark is false.
 packet "$mpeg2" 3
 without "$mpeg2" 0 "$offset" mpeg2-starting-with-an-open-group.m2v
-group_header=$(bytes_before "$media/mpeg2-starting-with-an-open-group.m2v" 0 000001b8)
-rewritten "$media/mpeg2-starting-with-an-open-group.m2v" "$((group_header + 7))" 255 64 \
-  mpeg2-b-picture-first-in-a-group-marked-closed.m2v
+marked_closed "$media/mpeg2-starting-with-an-open-group.m2v" \
+  damaged-b-picture-first-in-a-group-marked-closed.m2v
+# 12 pictures of the source filters, at most 2 B pictures in a row. Arguments: the source
+# filters, the codec, the group length, the path to write, and more options.
+encode_with_b_pictures() {
+  local source=$1 codec=$2 group=$3 path=$4
+  shift 4
+  ff -f lavfi -i "$source" \
+    -frames:v 12 -an -threads 1 -map_metadata -1 -fflags +bitexact -flags:v +bitexact "$@" \
+    -c:v "$codec" -q:v 4 -g "$group" -bf 2 -sc_threshold 1000000000 -slices 2 "$path"
+}
+# The same layout from an encoder, with a true mark and with a false one. Groups of 6 pictures, I B
+# B P B B in decoding order I P B B ..., store I6 B4 B5 at the start of the second group. Each
+# stream is cut at that group, which the copy marks closed, as above. Where the scene changes
+# between the pictures 3 and 4, B4 and B5 are the picture 6 and the encoder predicts every
+# macroblock from it alone: the mark is true. Where the scene changes between the pictures 5 and 6,
+# B4 and B5 are the picture 3 and every macroblock predicts from it: the mark is false. In both, the
+# middle two macroblocks of the second row of B4 and B5 are skipped and take the prediction of the
+# macroblock before. The interlaced copies are frame pictures of two fields from different times, so
+# B4 and B5 have macroblocks with field prediction, from I6 alone with the true mark and from the
+# picture 3 with the false one. In the last MPEG-2 copy the scene changes at the pictures 4, 5 and
+# 6, so B4 is the picture 6 and predicts from I6, and B5 is the picture 3 and predicts from it: the
+# mark is false, and B5 alone breaks it. Arguments: the codec, the source filters, the name of the
+# copy, and more encoder options.
+closed_group() {
+  local codec=$1 source=$2 stream="$scratch/whole-$3" cut="$scratch/$3" name=$3
+  shift 3
+  encode_with_b_pictures "$source" "$codec" 6 "$stream" "$@" -f "$codec"
+  packet "$stream" 4
+  tail -c "+$((offset + 1))" "$stream" >"$cut"
+  marked_closed "$cut" "$name"
+}
+held_from='testsrc2=size=64x32:rate=25,loop=loop=-1:size=1:start='
+fields='testsrc2=size=64x16:rate=50,tinterlace=mode=merge'
+# The last -flags:v counts, so it repeats +bitexact.
+interlaced=(-flags:v +bitexact+ilme+ildct -top 1)
+closed_group mpeg1video "${held_from}4,negate=enable='lt(n,4)'" \
+  mpeg1-b-pictures-predicting-backward-in-a-closed-group.m1v
+closed_group mpeg2video "${held_from}4,negate=enable='lt(n,4)'" \
+  mpeg2-b-pictures-predicting-backward-in-a-closed-group.m2v
+closed_group mpeg1video "${held_from}0,negate=enable='gte(n,6)'" \
+  damaged-b-pictures-predicting-forward-in-a-closed-group.m1v
+closed_group mpeg2video "${held_from}0,negate=enable='gte(n,6)'" \
+  damaged-b-pictures-predicting-forward-in-a-closed-group.m2v
+closed_group mpeg2video "${held_from}0,negate=enable='eq(n,4)+gte(n,6)'" \
+  damaged-b-picture-predicting-forward-after-one-predicting-backward-in-a-closed-group.m2v
+closed_group mpeg2video "$fields,negate=enable='lt(n,4)'" \
+  mpeg2-field-predicted-b-pictures-predicting-backward-in-a-closed-group.m2v "${interlaced[@]}"
+closed_group mpeg2video "$fields,negate=enable='gte(n,6)'" \
+  damaged-field-predicted-b-pictures-predicting-forward-in-a-closed-group.m2v "${interlaced[@]}"
+# mpeg1-b-pictures-predicting-backward-in-a-closed-group.m1v with the two slices of B4 written by
+# hand, each a row of 4 intra macroblocks, so that B4 has no motion vectors at all. In bits: the
+# quantiser scale 01000 and extra_bit_slice 0; then for each macroblock the address increment 1, the
+# macroblock type 00011 (intra in a B picture, Table B.2c of ISO/IEC 11172-2:1993), and for each of
+# the 4 luma blocks the DC size 100 (0) and the end of block 10, for each of the 2 chroma blocks the
+# DC size 00 (0) and the end of block 10; zeros to the byte. FFmpeg's encoder codes no intra
+# macroblock in a B picture.
+log unproven-b-picture-of-intra-macroblocks-first-in-a-closed-group.m1v
+intra_source="$media/mpeg1-b-pictures-predicting-backward-in-a-closed-group.m1v"
+first_slice=$(bytes_before "$intra_source" 1 00000101)
+packet "$intra_source" 1
+{
+  head -c "$((offset + first_slice))" "$intra_source"
+  printf '\000\000\001\001\102\071\112\122\042\216\122\224\210\243\224\245\042\050\345\051\110\210'
+  printf '\000\000\001\002\102\071\112\122\042\216\122\224\210\243\224\245\042\050\345\051\110\210'
+  tail -c "+$((offset + size + 1))" "$intra_source"
+} >"$media/unproven-b-picture-of-intra-macroblocks-first-in-a-closed-group.m1v"
+
+# MPEG-2 in MP4 files whose edit list starts after the first picture in the order they are shown, as
+# a copy cut with -ss writes it. FFmpeg starts at the key frame at or before the edit and does not
+# return the pictures before the edit.
+# The first stores I0 P3 B1 B2 and starts at B1, which predicts from I0: the file holds every
+# picture. The other two store the second group of the streams above, I6 B4 B5, in a group
+# marked closed, and start at I6: FFmpeg decodes B4 and B5 and does not return them, with a true
+# and with a false mark. Arguments: the source filters, the group length, the start in seconds,
+# and the name.
+edited_mp4() {
+  local stream="$scratch/whole-$4"
+  encode_with_b_pictures "$1" mpeg2video "$2" "$stream"
+  ff -ss "$3" -i "$stream" -c copy -map_metadata -1 -fflags +bitexact "$scratch/$4"
+}
+edited_mp4 "${held_from}0,negate=enable='between(n,2,3)'" 12 0.04 \
+  mpeg2-edit-list-starting-at-a-b-picture-after-its-i-picture.mp4
+cp "$scratch/mpeg2-edit-list-starting-at-a-b-picture-after-its-i-picture.mp4" "$media/"
+edited_mp4 "${held_from}4,negate=enable='lt(n,4)'" 6 0.24 \
+  mpeg2-edit-list-hiding-b-pictures-predicting-backward-in-a-closed-group.mp4
+marked_closed "$scratch/mpeg2-edit-list-hiding-b-pictures-predicting-backward-in-a-closed-group.mp4" \
+  mpeg2-edit-list-hiding-b-pictures-predicting-backward-in-a-closed-group.mp4
+edited_mp4 "${held_from}0,negate=enable='gte(n,6)'" 6 0.24 \
+  damaged-edit-list-hiding-b-pictures-predicting-forward-in-a-closed-group.mp4
+marked_closed "$scratch/damaged-edit-list-hiding-b-pictures-predicting-forward-in-a-closed-group.mp4" \
+  damaged-edit-list-hiding-b-pictures-predicting-forward-in-a-closed-group.mp4
 # mpeg2.m2v in an AVI file under the code VCR2, for which FFmpeg swaps the two chroma planes of
 # every picture.
 log unproven-codec-tag-vcr2.avi
@@ -2531,8 +2628,8 @@ done
 # scale code 2, run 0/level 511 and run 3/level 430: coefficients fit, simple IDCT does not.
 # scale code 2, run 0/level 0: a forbidden escape, not a supported zero run.
 # scale code 1, run 4/level 862: reconstructs the supported upper endpoint 2047.
-first_slice=$(offsets_of "$mpeg2" '00 00 01 01' | head -n1)
-second_slice=$(offsets_of "$mpeg2" '00 00 01 02' | head -n1)
+first_slice=$(offsets_of "$mpeg2" '00 00 01 01' | sed -n 1p)
+second_slice=$(offsets_of "$mpeg2" '00 00 01 02' | sed -n 1p)
 for variant in not-read-coefficient-saturation not-read-idct-arithmetic \
   damaged-coefficient-escape mpeg2-coefficient-boundary; do
   case "$variant" in
