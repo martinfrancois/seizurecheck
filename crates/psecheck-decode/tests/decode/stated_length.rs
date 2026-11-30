@@ -84,6 +84,12 @@ fn a_gif_or_animated_png_without_the_mark_that_ends_it_is_damaged() {
     for (name, decoded, message) in [
         ("damaged-gif-without-its-trailer.gif", 3, GIF),
         ("damaged-gif-cut-before-its-last-frame.gif", 2, GIF),
+        // FFmpeg reads the GIF from its signature, after the ID3 tag.
+        (
+            "damaged-gif-without-its-trailer-behind-an-id3-tag.gif",
+            3,
+            GIF,
+        ),
         ("damaged-apng-without-its-end.apng", 31, APNG),
         ("damaged-apng-cut-before-its-last-frame.apng", 2, APNG),
         // FFmpeg reads the first data chunk of the last frame as the whole frame.
@@ -138,6 +144,7 @@ fn a_complete_file_of_a_container_that_states_its_length_reads_to_its_end_withou
         ("mpeg2.mxf", 3),
         ("mpeg2-long.mxf", 48),
         ("gif-transparent.gif", 3),
+        ("gif-transparent-behind-an-id3-tag.gif", 3),
         ("apng-rgba-8.apng", 3),
         ("apng-frames-of-two-chunks.apng", 3),
     ] {

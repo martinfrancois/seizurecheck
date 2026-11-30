@@ -590,6 +590,13 @@ truncated "$gif" $(($(stat -c %s "$gif") - 1)) damaged-gif-without-its-trailer.g
 last_image=$(offsets_of "$gif" "21 f9 04" | tail -n 1)
 truncated "$gif" "$last_image" damaged-gif-cut-before-its-last-frame.gif
 truncated "$gif" $(((last_image + $(stat -c %s "$gif")) / 2)) damaged-gif-cut-inside-its-last-frame.gif
+# The whole GIF and the one without its trailer behind an empty ID3v2.4 tag of 10 bytes. FFmpeg's
+# GIF reader starts at the first GIF signature in the file and reads the same frames.
+for name in gif-transparent damaged-gif-without-its-trailer; do
+  log "$name-behind-an-id3-tag.gif"
+  { printf 'ID3\004\000\000\000\000\000\000' && cat "$media/$name.gif"; } \
+    >"$media/$name-behind-an-id3-tag.gif"
+done
 # Frames of 256 by 128 from testsrc2 take two data chunks each, as FFmpeg's encoder writes at
 # most 4096 bytes into one. Each length counts back the 4 bytes of a chunk's length.
 apng="$media/apng-frames-of-two-chunks.apng"

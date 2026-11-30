@@ -8,6 +8,8 @@ informed: [martinfrancois]
 
 # A GIF without its trailer and an animated PNG without its IEND chunk are refused as cut
 
+Narrowed by [ADR 0312](0312-a-gif-behind-other-bytes-is-checked-for-its-trailer-from-its-signature.md): the blocks of a GIF are read from its first signature, where FFmpeg reads the frames, also after an ID3 tag or other bytes.
+
 ## Context and Problem Statement
 
 A file cut at a frame boundary decodes without an error

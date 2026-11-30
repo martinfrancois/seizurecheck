@@ -23,7 +23,10 @@ use crate::info::PlayCount;
 use crate::shown_delays::SHOWN_FRAMES_PER_SECOND;
 use crate::stated_length::Statement;
 
-const GIF_SIGNATURES: [&[u8; 6]; 2] = [b"GIF87a", b"GIF89a"];
+/// The length of a GIF's signature.
+const GIF_SIGNATURE_LENGTH: usize = 6;
+
+const GIF_SIGNATURES: [&[u8; GIF_SIGNATURE_LENGTH]; 2] = [b"GIF87a", b"GIF89a"];
 
 /// GIF states delays in hundredths of a second, and FFmpeg times its frames in them.
 const GIF_TICKS_PER_SECOND: u16 = 100;
@@ -324,7 +327,7 @@ pub(crate) fn gif_statement(
     _length: u64,
     _stream: usize,
 ) -> io::Result<Statement> {
-    Ok(match gif_blocks(file)?.1 {
+    Ok(match gif_end(file)? {
         BlocksEnd::Trailer => Statement::Whole,
         BlocksEnd::FileEnd => {
             Statement::Short("the GIF ends without the trailer that ends every GIF".to_owned())
@@ -344,9 +347,37 @@ enum BlocksEnd {
     Other,
 }
 
+/// Where the blocks of the GIF that FFmpeg reads in `file` end. FFmpeg's GIF reader passes over
+/// any bytes before the first GIF signature in the file, such as an ID3 tag (`resync` in
+/// `libavformat/gifdec.c`), and reads the frames from there, so the blocks are read from there
+/// too. Why: `docs/adr/0312-a-gif-behind-other-bytes-is-checked-for-its-trailer-from-its-signature.md`.
+fn gif_end(mut file: impl Read) -> io::Result<BlocksEnd> {
+    let Some(signature) = first_gif_signature(&mut file)? else {
+        return Ok(BlocksEnd::Other);
+    };
+    Ok(gif_blocks(signature.as_slice().chain(file))?.1)
+}
+
+/// Reads `file` up to the end of the first GIF signature in it, and gives that signature, or
+/// `None` where the file holds none.
+fn first_gif_signature(file: &mut impl Read) -> io::Result<Option<[u8; GIF_SIGNATURE_LENGTH]>> {
+    // The last bytes read. Its first zeros match no signature.
+    let mut window = [0; GIF_SIGNATURE_LENGTH];
+    while let Some(next) = byte(file)? {
+        window.rotate_left(1);
+        window[GIF_SIGNATURE_LENGTH - 1] = next;
+        if GIF_SIGNATURES.contains(&&window) {
+            return Ok(Some(window));
+        }
+    }
+    Ok(None)
+}
+
 /// What a GIF states. It plays by the count of its last looping extension, as Wuffs keeps the
 /// last count it reads and Chrome reads every block, and once without one. Its frames get the
-/// times of [`gif_timing`]. Nothing for a file without a GIF signature.
+/// times of [`gif_timing`]. Nothing for a file that does not start with a GIF signature: Chromium
+/// does not show such a file, and its frames keep the times FFmpeg reads. Why:
+/// `docs/adr/0312-a-gif-behind-other-bytes-is-checked-for-its-trailer-from-its-signature.md`.
 fn gif(file: impl Read) -> io::Result<Stated> {
     Ok(gif_blocks(file)?.0)
 }
@@ -586,6 +617,31 @@ mod tests {
         assert_eq!(end(b"GIF"), BlocksEnd::Other);
     }
 
+    #[test]
+    fn the_blocks_of_a_gif_behind_other_bytes_are_read_from_its_first_signature() {
+        let end = |file: &[u8]| gif_end(file).expect("a slice reads");
+        let mut whole = gif_with(&[GRAPHIC_CONTROL, IMAGE]);
+        // The older signature, which FFmpeg looks for too.
+        whole[..GIF_SIGNATURE_LENGTH].copy_from_slice(b"GIF87a");
+        let cut = &whole[..whole.len() - 1];
+        // An empty ID3v2.4 tag, and bytes that start like a signature.
+        for before in [&b"ID3\x04\0\0\0\0\0\0"[..], b"GGIF8GIF87GIF8"] {
+            let text = String::from_utf8_lossy(before);
+            assert_eq!(
+                end(&[before, &whole].concat()),
+                BlocksEnd::Trailer,
+                "{text}"
+            );
+            assert_eq!(end(&[before, cut].concat()), BlocksEnd::FileEnd, "{text}");
+        }
+        // A signature inside the bytes before is the first one, as FFmpeg finds it.
+        assert_eq!(
+            end(&[&b"GIF89a"[..], &[0; 7], &whole].concat()),
+            BlocksEnd::Other
+        );
+        assert_eq!(end(b"no GIF here"), BlocksEnd::Other);
+    }
+
     /// An image of 2 by 1 pixels with a local colour table of two entries.
     const IMAGE: &[u8] = &[
         0x2c, 0, 0, 0, 0, 2, 0, 1, 0, 0x80, 0, 0, 0, 9, 9, 9, 2, 2, 0x4c, 0x01, 0,
@@ -801,6 +857,13 @@ mod tests {
     fn a_file_that_is_no_gif_states_nothing() {
         assert_eq!(gif(&b"GIF90a"[..]).unwrap().plays, None);
         assert_eq!(gif(&b""[..]).unwrap().plays, None);
+        // A GIF behind other bytes keeps the times and the count of FFmpeg's reading.
+        let behind = [&b"ID3\x04\0\0\0\0\0\0"[..], &gif_with(&[ZERO, IMAGE])].concat();
+        let stated = gif(behind.as_slice()).unwrap();
+        assert_eq!(
+            (stated.timing, stated.plays, stated.zero_delays),
+            (Timing::AsRead, None, 0)
+        );
     }
 
     /// A RIFF chunk with its padding byte.

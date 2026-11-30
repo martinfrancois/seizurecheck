@@ -118,6 +118,7 @@ refused  damaged-fragmented-small-mdat.mp4
 refused  damaged-frame-length.mp4
 refused  damaged-gif-cut-before-its-last-frame.gif
 refused  damaged-gif-cut-inside-its-last-frame.gif
+refused  damaged-gif-without-its-trailer-behind-an-id3-tag.gif
 refused  damaged-gif-without-its-trailer.gif
 refused  damaged-invalid-motion-code.m1v
 refused  damaged-invalid-motion-code.m2v
@@ -204,6 +205,7 @@ df0a5c751cd602acadd5bafb05a855d504f1c4f519af167967a1034837c2423c  gif-delays-of-
 20edac665bb9b61cb14f8fe77fc8acb8ccb6eb4696f9f68535d6e46aa2f8dae2  gif-one-frame.gif
 265832a98abcd154c3cc0e2474f42b667f3ba26059657dca182a6be89c701b26  gif-plays-once.gif
 265832a98abcd154c3cc0e2474f42b667f3ba26059657dca182a6be89c701b26  gif-plays-three-times.gif
+265832a98abcd154c3cc0e2474f42b667f3ba26059657dca182a6be89c701b26  gif-transparent-behind-an-id3-tag.gif
 265832a98abcd154c3cc0e2474f42b667f3ba26059657dca182a6be89c701b26  gif-transparent.gif
 1201209ee0148a408e309fe97953b3faf3434df607f0c5d39ad369169d04b06f  gif-without-a-graphic-control-extension-before-the-second-image.gif
 266ed6eb3be398f6318d5a891bce055bce0696bd23f1a2fcf4aa4af0dde50666  h264-420-10.mkv

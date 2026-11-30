@@ -99,8 +99,10 @@ It works in three steps:
    `written-to-a-pipe-and-cut-in-the-second-frame.asf` is what FFmpeg writes to a pipe in packets of
    200 bytes, cut before its last packet, in its second frame, of which the file holds the start.
    `damaged-gif-without-its-trailer.gif` is `gif-transparent.gif` without its last byte, the
-   trailer; the two other `damaged-gif-` files are cut before the graphic control extension of
-   its last image and halfway through that image. `apng-frames-of-two-chunks.apng` holds three
+   trailer; the two `damaged-gif-cut-` files are cut before the graphic control extension of
+   its last image and halfway through that image. `gif-transparent-behind-an-id3-tag.gif` and
+   `damaged-gif-without-its-trailer-behind-an-id3-tag.gif` are `gif-transparent.gif` and the copy
+   without its trailer behind an empty ID3v2.4 tag of 10 bytes. `apng-frames-of-two-chunks.apng` holds three
    frames whose data FFmpeg's encoder splits into two chunks each. The three `damaged-apng-cut-`
    files are that file cut before the `fcTL` chunk of its last frame, before the second data
    chunk of that frame and 100 bytes into that chunk. `damaged-apng-without-its-end.apng` is

@@ -444,7 +444,11 @@ Platform, language and decoding:
   refused as damaged, and one whose writer left the length out gets the note of ADR 0217;
   narrowed by ADR 0251 and ADR 0304
 - [ADR 0304](adr/0304-a-gif-without-its-trailer-and-an-animated-png-without-its-iend-chunk-are-refused-as-cut.md):
-  a GIF without its trailer and an animated PNG without its `IEND` chunk are refused as cut
+  a GIF without its trailer and an animated PNG without its `IEND` chunk are refused as cut,
+  narrowed by ADR 0312
+- [ADR 0312](adr/0312-a-gif-behind-other-bytes-is-checked-for-its-trailer-from-its-signature.md):
+  a GIF behind other bytes, such as an ID3 tag, is checked for its trailer from its first
+  signature, where FFmpeg reads it
 - [ADR 0223](adr/0223-an-avi-file-gets-a-verdict-only-where-ffmpeg-reads-its-chunks-alike-from-a-pipe.md):
   an AVI file gets no verdict where a stored chunk is longer than the size its header `RIFF`
   gives, so that FFmpeg reads it from the file and searches it for other chunks from a pipe
