@@ -431,17 +431,25 @@ impl AnalysisMemory {
     fn of(format: &FrameFormat, rule_sets: &[RuleSet]) -> Self {
         let pixels = u64::from(format.width) * u64::from(format.height);
         let count = |items: usize| u64::try_from(items).expect("a count fits in u64");
-        // WCAG also stores seven origin/date pairs per pixel, the current
-        // leg, two event maps and horizontal stretches for grouping.
+        // Each of WCAG's two readings of gradual red changes also stores
+        // seven origin/date pairs per pixel, two event maps and horizontal
+        // stretches for grouping. One keeps the current leg, the other two
+        // colours of the red share.
         let single_channel = u64::from(
             rule_sets
                 .iter()
                 .any(|rule| rule.red_flash.single_channel_extrema),
         );
+        let share_extrema = u64::from(
+            rule_sets
+                .iter()
+                .any(|rule| rule.red_flash.red_share_extrema),
+        );
         let bytes = pixels
             * (70
                 + 63 * count(rule_sets.len())
                 + 90 * single_channel
+                + 102 * share_extrema
                 + 55 * count(pattern_detectors(format, rule_sets)));
         let mut held = ANALYSIS_BYTES_HELD
             .lock()

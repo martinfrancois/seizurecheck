@@ -643,8 +643,16 @@ far(j, k), with du = u[k] - u[j] and dv = v[k] - v[j]:
   area.
 - WCAG also counts coarse regions undergoing synchronous red excursions along one RGB axis.
   The same pixels must qualify on successive dates in the counting second. A region in the
-  opposite phase can contribute concurrent area. The sampled and single-channel counts remain
-  independent. [ADR 0280](../adr/0280-count-synchronized-single-channel-red-excursions.md)
+  opposite phase can contribute concurrent area.
+- WCAG counts in the same way coarse regions whose pixels change together between turning
+  points of their red share R/(R + G + B). Each pixel keeps the extreme of the share since its
+  last red transition and the colour farthest back from that extreme since. A later colour on
+  the other side of the saturated-red test and more than 0.2 from the extreme is a red
+  transition, with no limit of time, and makes the extreme the turning point it is measured
+  from. The sampled count and these two counts remain independent, and a frame reports the
+  largest.
+  [ADR 0280](../adr/0280-count-synchronized-single-channel-red-excursions.md),
+  [ADR 0291](../adr/0291-wcag-red-transitions-run-between-turning-points-of-the-red-share.md)
 - A red transition is dated at the frames in which the pixel's code values change, as a
   luminance transition is dated at the frames in which the luminance changes
   ([ADR 0071](../adr/0071-a-transition-is-dated-at-the-frames-in-which-the-pixel-changes.md)).

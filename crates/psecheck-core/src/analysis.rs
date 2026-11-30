@@ -775,10 +775,18 @@ struct DetectionStage {
     any_transition: bool,
 }
 
+/// A reading that follows gradual red changes, with its state per pixel.
+#[derive(Debug)]
+enum GradualRed {
+    SingleChannel(Vec<red::ChannelLeg>),
+    RedShare(Vec<red::ShareExtrema>),
+}
+
 /// The red transitions of the newest frame for one chromaticity distance.
 #[derive(Debug)]
 struct RedDetectionStage {
-    single_channel: Option<Vec<red::ChannelLeg>>,
+    /// The reading the stage applies in place of the sampled comparison.
+    gradual: Option<GradualRed>,
     /// The index of the photometry stage it reads.
     photometry: usize,
     distance: ChromaticityDistance,
@@ -1343,8 +1351,8 @@ struct KindState {
     counting: usize,
     spans: Spans,
     counts: Counts,
-    /// Index of the independent synchronized red reading, when selected.
-    cohort: Option<usize>,
+    /// Indexes of the independent synchronized red readings selected.
+    cohorts: Vec<usize>,
 }
 
 impl KindState {
@@ -1353,7 +1361,7 @@ impl KindState {
             kind,
             clause,
             counting,
-            cohort: None,
+            cohorts: Vec::new(),
             spans: Spans::default(),
             counts: Counts::default(),
         }
@@ -2373,7 +2381,7 @@ impl Analyzer {
             photometry,
             red_rule.chromaticity_distance,
             rule.lookback,
-            false,
+            None,
         );
         let admission = AdmissionRule::of(rule, self.viewing_condition, &self.format);
         // Red flashes have no tier and no warning for extended flashing.
@@ -2402,15 +2410,8 @@ impl Analyzer {
             );
             KindState::new(kind, clause, counting)
         });
-        if red_rule.single_channel_extrema
-            && let AdmissionRule::FinePattern(filter) = admission
-        {
-            let window = window_of(rule.area.region, self.viewing_condition, &self.format)
-                .unwrap_or(Window {
-                    width: self.format.width,
-                    height: self.format.height,
-                });
-            kinds[1].cohort = Some(self.red_cohort(photometry, rule_set, filter, window));
+        if let AdmissionRule::FinePattern(filter) = admission {
+            kinds[1].cohorts = self.gradual_red_cohorts(photometry, rule_set, filter);
         }
         let evaluated: Vec<LenientReading> =
             rule_set.evaluated().map(|(_, reading)| reading).collect();
@@ -2609,19 +2610,20 @@ impl Analyzer {
         photometry: usize,
         distance: ChromaticityDistance,
         lookback: Interval,
-        single_channel: bool,
+        gradual: Option<GradualRed>,
     ) -> usize {
+        let reading = gradual.as_ref().map(core::mem::discriminant);
         if let Some(index) = self.red_detections.iter().position(|stage| {
             stage.photometry == photometry
                 && stage.distance == distance
                 && stage.lookback == lookback
-                && stage.single_channel.is_some() == single_channel
+                && stage.gradual.as_ref().map(core::mem::discriminant) == reading
         }) {
             return index;
         }
         self.red_detections.push(RedDetectionStage {
             photometry,
-            single_channel: single_channel.then(Vec::new),
+            gradual,
             distance,
             lookback,
             transitions: Vec::new(),
@@ -2631,19 +2633,51 @@ impl Analyzer {
         self.red_detections.len() - 1
     }
 
+    /// The counts of the readings of gradual red changes that `rule_set`
+    /// selects, each with a detection stage of its own.
+    fn gradual_red_cohorts(
+        &mut self,
+        photometry: usize,
+        rule_set: &RuleSet,
+        filter: FinePatternFilter,
+    ) -> Vec<usize> {
+        let region = rule_set.luminance_flash.area.region;
+        let window = window_of(region, self.viewing_condition, &self.format).unwrap_or(Window {
+            width: self.format.width,
+            height: self.format.height,
+        });
+        let red_rule = &rule_set.red_flash;
+        // The order decides which reading's area a failure reports, see
+        // docs/adr/0291-wcag-red-transitions-run-between-turning-points-of-the-red-share.md.
+        let readings = [
+            red_rule
+                .single_channel_extrema
+                .then(|| GradualRed::SingleChannel(Vec::new())),
+            red_rule
+                .red_share_extrema
+                .then(|| GradualRed::RedShare(Vec::new())),
+        ];
+        readings
+            .into_iter()
+            .flatten()
+            .map(|gradual| self.red_cohort(photometry, rule_set, filter, window, gradual))
+            .collect()
+    }
+
     fn red_cohort(
         &mut self,
         photometry: usize,
         rule_set: &RuleSet,
         filter: FinePatternFilter,
         window: Window,
+        gradual: GradualRed,
     ) -> usize {
         let rule = &rule_set.luminance_flash;
         let detection = self.red_detection_stage(
             photometry,
             rule_set.red_flash.chromaticity_distance,
             rule.lookback,
-            true,
+            Some(gradual),
         );
         let settings = red_cohorts::Settings {
             detection,
@@ -3057,27 +3091,50 @@ impl Analyzer {
             };
             let (photometer, distance) = (&photometry.photometer, stage.distance);
             stage.transitions.resize(now.saturated_red.len(), None);
-            if let Some(legs) = &mut stage.single_channel {
+            if let Some(gradual) = &mut stage.gradual {
                 stage.any_transition = false;
                 stage.transitions.fill(None);
                 if let Some(before) = earlier.first() {
-                    legs.resize(now.code_values.len(), red::ChannelLeg::default());
-                    let found = self.bands.map_two(
-                        legs,
-                        &mut stage.transitions,
-                        |first, legs, transitions| {
-                            let pixels = legs.len();
-                            red::detect_single_channel(
-                                number,
+                    let found = match gradual {
+                        GradualRed::SingleChannel(legs) => {
+                            legs.resize(now.code_values.len(), red::ChannelLeg::default());
+                            self.bands.map_two(
                                 legs,
-                                before.band(first, pixels),
-                                now.band(first, pixels),
-                                photometer,
-                                distance,
-                                transitions,
+                                &mut stage.transitions,
+                                |first, legs, transitions| {
+                                    let pixels = legs.len();
+                                    red::detect_single_channel(
+                                        number,
+                                        legs,
+                                        before.band(first, pixels),
+                                        now.band(first, pixels),
+                                        photometer,
+                                        distance,
+                                        transitions,
+                                    )
+                                },
                             )
-                        },
-                    );
+                        }
+                        GradualRed::RedShare(states) => {
+                            states.resize(now.code_values.len(), red::ShareExtrema::default());
+                            self.bands.map_two(
+                                states,
+                                &mut stage.transitions,
+                                |first, states, transitions| {
+                                    let pixels = states.len();
+                                    red::detect_share_extrema(
+                                        number,
+                                        states,
+                                        before.band(first, pixels),
+                                        now.band(first, pixels),
+                                        photometer,
+                                        distance,
+                                        transitions,
+                                    )
+                                },
+                            )
+                        }
+                    };
                     stage.any_transition = found.contains(&true);
                 }
                 continue;
@@ -3425,12 +3482,14 @@ impl Analyzer {
                                 high = middle - 1;
                             }
                         }
-                        let cohort = state.cohort.map(|index| &self.red_cohorts[index]);
-                        if gate.reports(arrival.at)
-                            && let Some(cohort) = cohort
-                        {
-                            low = low.max(cohort.count);
+                        // The largest count of the synchronized readings
+                        // stands, with the area of the first that has one.
+                        let cohorts =
+                            || state.cohorts.iter().map(|&index| &self.red_cohorts[index]);
+                        if gate.reports(arrival.at) {
+                            low = cohorts().map(|cohort| cohort.count).fold(low, u32::max);
                         }
+                        let synchronized = cohorts().find_map(|cohort| cohort.area);
                         rule.kinds[kind]
                             .counts
                             .track(count_kind, arrival.at.timestamp, low, cap);
@@ -3488,7 +3547,7 @@ impl Analyzer {
                             );
                             found.failure(arrival.at, over, region_pixels, balanced, lenient)
                         });
-                        let failure = if let Some(area) = cohort.and_then(|cohort| cohort.area) {
+                        let failure = if let Some(area) = synchronized {
                             let simultaneous = found.failure(
                                 arrival.at,
                                 area,
@@ -3677,8 +3736,8 @@ impl Analyzer {
                         || rule
                             .kinds
                             .iter()
-                            .filter_map(|kind| kind.cohort)
-                            .any(|index| self.red_cohorts[index].merged),
+                            .flat_map(|kind| &kind.cohorts)
+                            .any(|&index| self.red_cohorts[index].merged),
                     red_against_black: red_detections[rule.red_detection].against_black,
                     viewing_condition,
                     held_stripes: rule

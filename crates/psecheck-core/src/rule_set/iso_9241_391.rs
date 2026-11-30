@@ -129,6 +129,7 @@ pub const ISO_9241_391: RuleSet = RuleSet {
     },
     red_flash: RedFlashRule {
         single_channel_extrema: false,
+        red_share_extrema: false,
         clause: "5.2.3",
         chromaticity_distance: RED_CHROMATICITY_DISTANCE,
         distance_evidence: RED_DISTANCE_HAS_THIN_EVIDENCE,

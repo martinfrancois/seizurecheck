@@ -87,7 +87,8 @@ with other rule sets that share work with it.
 
 The core MUST share photometry by model and detection by model, threshold and transition
 reading. Counting stages with equal limits and admission share their work (ADRs 0054 and 0123).
-WCAG single-channel counts also depend on coarse support and the viewing window (ADR 0280).
+WCAG's two counts of synchronized red excursions also depend on coarse support and the viewing
+window (ADRs 0280 and 0291).
 Relaxed tiers and scene changes have individual state.
 
 #### Scenario: sRGB content under three rule sets
@@ -109,21 +110,21 @@ Relaxed tiers and scene changes have individual state.
 - **WHEN** sRGB content at 30 frames per second is analysed against the five rule sets other than
   the NHK/JBA guideline
 - **THEN** one photometry stage runs. Luminance uses three detection and three counting stages.
-  Red uses three detection and four counting stages.
+  Red uses four detection and five counting stages.
 
 #### Scenario: SDR video under five rule sets
 
 - **WHEN** SDR video at 30 frames per second is analysed against the five rule sets other than the
   NHK/JBA guideline
-- **THEN** two photometry stages run. Luminance and red each use four detection stages.
-  Luminance uses four counting stages and red uses five.
+- **THEN** two photometry stages run. Luminance uses four detection and four counting stages.
+  Red uses five detection and six counting stages.
 
 #### Scenario: PQ or HLG content under five rule sets
 
 - **WHEN** PQ or HLG content at 30 frames per second is analysed against the five rule sets other
   than the NHK/JBA guideline
 - **THEN** one photometry stage runs. Luminance uses four detection and four counting stages.
-  Red uses three detection and four counting stages.
+  Red uses four detection and five counting stages.
 
 #### Scenario: ITU-R BT.1702-3 and the NHK/JBA guideline on SDR content
 

@@ -1560,7 +1560,12 @@ mod tests {
         (
             "RedFlashRule",
             "single_channel_extrema",
-            "left out: the WCAG interpretation identifies both red readings",
+            "left out: the WCAG interpretation identifies the red readings",
+        ),
+        (
+            "RedFlashRule",
+            "red_share_extrema",
+            "left out: the WCAG interpretation identifies the red readings",
         ),
         (
             "RedFlashRule",
@@ -1652,9 +1657,15 @@ mod tests {
         use psecheck_core::rule_set::{OFCOM_ANNEX_1, WCAG_2_3_1};
         let mut rule = WCAG_2_3_1;
         rule.interpretations = OFCOM_ANNEX_1.interpretations;
+        // A dark red against black has no red share to follow, so only the sampled reading
+        // counts the first burst.
         let analysis = analysis_of(&[rule], 67, |frame, _| {
-            if frame < 16 && frame / 2 % 2 == 1 {
-                [254, 1, 220]
+            if frame < 16 {
+                if frame / 2 % 2 == 1 {
+                    [0, 0, 0]
+                } else {
+                    [120, 0, 0]
+                }
             } else if frame >= 50 && (frame - 50) / 2 % 2 == 1 {
                 [255, 0, 220]
             } else {

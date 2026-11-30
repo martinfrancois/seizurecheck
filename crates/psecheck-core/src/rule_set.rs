@@ -735,6 +735,10 @@ pub struct RedFlashRule {
     /// monotone changes of one RGB channel across the full leg, independently
     /// of the transition lookback.
     pub single_channel_extrema: bool,
+    /// Whether fine-pattern admission also counts synchronized coarse areas
+    /// whose pixels move between turning points of their red share,
+    /// independently of the transition lookback.
+    pub red_share_extrema: bool,
     /// The clause a failure of this rule breaks.
     pub clause: &'static str,
     /// How far the other colour must be from the saturated red.

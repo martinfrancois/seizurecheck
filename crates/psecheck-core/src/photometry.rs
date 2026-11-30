@@ -608,6 +608,12 @@ impl Photometer {
             .collect()
     }
 
+    /// The linear light of each component of one pixel, in the units of
+    /// [`Self::table`]. All three are zero for a pixel without light.
+    pub(crate) fn linear_light(&self, rgb: [u16; 3]) -> [u64; 3] {
+        rgb.map(|code| self.light(code))
+    }
+
     fn light(&self, code: u16) -> u64 {
         let index = usize::from(code.min(self.bit_depth.max_code()));
         u64::from(self.table[index])
@@ -659,7 +665,7 @@ fn hlg_display_luminance(system_gamma: &[u32], scene: u32) -> u32 {
 
 /// `R / (R + G + B) >= 4/5` without a division. A pixel without light has no
 /// red share and is not a saturated red.
-fn is_saturated_red([red, green, blue]: [u64; 3]) -> bool {
+pub(crate) fn is_saturated_red([red, green, blue]: [u64; 3]) -> bool {
     red > 0
         && red * SATURATED_RED_SHARE_DENOMINATOR
             >= (red + green + blue) * SATURATED_RED_SHARE_NUMERATOR

@@ -8,6 +8,8 @@ informed: [martinfrancois, Future maintainers]
 
 # Count synchronized single-channel red excursions
 
+Narrowed by [ADR 0291](0291-wcag-red-transitions-run-between-turning-points-of-the-red-share.md), which adds a count of red transitions between turning points of the red share beside this one. Legs along different components, or around a frame that changes two components, can now fail WCAG under that count.
+
 ## Context and Problem Statement
 
 At 120 frames per second, a full-field sRGB oscillation between red and magenta passes the

@@ -10,7 +10,8 @@ use psecheck_core::viewing_condition::ViewingCondition;
 use psecheck_testgen::{ColourEncoding, Mask, VideoDefinition};
 
 use crate::support::{
-    RED, Video, analyse, analyse_at_milliseconds, colour_of, core_frame_as, layered, mask, toggling,
+    BLACK, RED, Video, analyse, analyse_at_milliseconds, colour_of, core_frame_as, layered, mask,
+    toggling,
 };
 
 const RATE: (u32, u32) = (120, 1);
@@ -156,13 +157,14 @@ fn analyse_from(video: &VideoDefinition, rule: &RuleSet, from: Seconds) -> Analy
 }
 
 fn sampled() -> Vec<[u16; 3]> {
-    // Each jump changes all three components and qualifies only for the sampled reading.
+    // Each jump takes one frame, so it starts at the frame before it. The
+    // legs of `slow` start nine frames before the same dates.
     toggling(RED, [254, 1, 220], &[9, 18, 27, 36, 45, 54, 63], 64)
 }
 
 #[test]
-fn independent_red_readings_do_not_pool_two_subthreshold_groups() {
-    // Both 12 by 12 patches fit in one 34 by 25 window. Each reading has
+fn groups_whose_legs_start_on_different_dates_do_not_pool_below_the_area_limit() {
+    // Both 12 by 12 patches fit in one 34 by 25 window. Each group has
     // 144 pixels, below 212.5, even when all seven dates coincide.
     let video = layered(
         RATE,
@@ -232,7 +234,15 @@ fn equally_large_sampled_and_slow_areas_choose_the_first_window_in_row_order() {
 
 #[test]
 fn the_per_pixel_area_caveat_applies_only_to_the_sampled_failure() {
-    for (colours, expected) in [(sampled(), true), ((0..64).map(slow).collect(), false)] {
+    // A frame without light has no red share, so only the sampled reading
+    // counts a dark red against black. (120, 0, 0) is 0.04 in relative
+    // luminance, below a general flash.
+    let against_black = toggling([120, 0, 0], BLACK, &[9, 18, 27, 36, 45, 54, 63], 64);
+    for (colours, expected) in [
+        (against_black, true),
+        (sampled(), false),
+        ((0..64).map(slow).collect(), false),
+    ] {
         let analysis = analyse(
             &Video::full_frame(RATE, colours).definition(),
             &[WCAG_2_3_1],
@@ -273,13 +283,15 @@ fn the_first_leg_origin_must_be_inside_the_open_second_at_variable_frame_times()
 }
 
 #[test]
-fn four_blue_legs_and_three_green_legs_at_the_same_red_knot_do_not_add_up() {
+fn four_blue_legs_and_three_green_legs_at_the_same_red_knot_add_up() {
     // Sixteen steps per leg keep all short comparisons below 0.15. At
     // fixed red 80 both axes span more than 0.24, with luminance below 0.1.
+    // The red knot is a peak of the red share whichever component left it,
+    // so seven legs are seven red transitions on either axis or on both.
     for (first_axis, last_axis, expected) in [
         (2, 2, Verdict::Fail),
         (1, 1, Verdict::Fail),
-        (2, 1, Verdict::Pass),
+        (2, 1, Verdict::Fail),
     ] {
         let colours = (0_u16..=112)
             .map(|i| {
@@ -301,8 +313,10 @@ fn four_blue_legs_and_three_green_legs_at_the_same_red_knot_do_not_add_up() {
 }
 
 #[test]
-fn a_multichannel_bridge_breaks_the_sequence_between_four_and_three_blue_legs() {
-    for (bridge, expected) in [(RED, Verdict::Fail), ([255, 1, 1], Verdict::Pass)] {
+fn a_frame_one_code_off_the_red_knot_does_not_hide_the_legs_on_either_side() {
+    // (255, 1, 1) lowers the red share for one frame by less than a red
+    // transition, so the red stays the peak the fifth leg starts from.
+    for (bridge, expected) in [(RED, Verdict::Fail), ([255, 1, 1], Verdict::Fail)] {
         let colours = (0..=36)
             .map(slow)
             .chain([bridge, RED])

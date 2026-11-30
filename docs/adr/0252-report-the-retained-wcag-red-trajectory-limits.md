@@ -9,6 +9,7 @@ informed: [martinfrancois, Future maintainers]
 # Report the retained WCAG red trajectory limits
 
 Narrowed by [ADR 0280](0280-count-synchronized-single-channel-red-excursions.md), which adds a separate count for synchronized single-channel excursions.
+Narrowed by [ADR 0291](0291-wcag-red-transitions-run-between-turning-points-of-the-red-share.md), which counts red transitions between turning points of the red share and settles the trajectory decision for paths whose share turns only at the two colours that lie farthest apart.
 
 ## Context and Problem Statement
 

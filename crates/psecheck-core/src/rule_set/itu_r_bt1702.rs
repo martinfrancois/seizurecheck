@@ -122,6 +122,7 @@ pub const ITU_R_BT1702_3: RuleSet = RuleSet {
     },
     red_flash: RedFlashRule {
         single_channel_extrema: false,
+        red_share_extrema: false,
         clause: "Annex 1, Guideline 1",
         chromaticity_distance: RED_CHROMATICITY_DISTANCE,
         distance_evidence: RED_DISTANCE_HAS_THIN_EVIDENCE,

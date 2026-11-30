@@ -384,9 +384,9 @@ pub(super) const QUALIFIED_LUMINANCE_EXTREMA: Interpretation = Interpretation {
 
 pub(super) const RED_TRANSITION_WITHIN_66_MS: Interpretation = Interpretation {
     id: "red-transition-within-66-ms",
-    summary: "WCAG red detection uses a borrowed 66 ms limit for sampled comparisons. A second reading follows synchronized coarse areas through successive extrema of one linear-light RGB component. Both require exactly one saturated-red endpoint and use entering or leaving saturated red as direction. A general colour-path reading remains unevaluated.",
-    applied_reading: "independent counts from sampled colour changes and synchronized single-channel excursions",
-    record: "docs/adr/0280-count-synchronized-single-channel-red-excursions.md",
+    summary: "WCAG red detection uses a borrowed 66 ms limit for sampled comparisons. Two more readings follow synchronized coarse areas without a limit of time: one through successive extrema of one linear-light RGB component, one between successive turning points of the red share R/(R+G+B). All three require exactly one saturated-red endpoint and use entering or leaving saturated red as direction, and each counts alone. The reading of the red share measures a change from the colour at a turning point. Colours passed on the way to that turning point are not compared, even where one lies farther from the new colour.",
+    applied_reading: "independent counts from sampled colour changes, synchronized single-channel excursions and synchronized excursions between turning points of the red share",
+    record: "docs/adr/0291-wcag-red-transitions-run-between-turning-points-of-the-red-share.md",
     applies_to: Findings::RED_FLASHES,
     ..TRANSITION_WITHIN_66_MS
 };

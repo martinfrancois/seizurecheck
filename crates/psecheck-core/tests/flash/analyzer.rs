@@ -499,7 +499,8 @@ fn wcag_red_results_disclose_the_retained_trajectory_limits() {
             "exactly one saturated-red endpoint",
             "entering or leaving saturated red",
             "successive extrema of one linear-light RGB component",
-            "general colour-path reading remains unevaluated",
+            "successive turning points of the red share R/(R+G+B)",
+            "Colours passed on the way to that turning point are not compared",
         ] {
             assert!(
                 note.summary.contains(disclosure),
@@ -509,7 +510,7 @@ fn wcag_red_results_disclose_the_retained_trajectory_limits() {
         }
         assert_eq!(
             note.record,
-            "docs/adr/0280-count-synchronized-single-channel-red-excursions.md"
+            "docs/adr/0291-wcag-red-transitions-run-between-turning-points-of-the-red-share.md"
         );
         for other in analysis
             .results
@@ -703,7 +704,7 @@ fn hdr_content_is_measured_once_and_detected_per_contrast_rule() {
         );
         assert_eq!(
             red_stage_counts(&WITHOUT_A_TIER, hdr_format(transfer)),
-            (3, 4)
+            (4, 5)
         );
     }
 }
@@ -713,12 +714,14 @@ fn red_transitions_share_their_stages_like_luminance_transitions() {
     // ITU-R, Ofcom, ISO and WCAG have one chromaticity distance, more than
     // 0.2. The Trace Center 2024 proposal counts 0.2 itself. Red transitions
     // are counted under the merge and admission rules of luminance
-    // transitions, so the counting stages split the same way.
-    assert_eq!(red_stage_counts(&WITHOUT_A_TIER, srgb_format(2, 2)), (3, 4));
+    // transitions, so the counting stages split the same way. WCAG adds a
+    // detection stage and a count for each of its two readings of gradual
+    // red changes.
+    assert_eq!(red_stage_counts(&WITHOUT_A_TIER, srgb_format(2, 2)), (4, 5));
     assert_eq!(red_stage_counts(&BROADCAST, srgb_format(2, 2)), (1, 1));
     assert_eq!(
         red_stage_counts(&[ITU_R_BT1702_3, WCAG_2_3_1], srgb_format(2, 2)),
-        (2, 3)
+        (3, 4)
     );
     assert_eq!(
         red_stage_counts(&[ITU_R_BT1702_3, OFCOM_ANNEX_1], srgb_format(2, 2)),
@@ -728,7 +731,7 @@ fn red_transitions_share_their_stages_like_luminance_transitions() {
     // The red share and the chromaticity depend on the assumed display.
     assert_eq!(
         red_stage_counts(&WITHOUT_A_TIER, sdr_video_format()),
-        (4, 5)
+        (5, 6)
     );
     assert_eq!(red_stage_counts(&BROADCAST, sdr_video_format()), (2, 2));
     assert_eq!(

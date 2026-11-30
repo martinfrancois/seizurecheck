@@ -4,9 +4,11 @@
 //! The rule is decided in
 //! `docs/adr/0048-red-flashes-use-linear-light-and-count-apart-from-luminance.md`.
 
+use core::cmp::Ordering;
+
 use super::clock::FrameNumber;
 use super::detection::Direction;
-use crate::photometry::{Photometer, component_changed};
+use crate::photometry::{Photometer, component_changed, is_saturated_red};
 use crate::rule_set::ChromaticityDistance;
 
 /// What the red test reads of one frame under one photometric model.
@@ -131,6 +133,16 @@ pub(crate) fn detect(
     detected
 }
 
+/// What the count of synchronized excursions reads of a pixel at a frame
+/// where the pixel has a transition.
+pub(crate) trait Excursion {
+    /// The last frame that showed the colour the transition is measured
+    /// from.
+    fn origin_frame(&self) -> FrameNumber;
+    /// The newest break in the pixel's sequence of transitions.
+    fn continuous_from(&self) -> FrameNumber;
+}
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum Channel {
     Red,
@@ -144,9 +156,9 @@ enum Channel {
 pub(crate) struct ChannelLeg {
     origin: u16,
     /// The last frame before movement away from the extreme.
-    pub(crate) origin_frame: FrameNumber,
+    origin_frame: FrameNumber,
     /// The newest break in the sequence of qualifying legs on this axis.
-    pub(crate) continuous_from: FrameNumber,
+    continuous_from: FrameNumber,
     channel: Option<Channel>,
     origin_red: bool,
     emitted: bool,
@@ -232,6 +244,332 @@ pub(crate) fn detect_single_channel(
                 Direction::Falling
             });
             leg.emitted = true;
+            added = true;
+        }
+    }
+    added
+}
+
+impl Excursion for ChannelLeg {
+    fn origin_frame(&self) -> FrameNumber {
+        self.origin_frame
+    }
+
+    fn continuous_from(&self) -> FrameNumber {
+        self.continuous_from
+    }
+}
+
+/// What a pixel has shown since its newest frame without light.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum Phase {
+    /// No light yet.
+    #[default]
+    Dark,
+    /// Light, and no red transition yet. `red` says whether the pixel has
+    /// shown a saturated red.
+    Before { red: bool },
+    /// The last red transition went this way. `countered` says whether the
+    /// share has moved back from its extreme since.
+    After {
+        direction: Direction,
+        countered: bool,
+    },
+}
+
+/// Where one pixel stands between the peaks and valleys of its red share,
+/// the `R / (R + G + B)` of WCAG's working definition of a red flash. A red
+/// transition runs from one turning point of the share to the next, however
+/// many frames that takes and whichever components change. See
+/// `docs/adr/0291-wcag-red-transitions-run-between-turning-points-of-the-red-share.md`.
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct ShareExtrema {
+    /// At a transition, the turning point it is measured from. After the
+    /// share has moved back from `extreme`, the state farthest back since:
+    /// the lowest share since a peak, the highest since a valley. Before
+    /// the first transition, the state with the lowest share.
+    turning: [u16; 3],
+    /// The state with the highest share since a rise began, or the lowest
+    /// since a fall began. Before the first transition, the saturated red
+    /// with the highest share, once the pixel has shown one.
+    extreme: [u16; 3],
+    /// The last frame that showed `turning`. While the pixel holds a
+    /// colour, this and `extreme_frame` wait for its next change.
+    origin_frame: FrameNumber,
+    /// The last frame that showed `extreme`.
+    extreme_frame: FrameNumber,
+    /// The newest break in the sequence of transitions: a frame without
+    /// light, which has no red share, or the origin of a transition that
+    /// follows a reversal that was not one.
+    continuous_from: FrameNumber,
+    phase: Phase,
+}
+
+impl Excursion for ShareExtrema {
+    fn origin_frame(&self) -> FrameNumber {
+        self.origin_frame
+    }
+
+    fn continuous_from(&self) -> FrameNumber {
+        self.continuous_from
+    }
+}
+
+/// How the red shares of two states with light compare. `r / (r + o)`
+/// against `r' / (r' + o')` is `r * o'` against `r' * o`, where `o` is the
+/// green and blue light together. A component is at most `MAX_LIGHT`, 2^30,
+/// so a product stays below 2^61.
+fn compare_shares(
+    [red, green, blue]: [u64; 3],
+    [other_red, other_green, other_blue]: [u64; 3],
+) -> Ordering {
+    (red * (other_green + other_blue)).cmp(&(other_red * (green + blue)))
+}
+
+/// One sample of a pixel that differs from the frame before.
+#[derive(Clone, Copy)]
+struct Sample<'a> {
+    before: [u16; 3],
+    now: [u16; 3],
+    now_red: bool,
+    number: FrameNumber,
+    photometer: &'a Photometer,
+    distance: ChromaticityDistance,
+}
+
+impl Sample<'_> {
+    /// Whether the sample is more than the chromaticity distance from
+    /// `state`, which has light as the sample does.
+    fn is_far_from(&self, state: [u16; 3]) -> bool {
+        let photometer = self.photometer;
+        self.distance.separates(
+            photometer.chromaticity(state),
+            photometer.chromaticity(self.now),
+        )
+    }
+}
+
+impl ShareExtrema {
+    /// Takes a sample and gives the transition it completes.
+    fn advance(&mut self, sample: &Sample<'_>) -> Option<Direction> {
+        let Sample {
+            before,
+            now,
+            now_red,
+            number,
+            photometer,
+            ..
+        } = *sample;
+        let seen = photometer.linear_light(now);
+        if seen == [0; 3] {
+            *self = Self {
+                continuous_from: number,
+                ..Self::default()
+            };
+            return None;
+        }
+        // A held colour changes nothing here, so the last frame that showed
+        // a kept colour is set at the change away from it.
+        match self.phase {
+            Phase::Dark => {
+                let shown = photometer.linear_light(before);
+                if shown == [0; 3] {
+                    self.start(now, number, now_red);
+                    return None;
+                }
+                let red = is_saturated_red(shown);
+                self.start(before, number - 1, red);
+                self.first_transition(sample, seen, red)
+            }
+            Phase::Before { red } => {
+                if before == self.turning {
+                    self.origin_frame = number - 1;
+                }
+                if before == self.extreme {
+                    self.extreme_frame = number - 1;
+                }
+                self.first_transition(sample, seen, red)
+            }
+            Phase::After {
+                direction,
+                countered,
+            } => {
+                if before == self.extreme {
+                    self.extreme_frame = number - 1;
+                }
+                if countered && before == self.turning {
+                    self.origin_frame = number - 1;
+                }
+                self.next_transition(sample, seen, direction, countered)
+            }
+        }
+    }
+
+    /// The first colour with light is the lowest and the highest share so
+    /// far.
+    fn start(&mut self, first: [u16; 3], frame: FrameNumber, red: bool) {
+        self.turning = first;
+        self.extreme = first;
+        self.origin_frame = frame;
+        self.extreme_frame = frame;
+        self.phase = Phase::Before { red };
+    }
+
+    /// Before the first transition a rise is measured from the lowest share
+    /// so far and a fall from the saturated red with the highest. A pixel
+    /// that has shown no red needs no highest share, because its first red
+    /// has it.
+    fn first_transition(
+        &mut self,
+        sample: &Sample<'_>,
+        seen: [u64; 3],
+        red_shown: bool,
+    ) -> Option<Direction> {
+        let Sample {
+            now,
+            now_red,
+            number,
+            photometer,
+            ..
+        } = *sample;
+        let lowest = photometer.linear_light(self.turning);
+        if now_red {
+            if !is_saturated_red(lowest) && sample.is_far_from(self.turning) {
+                // The lowest share so far stays the turning point.
+                self.extreme = now;
+                self.extreme_frame = number;
+                return Some(self.enter(Direction::Rising));
+            }
+            let highest = photometer.linear_light(self.extreme);
+            if !red_shown || compare_shares(seen, highest) != Ordering::Less {
+                self.extreme = now;
+                self.extreme_frame = number;
+                self.phase = Phase::Before { red: true };
+            }
+        } else if red_shown && sample.is_far_from(self.extreme) {
+            self.turn(now, number);
+            return Some(self.enter(Direction::Falling));
+        }
+        if compare_shares(seen, lowest) != Ordering::Greater {
+            self.turning = now;
+            self.origin_frame = number;
+        }
+        None
+    }
+
+    /// A sample at or beyond the extreme becomes the extreme. A reversal
+    /// makes a turning point only when it is itself a red transition, so a
+    /// small dip does not hide a larger excursion, as for luminance in
+    /// `docs/adr/0235-wcag-luminance-transitions-follow-adjacent-extrema.md`.
+    /// Unlike a luminance, an extreme of the share can lie nearer to the
+    /// colours beyond a reversal than a later state does. So the state
+    /// farthest back since the extreme is a turning point as well, once a
+    /// sample is a red transition from it.
+    fn next_transition(
+        &mut self,
+        sample: &Sample<'_>,
+        seen: [u64; 3],
+        direction: Direction,
+        countered: bool,
+    ) -> Option<Direction> {
+        let Sample {
+            now,
+            now_red,
+            number,
+            photometer,
+            ..
+        } = *sample;
+        // `entered` says whether the sample lies on the side of the
+        // saturated-red test that the last transition entered.
+        let (back, entered, reversed) = match direction {
+            Direction::Rising => (Ordering::Less, now_red, Direction::Falling),
+            Direction::Falling => (Ordering::Greater, !now_red, Direction::Rising),
+        };
+        if compare_shares(seen, photometer.linear_light(self.extreme)) != back {
+            self.extreme = now;
+            self.extreme_frame = number;
+            self.enter(direction);
+            return None;
+        }
+        if !entered && sample.is_far_from(self.extreme) {
+            self.turn(now, number);
+            return Some(self.enter(reversed));
+        }
+        if countered {
+            let farthest_back = photometer.linear_light(self.turning);
+            if entered
+                && is_saturated_red(farthest_back) != now_red
+                && sample.is_far_from(self.turning)
+            {
+                // The reversal before this one was no red transition, so
+                // the sequence of transitions starts again here.
+                self.continuous_from = self.origin_frame;
+                self.extreme = now;
+                self.extreme_frame = number;
+                return Some(self.enter(direction));
+            }
+            if compare_shares(seen, farthest_back) == back.reverse() {
+                return None;
+            }
+        }
+        self.turning = now;
+        self.origin_frame = number;
+        self.phase = Phase::After {
+            direction,
+            countered: true,
+        };
+        None
+    }
+
+    /// The extreme becomes the turning point, and `now` the first sample
+    /// of the change away from it.
+    fn turn(&mut self, now: [u16; 3], number: FrameNumber) {
+        self.turning = self.extreme;
+        self.origin_frame = self.extreme_frame;
+        self.extreme = now;
+        self.extreme_frame = number;
+    }
+
+    /// Starts the stretch after a transition in `direction`, or after a new
+    /// extreme, in which the share has not moved back yet.
+    fn enter(&mut self, direction: Direction) -> Direction {
+        self.phase = Phase::After {
+            direction,
+            countered: false,
+        };
+        direction
+    }
+}
+
+/// Adds the red transitions between the turning points of each pixel's red
+/// share. A transition is dated at the first frame that is on the other
+/// side of the saturated-red test from the turning point and far enough
+/// from it.
+pub(crate) fn detect_share_extrema(
+    number: FrameNumber,
+    states: &mut [ShareExtrema],
+    before: RedPlanes<'_>,
+    now: RedPlanes<'_>,
+    photometer: &Photometer,
+    distance: ChromaticityDistance,
+    transitions: &mut [Option<Direction>],
+) -> bool {
+    let mut added = false;
+    for (i, (state, transition)) in states.iter_mut().zip(transitions).enumerate() {
+        let (shown, seen) = (before.code_values[i], now.code_values[i]);
+        if shown == seen {
+            continue;
+        }
+        let found = state.advance(&Sample {
+            before: shown,
+            now: seen,
+            now_red: now.saturated_red[i],
+            number,
+            photometer,
+            distance,
+        });
+        if found.is_some() {
+            *transition = found;
             added = true;
         }
     }

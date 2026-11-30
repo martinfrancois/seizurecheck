@@ -63,7 +63,8 @@ _Avoid_: Best-effort result, approximate verdict
 **Transition**:
 A change in luminance, or to or from saturated red, in one direction at one pixel, that reaches a
 rule set's critical difference. WCAG follows adjacent luminance extrema. Its red test also counts
-synchronized excursions along one linear-light RGB axis. Sampled comparisons require the
+synchronized excursions along one linear-light RGB axis, and synchronized changes between
+turning points of the red share. Sampled comparisons require the
 difference within 66 ms of the first changed frame.
 _Avoid_: Flash (for a single change), flicker
 

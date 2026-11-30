@@ -1,13 +1,16 @@
 //! WCAG red excursions with common observed origins and crossing dates.
 //! Each area measurement expires with its own oldest leg. Changes elsewhere
 //! in the picture leave that measurement and its pixels' histories alone.
-//! See docs/adr/0280-count-synchronized-single-channel-red-excursions.md.
+//! See docs/adr/0280-count-synchronized-single-channel-red-excursions.md
+//! for the count and its legs along one component, and
+//! docs/adr/0291-wcag-red-transitions-run-between-turning-points-of-the-red-share.md
+//! for the legs between turning points of the red share.
 
 use super::{
     AreaLimit, Arrival, Bands, Bounds, Direction, FinePatternFilter, FrameNumber, FrameSize,
-    Interval, OverTheLimit, RedDetectionStage, Region, Scratch, Window,
+    GradualRed, Interval, OverTheLimit, RedDetectionStage, Region, Scratch, Window,
 };
-use crate::flash::red::ChannelLeg;
+use crate::flash::red::Excursion;
 use std::collections::HashMap;
 use std::ops::Range;
 
@@ -85,15 +88,15 @@ impl Cohorts {
             );
             let pixels = || self.admitted.iter().filter(|event| event.is_some()).count();
             if coarse && self.settings.exceeds(pixels()) {
-                self.record(
-                    stage
-                        .single_channel
-                        .as_ref()
-                        .expect("single-channel detector"),
-                    &stage.transitions,
-                    number,
-                    arrival,
-                );
+                let raw = &stage.transitions;
+                match stage
+                    .gradual
+                    .as_ref()
+                    .expect("a stage of a gradual reading")
+                {
+                    GradualRed::SingleChannel(legs) => self.record(legs, raw, number, arrival),
+                    GradualRed::RedShare(states) => self.record(states, raw, number, arrival),
+                }
                 self.measure_groups(from, frame, scratch, bands);
             } else if !self.history.is_empty() {
                 // Even the whole picture has too few events to participate
@@ -126,7 +129,7 @@ impl Cohorts {
 
     fn record(
         &mut self,
-        legs: &[ChannelLeg],
+        legs: &[impl Excursion],
         raw: &[Option<Direction>],
         number: FrameNumber,
         arrival: Arrival,
@@ -140,11 +143,11 @@ impl Cohorts {
                 continue;
             }
             let history = &mut self.history[i * cap..][..cap];
-            if self.admitted[i].is_none() || leg.origin_frame < from {
+            if self.admitted[i].is_none() || leg.origin_frame() < from {
                 history.fill(Event::default());
                 continue;
             }
-            if history[0].date < leg.continuous_from.max(from) {
+            if history[0].date < leg.continuous_from().max(from) {
                 history.fill(Event::default());
             } else if history.len() >= 2
                 && arrival
@@ -161,7 +164,7 @@ impl Cohorts {
             }
             history[0] = Event {
                 date: number,
-                origin: leg.origin_frame,
+                origin: leg.origin_frame(),
             };
             if let Some(stretch) = self.stretches.last_mut()
                 && stretch.end == i

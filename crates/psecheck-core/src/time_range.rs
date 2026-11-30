@@ -276,6 +276,7 @@ impl Margins {
                 rule_set.luminance_flash.luminance_transition
                     == LuminanceTransition::AdjacentExtrema
                     || rule_set.red_flash.single_channel_extrema
+                    || rule_set.red_flash.red_share_extrema
             }),
             before,
             after,
