@@ -51,6 +51,12 @@ To compare two builds, measure them one after the other on the same machine, wit
 options, and note the load average before and after. Other work on the machine slows a run down
 and never speeds it up, so the fastest of several runs is the closest to the true figure.
 
+Release builds compile `psecheck-core` and `psecheck-decode` as one codegen unit each. With the
+default of 16, a change that only moves code inside a crate can change what the compiler inlines
+elsewhere in it, and with that the figures of a build:
+[ADR 0311](adr/0311-the-core-crate-is-built-as-one-codegen-unit-in-release-builds.md) and
+[ADR 0184](adr/0184-the-decode-crate-is-built-as-one-codegen-unit-in-release-builds.md).
+
 The `pattern_speed` example measures the pattern check of ITU-R BT.1702-3 on the frames of the
 cost table in the [pattern model](architecture/pattern-model.md#cost), each as a still picture at
 1920 by 1080. It analyses each frame with the pattern rule and without it, and prints the time

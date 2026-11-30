@@ -291,6 +291,9 @@ Platform, language and decoding:
   narrowed by ADR 0127
 - [ADR 0127](adr/0127-the-benchmark-fails-when-the-head-takes-a-quarter-longer-than-the-base.md): the
   benchmark fails when the head takes a quarter longer than the base
+- [ADR 0311](adr/0311-the-core-crate-is-built-as-one-codegen-unit-in-release-builds.md): release
+  builds compile `psecheck-core` as one codegen unit, so that where code sits in the crate does
+  not decide what the compiler inlines into the analysis
 - [ADR 0023](adr/0023-rust-for-the-core.md): Rust
 - [ADR 0024](adr/0024-ffmpeg-built-in-behind-a-small-interface.md): a pinned FFmpeg built in, behind a small interface
 - [ADR 0025](adr/0025-lgpl-obligations-for-the-built-in-ffmpeg.md): meeting FFmpeg's LGPL
@@ -372,7 +375,7 @@ Platform, language and decoding:
   constant bit rate gets a verdict; narrowed by ADR 0198
 - [ADR 0184](adr/0184-the-decode-crate-is-built-as-one-codegen-unit-in-release-builds.md):
   release builds compile `psecheck-decode` as one codegen unit, so that a change to one part of
-  the decoder does not move the time of another
+  the decoder does not move the time of another, narrowed by ADR 0311
 - [ADR 0191](adr/0191-an-error-about-a-stream-psecheck-does-not-analyse-does-not-end-the-decoding.md):
   an error FFmpeg's own decoder reports about an audio, a subtitle or an attached stream does not
   end the decoding, and once the video is picked the decoder leaves out the packets of every

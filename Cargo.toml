@@ -88,3 +88,8 @@ opt-level = 3
 # docs/adr/0184-the-decode-crate-is-built-as-one-codegen-unit-in-release-builds.md
 [profile.release.package.psecheck-decode]
 codegen-units = 1
+
+# With one unit, where code sits in the crate does not decide what the compiler inlines. Why:
+# docs/adr/0311-the-core-crate-is-built-as-one-codegen-unit-in-release-builds.md
+[profile.release.package.psecheck-core]
+codegen-units = 1

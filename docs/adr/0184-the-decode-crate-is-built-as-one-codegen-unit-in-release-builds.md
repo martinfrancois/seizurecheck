@@ -8,6 +8,10 @@ informed: [martinfrancois, Future maintainers and coding agents working on this 
 
 # The decode crate is built as one codegen unit in release builds
 
+Narrowed by [ADR 0311](0311-the-core-crate-is-built-as-one-codegen-unit-in-release-builds.md):
+`psecheck-core` is built as one codegen unit too, so the other crates no longer all keep the
+default.
+
 ## Context and Problem Statement
 
 `psecheck-decode` copies every sample of every frame FFmpeg decodes into the frame the core
