@@ -386,37 +386,50 @@ fn bands_that_move_an_eighth_of_a_pixel_opposite_ways_are_not_seen() {
     assert_eq!(found, ALL_PASS);
 }
 
+/// What the rule sets find in upright stripes with a period of 20 pixels over columns 112 to
+/// 651, 28.1% of the frame, on a grey of 128, for 60 frames. Every `half` frames the stripes of
+/// every other band of `rows` rows go a pixel one way and those of the bands between them a pixel
+/// the other way, in `steps` frames, and `half` frames later back. Summed over a tile the two
+/// cancel in the grey code values, and the window of each edge alone shows how far it went.
+fn opposite_ways(rows: u32, steps: u32, half: u32) -> Verdicts {
+    drawn(1_920, 1_080, 60, move |frame, x, y| {
+        if !(112..652).contains(&x) {
+            return 128;
+        }
+        let stripe = |along: u32| if along % 20 < 10 { 255 } else { 0 };
+        // How far the stripes are from where they began, in parts of `steps` of a pixel.
+        let gone = match frame % (2 * half) {
+            at if at < half => (steps - 1).saturating_sub(at),
+            at => (at + 1 - half).min(steps),
+        };
+        let gone = if frame < half { 0 } else { gone };
+        let along = x - 112;
+        let next = along + if (y / rows) % 2 == 1 { 1 } else { 19 };
+        let (here, there) = (stripe(along), stripe(next));
+        u16::try_from(((steps - gone) * here + gone * there) / steps).expect("a grey")
+    })
+    .verdicts
+}
+
 #[test]
 fn lines_that_go_a_pixel_opposite_ways_are_changing() {
-    // Upright stripes over 28.1% of the frame. Every `half` frames the stripes of every other
-    // band of `rows` rows go a pixel one way and those of the bands between them a pixel the
-    // other way, in `steps` frames, and `half` frames later back. Summed over a tile the two
-    // cancel in the grey code values, and the window of each edge alone shows how far it went.
-    let opposite = |rows: u32, steps: u32, half: u32| {
-        drawn(1_920, 1_080, 60, move |frame, x, y| {
-            if !(112..652).contains(&x) {
-                return 128;
-            }
-            let stripe = |along: u32| if along % 20 < 10 { 255 } else { 0 };
-            // How far the stripes are from where they began, in parts of `steps` of a pixel.
-            let gone = match frame % (2 * half) {
-                at if at < half => (steps - 1).saturating_sub(at),
-                at => (at + 1 - half).min(steps),
-            };
-            let gone = if frame < half { 0 } else { gone };
-            let along = x - 112;
-            let next = along + if (y / rows) % 2 == 1 { 1 } else { 19 };
-            let (here, there) = (stripe(along), stripe(next));
-            u16::try_from(((steps - gone) * here + gone * there) / steps).expect("a grey")
-        })
-        .verdicts
-    };
-    assert_eq!(opposite(8, 1, 15), ALL_FAIL);
-    assert_eq!(opposite(1, 1, 15), ALL_FAIL);
+    assert_eq!(opposite_ways(8, 1, 15), ALL_FAIL);
+    assert_eq!(opposite_ways(1, 1, 15), ALL_FAIL);
     // A pixel in four frames: no edge goes half a sample in one frame.
-    assert_eq!(opposite(8, 4, 15), ALL_FAIL);
+    assert_eq!(opposite_ways(8, 4, 15), ALL_FAIL);
     // One jump, at the frame at which the reference frame has left the turn memory.
-    assert_eq!(opposite(8, 1, 30), ALL_FAIL);
+    assert_eq!(opposite_ways(8, 1, 30), ALL_FAIL);
+}
+
+#[test]
+fn single_lines_that_go_a_pixel_opposite_ways_in_four_frames_or_in_one_late_jump_pass() {
+    // A known limit, not a wanted verdict: issue 312 and `docs/what-a-pass-does-not-cover.md`.
+    // Bands of 8 rows fail at both timings in the test above, and single rows pass. Which
+    // verdict is right is open: one pixel of a stripe 10 pixels wide moves, and no stripe swaps
+    // light for dark. A reading that fails these lines fails this test. Its cases then move to
+    // the test above, and the rows of the limits page and the pattern model go.
+    assert_eq!(opposite_ways(1, 4, 15), ALL_PASS);
+    assert_eq!(opposite_ways(1, 1, 30), ALL_PASS);
 }
 
 #[test]

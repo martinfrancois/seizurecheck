@@ -11,8 +11,10 @@ What `psecheck <file>` tells you, and what it does not.
 | 2 | No verdict. The file could not be analysed in full, or the command could not finish what you asked for. |
 
 Code 2 covers every case without a verdict: a file that does not exist or can't be read, a file
-that is not a video, a file damaged at any frame, a codec, pixel format or colour description
-psecheck has no reading for, an MPEG-1 or MPEG-2 video written in a layout psecheck does not read,
+that is not a video, a file damaged at any frame, a recording in Matroska, AVI, MXF, NUT or
+fragmented MP4 that [stops inside a packet](#a-file-without-errors-is-no-proof-that-it-is-complete),
+a codec, pixel format or colour description psecheck has no reading for, an MPEG-1 or MPEG-2
+video written in a layout psecheck does not read,
 an H.264, HEVC, AV1 or MPEG-4 Part 2 video whose headers describe the colours in more than one
 way, a PNG stream whose pictures carry different colour chunks, a Motion JPEG stream with the
 comment of the narrow range in some pictures but not all,
@@ -295,6 +297,14 @@ file cut inside a frame. A writer that writes to a pipe cannot go back to fill i
 an AVI, IVF, FLV or ASF file and leaves it out, and such a file gets the same note as an
 elementary stream. Why:
 [ADR 0222](adr/0222-a-container-that-states-its-length-refuses-a-file-that-falls-short-of-it.md).
+
+A Matroska, AVI, MXF, NUT or fragmented MP4 recording that stops inside a packet, as a recorder
+leaves it when a crash or a full disk stops it, gets no verdict. psecheck refuses it as damaged
+and analyses none of the whole frames before the cut: it would have to know which packets the
+file holds whole, and it cannot yet tell such a cut from damage earlier in the file.
+[Issue 190](https://github.com/martinfrancois/psecheck/issues/190) and
+[issue 239](https://github.com/martinfrancois/psecheck/issues/239) track a verdict on those
+frames.
 
 FFmpeg logs an error for some complete files, which psecheck then refuses as damaged. Two of
 them look like a file cut short, and stay refused: a NUT file written without the index at its

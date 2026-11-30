@@ -284,7 +284,8 @@ It also gives the note for fragmented MP4. A
 movie-wide duration names the longest track and cannot establish the length of the selected
 video stream. For a stream with B pictures the report also names the frames a hole in display
 order near the end leaves out. This hole shows a cut after a picture coded ahead of pictures
-shown before it. A GIF file, which states no length either, gets no note.
+shown before it. A GIF file, which states no length either, gets no note, and neither does an
+APNG file, whose number of frames psecheck does not compare.
 _Avoid_: Truncated stream, missing length
 
 **Stated length**:
