@@ -10,13 +10,14 @@
 //! the frames that state a delay of 0, which FFmpeg hands on as 100 ms like any other.
 
 use std::fs::File;
-use std::io::{self, BufReader, Read};
+use std::io::{self, BufReader, Read, Seek};
 use std::path::Path;
 
 use crate::error::TimestampProblem;
 use crate::info::{PlayCount, Rational};
 use crate::plays;
 use crate::shown_delays;
+use crate::stated_length::Statement;
 use crate::timing::greatest_common_divisor;
 
 /// The ticks per second FFmpeg reads an animated PNG in.
@@ -245,7 +246,8 @@ pub(crate) struct Apng {
 
 /// How the frames of the APNG file at `path` get their times, and how often it plays.
 pub(crate) fn read(path: &Path) -> io::Result<Apng> {
-    Ok(chunks(path)?.map_or(
+    let chunks = chunks(&mut BufReader::new(File::open(path)?))?.map(|(chunks, _)| chunks);
+    Ok(chunks.map_or(
         Apng {
             timing: Timing::AsRead,
             plays: None,
@@ -273,13 +275,30 @@ struct Chunks {
     plays: Option<u32>,
 }
 
-/// The animation chunks of the file at `path`. The file's other chunks are skipped unread.
-/// `None` for a file that is no PNG. A file whose chunks end early gives the chunks up to there,
-/// as FFmpeg reads the frames up to there.
-fn chunks(path: &Path) -> io::Result<Option<Chunks>> {
-    let mut file = BufReader::new(File::open(path)?);
+/// Whether the chunks of the animated PNG that `file` holds reach the `IEND` chunk that ends
+/// every PNG. FFmpeg reads the frames of a file cut before it without an error, so without this
+/// check such a file gets a verdict on part of the animation. Why it is refused:
+/// `docs/adr/0304-a-gif-without-its-trailer-and-an-animated-png-without-its-iend-chunk-are-refused-as-cut.md`.
+pub(crate) fn statement(
+    file: &mut BufReader<File>,
+    _length: u64,
+    _stream: usize,
+) -> io::Result<Statement> {
+    Ok(match chunks(file)? {
+        None => Statement::Unchecked,
+        Some((_, true)) => Statement::Whole,
+        Some((_, false)) => Statement::Short(
+            "the animated PNG ends without the IEND chunk that ends every PNG".to_owned(),
+        ),
+    })
+}
+
+/// The animation chunks of a PNG file, and whether they reach its `IEND` chunk. The file's other
+/// chunks are skipped unread. `None` for a file that is no PNG. A file whose chunks end early
+/// gives the chunks up to there, as FFmpeg reads the frames up to there.
+fn chunks<R: Read + Seek>(file: &mut BufReader<R>) -> io::Result<Option<(Chunks, bool)>> {
     let mut signature = [0; SIGNATURE.len()];
-    if file.read_exact(&mut signature).is_err() || signature != SIGNATURE {
+    if !plays::filled(file, &mut signature)? || signature != SIGNATURE {
         return Ok(None);
     }
     let mut chunks = Chunks {
@@ -288,16 +307,16 @@ fn chunks(path: &Path) -> io::Result<Option<Chunks>> {
     };
     loop {
         let mut header = [0; CHUNK_HEADER_LENGTH];
-        if file.read_exact(&mut header).is_err() {
-            return Ok(Some(chunks));
+        if !plays::filled(file, &mut header)? {
+            return Ok(Some((chunks, false)));
         }
         let length = u32::from_be_bytes([header[0], header[1], header[2], header[3]]);
         match &header[4..] {
-            b"IEND" => return Ok(Some(chunks)),
+            b"IEND" => return Ok(Some((chunks, true))),
             b"acTL" if length == ANIMATION_CONTROL_LENGTH && chunks.plays.is_none() => {
                 let mut data = [0; ANIMATION_CONTROL_LENGTH as usize];
-                if file.read_exact(&mut data).is_err() {
-                    return Ok(Some(chunks));
+                if !plays::filled(file, &mut data)? {
+                    return Ok(Some((chunks, false)));
                 }
                 chunks.plays = Some(u32::from_be_bytes([
                     data[PLAYS_OFFSET],
@@ -309,8 +328,8 @@ fn chunks(path: &Path) -> io::Result<Option<Chunks>> {
             }
             b"fcTL" if length == FRAME_CONTROL_LENGTH => {
                 let mut data = [0; FRAME_CONTROL_LENGTH as usize];
-                if file.read_exact(&mut data).is_err() {
-                    return Ok(Some(chunks));
+                if !plays::filled(file, &mut data)? {
+                    return Ok(Some((chunks, false)));
                 }
                 let at = |offset: usize| u16::from_be_bytes([data[offset], data[offset + 1]]);
                 chunks.delays.push((at(DELAY_OFFSET), at(DELAY_OFFSET + 2)));
@@ -324,6 +343,40 @@ fn chunks(path: &Path) -> io::Result<Option<Chunks>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::io::Cursor;
+
+    /// A chunk of `kind` with `data`, and a check value this module does not read.
+    fn chunk(kind: [u8; 4], data: &[u8]) -> Vec<u8> {
+        let length = u32::try_from(data.len()).unwrap().to_be_bytes();
+        [&length[..], &kind, data, &[0; 4]].concat()
+    }
+
+    #[test]
+    fn the_chunks_of_a_png_end_at_its_iend_chunk_or_where_the_file_ends() {
+        let reaches_its_end = |file: &[u8]| {
+            chunks(&mut BufReader::new(Cursor::new(file)))
+                .unwrap()
+                .map(|(_, ended)| ended)
+        };
+        let whole = [
+            &SIGNATURE[..],
+            &chunk(*b"acTL", &[0, 0, 0, 1, 0, 0, 0, 0]),
+            &chunk(*b"fcTL", &[0; FRAME_CONTROL_LENGTH as usize]),
+            &chunk(*b"IDAT", &[1, 2, 3]),
+            &chunk(*b"IEND", &[]),
+        ]
+        .concat();
+        assert_eq!(reaches_its_end(&whole), Some(true));
+        // Bytes after the IEND chunk change nothing.
+        assert_eq!(reaches_its_end(&[&whole[..], &[7; 9]].concat()), Some(true));
+        // Cut before the IEND chunk, in the check value of the data chunk, in the data of the
+        // frame's control chunk and in the data of the animation control chunk.
+        for cut in [12, 14, 50, 73] {
+            let file = &whole[..whole.len() - cut];
+            assert_eq!(reaches_its_end(file), Some(false), "{cut} bytes cut");
+        }
+        assert_eq!(reaches_its_end(b"GIF89a"), None);
+    }
 
     #[test]
     fn delays_ffmpeg_holds_keep_its_times() {

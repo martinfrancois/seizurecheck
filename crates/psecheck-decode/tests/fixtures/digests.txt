@@ -7,6 +7,7 @@ fe1c8d957dbd1b606a0c31fd42e29010c5cc8be5a69750cd573c7c2a5a219a65  accepted-zeros
 d90bafa8b6dbf9b2527a736c1c3d35017fa956d3a5a5ee5986a023e49b97e075  apng-delays-of-11-ms.apng
 fd7f25c56d6c31ba9d956c9ad3a188920bf2a83313f5398b67e9cee8a0179727  apng-delays-of-20-ms.apng
 f55719365336e0b1dedb83b6425a3bb1af1fb8fabad3111e5a8c2bab637f3ceb  apng-delays-of-a-thirtieth.apng
+dbc987e4e3ff88d6e9cd72dd5ac7a9f598a49b7fd895cd41c76fe8a85a4bcc2a  apng-frames-of-two-chunks.apng
 22db87d966605c175bb6b500619bb7b044f6c2c64108c14b9742219ee89fc110  apng-gray-8.apng
 2d89cfee95cc4c21d7cef7a77147d559379861a29066292afbbcda7742906b96  apng-graya-16.apng
 24652c5a1c5af940cf414b43e48a07cb8892907d134663124687e2ae3b4d3a75  apng-rgb-16.apng
@@ -72,6 +73,10 @@ aae23a1eb84908577ee83515e9b46e8d934307ad078febbf3d8897b3bfe5c61d  cut-before-a-g
 8a0df2eb91d733417b908f8d0cfb80a476d3dc8790d72b8e95fa8a07f43750e8  cut-before-the-last-row.m2v
 919b8f729bdaf2d4e0741dba3ec923b9e61697e04f39ca2b14f59b20174f7595  cut-in-the-last-picture-at-a-constant-bit-rate.m2v
 b1b8e0b4cad79dd1a81d104ddd8066e76fd82ae1f1a992a5c788fb659db5f4ed  cut-in-the-last-picture.m2v
+refused  damaged-apng-cut-before-its-last-frame.apng
+refused  damaged-apng-cut-between-the-chunks-of-its-last-frame.apng
+refused  damaged-apng-cut-inside-its-last-frame.apng
+refused  damaged-apng-without-its-end.apng
 refused  damaged-audio-and-video.ts
 refused  damaged-bit-before-a-sequence-end-code.m1v
 refused  damaged-bit-before-a-sequence-end-code.m2v
@@ -105,6 +110,9 @@ refused  damaged-fragmented-large-moov.mp4
 refused  damaged-fragmented-large-mvex.mp4
 refused  damaged-fragmented-small-mdat.mp4
 refused  damaged-frame-length.mp4
+refused  damaged-gif-cut-before-its-last-frame.gif
+refused  damaged-gif-cut-inside-its-last-frame.gif
+refused  damaged-gif-without-its-trailer.gif
 refused  damaged-invalid-motion-code.m1v
 refused  damaged-invalid-motion-code.m2v
 refused  damaged-last-row-missing-before-a-sequence-end-code.m2v
@@ -380,7 +388,6 @@ d3f14d221006937734f6838a4ace52166f28a27b474bf24ebce995d6132fa176  times-step-bac
 refused  times-step-back-at-a-join.mkv
 13e4e9b6c82b03cada9c24665d8bf9d13177575fb805e7a3aebcc753fb1ef691  transfer-message-twice.hevc
 ae96affa43ec259fdfb1f1a777f6a42c74279367c1fa0c37e94c03a334eee7a0  two-video-streams.mkv
-f55719365336e0b1dedb83b6425a3bb1af1fb8fabad3111e5a8c2bab637f3ceb  unnoticed-apng-without-an-end.apng
 45057a22e355da959184e507250ab91b10cbd906cce4e5a1030701dd1e3c0a22  unnoticed-cut-at-a-frame-boundary.h264
 80262962b7a3d1c6c9c5fba2f255822c6830d09eb44fcd1bc3bf12cc49deef67  unnoticed-missing-frame-nothing-depends-on.h264
 refused  unproven-codec-tag-vcr2.avi

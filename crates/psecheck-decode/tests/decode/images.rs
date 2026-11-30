@@ -3,7 +3,7 @@
 use std::time::Duration;
 
 use psecheck_core::frame::{Frame, Pixels, TimeBase};
-use psecheck_decode::{Backdrop, Options, VideoFile};
+use psecheck_decode::{Backdrop, DecodeError, Options, VideoFile};
 
 use crate::{fixture, frames, once, open};
 
@@ -81,14 +81,23 @@ fn animated_png_delays_keep_the_fraction_the_file_states() {
 #[test]
 fn animated_png_delays_stay_exact_in_a_file_without_its_end() {
     // FFmpeg reads every frame of an animated PNG that lacks its IEND chunk, so the decoder
-    // takes the delays up to where the file ends.
-    let mut video = open("unnoticed-apng-without-an-end.apng", &once());
+    // takes the delays up to where the file ends, and then refuses the file as cut.
+    let mut video = open("damaged-apng-without-its-end.apng", &once());
     assert_eq!(video.info().time_base, TimeBase::new(1, 30).unwrap());
-    let times: Vec<i64> = video
-        .by_ref()
-        .map(|frame| frame.unwrap().timestamp().pts)
+    let read: Vec<_> = video.by_ref().collect();
+    let (frames, errors) = read.split_at(31);
+    let times: Vec<i64> = frames
+        .iter()
+        .map(|frame| frame.as_ref().unwrap().timestamp().pts)
         .collect();
     assert_eq!(times, (0..31).collect::<Vec<i64>>());
+    let [Err(DecodeError::Damaged { message, .. })] = errors else {
+        panic!("{errors:?}");
+    };
+    assert_eq!(
+        message,
+        "the animated PNG ends without the IEND chunk that ends every PNG"
+    );
 }
 
 #[test]

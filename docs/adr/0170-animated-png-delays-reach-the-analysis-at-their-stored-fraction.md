@@ -90,8 +90,9 @@ The unit tests in `crates/psecheck-decode/src/apng.rs` hold the edges: delays FF
 32-bit limit on both sides. `animated_png_delays_keep_the_fraction_the_file_states` and
 `animated_png_delays_stay_exact_in_a_loop` in `crates/psecheck-decode/tests/decode/images.rs`
 decode `apng-delays-of-a-thirtieth.apng`, 31 frames of 1/30 s that `tests/fixtures/generate.sh`
-writes. `animated_png_delays_stay_exact_in_a_file_without_its_end` decodes a copy without its
-`IEND` chunk, `unnoticed-apng-without-an-end.apng`, and
+writes. `animated_png_delays_stay_exact_in_a_file_without_its_end` decodes the 31 frames of a
+copy without its `IEND` chunk, `damaged-apng-without-its-end.apng`, which ADR 0304 then refuses
+as cut, and
 `animated_png_delays_ffmpeg_reads_exactly_keep_its_times` checks that a file with delays of
 1/10 s keeps FFmpeg's times. `a_frame_takes_its_exact_time_only_at_the_time_ffmpeg_read_for_it`
 checks `DelayNotAsRead` and its message. `each_note_of_the_decoder_is_an_interpretation` in

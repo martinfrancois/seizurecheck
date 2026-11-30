@@ -33,8 +33,8 @@ pub const DEFAULT_LOOP_TAIL: Duration = Duration::from_secs(5);
 pub(crate) const MOST_PASSES: u32 = 1_000;
 
 /// The containers FFmpeg reads animated images from, by its names for them.
-const GIF: &str = "gif";
-const APNG: &str = "apng";
+pub(crate) const GIF: &str = "gif";
+pub(crate) const APNG: &str = "apng";
 const ANIMATED_WEBP: &str = "webp_anim";
 const ANIMATED_IMAGE_CONTAINERS: [&str; 3] = [GIF, APNG, ANIMATED_WEBP];
 

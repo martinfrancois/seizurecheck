@@ -21,6 +21,7 @@ use std::path::Path;
 use crate::apng::{Delays, Timing};
 use crate::info::PlayCount;
 use crate::shown_delays::SHOWN_FRAMES_PER_SECOND;
+use crate::stated_length::Statement;
 
 const GIF_SIGNATURES: [&[u8; 6]; 2] = [b"GIF87a", b"GIF89a"];
 
@@ -162,7 +163,7 @@ fn counting_the_plays_after_the_first(count: u16) -> PlayCount {
 }
 
 /// Fills `buffer`, or gives `false` when the file ends first.
-fn filled(file: &mut impl Read, buffer: &mut [u8]) -> io::Result<bool> {
+pub(crate) fn filled(file: &mut impl Read, buffer: &mut [u8]) -> io::Result<bool> {
     match file.read_exact(buffer) {
         Ok(()) => Ok(true),
         Err(error) if error.kind() == ErrorKind::UnexpectedEof => Ok(false),
@@ -314,19 +315,54 @@ fn application(file: &mut impl Read) -> io::Result<Application> {
     })
 }
 
+/// Whether the blocks of the GIF that `file` holds reach the trailer that ends every GIF. FFmpeg
+/// reads the frames of a GIF cut before it without an error, so without this check such a file
+/// gets a verdict on part of the animation. Why it is refused:
+/// `docs/adr/0304-a-gif-without-its-trailer-and-an-animated-png-without-its-iend-chunk-are-refused-as-cut.md`.
+pub(crate) fn gif_statement(
+    file: &mut BufReader<File>,
+    _length: u64,
+    _stream: usize,
+) -> io::Result<Statement> {
+    Ok(match gif_blocks(file)?.1 {
+        BlocksEnd::Trailer => Statement::Whole,
+        BlocksEnd::FileEnd => {
+            Statement::Short("the GIF ends without the trailer that ends every GIF".to_owned())
+        }
+        BlocksEnd::Other => Statement::Unchecked,
+    })
+}
+
+/// Where the blocks of a GIF end.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum BlocksEnd {
+    /// At the trailer.
+    Trailer,
+    /// Where the file ends, after a whole block or inside one.
+    FileEnd,
+    /// At a byte that starts no block, or the file is no GIF.
+    Other,
+}
+
 /// What a GIF states. It plays by the count of its last looping extension, as Wuffs keeps the
 /// last count it reads and Chrome reads every block, and once without one. Its frames get the
-/// times of [`gif_timing`]. The blocks are read to the trailer, to anything that is no block, or
-/// to where the file ends. Nothing for a file without a GIF signature.
-fn gif(mut file: impl Read) -> io::Result<Stated> {
+/// times of [`gif_timing`]. Nothing for a file without a GIF signature.
+fn gif(file: impl Read) -> io::Result<Stated> {
+    Ok(gif_blocks(file)?.0)
+}
+
+/// What a GIF states, and where its blocks end. The blocks are read to the trailer, to anything
+/// that is no block, or to where the file ends.
+fn gif_blocks(mut file: impl Read) -> io::Result<(Stated, BlocksEnd)> {
     let mut header = [0; GIF_HEADER_LENGTH];
     if !filled(&mut file, &mut header)?
         || !GIF_SIGNATURES
             .iter()
             .any(|signature| header.starts_with(*signature))
     {
-        return Ok(Stated::default());
+        return Ok((Stated::default(), BlocksEnd::Other));
     }
+    let mut end = BlocksEnd::FileEnd;
     let mut stored = None;
     let mut images = Images {
         delays: Vec::new(),
@@ -386,19 +422,28 @@ fn gif(mut file: impl Read) -> io::Result<Stated> {
                     )?
                     && skipped_sub_blocks(&mut file)?
             }
-            _ => false,
+            Some(GIF_TRAILER) => {
+                end = BlocksEnd::Trailer;
+                false
+            }
+            Some(_) => {
+                end = BlocksEnd::Other;
+                false
+            }
+            None => false,
         };
     }
     images.one_frame_each &= !joined;
     let (timing, zero_delays) = gif_timing(&images);
-    Ok(Stated {
+    let stated = Stated {
         timing,
         plays: Some(stored.map_or(
             PlayCount::Times(NonZeroU32::MIN),
             counting_the_plays_after_the_first,
         )),
         zero_delays,
-    })
+    };
+    Ok((stated, end))
 }
 
 /// How the frames of a GIF get their times, and how many of its images have a delay of 0 as
@@ -518,6 +563,27 @@ mod tests {
         }
         file.push(0x3b);
         file
+    }
+
+    #[test]
+    fn the_blocks_of_a_gif_end_at_its_trailer_or_where_the_file_ends() {
+        let end = |file: &[u8]| gif_blocks(file).expect("a slice reads").1;
+        let whole = gif_with(&[GRAPHIC_CONTROL, IMAGE]);
+        assert_eq!(end(&whole), BlocksEnd::Trailer);
+        // Bytes after the trailer, such as a second GIF, change nothing.
+        assert_eq!(
+            end(&[whole.as_slice(), &whole].concat()),
+            BlocksEnd::Trailer
+        );
+        // Cut before the trailer, before the image and inside the image.
+        for cut in [1, IMAGE.len() + 1, 5] {
+            let file = &whole[..whole.len() - cut];
+            assert_eq!(end(file), BlocksEnd::FileEnd, "{cut} bytes cut");
+        }
+        // A byte that starts no block, and a file that is no GIF.
+        let junk = gif_with(&[IMAGE, &[0]]);
+        assert_eq!(end(&junk), BlocksEnd::Other);
+        assert_eq!(end(b"GIF"), BlocksEnd::Other);
     }
 
     /// An image of 2 by 1 pixels with a local colour table of two entries.

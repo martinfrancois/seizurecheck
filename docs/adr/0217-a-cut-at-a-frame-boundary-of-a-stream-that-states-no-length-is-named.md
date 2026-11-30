@@ -18,6 +18,9 @@ Narrowed by [ADR 0236](0236-fragmented-mp4-box-sizes-show-cuts.md): fragmented M
 note even with a movie-wide duration. The note describes whether the length of the selected
 video stream has been verified.
 
+Narrowed by [ADR 0304](0304-a-gif-without-its-trailer-and-an-animated-png-without-its-iend-chunk-are-refused-as-cut.md): a GIF without its trailer and an animated PNG without its `IEND`
+chunk are refused as cut.
+
 ## Context and Problem Statement
 
 A file cut off must end in an error, and psecheck finds a cut inside a frame through FFmpeg's

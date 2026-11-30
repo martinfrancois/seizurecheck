@@ -16,12 +16,16 @@
 //! - Ogg: the end-of-stream flag on the last page of the video stream.
 //! - Fragmented MP4: the size of each top-level box.
 //! - MXF: the footer location stated by the header partition.
+//! - GIF: the trailer after the last block.
+//! - Animated PNG: the `IEND` chunk after the last frame.
 //!
 //! An AVI, IVF, FLV or ASF file whose writer left the statement out, as one that writes to a pipe
 //! does, states no length. A fragmented MP4 gets the same note because its selected video
 //! track can end short of the original while its box sizes still fit the file.
 //! Why:
-//! `docs/adr/0222-a-container-that-states-its-length-refuses-a-file-that-falls-short-of-it.md`.
+//! `docs/adr/0222-a-container-that-states-its-length-refuses-a-file-that-falls-short-of-it.md`,
+//! and for GIF and animated PNG
+//! `docs/adr/0304-a-gif-without-its-trailer-and-an-animated-png-without-its-iend-chunk-are-refused-as-cut.md`.
 
 use std::fs::File;
 use std::io::{self, BufReader, ErrorKind, Read, Seek, SeekFrom};
@@ -29,7 +33,8 @@ use std::path::Path;
 
 use crate::file_bytes::{bytes_at, le32, le64};
 use crate::flv_metadata;
-use crate::{asf, mp4, mxf};
+use crate::video_file::{APNG, GIF};
+use crate::{apng, asf, mp4, mxf, plays};
 
 /// FFmpeg's names for the containers this module reads.
 const AVI: &str = "avi";
@@ -176,6 +181,8 @@ pub(crate) fn statement(path: &Path, opened: Opened<'_>) -> Statement {
         asf::NAME => asf,
         OGG => ogg,
         "mxf" => mxf::statement,
+        GIF => plays::gif_statement,
+        APNG => apng::statement,
         name if name.split(',').next() == Some("mov") => mp4::statement,
         flv_metadata::NAME => {
             if let Ok(Some(damage)) = flv_metadata::tag_damage(path) {

@@ -297,6 +297,9 @@ file cut inside a frame. A writer that writes to a pipe cannot go back to fill i
 an AVI, IVF, FLV or ASF file and leaves it out, and such a file gets the same note as an
 elementary stream. Why:
 [ADR 0222](adr/0222-a-container-that-states-its-length-refuses-a-file-that-falls-short-of-it.md).
+A GIF file ends with a trailer and an APNG file with an `IEND` chunk, and psecheck refuses one
+that ends without it as damaged. Why:
+[ADR 0304](adr/0304-a-gif-without-its-trailer-and-an-animated-png-without-its-iend-chunk-are-refused-as-cut.md).
 
 A Matroska, AVI, MXF, NUT or fragmented MP4 recording that stops inside a packet, as a recorder
 leaves it when a crash or a full disk stops it, gets no verdict. psecheck refuses it as damaged

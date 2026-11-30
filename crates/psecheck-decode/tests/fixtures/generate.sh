@@ -579,9 +579,28 @@ truncated "$mp4" "$offset" damaged-truncated-before-last-frame.mp4
 packet "$mp4" 0
 truncated "$mp4" $((offset + size / 2)) damaged-truncated-in-first-frame.mp4
 truncated "$mkv" $(($(stat -c %s "$mkv") - 10)) damaged-truncated.mkv
-# An animated PNG ends with an IEND chunk of 12 bytes. Without it FFmpeg reads every frame.
+# A GIF ends with its trailer and an animated PNG with its IEND chunk, and FFmpeg reads every
+# frame without them. Why the files are refused:
+# docs/adr/0304-a-gif-without-its-trailer-and-an-animated-png-without-its-iend-chunk-are-refused-as-cut.md.
 apng="$media/apng-delays-of-a-thirtieth.apng"
-truncated "$apng" $(($(stat -c %s "$apng") - 12)) unnoticed-apng-without-an-end.apng
+truncated "$apng" $(($(stat -c %s "$apng") - 12)) damaged-apng-without-its-end.apng
+gif="$media/gif-transparent.gif"
+truncated "$gif" $(($(stat -c %s "$gif") - 1)) damaged-gif-without-its-trailer.gif
+# The last image starts at the graphic control extension before it.
+last_image=$(offsets_of "$gif" "21 f9 04" | tail -n 1)
+truncated "$gif" "$last_image" damaged-gif-cut-before-its-last-frame.gif
+truncated "$gif" $(((last_image + $(stat -c %s "$gif")) / 2)) damaged-gif-cut-inside-its-last-frame.gif
+# Frames of 256 by 128 from testsrc2 take two data chunks each, as FFmpeg's encoder writes at
+# most 4096 bytes into one. Each length counts back the 4 bytes of a chunk's length.
+apng="$media/apng-frames-of-two-chunks.apng"
+log "${apng##*/}"
+ff -f lavfi -i testsrc2=size=256x128:rate=10 -frames:v 3 -an -threads 1 -map_metadata -1 \
+  -fflags +bitexact -flags:v +bitexact -f apng -plays 0 "$apng"
+last_frame=$(($(offsets_of "$apng" "66 63 54 4c" | tail -n 1) - 4))
+last_chunk=$(($(offsets_of "$apng" "66 64 41 54" | tail -n 1) - 4))
+truncated "$apng" "$last_frame" damaged-apng-cut-before-its-last-frame.apng
+truncated "$apng" "$last_chunk" damaged-apng-cut-between-the-chunks-of-its-last-frame.apng
+truncated "$apng" $((last_chunk + 100)) damaged-apng-cut-inside-its-last-frame.apng
 # Three fragments of three frames, with each fragment's audio after its video. The movie has
 # no `mehd`; a complete fragment can be the last one with or without a random access index.
 fragmented="$media/fragmented.mp4"

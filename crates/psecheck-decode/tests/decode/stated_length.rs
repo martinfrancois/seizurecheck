@@ -77,6 +77,52 @@ fn a_file_that_falls_short_of_what_its_container_states_is_damaged() {
 }
 
 #[test]
+fn a_gif_or_animated_png_without_the_mark_that_ends_it_is_damaged() {
+    // Why: `docs/adr/0304-a-gif-without-its-trailer-and-an-animated-png-without-its-iend-chunk-are-refused-as-cut.md`.
+    const GIF: &str = "the GIF ends without the trailer that ends every GIF";
+    const APNG: &str = "the animated PNG ends without the IEND chunk that ends every PNG";
+    for (name, decoded, message) in [
+        ("damaged-gif-without-its-trailer.gif", 3, GIF),
+        ("damaged-gif-cut-before-its-last-frame.gif", 2, GIF),
+        ("damaged-apng-without-its-end.apng", 31, APNG),
+        ("damaged-apng-cut-before-its-last-frame.apng", 2, APNG),
+        // FFmpeg reads the first data chunk of the last frame as the whole frame.
+        (
+            "damaged-apng-cut-between-the-chunks-of-its-last-frame.apng",
+            3,
+            APNG,
+        ),
+    ] {
+        let (frames, error) = error_of(name);
+        let DecodeError::Damaged { message: found, .. } = error else {
+            panic!("{name} gives {error:?}");
+        };
+        assert_eq!((frames, found.as_str()), (decoded, message), "{name}");
+    }
+}
+
+#[test]
+fn a_gif_or_animated_png_cut_inside_a_frame_is_damaged_in_ffmpegs_reading() {
+    for (name, said) in [
+        (
+            "damaged-gif-cut-inside-its-last-frame.gif",
+            "LZW decode failed",
+        ),
+        (
+            "damaged-apng-cut-inside-its-last-frame.apng",
+            "marks the packet as corrupt",
+        ),
+    ] {
+        let (frames, error) = error_of(name);
+        let DecodeError::Damaged { message, .. } = error else {
+            panic!("{name} gives {error:?}");
+        };
+        assert!(message.contains(said), "{name}: {message}");
+        assert_eq!(frames, 2, "{name}");
+    }
+}
+
+#[test]
 fn a_complete_file_of_a_container_that_states_its_length_reads_to_its_end_without_a_note() {
     for (name, count) in [
         ("mjpeg-420-full-range.avi", 3),
@@ -91,6 +137,9 @@ fn a_complete_file_of_a_container_that_states_its_length_reads_to_its_end_withou
         ("raw-yuv420p.nut", 3),
         ("mpeg2.mxf", 3),
         ("mpeg2-long.mxf", 48),
+        ("gif-transparent.gif", 3),
+        ("apng-rgba-8.apng", 3),
+        ("apng-frames-of-two-chunks.apng", 3),
     ] {
         let (frames, notes) = decoded(name);
         assert_eq!(frames.len(), count, "{name}");
