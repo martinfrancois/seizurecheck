@@ -1,0 +1,475 @@
+//! The relaxed tier of a rule set, which decides for luminance flashes in place of the flash
+//! limit, with its uses under the lenient readings.
+
+use crate::bands::Bands;
+use crate::flash::clock::Clock;
+use crate::flash::counting::{Bounds, Counter, FlashArea, RunReadings};
+use crate::flash::tier::RunStrengths;
+use crate::frame::Timestamp;
+use crate::rule_set::{FlashKind, FlashRule, LenientReading, Readings, RelaxedTier, StrengthLimit};
+
+use super::counting::{Counted, CountedFrame};
+use super::result::{Failure, FrameTime, LenientOutcome, Limit, Warning, WarningKind};
+use super::rule_state::runs_over;
+use super::spans::{Found, Gate, Judged, Spans};
+
+/// One unbroken span of frames in which the flash area is over the area
+/// limit of a rule set with a relaxed tier.
+#[derive(Debug)]
+struct TierUse {
+    /// The warning the span draws when it breaks no limit of the tier, over
+    /// the frames of the span that are reported.
+    warning: Option<Warning>,
+    /// The oldest transition within the counting window of the first frame.
+    since: FrameTime,
+    /// The latest transition of the flash area.
+    until: FrameTime,
+    /// Whether any frame of the span broke a limit of the tier.
+    broke_a_limit: bool,
+}
+
+/// One unbroken span of frames in which the flash area is over the area
+/// limit of a rule set with a relaxed tier, under a combination of lenient
+/// readings: its flashing dates the same way as a [`TierUse`] does.
+#[derive(Clone, Copy, Debug)]
+struct LenientTierUse {
+    since: Timestamp,
+    until: Timestamp,
+}
+
+/// A combination of the lenient readings that change a relaxed tier: of the
+/// direction, and of the date of flashing from a full ring.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct TierReadings {
+    direction_never_expires: bool,
+    from_the_oldest_run: bool,
+}
+
+impl TierReadings {
+    /// The combinations other than the reading applied, in the order of
+    /// [`TierState::lenient`].
+    const LENIENT: [Self; 3] = [
+        Self {
+            direction_never_expires: true,
+            from_the_oldest_run: false,
+        },
+        Self {
+            direction_never_expires: false,
+            from_the_oldest_run: true,
+        },
+        Self {
+            direction_never_expires: true,
+            from_the_oldest_run: true,
+        },
+    ];
+
+    fn of(readings: Readings) -> Self {
+        Self {
+            direction_never_expires: readings.contains(LenientReading::DirectionNeverExpires),
+            from_the_oldest_run: readings.contains(LenientReading::DurationFromTheOldestRun),
+        }
+    }
+
+    fn pixels(self) -> RunReadings {
+        RunReadings {
+            direction_never_expires: self.direction_never_expires,
+            leading_edges_apart: false,
+        }
+    }
+}
+
+/// Which limits of a relaxed tier one frame breaks under one combination of
+/// readings.
+#[derive(Clone, Copy, Debug, Default)]
+struct TierBreaks {
+    flashes: bool,
+    strength: bool,
+    duration: bool,
+}
+
+/// The relaxed tier of one rule set, with what was found so far.
+#[derive(Debug)]
+pub(super) struct TierState {
+    tier: RelaxedTier,
+    strengths: RunStrengths,
+    /// The use of the tier that includes the newest frame.
+    open: Option<TierUse>,
+    /// Whether the flash area was ever over the area limit, so that the tier
+    /// decided.
+    pub(super) decided: bool,
+    /// Whether a use of the tier was dated from the first frame of its
+    /// first second, because a ring was full of runs of that second.
+    pub(super) dated_from_a_full_ring: bool,
+    flashes: Spans,
+    strength: Spans,
+    duration: Spans,
+    warnings: Vec<Warning>,
+    /// The use of the tier that includes the newest frame under each
+    /// combination of [`TierReadings::LENIENT`], in its order.
+    lenient: [Option<LenientTierUse>; TierReadings::LENIENT.len()],
+    /// The lenient readings the rule set evaluates.
+    evaluated: Vec<LenientReading>,
+}
+
+impl TierState {
+    pub(super) fn new(
+        tier: RelaxedTier,
+        strength: StrengthLimit,
+        pixels: usize,
+        evaluated: Vec<LenientReading>,
+    ) -> Self {
+        Self {
+            tier,
+            strengths: RunStrengths::new(pixels, strength),
+            open: None,
+            decided: false,
+            dated_from_a_full_ring: false,
+            flashes: Spans::default(),
+            strength: Spans::default(),
+            duration: Spans::default(),
+            warnings: Vec::new(),
+            lenient: [None; TierReadings::LENIENT.len()],
+            evaluated,
+        }
+    }
+
+    /// Ends the use of the tier that the frame before was in. It draws a
+    /// warning when it stayed within every limit.
+    pub(super) fn close(&mut self) {
+        let passed = self.open.take().filter(|tier_use| !tier_use.broke_a_limit);
+        self.warnings
+            .extend(passed.and_then(|tier_use| tier_use.warning));
+    }
+
+    /// Takes `frame` into the tier. The stage of the luminance transitions
+    /// of `rule` counted the frame, and `detection` is the index of the
+    /// detection stage that found those transitions. Records how strong the
+    /// runs of the frame's transitions are, then applies the tier.
+    pub(super) fn take_counted(
+        &mut self,
+        rule: &FlashRule,
+        detection: usize,
+        frame: &CountedFrame<'_>,
+    ) {
+        let Counted {
+            number,
+            arrival,
+            has_transitions,
+            area,
+            balanced,
+        } = frame.counted;
+        let counter = &frame.stage.counter;
+        // A rule set with a tier admits every transition, so the frame is
+        // counted as it arrives: the detection stage and the clock still
+        // hold it.
+        let detection = &frame.detections[detection];
+        if has_transitions {
+            self.strengths.record(
+                &frame.stage.admitted,
+                &detection.origins,
+                frame.photometries[detection.photometry].luminance.now(),
+                counter,
+                number,
+                frame.bands,
+            );
+        }
+        let newest = Judged {
+            at: arrival.at,
+            number,
+            window_from: arrival.window_from,
+            frame_pixels: frame.pixels(),
+            balanced,
+        };
+        self.track(
+            rule,
+            counter,
+            area,
+            frame.clock,
+            newest,
+            frame.gate,
+            frame.bands,
+        );
+    }
+
+    /// Applies the tier to the newest frame: `counter` holds the runs of
+    /// the luminance transitions of `rule`, `area` its flash area at the
+    /// frame, and `clock` the frame times.
+    ///
+    /// The duration runs from the oldest transition within the counting
+    /// window of the first frame over the area limit to the latest
+    /// transition of the flash area while it stays over it, see
+    /// `docs/adr/0086-a-relaxed-tier-measures-strength-and-duration-from-the-run-rings.md`.
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "one step with its inputs; a struct for them would be built for this call alone"
+    )]
+    fn track(
+        &mut self,
+        rule: &FlashRule,
+        counter: &Counter,
+        area: FlashArea,
+        clock: &Clock,
+        newest: Judged,
+        gate: Gate,
+        bands: &Bands,
+    ) {
+        let entry_runs = runs_over(rule.transition_limit());
+        let Some(bounds) = newest.over(area, rule.area) else {
+            self.close();
+            for spans in [&mut self.flashes, &mut self.strength, &mut self.duration] {
+                spans.track(None);
+            }
+            // A lenient reading has no more pixels over the limit.
+            self.lenient = [None; TierReadings::LENIENT.len()];
+            return;
+        };
+        self.decided = true;
+        let window_from = newest.window_from;
+        let flashing = self
+            .strengths
+            .measure(counter, entry_runs, window_from, newest.number);
+        let tier_use = match &mut self.open {
+            Some(tier_use) => tier_use,
+            open @ None => {
+                let since = counter
+                    .flashing_since(entry_runs, window_from, RunReadings::default(), false)
+                    .expect("the flash area has a pixel");
+                self.dated_from_a_full_ring |= since.ring_was_full;
+                open.insert(TierUse {
+                    warning: None,
+                    since: FrameTime {
+                        frame: gate.position(since.frame),
+                        timestamp: clock.timestamp_of(since.frame),
+                    },
+                    until: newest.at,
+                    broke_a_limit: false,
+                })
+            }
+        };
+        if gate.reports(newest.at) {
+            tier_use.warn(self.tier.clause, newest, area.pixels, bounds);
+        }
+        if flashing.run_started {
+            tier_use.until = newest.at;
+        }
+
+        let found = |limit, transitions| Found {
+            kind: FlashKind::Luminance,
+            clause: self.tier.clause,
+            limit,
+            transitions,
+        };
+        let entry_transitions = rule.transition_limit() + 1;
+        let fast = counter.flash_area(runs_over(self.tier.transition_limit()), window_from, bands);
+        let too_fast = newest.over(fast, rule.area).map(|bounds| {
+            let found = found(Limit::RelaxedFlashes, self.tier.transition_limit() + 1);
+            newest.failure(found, fast.pixels, bounds, LenientOutcome::REMAINS)
+        });
+        let too_strong = newest.over(flashing.strong, rule.area).map(|bounds| {
+            let found = found(Limit::RelaxedStrength, entry_transitions);
+            newest.failure(
+                found,
+                flashing.strong.pixels,
+                bounds,
+                LenientOutcome::REMAINS,
+            )
+        });
+        let (since, until) = (tier_use.since, tier_use.until);
+        let too_long = clock
+            .is_longer_apart(since.timestamp, until.timestamp, self.tier.longest)
+            .then(|| {
+                // A time range reports the times of its own frames only.
+                let limit = Limit::RelaxedDuration {
+                    since: gate.clip(since),
+                    until: gate.clip(until),
+                };
+                newest.failure(
+                    found(limit, entry_transitions),
+                    area.pixels,
+                    bounds,
+                    LenientOutcome::REMAINS,
+                )
+            });
+        tier_use.broke_a_limit |= too_fast.is_some() || too_strong.is_some() || too_long.is_some();
+        let breaks = self.track_lenient(
+            &LenientInputs {
+                rule,
+                counter,
+                area,
+                fast,
+                strong: flashing.strong,
+                run_started: flashing.run_started,
+                run_started_without_pauses: flashing.run_started_without_pauses,
+                clock,
+                newest,
+            },
+            entry_runs,
+        );
+        let too_fast = self.with_lenient(too_fast, &breaks, |breaks| breaks.flashes);
+        let too_strong = self.with_lenient(too_strong, &breaks, |breaks| breaks.strength);
+        let too_long = self.with_lenient(too_long, &breaks, |breaks| breaks.duration);
+        self.flashes.track(gate.pass(too_fast));
+        self.strength.track(gate.pass(too_strong));
+        self.duration.track(gate.pass(too_long));
+    }
+
+    /// The spans of the tier's failures, in the order of its limits, and its
+    /// warnings, once every frame is tracked.
+    ///
+    /// When no use of the tier was dated from a full ring, the verdict does
+    /// not rely on `relaxed-duration-from-the-start-of-the-second`, so the
+    /// failures are read together without its lenient reading, even where
+    /// it would change a use under the lenient reading of the direction.
+    /// Without it, the direction is the only reading that changes the tier,
+    /// and a failure is gone together exactly when that one alone removes it.
+    pub(super) fn into_spans(self) -> (Vec<Spans>, Vec<Warning>) {
+        const _: () = assert!(
+            TierReadings::LENIENT.len() == 3,
+            "two readings change the tier: a third needs its own place here"
+        );
+        let mut spans = vec![self.flashes, self.strength, self.duration];
+        if !self.dated_from_a_full_ring {
+            let failures = spans
+                .iter_mut()
+                .flat_map(|spans| spans.closed.iter_mut().chain(spans.open.as_mut()));
+            for failure in failures {
+                failure.lenient.removed_together = failure
+                    .lenient
+                    .rests_on
+                    .contains(LenientReading::DirectionNeverExpires);
+            }
+        }
+        (spans, self.warnings)
+    }
+
+    /// Takes the newest frame, whose flash area is over the area limit, into
+    /// the uses of the tier under each combination of
+    /// [`TierReadings::LENIENT`], and says which limits it breaks under each.
+    fn track_lenient(
+        &mut self,
+        inputs: &LenientInputs<'_>,
+        entry_runs: usize,
+    ) -> [TierBreaks; TierReadings::LENIENT.len()] {
+        let &LenientInputs {
+            rule,
+            counter,
+            area,
+            fast,
+            strong,
+            run_started,
+            run_started_without_pauses,
+            clock,
+            newest,
+        } = inputs;
+        let mut breaks = [TierBreaks::default(); TierReadings::LENIENT.len()];
+        for (index, readings) in TierReadings::LENIENT.into_iter().enumerate() {
+            let pixels = readings.pixels();
+            let is_over = |area: FlashArea| {
+                rule.area
+                    .is_exceeded(area.pixels_under(pixels), newest.frame_pixels)
+            };
+            if !is_over(area) {
+                self.lenient[index] = None;
+                continue;
+            }
+            let tier_use = match &mut self.lenient[index] {
+                Some(tier_use) => tier_use,
+                open @ None => {
+                    let since = counter
+                        .flashing_since(
+                            entry_runs,
+                            newest.window_from,
+                            pixels,
+                            readings.from_the_oldest_run,
+                        )
+                        .expect("the flash area has a pixel");
+                    open.insert(LenientTierUse {
+                        since: clock.timestamp_of(since.frame),
+                        until: newest.at.timestamp,
+                    })
+                }
+            };
+            let started = if readings.direction_never_expires {
+                run_started_without_pauses
+            } else {
+                run_started
+            };
+            if started {
+                tier_use.until = newest.at.timestamp;
+            }
+            breaks[index] = TierBreaks {
+                flashes: is_over(fast),
+                strength: is_over(strong),
+                duration: clock.is_longer_apart(tier_use.since, tier_use.until, self.tier.longest),
+            };
+        }
+        breaks
+    }
+
+    /// `failure` with what the lenient readings the rule set evaluates do to
+    /// it. `limit` picks, from what [`TierState::track_lenient`] found under
+    /// each combination of [`TierReadings::LENIENT`], whether the frame
+    /// breaks the limit of the failure.
+    fn with_lenient(
+        &self,
+        failure: Option<Failure>,
+        breaks: &[TierBreaks; TierReadings::LENIENT.len()],
+        limit: fn(TierBreaks) -> bool,
+    ) -> Option<Failure> {
+        let still_breaks = |readings: Readings| {
+            let combination = TierReadings::of(readings);
+            if combination == TierReadings::of(Readings::NONE) {
+                return true;
+            }
+            let index = TierReadings::LENIENT
+                .iter()
+                .position(|&lenient| lenient == combination)
+                .expect("every combination of the tier's readings");
+            limit(breaks[index])
+        };
+        failure.map(|failure| Failure {
+            lenient: LenientOutcome::of_frame(&self.evaluated, still_breaks),
+            ..failure
+        })
+    }
+}
+
+impl TierUse {
+    /// Takes the newest frame, which is reported, into the warning of the
+    /// use, which it starts when it has none.
+    fn warn(&mut self, clause: &'static str, newest: Judged, area_pixels: u64, bounds: Bounds) {
+        let warning = self.warning.get_or_insert(Warning {
+            kind: WarningKind::RelaxedTier,
+            clause,
+            start: newest.at,
+            end: newest.at,
+            area_pixels,
+            region_pixels: newest.frame_pixels,
+            bounds,
+        });
+        warning.end = newest.at;
+        warning.area_pixels = warning.area_pixels.max(area_pixels);
+        warning.bounds = warning.bounds.union(bounds);
+    }
+}
+
+/// What the uses of a relaxed tier under lenient readings take from one
+/// frame.
+#[derive(Clone, Copy)]
+struct LenientInputs<'a> {
+    rule: &'a FlashRule,
+    counter: &'a Counter,
+    /// The pixels over the flash limit, which may use the tier.
+    area: FlashArea,
+    /// The pixels over the tier's flash limit.
+    fast: FlashArea,
+    /// The pixels over the flash limit with a strong run.
+    strong: FlashArea,
+    /// Whether a pixel over the flash limit started a run at this frame.
+    run_started: bool,
+    /// The same under the lenient reading of the direction, with the runs
+    /// that count under it.
+    run_started_without_pauses: bool,
+    clock: &'a Clock,
+    newest: Judged,
+}

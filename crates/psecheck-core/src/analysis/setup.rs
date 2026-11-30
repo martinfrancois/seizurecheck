@@ -1,0 +1,459 @@
+//! Setting up an analysis: the state of each selected rule set, its pattern detectors and its
+//! readings of gradual red changes.
+
+use crate::bands::Bands;
+use crate::colour::{Primaries, Transfer};
+use crate::flash::admission::{FinePatternFilter, FrameSize, Scratch};
+use crate::flash::balance::Boxes;
+use crate::flash::clock::Clock;
+use crate::flash::concurrent::SmallBursts;
+use crate::flash::extended::ExtendedFlashingState;
+use crate::flash::history::History;
+use crate::flash::scene::SceneChanges;
+use crate::frame::{FrameError, FrameFormat};
+use crate::pattern::{Band, DetectorKey, GreyCodes, PatternDetector, PatternRuleState, Staging};
+use crate::photometry::{LUMINANCE_UNITS_PER_CD_M2, PhotometricModel};
+use crate::rule_set::{
+    Admission, COUNTING_WINDOW, CriticalDifference, FlashKind, Interval, LenientReading, Numbers,
+    PatternRule, Region, RuleSet,
+};
+use crate::viewing_condition::{ViewingCondition, Window};
+use core::num::NonZeroUsize;
+
+use super::Analyzer;
+use super::counting::{AdmissionRule, window_of};
+use super::red_cohorts;
+use super::result::{AnalysisError, Stages};
+use super::rule_state::{
+    DecidingLevel, KindState, RuleState, SceneState, frame_pixels, luminance_limits_asked,
+    runs_over,
+};
+use super::spans::{Counts, Gate, Spans};
+use super::stages::{Detection, GradualRed};
+use super::tier::TierState;
+
+/// How many rule states and stages of each kind an analysis has.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct Lengths {
+    pub(super) rules: usize,
+    pub(super) detections: usize,
+    pub(super) red_detections: usize,
+    pub(super) red_cohorts: usize,
+    pub(super) countings: usize,
+    pub(super) patterns: usize,
+}
+
+impl Analyzer {
+    /// Sets up the analysis of a video whose frames all have `format`, seen
+    /// under `viewing_condition`. An empty selection of rule sets is
+    /// analysed too and gives no result.
+    ///
+    /// The viewing condition sizes the windows of the rule sets that limit
+    /// flashes to a share of the viewer's field of view. The other rule sets
+    /// do not depend on it.
+    ///
+    /// # Errors
+    ///
+    /// [`AnalysisError::Format`] when the format has no pixels or more than
+    /// the platform can address. [`AnalysisError::TooManyPixels`] when it
+    /// has 2^32 pixels or more and a selected rule set measures windows.
+    /// [`AnalysisError::HlgWithCinemaWhite`] when cinema-white P3 uses HLG.
+    /// [`AnalysisError::TierOrSceneChangesNotOnTheWholeFrame`] when a
+    /// selected rule set has a relaxed tier or a rule for scene changes
+    /// together with an area limit in a window or an admission rule. None
+    /// of [`RULE_SETS`](crate::RULE_SETS) has.
+    pub fn new(
+        rule_sets: &[RuleSet],
+        viewing_condition: ViewingCondition,
+        format: FrameFormat,
+    ) -> Result<Self, AnalysisError> {
+        let frame = frame_size(&format).map_err(AnalysisError::Format)?;
+        // Code 11 does not establish an HLG display model. Refuse before
+        // reserving detector state, see
+        // docs/adr/0278-cinema-white-p3-keeps-independent-colour-tags.md.
+        if format.colour.primaries == Primaries::P3Cinema && format.colour.transfer == Transfer::Hlg
+        {
+            return Err(AnalysisError::HlgWithCinemaWhite);
+        }
+        // The windows are counted in 32 bits. This is checked before any
+        // stage reserves memory for the frame.
+        if rule_sets.iter().any(measures_windows) && u32::try_from(frame_pixels(frame)).is_err() {
+            return Err(AnalysisError::TooManyPixels);
+        }
+        if let Some(rule_set) = rule_sets.iter().find(|rule_set| {
+            (rule_set.relaxed_tier.is_some() || rule_set.scene_change.is_some())
+                && measures_windows(rule_set)
+        }) {
+            return Err(AnalysisError::TierOrSceneChangesNotOnTheWholeFrame(
+                rule_set.id,
+            ));
+        }
+        let pixels = frame.width * frame.height;
+        let mut analyzer = Self {
+            format,
+            frame,
+            viewing_condition,
+            clock: Clock::new(longest_interval(rule_sets)),
+            frames: 0,
+            code_values: History::new(pixels),
+            photometries: Vec::new(),
+            detections: Vec::new(),
+            red_detections: Vec::new(),
+            red_cohorts: Vec::new(),
+            countings: Vec::new(),
+            rules: Vec::new(),
+            bands: Bands::new(frame.width),
+            boxes: Boxes::new(format.width, format.height),
+            scratch: Scratch::default(),
+            timeline: None,
+            patterns: Vec::new(),
+            limits: None,
+            gate: Gate::EVERY_FRAME,
+            pattern_staging: Staging::default(),
+            before_sdr_numbers: None,
+            margin_end: None,
+        };
+        // The band and the tile depend on the frame's size and the viewing
+        // condition only, so one serves every detector.
+        let band = Band::new(viewing_condition, format.width, format.height);
+        let numbers = Numbers::of(format.colour.transfer);
+        let mut held_to_sdr_numbers = Vec::new();
+        for (selection, rule_set) in rule_sets.iter().enumerate() {
+            let level = match (numbers, rule_set.hdr_numbers_above_cd_m2) {
+                // A level above what 32 bits hold is above every luminance: saturating keeps
+                // it so.
+                (Numbers::Hdr, Some(level)) => {
+                    Some(level.saturating_mul(LUMINANCE_UNITS_PER_CD_M2))
+                }
+                _ => None,
+            };
+            analyzer.add_rule_set(rule_set, selection, numbers, level, band, pixels);
+            if let Some(level) = level {
+                held_to_sdr_numbers.push((selection, rule_set, level));
+            }
+        }
+        // Which numbers apply is known only once a pixel goes above the level or the video
+        // ends, so such a rule set is also measured with its numbers for SDR content, see
+        // docs/adr/0211-nhk-jba-holds-pq-and-hlg-content-up-to-200-cd-m2-to-the-sdr-numbers.md
+        // Those states come last, and so do the stages only they read: once every level is
+        // exceeded, they go by shortening each list to its length here.
+        if !held_to_sdr_numbers.is_empty() {
+            analyzer.before_sdr_numbers = Some(analyzer.lengths());
+        }
+        for (selection, rule_set, level) in held_to_sdr_numbers {
+            analyzer.add_rule_set(rule_set, selection, Numbers::Sdr, Some(level), band, pixels);
+        }
+        analyzer.stand_in_for_merging_stages();
+        Ok(analyzer)
+    }
+
+    /// Adds `rule_set`, the one at `selection` in the rule sets selected,
+    /// measured with `numbers`, with the stages it reads, sharing those
+    /// another rule set added before asked for. `level`, in
+    /// units of 1/65,536 cd/m2, decides between this state and the one with
+    /// the other numbers, when the rule set has one for the content. `band`
+    /// serves every pattern detector.
+    fn add_rule_set(
+        &mut self,
+        rule_set: &RuleSet,
+        selection: usize,
+        numbers: Numbers,
+        level: Option<u32>,
+        band: Band,
+        pixels: usize,
+    ) {
+        let transfer = self.format.colour.transfer;
+        let model = PhotometricModel::for_content(transfer, rule_set.sdr_video_display);
+        let photometry = self.photometry_stage(model, pixels);
+        let decided_by = level.map(|luminance| {
+            self.photometries[photometry].watch(luminance);
+            DecidingLevel {
+                photometry,
+                luminance,
+            }
+        });
+        // A red flash is counted within the limits of the luminance
+        // flash, see
+        // docs/adr/0068-a-red-flash-rule-holds-what-differs-from-the-luminance-rule.md
+        let rule = &rule_set.luminance_flash;
+        let red_rule = &rule_set.red_flash;
+        let critical_difference = rule.critical_difference_for(numbers);
+        let detection = self.detection_stage(
+            photometry,
+            critical_difference,
+            rule.lookback,
+            rule.luminance_transition,
+        );
+        // A relaxed tier and scene changes ask how strong a transition
+        // is.
+        self.detections[detection].measures_origins |=
+            rule_set.relaxed_tier.is_some() || rule_set.scene_change.is_some();
+        let red_detection = self.red_detection_stage(
+            photometry,
+            red_rule.chromaticity_distance,
+            rule.lookback,
+            None,
+        );
+        let admission = AdmissionRule::of(rule, self.viewing_condition, &self.format);
+        // Red flashes have no tier and no warning for extended flashing.
+        let mut kinds = [
+            (
+                FlashKind::Luminance,
+                rule.clause,
+                Detection::Luminance(detection),
+                luminance_limits_asked(rule_set),
+            ),
+            (
+                FlashKind::Red,
+                red_rule.clause,
+                Detection::Red(red_detection),
+                [rule.transition_limit(), 0],
+            ),
+        ]
+        .map(|(kind, clause, detection, asked)| {
+            let counting = self.counting_stage(
+                detection,
+                rule,
+                asked,
+                admission,
+                rule_set.leading_edges_frames_apart(),
+                pixels,
+            );
+            KindState::new(kind, clause, counting)
+        });
+        if let AdmissionRule::FinePattern(filter) = admission {
+            kinds[1].cohorts = self.gradual_red_cohorts(photometry, rule_set, filter);
+        }
+        let evaluated: Vec<LenientReading> =
+            rule_set.evaluated().map(|(_, reading)| reading).collect();
+        let pattern = rule_set.pattern.map(|pattern| {
+            let detector =
+                self.pattern_detector_for(pattern, photometry, critical_difference, band, pixels);
+            PatternRuleState::new(pattern, detector, evaluated.clone())
+        });
+        let window = window_of(rule.area.region, self.viewing_condition, &self.format);
+        let region = window.map_or(frame_pixels(self.frame), Window::pixels);
+        self.rules.push(RuleState {
+            rule_set: *rule_set,
+            small_bursts: SmallBursts::for_rule(rule, region),
+            selection,
+            photometric_model: model,
+            numbers,
+            decided_by,
+            detection,
+            red_detection,
+            window,
+            kinds,
+            tier: rule_set.relaxed_tier.map(|tier| {
+                let strength = tier.strength_for(numbers);
+                TierState::new(tier, strength, pixels, evaluated.clone())
+            }),
+            scene: rule_set.scene_change.map(|rule| SceneState {
+                rule,
+                changes: SceneChanges::new(rule, rule.strength_for(numbers)),
+                spans: Spans::default(),
+                counts: Counts::default(),
+                largest: 0,
+            }),
+            pattern,
+            extended: rule_set
+                .extended_flashing
+                .map(|rule| ExtendedFlashingState::new(rule, region)),
+            evaluated,
+        });
+    }
+
+    /// Splits the work on each frame over `threads` threads, which the
+    /// analysis starts and keeps until it is finished. An analysis started
+    /// with [`Analyzer::new`] works on the calling thread alone, as one
+    /// thread does here.
+    ///
+    /// The work of one frame waits for all of it to end, so `push` returns
+    /// once the frame is analysed, as on one thread. Every result is the same
+    /// for every number of threads.
+    ///
+    /// # Errors
+    ///
+    /// [`AnalysisError::ThreadsNotStarted`] when the system does not start
+    /// the threads.
+    pub fn with_threads(mut self, threads: NonZeroUsize) -> Result<Self, AnalysisError> {
+        self.bands = Bands::with_threads(self.frame.width, threads)
+            .map_err(|_| AnalysisError::ThreadsNotStarted)?;
+        Ok(self)
+    }
+
+    /// How many rule states and stages of each kind the analysis has.
+    fn lengths(&self) -> Lengths {
+        Lengths {
+            rules: self.rules.len(),
+            detections: self.detections.len(),
+            red_detections: self.red_detections.len(),
+            red_cohorts: self.red_cohorts.len(),
+            countings: self.countings.len(),
+            patterns: self.patterns.len(),
+        }
+    }
+
+    /// The index of the pattern detector `pattern` reads, which counts the
+    /// pairs the rule asks about.
+    fn pattern_detector_for(
+        &mut self,
+        pattern: PatternRule,
+        photometry: usize,
+        critical_difference: CriticalDifference,
+        band: Band,
+        pixels: usize,
+    ) -> usize {
+        let key = DetectorKey {
+            photometry,
+            critical_difference,
+            least_pairs: pattern.stationary_pairs.min(pattern.changing_pairs),
+            checkerboards_exempt: pattern.checkerboards_exempt,
+            time_on_screen: pattern.time_on_screen,
+        };
+        let detector = self.pattern_detector(key, band, pixels);
+        self.patterns[detector].ask_for(pattern.stationary_pairs);
+        self.patterns[detector].ask_for(pattern.changing_pairs);
+        detector
+    }
+
+    /// The index of the pattern detector with `key`, added when no rule set
+    /// before asked for it.
+    fn pattern_detector(&mut self, key: DetectorKey, band: Band, pixels: usize) -> usize {
+        if let Some(index) = self.patterns.iter().position(|stage| stage.key == key) {
+            return index;
+        }
+        let grey = GreyCodes::new(self.photometries[key.photometry].photometer.grey_levels());
+        self.patterns.push(PatternDetector::new(
+            key,
+            band,
+            self.frame.width,
+            pixels,
+            grey,
+        ));
+        self.patterns.len() - 1
+    }
+
+    /// The counts of the readings of gradual red changes that `rule_set`
+    /// selects, each with a detection stage of its own.
+    fn gradual_red_cohorts(
+        &mut self,
+        photometry: usize,
+        rule_set: &RuleSet,
+        filter: FinePatternFilter,
+    ) -> Vec<usize> {
+        let region = rule_set.luminance_flash.area.region;
+        let window = window_of(region, self.viewing_condition, &self.format).unwrap_or(Window {
+            width: self.format.width,
+            height: self.format.height,
+        });
+        let red_rule = &rule_set.red_flash;
+        // The order decides which reading's area a failure reports, see
+        // docs/adr/0291-wcag-red-transitions-run-between-turning-points-of-the-red-share.md.
+        let readings = [
+            red_rule
+                .single_channel_extrema
+                .then(|| GradualRed::SingleChannel(Vec::new())),
+            red_rule
+                .red_share_extrema
+                .then(|| GradualRed::RedShare(Vec::new())),
+        ];
+        readings
+            .into_iter()
+            .flatten()
+            .map(|gradual| self.red_cohort(photometry, rule_set, filter, window, gradual))
+            .collect()
+    }
+
+    fn red_cohort(
+        &mut self,
+        photometry: usize,
+        rule_set: &RuleSet,
+        filter: FinePatternFilter,
+        window: Window,
+        gradual: GradualRed,
+    ) -> usize {
+        let rule = &rule_set.luminance_flash;
+        let detection = self.red_detection_stage(
+            photometry,
+            rule_set.red_flash.chromaticity_distance,
+            rule.lookback,
+            Some(gradual),
+        );
+        let settings = red_cohorts::Settings {
+            detection,
+            filter,
+            limit: rule.area,
+            window,
+            cap: runs_over(rule.transition_limit()),
+            merge_interval: rule.merge_interval,
+        };
+        if let Some(index) = self.red_cohorts.iter().position(|c| c.settings == settings) {
+            return index;
+        }
+        self.red_cohorts.push(red_cohorts::Cohorts::new(settings));
+        self.red_cohorts.len() - 1
+    }
+
+    /// How many stages run per frame for the selected rule sets, after the
+    /// frames pushed so far. A counting stage that counts through another
+    /// one counts once it runs on its own, so the number can grow as frames
+    /// arrive.
+    #[must_use]
+    pub fn stages(&self) -> Stages {
+        let counting = |kind: fn(&Detection) -> bool| {
+            self.countings
+                .iter()
+                .filter(|stage| stage.stand_in.is_none() && kind(&stage.detection))
+                .count()
+        };
+        Stages {
+            luminance: self.photometries.len(),
+            detection: self.detections.len(),
+            counting: counting(|detection| matches!(detection, Detection::Luminance(_))),
+            red_detection: self.red_detections.len(),
+            red_counting: counting(|detection| matches!(detection, Detection::Red(_)))
+                + self.red_cohorts.len(),
+        }
+    }
+}
+
+/// The size of a frame with `format`.
+fn frame_size(format: &FrameFormat) -> Result<FrameSize, FrameError> {
+    if format.width == 0 || format.height == 0 {
+        return Err(FrameError::EmptyFrame);
+    }
+    let width = usize::try_from(format.width).map_err(|_| FrameError::TooLarge)?;
+    let height = usize::try_from(format.height).map_err(|_| FrameError::TooLarge)?;
+    width.checked_mul(height).ok_or(FrameError::TooLarge)?;
+    Ok(FrameSize { width, height })
+}
+
+/// Whether the rule set counts pixels in windows of the frame: for its area
+/// limit, or to decide which transitions it admits.
+fn measures_windows(rule_set: &RuleSet) -> bool {
+    let rule = &rule_set.luminance_flash;
+    matches!(rule.area.region, Region::Window { .. }) || rule.admission != Admission::All
+}
+
+/// The longest span of time any of the rule sets asks the clock about.
+fn longest_interval(rule_sets: &[RuleSet]) -> Interval {
+    rule_sets
+        .iter()
+        .flat_map(|rule_set| {
+            let rule = &rule_set.luminance_flash;
+            let synchrony = match rule.admission {
+                Admission::All | Admission::FinePattern(_) => None,
+                Admission::SynchronyGate(within) => Some(within),
+            };
+            [Some(rule.lookback), rule.merge_interval, synchrony]
+        })
+        .flatten()
+        .fold(COUNTING_WINDOW, |longest, interval| {
+            if interval.is_longer_than(longest) {
+                interval
+            } else {
+                longest
+            }
+        })
+}

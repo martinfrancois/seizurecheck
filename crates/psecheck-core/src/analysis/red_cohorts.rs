@@ -6,11 +6,17 @@
 //! docs/adr/0291-wcag-red-transitions-run-between-turning-points-of-the-red-share.md
 //! for the legs between turning points of the red share.
 
-use super::{
-    AreaLimit, Arrival, Bands, Bounds, Direction, FinePatternFilter, FrameNumber, FrameSize,
-    GradualRed, Interval, OverTheLimit, RedDetectionStage, Region, Scratch, Window,
-};
+use super::counting::Arrival;
+use super::spans::OverTheLimit;
+use super::stages::{GradualRed, RedDetectionStage};
+use crate::bands::Bands;
+use crate::flash::admission::{FinePatternFilter, FrameSize, Scratch};
+use crate::flash::clock::FrameNumber;
+use crate::flash::counting::Bounds;
+use crate::flash::detection::Direction;
 use crate::flash::red::Excursion;
+use crate::rule_set::{AreaLimit, Interval, Region};
+use crate::viewing_condition::Window;
 use std::collections::HashMap;
 use std::ops::Range;
 

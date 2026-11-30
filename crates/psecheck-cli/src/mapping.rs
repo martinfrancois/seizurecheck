@@ -1633,7 +1633,7 @@ mod tests {
 
     /// The core's sources that define the types of `FIELDS` and the enums of `MATCHED`.
     const CORE_SOURCES: &[&str] = &[
-        include_str!("../../psecheck-core/src/analysis.rs"),
+        include_str!("../../psecheck-core/src/analysis/result.rs"),
         include_str!("../../psecheck-core/src/pattern.rs"),
         include_str!("../../psecheck-core/src/rule_set.rs"),
         include_str!("../../psecheck-core/src/rule_set/interpretation.rs"),

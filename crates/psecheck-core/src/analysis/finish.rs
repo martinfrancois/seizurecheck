@@ -1,0 +1,333 @@
+//! Ending an analysis: the result of each rule set, its verdict and the interpretations it
+//! lists.
+
+use crate::colour::Transfer;
+use crate::flash::extended::ExtendedFlashingState;
+use crate::frame::Timestamp;
+use crate::pattern::{Band, PatternResult, PatternRuleState, Timeline};
+use crate::rule_set::{Interpretation, Lenient, LenientReading, Numbers, ReliedOn, RuleSet};
+use crate::viewing_condition::ViewingCondition;
+
+use super::counting::CountingStage;
+use super::result::{Analysis, AnalysisError, Failure, RuleSetResult, Verdict, Warning};
+use super::rule_state::frame_pixels;
+use super::spans::Gate;
+use super::tier::TierState;
+use super::{Analyzer, measure_patterns};
+
+/// The warnings of a rule set in the order they begin: `tier_warnings`
+/// and those of `extended`, whose last frame ends at `end` where the
+/// analysis gives one. Where two begin at the same frame, the warning of the tier comes
+/// first.
+fn in_order(
+    mut tier_warnings: Vec<Warning>,
+    extended: Option<ExtendedFlashingState>,
+    end: Option<i64>,
+) -> Vec<Warning> {
+    tier_warnings.extend(extended.into_iter().flat_map(|state| state.finish(end)));
+    tier_warnings.sort_by_key(|warning| warning.start.frame);
+    tier_warnings
+}
+
+impl Analyzer {
+    /// Ends the video and gives the result per rule set. The last frame
+    /// lasts as long as the time between the last two frames, or, once a
+    /// frame after a time range's margin ended the analysis, until the end of
+    /// that margin.
+    ///
+    /// # Errors
+    ///
+    /// [`AnalysisError::NoFrames`] when no frame was pushed.
+    pub fn finish(self) -> Result<Analysis, AnalysisError> {
+        self.finish_with(None)
+    }
+
+    /// Ends the video, whose last frame stops being shown at `end`, and gives
+    /// the result per rule set. The last frame then lasts until `end`, where
+    /// [`Self::finish`] lets it last as long as the time between the last two
+    /// frames. An `end` at or before the last frame's start changes nothing,
+    /// and nor does it once a frame after a time range's margin ended the
+    /// analysis: the last frame then lasts until the end of that margin.
+    ///
+    /// # Errors
+    ///
+    /// Those of [`Self::finish`], and [`AnalysisError::TimeBaseChanged`] when
+    /// `end` has another time base than the frames.
+    pub fn finish_at(self, end: Timestamp) -> Result<Analysis, AnalysisError> {
+        self.finish_with(Some(end))
+    }
+
+    /// Ends the newest frame at the end of the margin after the time range,
+    /// when a frame after it ended the analysis, else at `stated`, when either
+    /// lies after the newest frame's start. Gives that end in ticks of the
+    /// frames' time base.
+    fn end_last_frame(&mut self, stated: Option<Timestamp>) -> Result<Option<i64>, AnalysisError> {
+        let Some(end) = self.margin_end.or(stated) else {
+            return Ok(None);
+        };
+        let end = self
+            .clock
+            .end_of_newest(end)
+            // The end belongs to the last frame analysed.
+            .map_err(|_| AnalysisError::TimeBaseChanged {
+                frame: self.gate.skipped + self.frames - 1,
+            })?;
+        if let (Some(timeline), Some(end)) = (self.timeline.as_mut(), end) {
+            timeline.end_at(end);
+        }
+        Ok(end)
+    }
+
+    /// [`Self::finish_at`] with the end the video states, if it states one.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "finishes the shared stages once, then assembles each rule's findings and count timeline"
+    )]
+    fn finish_with(mut self, stated: Option<Timestamp>) -> Result<Analysis, AnalysisError> {
+        if self.frames == 0 {
+            return Err(AnalysisError::NoFrames);
+        }
+        let end = self.end_last_frame(stated)?;
+        self.gate.found_a_frame()?;
+        self.count_runs(true);
+        let counting_for = self.countings_for();
+        let frame_pixels = frame_pixels(self.frame);
+        let timeline = self.timeline.as_ref();
+        if let Some(timeline) = timeline {
+            measure_patterns(
+                &mut self.patterns,
+                &mut self.rules,
+                timeline,
+                timeline.end_of_newest(),
+                frame_pixels,
+                self.gate,
+                &self.bands,
+            );
+        }
+        let patterns = &self.patterns;
+        let countings = &self.countings;
+        let red_detections = &self.red_detections;
+        let transfer = self.format.colour.transfer;
+        let viewing_condition = self.viewing_condition;
+        let boxes = self.boxes;
+        let photometries = &self.photometries;
+        let mut rules = self.rules;
+        rules.retain(|rule| rule.gives_the_result(photometries));
+        // A state with the numbers for SDR content comes after every other.
+        rules.sort_by_key(|rule| rule.selection);
+        let results = rules
+            .into_iter()
+            .map(|mut rule| {
+                let transition_counts = rule.finish_counts(
+                    end,
+                    self.limits
+                        .and_then(|limits| limits.end_of_range())
+                        .map(|end| end.pts),
+                );
+                let stages = || {
+                    rule.kinds
+                        .iter()
+                        .map(|state| &countings[counting_for[state.counting]])
+                };
+                let mut seen = Seen {
+                    transfer,
+                    numbers: rule.numbers,
+                    merged: stages().any(|stage| stage.counter.has_merged())
+                        || rule
+                            .kinds
+                            .iter()
+                            .flat_map(|kind| &kind.cohorts)
+                            .any(|&index| self.red_cohorts[index].merged),
+                    red_against_black: red_detections[rule.red_detection].against_black,
+                    viewing_condition,
+                    held_stripes: rule
+                        .pattern
+                        .as_ref()
+                        .is_some_and(|state| state.held_stripes),
+                    held_dots: rule.pattern.as_ref().is_some_and(|state| state.held_dots),
+                    bounded_stripe_turn: rule
+                        .pattern
+                        .as_ref()
+                        .is_some_and(|state| state.bounded_stripe_turn),
+                    fine_pattern_dropped: stages().any(CountingStage::dropped_a_fine_pattern),
+                    relaxed_tier: rule.tier.as_ref().is_some_and(|tier| tier.decided),
+                    relaxed_duration_from_a_full_ring: rule
+                        .tier
+                        .as_ref()
+                        .is_some_and(|tier| tier.dated_from_a_full_ring),
+                    many_transitions_balanced: false,
+                };
+                // A pattern rule has a detector, so the frames pushed made the timeline.
+                let pattern = rule.pattern.zip(timeline).map(|(state, timeline)| {
+                    let band = patterns[state.detector].band();
+                    finish_pattern(state, timeline, band, frame_pixels, self.gate)
+                });
+                let [luminance, red] = rule.kinds.map(|state| state.spans);
+                let mut tier = rule.tier;
+                if let Some(tier) = &mut tier {
+                    tier.close();
+                }
+                let (tier_spans, tier_warnings) =
+                    tier.map_or_else(Default::default, TierState::into_spans);
+                let warnings = in_order(tier_warnings, rule.extended, end);
+                let scene = rule.scene.map(|scene| scene.spans);
+                let mut failures: Vec<Failure> = core::iter::once(luminance)
+                    .chain(tier_spans)
+                    .chain([red])
+                    .chain(scene)
+                    .flat_map(|spans| spans.into_failures(boxes))
+                    .collect();
+                // The sort keeps the order of the kinds and limits where two
+                // failures begin at the same frame.
+                failures.sort_by_key(|failure| failure.start.frame);
+                seen.many_transitions_balanced = failures
+                    .iter()
+                    .any(|failure| failure.interpretations().next().is_some());
+                let mut interpretations = listed_interpretations(&rule.rule_set, &seen);
+                if failures.iter().any(|failure| failure.synchronized_red)
+                    && interpretations.iter().any(|reading| {
+                        matches!(
+                            rule.rule_set.lenient_of(reading),
+                            Lenient::Evaluated(LenientReading::LeadingEdgesFramesApart { .. })
+                        )
+                    })
+                {
+                    interpretations.push(crate::rule_set::SYNCHRONIZED_RED_PACING);
+                }
+                RuleSetResult {
+                    rule_set: rule.rule_set,
+                    verdict: verdict(&failures, pattern.as_ref()),
+                    verdict_under_lenient_readings: verdict_under_lenient_readings(
+                        &failures,
+                        pattern.as_ref(),
+                    ),
+                    failures,
+                    transition_counts,
+                    warnings,
+                    pattern,
+                    photometric_model: rule.photometric_model,
+                    numbers: rule.numbers,
+                    interpretations,
+                    window: rule.window,
+                }
+            })
+            .collect();
+        Ok(Analysis {
+            format: self.format,
+            frames: self.frames,
+            viewing_condition,
+            results,
+        })
+    }
+}
+
+/// Fail when a result holds any failure or pattern failure, else pass.
+fn verdict(failures: &[Failure], pattern: Option<&PatternResult>) -> Verdict {
+    if failures.is_empty() && pattern.is_none_or(|pattern| pattern.failures.is_empty()) {
+        Verdict::Pass
+    } else {
+        Verdict::Fail
+    }
+}
+
+/// Pass when every failure and pattern failure is gone under the lenient
+/// readings evaluated together, else fail.
+fn verdict_under_lenient_readings(
+    failures: &[Failure],
+    pattern: Option<&PatternResult>,
+) -> Verdict {
+    let remains = failures
+        .iter()
+        .map(|failure| failure.lenient)
+        .chain(
+            pattern
+                .into_iter()
+                .flat_map(|pattern| pattern.failures.iter().map(|failure| failure.lenient)),
+        )
+        .any(|lenient| !lenient.removed_together);
+    if remains {
+        Verdict::Fail
+    } else {
+        Verdict::Pass
+    }
+}
+
+/// The pattern result of `state` once the video has ended, at the positions
+/// in the video and with no onset before the first frame `gate` reports.
+fn finish_pattern(
+    state: PatternRuleState,
+    timeline: &Timeline,
+    band: &Band,
+    frame_pixels: u64,
+    gate: Gate,
+) -> PatternResult {
+    let found = state.finish(timeline, band, frame_pixels, |number| gate.position(number));
+    gate.clip_onsets(found)
+}
+
+/// What an analysis saw of the things an interpretation can depend on.
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "each flag is one fact about the video, and no two exclude each other"
+)]
+struct Seen {
+    transfer: Transfer,
+    /// The rule set's numbers the verdict is measured with.
+    numbers: Numbers,
+    /// Whether fast flashes merged at some pixel.
+    merged: bool,
+    /// Whether some pixel changed between a saturated red and black.
+    red_against_black: bool,
+    viewing_condition: ViewingCondition,
+    /// Whether a transition was dropped as part of a fine, balanced pattern.
+    fine_pattern_dropped: bool,
+    held_stripes: bool,
+    held_dots: bool,
+    bounded_stripe_turn: bool,
+    /// Whether flashing above the flash limit went to a relaxed tier.
+    relaxed_tier: bool,
+    /// Whether a relaxed tier dated flashing from the first frame of a
+    /// second, for want of a pixel's first run in it.
+    relaxed_duration_from_a_full_ring: bool,
+    /// Whether some luminance flash failure has enough of its transitions
+    /// balanced to name that motion counts as flashing.
+    many_transitions_balanced: bool,
+}
+
+/// The interpretations of `rule_set` and of its pattern rule that a result
+/// lists, for what the analysis `seen`.
+fn listed_interpretations(rule_set: &RuleSet, seen: &Seen) -> Vec<Interpretation> {
+    rule_set
+        .all_interpretations()
+        .filter(|interpretation| interpretation.relied_on.holds(seen))
+        .copied()
+        .collect()
+}
+
+impl ReliedOn {
+    /// Whether a verdict relied on an interpretation with this condition.
+    fn holds(self, seen: &Seen) -> bool {
+        match self {
+            Self::Always => true,
+            Self::SrgbContent => seen.transfer == Transfer::Srgb,
+            Self::SdrVideoContent => seen.transfer == Transfer::SdrVideo,
+            Self::SdrContent => matches!(seen.transfer, Transfer::Srgb | Transfer::SdrVideo),
+            Self::PqContent => seen.transfer == Transfer::Pq,
+            Self::HlgContent => seen.transfer == Transfer::Hlg,
+            Self::HdrContent => matches!(seen.transfer, Transfer::Pq | Transfer::Hlg),
+            Self::SdrNumbers => seen.numbers == Numbers::Sdr,
+            Self::HdrNumbers => seen.numbers == Numbers::Hdr,
+            Self::FastFlashesMerged => seen.merged,
+            Self::RedAgainstBlack => seen.red_against_black,
+            Self::DefaultViewingCondition => !seen.viewing_condition.is_stated(),
+            Self::StatedViewingCondition => seen.viewing_condition.is_stated(),
+            Self::HeldStripes => seen.held_stripes,
+            Self::HeldDots => seen.held_dots,
+            Self::BoundedStripeTurn => seen.bounded_stripe_turn,
+            Self::FinePatternDropped => seen.fine_pattern_dropped,
+            Self::RelaxedTier => seen.relaxed_tier,
+            Self::RelaxedDurationFromTheStartOfTheSecond => seen.relaxed_duration_from_a_full_ring,
+            Self::ManyTransitionsBalanced => seen.many_transitions_balanced,
+        }
+    }
+}
