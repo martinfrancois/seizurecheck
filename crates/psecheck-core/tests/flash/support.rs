@@ -425,9 +425,12 @@ impl AnalysisMemory {
     /// with the 3 bytes its counting stage has held since it keeps the frame
     /// of each pixel's last transition
     /// (`docs/adr/0157-a-pixels-last-direction-expires-after-the-counting-window.md`).
-    /// Each pattern detector adds 55, above the 53 that one held on sRGB
-    /// frames of 1920 by 1080 once it scanned on bands, with its staging
-    /// plane, by `pattern_speed`.
+    /// Each pattern detector adds 55. A detector allocates 38 and the
+    /// detectors share 39 more, so two allocate 115, but an analysis of
+    /// sRGB frames of 1920 by 1080 under the four rule sets with a pattern
+    /// rule peaked at 622 MB on a flashing pattern, below the 896 MB of
+    /// this estimate. See
+    /// `docs/adr/0302-a-3840-by-2160-analysis-under-the-pattern-rule-sets-stays-above-1-gb.md`.
     fn of(format: &FrameFormat, rule_sets: &[RuleSet]) -> Self {
         let pixels = u64::from(format.width) * u64::from(format.height);
         let count = |items: usize| u64::try_from(items).expect("a count fits in u64");

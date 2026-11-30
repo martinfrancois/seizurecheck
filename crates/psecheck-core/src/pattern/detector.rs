@@ -95,7 +95,6 @@ pub(crate) struct PatternDetector {
     width: usize,
     band: Band,
     tiles: Tiles,
-    chains: Chains,
     map: Vec<MapPixel>,
     /// What each tile of `map` does in the pattern area.
     roles: Vec<TileRole>,
@@ -104,7 +103,6 @@ pub(crate) struct PatternDetector {
     first: Vec<u32>,
     /// The frame at which it last was one; 0 for never.
     last: Vec<u32>,
-    returned: Vec<bool>,
     motion: MotionWindow,
     classes: Vec<Class>,
     stillness: Stillness,
@@ -132,13 +130,11 @@ impl PatternDetector {
             width,
             band,
             tiles,
-            chains: Chains::new(width, pixels / width),
             map: vec![MapPixel::default(); pixels],
             roles: Vec::new(),
             before: Vec::new(),
             first: vec![0; pixels],
             last: vec![0; pixels],
-            returned: vec![false; pixels],
             motion: MotionWindow::new(tiles, width, pixels),
             classes: Vec::new(),
             stillness: Stillness::new(tiles, width, pixels, grey),
@@ -173,14 +169,23 @@ impl PatternDetector {
         bands: &Bands,
         staging: &mut Staging,
     ) {
+        let Staging {
+            chains,
+            samples,
+            returned,
+            dot_rows,
+            tracks,
+        } = staging;
         let (pattern_plane, dot_pitch) =
-            super::dot_rows::plane(luminance, &self.band, bands, &mut staging.dot_rows);
-        self.chains.scan(
+            super::dot_rows::plane(luminance, &self.band, bands, dot_rows);
+        let chains =
+            chains.get_or_insert_with(|| Chains::new(self.width, luminance.len() / self.width));
+        chains.scan(
             pattern_plane,
             self.key.critical_difference,
             &self.band,
             bands,
-            &mut staging.samples,
+            samples,
         );
         let has_before = number > 1;
         if has_before {
@@ -188,7 +193,7 @@ impl PatternDetector {
             self.map.resize(self.before.len(), MapPixel::default());
         }
         let dropped = frame_map::build(
-            &self.chains,
+            chains,
             self.tiles,
             MapRule {
                 strong_pairs: self.key.least_pairs,
@@ -203,12 +208,13 @@ impl PatternDetector {
         // An absence counts as a gap while the frame after the last showing started less than
         // the time on screen ago.
         let gap_from = timeline.oldest_within(number, self.key.time_on_screen);
+        returned.resize(luminance.len(), false);
         // Each pixel reads and writes only its own entries, so each band writes its own pixels.
         let jobs = bands
             .of(&self.map)
             .zip(bands.of_mut(&mut self.first))
             .zip(bands.of_mut(&mut self.last))
-            .zip(bands.of_mut(&mut self.returned))
+            .zip(bands.of_mut(returned.as_mut_slice()))
             .collect();
         bands.run(jobs, |(((map, first), last), returned)| {
             for (((map, first), last), returned) in map.iter().zip(first).zip(last).zip(returned) {
@@ -228,14 +234,14 @@ impl PatternDetector {
         let planes = Planes {
             before: has_before.then_some(self.before.as_slice()),
             now: &self.map,
-            returned: &self.returned,
+            returned: returned.as_slice(),
             luminance: pattern_plane,
             width: self.width,
             critical: self.key.critical_difference,
         };
         let turn_from = timeline.oldest_within(number, super::motion::TURN_MEMORY);
         self.motion
-            .push_with_turn_memory(number, planes, window_from, turn_from, bands);
+            .push_sharing_tracks(number, planes, window_from, turn_from, bands, tracks);
         self.stillness.observe(
             Observed {
                 number,

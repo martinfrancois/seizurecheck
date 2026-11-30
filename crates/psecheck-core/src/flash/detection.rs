@@ -152,23 +152,36 @@ pub(crate) fn detect_with_origins(
     any
 }
 
-/// The preceding sample and turning point of one pixel. Keeping a turning
-/// point avoids retaining every frame of a slow WCAG luminance change.
+/// The turning points of one pixel. Keeping a turning point avoids retaining
+/// every frame of a slow WCAG luminance change.
 /// See docs/adr/0235-wcag-luminance-transitions-follow-adjacent-extrema.md.
+///
+/// The preceding sample is the pixel's luminance in the frame before, which
+/// the photometry history keeps, so the state does not hold it again.
 #[derive(Clone, Copy, Debug, Default)]
 pub(crate) struct Extrema {
-    previous: Option<u32>,
     low: u32,
     high: u32,
     direction: Option<Direction>,
 }
 
+// A larger state costs every pixel under WCAG, see
+// docs/adr/0302-a-3840-by-2160-analysis-under-the-pattern-rule-sets-stays-above-1-gb.md.
+const _: () = assert!(size_of::<Extrema>() == 12);
+
 impl Extrema {
-    /// Extends the current excursion. A reversal starts a new excursion only
-    /// when it reaches the critical difference; a smaller dip must not hide
-    /// a larger rise. Only a changed sample at a new extreme emits a transition.
-    pub(crate) fn advance(&mut self, now: u32, critical: CriticalDifference) -> Option<Direction> {
-        let Some(before) = self.previous.replace(now) else {
+    /// Extends the current excursion from `before`, the luminance of the
+    /// frame before, or `None` at the first frame, to `now`. A reversal
+    /// starts a new excursion only when it reaches the critical difference; a
+    /// smaller dip must not hide a larger rise. Only a changed sample at a new
+    /// extreme emits a transition.
+    pub(crate) fn advance(
+        &mut self,
+        before: Option<u32>,
+        now: u32,
+        critical: CriticalDifference,
+    ) -> Option<Direction> {
+        let Some(before) = before else {
             self.low = now;
             self.high = now;
             return None;

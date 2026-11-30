@@ -843,3 +843,115 @@ What is left is the cost per pattern pixel of a pattern that moves, four tiles t
 all pixels of one stripe on one scan line read the same four, and the work per tile on one
 thread.
 [Issue 164](https://github.com/martinfrancois/psecheck/issues/164) has both.
+
+### Memory per pixel
+
+[Issue 54](https://github.com/martinfrancois/psecheck/issues/54) measured up to 2.5 GB for an
+analysis of 3840 by 2160 frames. The change of
+[ADR 0302](adr/0302-a-3840-by-2160-analysis-under-the-pattern-rule-sets-stays-above-1-gb.md) lets
+the pattern detectors share the planes that each one sets in full from its own state, packs a
+pattern track into 8 bytes, and takes 8 and 4 bytes per pixel off two states of WCAG's flash
+stages. Every report below is the same byte for byte before and after.
+
+The `psecheck` command with `--threads 4`, kept to four processors, release builds of `main` at
+e5e5ab2e and of the change, one after the other per line, in a container on the machine above,
+shared with other work.
+The peak memory is the process's peak resident set, in MiB. The inputs are animated PNG files of
+8-bit sRGB at 30 frames per second, 60 frames at 1920 by 1080 and 40 at 3840 by 2160: black and
+saturated red frames in turn, and still upright white and black stripes with a period of 8
+pixels. Figures of 2026-11-30:
+
+| Rule sets | Red flashes, 1080, before | After | Stripes, 1080, before | After | Red flashes, 2160, before | After | Stripes, 2160, before | After |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| ITU-R BT.1702-3 | 474 | 458 | 382 | 366 | 1,759 | 1,720 | 1,393 | 1,330 |
+| Ofcom | 506 | 490 | 381 | 366 | 1,862 | 1,823 | 1,370 | 1,282 |
+| WCAG 2.3.1 | 443 | 420 | 287 | 264 | 1,698 | 1,627 | 1,044 | 954 |
+| ISO 9241-391, provisional | 475 | 459 | 382 | 367 | 1,759 | 1,673 | 1,370 | 1,330 |
+| Trace proposal | 336 | 336 | 156 | 163 | 1,247 | 1,247 | 566 | 572 |
+| NHK/JBA | 531 | 516 | 396 | 374 | 1,988 | 1,902 | 1,378 | 1,338 |
+| the four with a pattern rule | 792 | 689 | 585 | 488 | 2,926 | 2,539 | 2,082 | 1,693 |
+| all six | 1,209 | 1,082 | 733 | 613 | 4,619 | 4,136 | 2,651 | 2,191 |
+
+The first 2 seconds of the forest clip of Big Buck Bunny, 3840 by 2160, H.264, SDR video at 60
+frames per second, with the same command. Figures of 2026-11-30:
+
+| Rule sets | Before | After |
+| --- | --- | --- |
+| ITU-R BT.1702-3 | 1,899 | 1,836 |
+| Ofcom | 2,026 | 1,962 |
+| WCAG 2.3.1 | 1,823 | 1,728 |
+| ISO 9241-391, provisional | 1,899 | 1,835 |
+| Trace proposal | 794 | 794 |
+| NHK/JBA | 2,117 | 2,054 |
+| the four with a pattern rule | 4,565 | 3,852 |
+| all six | 5,827 | 5,017 |
+
+Each of the two WCAG changes measured alone, on the stripes at 1920 by 1080 under WCAG: the
+extrema without their copy of the frame before took the peak from 287.1 to 271.8 MiB, 7.7 bytes
+per pixel, and the leg with one byte of flags from 272.1 to 264.0 MiB, 4.1 bytes per pixel. On the
+red flashes the peak moves by several MiB from build to build, and the two together took it from
+442.7 to 419.3 MiB.
+
+The Trace proposal runs no code that changed. Its stripes at 1920 by 1080 peaked at 156 and
+163 MiB in this table, and at 163.0 and 162.8 MiB before and 162.8 and 162.9 MiB after in two more
+rounds, so its differences are those of the peak from run to run. The instructions in user mode,
+counted with `perf stat` for the whole command, changed by -5% to +2.2% per line of the generated
+inputs. On the forest clip that follows they rose by 0.5% to 4.0%. The 4.0% is the Trace
+proposal's, which runs no code that changed, so the count of the whole command on that clip moves
+by that much from run to run. On a still picture under WCAG alone,
+`analysis_speed` counted 0.6% more instructions after, 29.11 against 28.93 billion for 60
+frames, in a time of 1.86 to 1.90 s against 1.89 to 1.98 s over three rounds each, and 0.2% fewer
+on flashes, 4.58 to 4.59 s against 4.64 to 4.88 s.
+
+The two pattern tests of 3840 by 2160 under the four rule sets with a pattern rule, as
+`tests/pattern/support.rs` analyses them, on four threads, with `MALLOC_MMAP_THRESHOLD_=131072` as
+`cargo test` sets it. The peak includes about 98 MiB that the test's pattern set and frames take
+before the analysis starts. Two rounds each, figures of 2026-11-30:
+
+| Test | Peak before | After | Instructions before | After |
+| --- | --- | --- | --- | --- |
+| `uhd-period-6` | 1,580 MiB | 1,192 MiB | 277.3 billion | 276.7 billion |
+| `uhd-period-8` | 1,800 MiB | 1,412 MiB | 426.2 billion | 425.8 billion |
+
+The same at 1920 by 1080 with `pairs-6`, still stripes, peaked at 480 and 383 MiB on sRGB content
+and 695 and 516 MiB on SDR video, and with `flash-pattern-30`, a flashing pattern, at 690 and
+593 MiB on sRGB content and 978 and 799 MiB on SDR video.
+
+What the stages hold per pixel at 30 frames per second, counted from the code. A stage that a
+selection does not run holds nothing, and rule sets share a stage where their parameters are the
+same ([ADR 0123](adr/0123-rule-sets-share-a-counting-stage-while-their-runs-are-the-same.md)).
+
+| Stage | Planes | Bytes per pixel |
+| --- | --- | --- |
+| The frame | packed R'G'B', 16 bits per sample | 6 |
+| Code values | R'G'B' of 3 frames, 16 bits per component | 18 |
+| Photometry, per photometric model | luminance of 3 frames (32 bits) and saturated-red flags of 3 frames (8 bits) | 15 |
+| Detection, per stage | transitions | 1, and 4 more for the luminance of NHK/JBA's transitions |
+| WCAG's adjacent extrema | the lowest and highest luminance since a turn, and the direction | 12, 20 before |
+| WCAG's gradual red, single channel | a leg: origin (16 bits), two frames (32 bits each), the channel and one byte of flags | 12, 16 before |
+| WCAG's gradual red, red share | two colours (3 times 16 bits each), three frames (32 bits each) and the phase | 28 |
+| WCAG's gradual red, per reading, once it records a transition | seven origins with their frames, 8 bytes each | 56 |
+| Counting, per stage, once it has seen a transition | 7 ring places and the last transition, 32 bits each, 11 places for NHK/JBA | 32, or 48, 8 more for Ofcom's leading edges |
+| Admission, per counting stage | admitted transitions | 1 |
+| Windows of WCAG and the Trace proposal | three integral images, shared | 12 |
+| NHK/JBA's relaxed tier | strength of the newest runs (32 bits twice) and a flag | 9 |
+| Pattern detector, each | the frame map of the frame and of the frame before, the first and last showing, stripe moves, the track, the stillness stage's held polarity and three planes of grey codes, the axes a plateau claims | 38, 79 before |
+| Pattern detectors, shared | chains of four directions, the staging plane, returned flags, new tracks | 39, 6 before |
+
+The measurements agree with the counts. Under WCAG alone the peak fell by 23.7 MiB at 1920 by
+1080 on stripes, 12 bytes per pixel. On the stripes at 1920 by 1080, a selection with one pattern
+detector fell by 15 MiB, 8 bytes per pixel, the four rule sets with a pattern rule, which have two
+detectors on sRGB content, by 97 MiB, 49 bytes per pixel, and all six by 120 MiB, those 49 and
+WCAG's 12. The forest clip, SDR video, fell by 713 MiB under those four rule sets, 90 bytes per
+pixel, what three detectors save. At 3840 by 2160 the single rule sets moved by 5 to 11 bytes per pixel
+around the 8, as the peak of a run moves.
+
+Two stages added to the pattern check and to WCAG before this change hold part of the rest. The
+stillness stage of
+[ADR 0292](adr/0292-turns-and-returns-do-not-count-where-the-stripes-are-shown-unchanged.md)
+holds 7 bytes per pixel and detector, and the record measured 79 MB more on its encode at 1920 by
+1080. The red-share state of WCAG's gradual red in
+[ADR 0291](adr/0291-wcag-red-transitions-run-between-turning-points-of-the-red-share.md) holds 28
+bytes per pixel, about 58 MB at 1920 by 1080. Its phase in the free top bits of its frame numbers
+would take it to 24 bytes, but the phase needs 3 bits and a frame number leaves 2, so it would be
+split over two of them. That was not tried.

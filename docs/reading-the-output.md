@@ -261,6 +261,12 @@ psecheck decodes on one thread and analyses each frame on one thread per process
 threads, for example to leave the machine free for other work. The verdicts and the reports are
 the same for every N, in every run and on any number of processors.
 
+Most of the memory the analysis holds is planes of the frame's size, which stay the same however
+long the file is; the times of the frames and the failures found so far add a little with every
+frame. Under all six rule sets it peaked at 0.6 to 1.1 GB for frames of 1920 by 1080 and at 5.3 GB
+for a 3840 by 2160 clip at 60 frames per second; [Performance](performance.md#memory-per-pixel)
+has the figures per rule set.
+
 ## A file without errors is no proof that it is complete
 
 psecheck refuses a file in which the decoder finds damage. Some damage leaves a file that is still

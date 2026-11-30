@@ -152,6 +152,9 @@ enum Channel {
 
 /// A monotone excursion in one linear-light component. The two fixed light
 /// values can be recovered from the other components of the current sample.
+///
+/// Whether the origin was a saturated red and whether the leg emitted its
+/// transition share one byte, so that a leg takes 12 bytes per pixel, not 16.
 #[derive(Clone, Copy, Debug, Default)]
 pub(crate) struct ChannelLeg {
     origin: u16,
@@ -160,11 +163,28 @@ pub(crate) struct ChannelLeg {
     /// The newest break in the sequence of qualifying legs on this axis.
     continuous_from: FrameNumber,
     channel: Option<Channel>,
-    origin_red: bool,
-    emitted: bool,
+    /// [`Self::ORIGIN_RED`] and [`Self::EMITTED`].
+    marks: u8,
 }
 
+// A larger leg costs every pixel under WCAG 4 bytes, see
+// docs/adr/0302-a-3840-by-2160-analysis-under-the-pattern-rule-sets-stays-above-1-gb.md.
+const _: () = assert!(size_of::<ChannelLeg>() == 12);
+
 impl ChannelLeg {
+    /// The mark of a leg whose origin was a saturated red.
+    const ORIGIN_RED: u8 = 1;
+    /// The mark of a leg that emitted its transition.
+    const EMITTED: u8 = 2;
+
+    const fn origin_red(self) -> bool {
+        self.marks & Self::ORIGIN_RED != 0
+    }
+
+    const fn emitted(self) -> bool {
+        self.marks & Self::EMITTED != 0
+    }
+
     fn advance(
         &mut self,
         before: [u16; 3],
@@ -192,16 +212,15 @@ impl ChannelLeg {
             || (now[index] > previous && self.origin > previous)
             || (now[index] < previous && self.origin < previous)
         {
-            if self.channel != Some(channel) || !self.emitted {
+            if self.channel != Some(channel) || !self.emitted() {
                 self.continuous_from = number;
             }
             self.origin_frame = number - 1;
             self.channel = Some(channel);
             self.origin = previous;
-            self.origin_red = before_red;
-            self.emitted = false;
+            self.marks = if before_red { Self::ORIGIN_RED } else { 0 };
         }
-        if self.emitted || self.origin_red == now_red {
+        if self.emitted() || self.origin_red() == now_red {
             return None;
         }
         let mut origin = now;
@@ -243,7 +262,7 @@ pub(crate) fn detect_single_channel(
             } else {
                 Direction::Falling
             });
-            leg.emitted = true;
+            leg.marks |= ChannelLeg::EMITTED;
             added = true;
         }
     }

@@ -514,13 +514,24 @@ pub(crate) struct Chains {
     lines: [StagedLines; 3],
 }
 
-/// Scratch planes shared by detectors, which scan one after the other.
+/// Scratch planes shared by detectors, which scan one after the other. Planes of its own would
+/// cost each detector after the first 33 bytes per pixel, see
+/// `docs/adr/0302-a-3840-by-2160-analysis-under-the-pattern-rule-sets-stays-above-1-gb.md`.
 #[derive(Debug, Default)]
 pub(crate) struct Staging {
+    /// The chains of the frame the detector scans last. A scan writes every sample of every
+    /// direction and the detector reads them only to build its frame map, before the next
+    /// detector scans, so one set of chains serves every detector. `None` until the first scan.
+    pub(super) chains: Option<Chains>,
     /// One direction with its lines end to end, before the scan reads them into its chains.
     pub(super) samples: Vec<ChainSample>,
+    /// Whether each pixel of the frame the detector scans last returned to the pattern after a
+    /// gap. The detector writes every pixel and reads them in the same scan.
+    pub(super) returned: Vec<bool>,
     /// Luminance of joined dot rows, allocated only for a matching lattice.
     pub(super) dot_rows: Vec<u32>,
+    /// The plane the motion window of the detector that scans writes its new tracks into.
+    pub(super) tracks: super::motion::SpareTracks,
 }
 
 /// The lines of one direction, in the order of [`lines`], and where each one's samples lie when

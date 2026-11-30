@@ -40,9 +40,10 @@ mod memory_limit;
 
 /// The most pixels per frame, counted once per rule set, that the analyses running at once in
 /// this test binary may hold together under the default memory limit of 1.8 GB: two 1920 x 1080
-/// frames under the four rule sets with a pattern rule. Such an analysis holds about 650 MB on
-/// sRGB content and 880 MB on SDR video, so two at once stay under 1.8 GB. A larger one runs
-/// alone: one of 3840 x 2160 under four rule sets holds 2.5 GB.
+/// frames under the four rule sets with a pattern rule. Such an analysis holds up to about
+/// 620 MB on sRGB content and 840 MB on SDR video, so two at once stay under 1.8 GB. A larger
+/// one runs alone: one of 3840 x 2160 under four rule sets holds 1.5 GB. See
+/// `docs/adr/0302-a-3840-by-2160-analysis-under-the-pattern-rule-sets-stays-above-1-gb.md`.
 const PIXELS_AT_THE_DEFAULT_LIMIT: u64 = 2 * 1920 * 1080 * 4;
 
 /// [`PIXELS_AT_THE_DEFAULT_LIMIT`] in proportion to the memory limit that the environment sets,

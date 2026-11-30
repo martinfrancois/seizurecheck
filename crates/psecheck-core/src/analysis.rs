@@ -816,8 +816,10 @@ struct FrameTransitions<'a> {
 }
 
 impl DetectionStage {
-    /// Detects qualifying extrema with constant state per pixel.
-    fn detect_extrema(&mut self, now: &[u32], bands: &Bands) {
+    /// Detects qualifying extrema with constant state per pixel, from
+    /// `before`, the luminance of the frame before, `None` at the first
+    /// frame, to `now`.
+    fn detect_extrema(&mut self, before: Option<&[u32]>, now: &[u32], bands: &Bands) {
         self.extrema.resize(now.len(), Extrema::default());
         self.transitions.resize(now.len(), None);
         let critical = self.critical_difference;
@@ -826,11 +828,22 @@ impl DetectionStage {
             &mut self.transitions,
             |first, extrema, transitions| {
                 let mut any = false;
-                for ((state, transition), &value) in
-                    extrema.iter_mut().zip(transitions).zip(&now[first..])
-                {
-                    *transition = state.advance(value, critical);
-                    any |= transition.is_some();
+                let now = &now[first..][..extrema.len()];
+                if let Some(before) = before {
+                    let before = &before[first..][..extrema.len()];
+                    for (((state, transition), &value), &before) in
+                        extrema.iter_mut().zip(transitions).zip(now).zip(before)
+                    {
+                        *transition = state.advance(Some(before), value, critical);
+                        any |= transition.is_some();
+                    }
+                } else {
+                    for ((state, transition), &value) in
+                        extrema.iter_mut().zip(transitions).zip(now)
+                    {
+                        *transition = state.advance(None, value, critical);
+                        any |= transition.is_some();
+                    }
                 }
                 any
             },
@@ -3027,7 +3040,9 @@ impl Analyzer {
             let luminance = &self.photometries[stage.photometry].luminance;
             let now = luminance.now();
             if stage.luminance_transition == LuminanceTransition::AdjacentExtrema {
-                stage.detect_extrema(now, &self.bands);
+                // Every lookback reaches the frame before, so the history keeps it.
+                let before = luminance.since(number - 1).next();
+                stage.detect_extrema(before, now, &self.bands);
                 continue;
             }
             let earlier: Vec<&[u32]> = luminance.since(from).collect();

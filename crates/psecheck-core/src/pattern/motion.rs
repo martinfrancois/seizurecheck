@@ -331,22 +331,53 @@ fn stripe_move(
     done
 }
 
+/// A plane of tracks for [`MotionWindow::push_sharing_tracks`] to write the new tracks into,
+/// which then holds the tracks of the frame before. A push writes every track from those of the
+/// frame before, so detectors that push one after the other can share one.
+#[derive(Debug, Default)]
+pub(crate) struct SpareTracks(Vec<Track>);
+
 /// What a pixel follows of its stripe's level: the level at the stripe's last step, or when the
 /// pixel began to follow it, and that step's frame and way, frame 0 for none.
+///
+/// The way is the top bit of the step's frame, so that a track costs 8 bytes per pixel, not 12:
+/// the analysis ends before frame 2^30 (`LAST_FRAME_NUMBER`), so no frame number needs that bit.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct Track {
     level: u32,
-    step: u32,
-    up: bool,
+    step_and_way: u32,
+}
+
+// A track of 12 bytes costs every pixel 4 bytes more per detector and 4 for the spare plane, see
+// docs/adr/0302-a-3840-by-2160-analysis-under-the-pattern-rule-sets-stays-above-1-gb.md.
+const _: () = assert!(size_of::<Track>() == 8);
+
+impl Track {
+    /// The bit of [`Self::step_and_way`] that is set when the step went up.
+    const UP: u32 = 1 << 31;
+
+    fn stepped(level: u32, step: u32, up: bool) -> Self {
+        debug_assert!(step < Self::UP, "a frame number below 2^31");
+        Self {
+            level,
+            step_and_way: step | if up { Self::UP } else { 0 },
+        }
+    }
+
+    /// The frame of the last step, 0 for none.
+    fn step(self) -> u32 {
+        self.step_and_way & !Self::UP
+    }
+
+    /// Whether the last step went up.
+    fn up(self) -> bool {
+        self.step_and_way & Self::UP != 0
+    }
 }
 
 impl Default for Track {
     fn default() -> Self {
-        Self {
-            level: NO_LEVEL,
-            step: 0,
-            up: false,
-        }
+        Self::stepped(NO_LEVEL, 0, false)
     }
 }
 
@@ -421,10 +452,7 @@ fn follow(
         return false;
     }
     if track.level == NO_LEVEL || level == NO_LEVEL {
-        *track = Track {
-            level,
-            ..Track::default()
-        };
+        *track = Track::stepped(level, 0, false);
         return false;
     }
     let up = level > track.level;
@@ -436,12 +464,8 @@ fn follow(
     if !critical.is_reached(darker, brighter) {
         return false;
     }
-    let back = track.step >= oldest.max(1) && track.up != up;
-    *track = Track {
-        level,
-        step: number,
-        up,
-    };
+    let back = track.step() >= oldest.max(1) && track.up() != up;
+    *track = Track::stepped(level, number, up);
     back
 }
 
@@ -899,8 +923,6 @@ pub(crate) struct MotionWindow {
     pending: Vec<Pending>,
     /// Per pixel, what it follows of its stripe's level.
     tracks: Vec<Track>,
-    /// The tracks from the frame before. Bands may read a track across a band boundary.
-    carried: Vec<Track>,
     /// Per tile and direction, the way the rising and the falling edges of its neighbourhood
     /// last agreed on along that direction: 1 forward, -1 back, 0 for none since the tile last
     /// held no pattern pixel.
@@ -933,7 +955,6 @@ impl MotionWindow {
             spare: Vec::new(),
             pending: vec![[0; 2]; pixels],
             tracks: vec![Track::default(); pixels],
-            carried: vec![Track::default(); pixels],
             way: vec![[[0; KINDS]; DIRECTIONS.len()]; tiles.count()],
             window_ways: vec![WindowWays::default(); tiles.count()],
             marked: vec![[0; MARKS]; tiles.count()],
@@ -957,6 +978,8 @@ impl MotionWindow {
         self.push_with_turn_memory(number, planes, oldest, oldest, bands);
     }
 
+    /// [`Self::push`] with the turn memory from frame `turn_from`.
+    #[cfg(test)]
     pub(crate) fn push_with_turn_memory(
         &mut self,
         number: u32,
@@ -964,6 +987,21 @@ impl MotionWindow {
         oldest: u32,
         turn_from: u32,
         bands: &Bands,
+    ) {
+        let spare = &mut SpareTracks::default();
+        self.push_sharing_tracks(number, planes, oldest, turn_from, bands, spare);
+    }
+
+    /// Does what `push` does, with the turn memory from frame `turn_from`. The new tracks go
+    /// into `spare` first, which then holds the tracks of the frame before.
+    pub(crate) fn push_sharing_tracks(
+        &mut self,
+        number: u32,
+        planes: Planes<'_>,
+        oldest: u32,
+        turn_from: u32,
+        bands: &Bands,
+        spare: &mut SpareTracks,
     ) {
         while let Some(front) = self.frames.pop_front_if(|front| front.number < oldest) {
             for (sum, old) in self.sums.iter_mut().zip(&front.counters) {
@@ -987,11 +1025,14 @@ impl MotionWindow {
         let tiles = self.tiles;
         self.advance_support(planes, bands);
         let tile_of = &self.tile_of;
-        core::mem::swap(&mut self.tracks, &mut self.carried);
-        let carried = &self.carried;
+        // Bands may read a track of the frame before across a band boundary, so the new tracks
+        // go to another plane.
+        let tracks = &mut spare.0;
+        tracks.resize(self.tracks.len(), Track::default());
+        let carried = &self.tracks;
         let jobs = bands
             .of_mut(&mut self.pending)
-            .zip(bands.of_mut(&mut self.tracks))
+            .zip(bands.of_mut(tracks.as_mut_slice()))
             .enumerate()
             .collect();
         let of_bands = bands.run(jobs, |(band, (pending, tracks))| {
@@ -1004,6 +1045,7 @@ impl MotionWindow {
                 (number, oldest),
             )
         });
+        core::mem::swap(&mut self.tracks, &mut spare.0);
         for (of_band_counters, of_band_present, of_band_seen) in &of_bands {
             of_band_counters.add_into(&mut frame.counters, add_counters);
             of_band_present.add_into(&mut self.present, |sum, new| *sum += new);
