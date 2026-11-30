@@ -134,7 +134,7 @@ The results file stays as it is, and a hosted run compares verdicts.
 
 The digests were recorded on Linux x86-64 with
 `PSECHECK_FOOTAGE=<directory> ci/run cargo xtask real-footage --offline --record --whole-file` on
-`main` at `f6bf559e8ee4e9e640d8e5bad93d360466da6d96` plus this change. All 29 files were checked,
+`main` at `7e181e9b217fbef64f20fb50e67873ba0ce0992c` plus this change. All 29 files were checked,
 none skipped, and every verdict and analysis version equalled the pinned one. The run took
 2,753 s on 6 processors of a shared 24-processor machine whose load average stayed near 23. The
 two files larger than 1080p ran alone first, for 422 s on all 6 processors. The others ran four

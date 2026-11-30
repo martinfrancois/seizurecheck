@@ -12,7 +12,7 @@ informed: [martinfrancois, Future maintainers]
 
 [ADR 0269](0269-retain-observed-turns-only-while-their-support-corresponds.md) retains an
 observed reversal for one second while its stripe support continues to correspond. At revision
-9008963ef36bf406cf6d2de3fa05b71798ac1097, that detects the two- and three-second oscillations
+08a6608b02488b83f347f0af4d90b83e81b7452a, that detects the two- and three-second oscillations
 measured for [issue 137](https://github.com/martinfrancois/psecheck/issues/137), but misses a
 four-second cycle with the same half-pixel amplitude and 35%-area diagonal stripe patch.
 

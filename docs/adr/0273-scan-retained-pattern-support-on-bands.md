@@ -10,7 +10,7 @@ informed: [martinfrancois, Future maintainers and coding agents working on this 
 
 ## Context and Problem Statement
 
-At 9c9537077e7da55bcc17c0fa31fe66c00fa06253, `MotionWindow::advance_support` serially
+At 4bae7bf2f9c4130b8928bbbeb779b8bf84fb9cbf, `MotionWindow::advance_support` serially
 scans both frame maps before reading retained turns. It collects failed correspondence and
 present directions per tile, then invalidates affected own-tile and neighbourhood histories.
 This work was added by [PR 274](https://github.com/martinfrancois/psecheck/pull/274), after the

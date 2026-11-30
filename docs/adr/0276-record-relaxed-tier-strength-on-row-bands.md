@@ -11,7 +11,7 @@ informed: [martinfrancois, Future maintainers]
 ## Context and Problem Statement
 
 [Issue 69](https://github.com/martinfrancois/psecheck/issues/69) identifies relaxed-tier strength
-recording as a serial pass over the frame. At `53551b89e9ab5eb1f583b139f5760165e442ee3f`,
+recording as a serial pass over the frame. At `798e2e03ca7c6894726890e74c1bace13b8e0cc9`,
 `RunStrengths::record` writes three per-pixel planes after counting finishes. Each pixel reads
 only its own transition, origin, luminance and completed run ring. Can this pass use the
 existing row bands without changing strength histories or pause interpretations?
@@ -77,7 +77,7 @@ The calling thread visits every pixel while the analysis workers wait.
 
 ## More Information
 
-Release builds use the pinned CI image. The baseline is `53551b89e9ab5eb1f583b139f5760165e442ee3f`;
+Release builds use the pinned CI image. The baseline is `798e2e03ca7c6894726890e74c1bace13b8e0cc9`;
 the candidate changes only strength recording and its call site. Measurements on 19 November
 2026 used an Intel Core Ultra 9 285, Linux, CPUs 0 through 7, 1920x1080 sRGB, 60 frames and only
 NHK/JBA. Three separate processes per build and workload alternate baseline/candidate order.

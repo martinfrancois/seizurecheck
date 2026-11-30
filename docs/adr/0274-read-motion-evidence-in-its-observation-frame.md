@@ -10,7 +10,7 @@ informed: [martinfrancois, Future maintainers]
 
 ## Context and Problem Statement
 
-At revision 247bd1a4e8fa46e78bd3770a3c9ac9c8db54feca, inserting pixel-identical frames
+At revision a8f16492384977c53e368fbe0df6e2c7250dc760, inserting pixel-identical frames
 changes four pattern verdicts from Fail to Pass. [Issue 281](https://github.com/martinfrancois/psecheck/issues/281)
 reproduces this with a 960 by 540 image containing period-ten upright stripes between
 x=50 and x=349 on a grey background. The left half shifts one sample at 100 ms and returns
@@ -120,7 +120,7 @@ Update history once, complete the marks, then read them before classifying the c
 
 The synthetic comparison uses the 60-frame, 1920 by 1080, ITU-only inputs from ADR 0273:
 period-20 panning stripes, oscillating stripes and a 960 by 660 stationary patch. The baseline
-is 247bd1a4. Both builds use release-optimized core code on Linux x86_64, Intel Core Ultra 9
+is a8f16492. Both builds use release-optimized core code on Linux x86_64, Intel Core Ultra 9
 285, CPUs 4 through 7. Timing covers pushes and finish, excluding generated-picture creation
 and report writing. There is no scheduled warmup. Three four-thread pairs alternate order;
 the one-thread screen uses one baseline/candidate pair per case.

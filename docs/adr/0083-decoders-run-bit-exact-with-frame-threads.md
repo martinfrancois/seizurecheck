@@ -121,7 +121,7 @@ once the analysis itself is faster than 400 frames per second.
 ## Inverse-transform cost on MPEG-2 and MJPEG
 
 Measured for [issue 20](https://github.com/martinfrancois/psecheck/issues/20) on 2026-11-19,
-from revision `ccc2ecb4acd008c7547a8ca3bcbee93629e87aab`. The release `decode_speed` example
+from revision `fa4731dc5471509cc6cb8f1c4140e0ae31f78e7e`. The release `decode_speed` example
 reads each file into core frames, including sample copying and frame validation. Two builds
 differ only in `DECODER_OPTIONS`: the current `idct=simple` and an experimental `idct=auto`.
 Both retain `flags=+bitexact` and the one-thread decoder of ADR 0200. Compilation is excluded.

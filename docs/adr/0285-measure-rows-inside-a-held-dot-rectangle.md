@@ -10,7 +10,7 @@ informed: [Future maintainers]
 
 ## Context and Problem Statement
 
-A 640 by 360 picture contains a stationary 512 by 288 panel of disks at a pitch of 20 pixels and an angle of 12 degrees. At 7bc72c93 all four pattern rules pass. Turning the same panel upright yields a stationary failure. Ofcom Annex 1 paragraphs 5 and 5.1 and ITU-R BT.1702-3 Annex 1 Guideline 2 include rows of repeated elements in any orientation. ADR 0237 gives the corresponding NHK/JBA and provisional ISO readings. Which occupied area can a partial observation establish? [Issue 297](https://github.com/martinfrancois/psecheck/issues/297)
+A 640 by 360 picture contains a stationary 512 by 288 panel of disks at a pitch of 20 pixels and an angle of 12 degrees. At 217be525 all four pattern rules pass. Turning the same panel upright yields a stationary failure. Ofcom Annex 1 paragraphs 5 and 5.1 and ITU-R BT.1702-3 Annex 1 Guideline 2 include rows of repeated elements in any orientation. ADR 0237 gives the corresponding NHK/JBA and provisional ISO readings. Which occupied area can a partial observation establish? [Issue 297](https://github.com/martinfrancois/psecheck/issues/297)
 
 ## Decision Drivers
 

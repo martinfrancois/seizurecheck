@@ -183,7 +183,7 @@ is passed, so the measured count of `f006_001fl` is 7 where the witness holds 8.
 
 ## What a report says
 
-The release candidate of `f6bf559e` was run on 2026-11-29 on the eight videos, written as FFV1
+The release candidate of `7e181e9b` was run on 2026-11-29 on the eight videos, written as FFV1
 files by the Trace generator, under the three rule sets. All 24 results fail. Per failure:
 
 | Failure | What the summary, the JSON report and the HTML report say |

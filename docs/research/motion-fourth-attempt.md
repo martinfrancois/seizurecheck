@@ -33,7 +33,7 @@ it. Each reading is defined below so that it can be rebuilt. It ran on Python 3.
 2.5.5 and read the frames through the `ffmpeg` command of FFmpeg 8.1.3, with the BT.601 matrix
 for the 1,280 by 534 clips, which carry no colour tags.
 
-The copy was checked against psecheck at `f6bf559e` before any reading ran:
+The copy was checked against psecheck at `7e181e9b` before any reading ran:
 
 | Clip | psecheck, ITU-R | the copy |
 |---|---|---|

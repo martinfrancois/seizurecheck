@@ -108,7 +108,7 @@ What Rust takes on the frames of the pattern model's cost table, `pattern_speed`
 check on bands, each frame as a still picture at 1920 by 1080, the fastest of 3 runs of 60 frames,
 in the CI container. Each figure is the pattern check's part of the time per frame, for one
 detector of ITU-R BT.1702-3. Measured on 2026-11-19 at commit
-`3cd335c571f9dbd37e6ecaf3e82389bdbae12da8`, with a one-minute load average of
+`39a9146c2307314c48a58849421e0838a93e0836`, with a one-minute load average of
 0.50 to 3.27, sampled every two seconds and before and after each invocation.
 No full checks or other builds ran during measurement.
 

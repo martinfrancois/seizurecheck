@@ -55,7 +55,7 @@ acceptance tests fail or fails a scene that psecheck passes under the broadcast 
 authority of Trace's lists, at every region size that does what the option is for.
 
 All areas are the largest ITU-R flash area as a share of the frame, measured on a copy of the
-count outside psecheck that agrees with psecheck at `f6bf559e` to 0.02 points on both clips.
+count outside psecheck that agrees with psecheck at `7e181e9b` to 0.02 points on both clips.
 Region sizes are pixels of a 1920 by 1080 frame.
 
 | Reading | Size | Credits crawl | Street pan | Lights of 4 pixels in two groups, lit in turn | Rectangle of 24.81% of the frame |

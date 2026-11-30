@@ -15,7 +15,7 @@ frame and date expiry from that observation, with the existing retention duratio
 
 [Issue 137](https://github.com/martinfrancois/psecheck/issues/137) includes coarse diagonal
 stripes whose sampled edges register a reversal at different frames. At revision
-dc02f2a54e3822f682aab8254cd4388c9d70ba04, a 1920 by 1080 video with a 1008 by 720 patch of
+34745f0faf6e2a8cd8acc9357fdd922f56e4eafc, a 1920 by 1080 video with a 1008 by 720 patch of
 45-degree stripes, period 120 pixels, moving half a pixel each way over a 60-frame cycle,
 does not accumulate enough concurrent changing area. Its patch covers 35% of the frame.
 The existing half-second marks expire before enough sampled boundaries register the turn.
@@ -145,7 +145,7 @@ The identical-interval shortcut retains the full predicate for changed and singl
 intervals. Removing its minimum-width guard makes the scanner ambiguity regression fail.
 
 The repository benchmark compared the final scope-separated implementation with the default
-branch at dc02f2a54e3822f682aab8254cd4388c9d70ba04. All ten measurements passed the 5/4 limit
+branch at 34745f0faf6e2a8cd8acc9357fdd922f56e4eafc. All ten measurements passed the 5/4 limit
 across three rounds of 30 frames. Rounded head/base ratios ranged from 102% to 121%; the largest
 was the single-thread SDR-video pan, 471.3 versus 569.1 ms per frame. The four-thread pan was
 211.9 versus 243.8 ms, 115%. Both builds ran on CPUs 8 through 15 while ordinary tests and

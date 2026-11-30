@@ -183,7 +183,7 @@ All four have the same endpoints in the archived WCAG version 12 and 14 measurem
 ## Previous recording refresh
 
 On 19 November 2026, the detector at revision
-`9008963ef36bf406cf6d2de3fa05b71798ac1097` checked the 26 flashing ranges, two short whole
+`08a6608b02488b83f347f0af4d90b83e81b7452a` checked the 26 flashing ranges, two short whole
 files and three remaining long whole files against the digest-checked local cache. Both tasks
 completed: 28 range-or-short-file records and three long-file records, with no skips or errors.
 Every verdict matched its previous recording. Recording these observations changed 127 analysis
@@ -191,7 +191,7 @@ version fields across 31 records, without changing a verdict or an original expe
 `real-footage.toml`.
 
 Together with the 24 harmless records refreshed for
-[PR 274](https://github.com/martinfrancois/psecheck/pull/274), the combined recording in `dba0c140` listed
+[PR 274](https://github.com/martinfrancois/psecheck/pull/274), the combined recording in `5208e44c` listed
 ITU-R, Ofcom and ISO analysis version 28, NHK/JBA version 27, WCAG version 13 and Trace version 12.
 The refresh checks recorded verdicts. It is not a new comparison of every failure span between
 ranges and whole files, and does not show that the selected ranges cover every current failure.

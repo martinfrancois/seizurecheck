@@ -903,7 +903,7 @@ fn wide_stripes_after_turn(frame: u32, x: u32, y: u32, drift: bool) -> u16 {
 
 #[test]
 fn observed_turns_expire_after_diagonal_oscillation_stops() {
-    // The tile-only reading at 7bc72c93 pins these moving-prefix spans independently
+    // The tile-only reading at 217be525 pins these moving-prefix spans independently
     // of the additional observed turn. Keep their gaps and the separate suffix guard.
     const TILE_ONLY: [(u64, u64); 4] = [(89, 92), (95, 96), (99, 99), (101, 104)];
     const ADDITIONAL: (u64, u64) = (64, 88);

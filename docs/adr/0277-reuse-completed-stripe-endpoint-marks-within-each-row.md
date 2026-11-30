@@ -11,7 +11,7 @@ informed: [martinfrancois, Future maintainers]
 ## Context and Problem Statement
 
 [Issue 164](https://github.com/martinfrancois/psecheck/issues/164) identifies repeated tile
-queries for pixels of the same stripe. At `d6c1e59031c2628f5e39a71fc7be777202a65ca5`,
+queries for pixels of the same stripe. At `606f2c01742afb2c0bc679a4e2eec6eca3d1d81f`,
 `MotionWindow::read_completed` calls `endpoint_marks` for each admitted pixel. Each call reads
 up to four samples: both stripe endpoints and their outside neighbours. Along a row, pixels
 with the same absolute stripe endpoints read the same samples from the completed frame marks.

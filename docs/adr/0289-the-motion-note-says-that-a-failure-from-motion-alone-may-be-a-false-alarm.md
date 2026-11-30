@@ -128,5 +128,5 @@ balanced.
 ## More Information
 
 The share of the street pan and the line of the credits crawl are psecheck's output at
-`f6bf559e` on `tears-of-steel-street-pan.mov` and `tears-of-steel-credits-crawl.mov` of the
+`7e181e9b` on `tears-of-steel-street-pan.mov` and `tears-of-steel-credits-crawl.mov` of the
 reference media.

@@ -1,6 +1,6 @@
 # Cinema-white P3 tags and the limits of their interpretation
 
-Source audit, 2026-11-19. Repository baseline `f1635d48a3001c28784c30444c493855be45c555`,
+Source audit, 2026-11-19. Repository baseline `e93dd3889890ce2153392446c99a912af3c67b65`,
 branch `feat/dci-p3`. This note separates source facts, deductions and proposed acceptance
 conditions. It does not validate implementation arithmetic or observed display behaviour.
 

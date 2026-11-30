@@ -1,6 +1,6 @@
 # Linear transfer still needs a display model
 
-Audit at `96a3f97bde12d08020bea70bc934c8976060b604`, 2026-11-19, for
+Audit at `9793475efd27832fda03798a78c8ce8615b9c2cd`, 2026-11-19, for
 [issue 15](https://github.com/martinfrancois/psecheck/issues/15).
 
 [ITU-T H.273 V4, July 2024](https://www.itu.int/rec/T-REC-H.273-202407-I), section 8.2 and

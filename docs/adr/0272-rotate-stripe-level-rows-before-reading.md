@@ -10,7 +10,7 @@ informed: [martinfrancois, Future maintainers and coding agents working on this 
 
 ## Context and Problem Statement
 
-At dba0c140e844b7478088c715fa9a1bff025050b5, `Levels::of` reads its predecessor before
+At 5208e44c6352f98b6ab433ae1ebc409c46e430c8, `Levels::of` reads its predecessor before
 rotating the two cached rows. At column zero, the map comparison uses the preceding row
 but its cached level comes from two rows earlier. [Issue 278](https://github.com/martinfrancois/psecheck/issues/278)
 records the defect. A scanner-generated horizontal dark stripe reads 200 cd/m² instead of

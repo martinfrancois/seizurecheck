@@ -13,7 +13,7 @@ informed: [Future maintainers]
 The real-footage task launches a separate CLI analysis for each requested range. It selects all
 six rule sets. Their combined margins read from the start because WCAG luminance needs turning
 points of unlimited age. A late, short range therefore reads its prefix too. In revision
-9008963, `Part::pixels_to_analyse` returns no estimate for every range, so all ranges tie and
+08a6608, `Part::pixels_to_analyse` returns no estimate for every range, so all ranges tie and
 start in list order. [Issue 275](https://github.com/martinfrancois/psecheck/issues/275) tracks reducing iteration time.
 
 [ADR 0229](0229-the-real-footage-check-starts-the-longest-runs-first.md) orders known whole files
@@ -107,7 +107,7 @@ Estimate range cost from frame size times the difference between its requested e
 
 A disposable probe compared both ordering keys through the same `footage::side_by_side`
 implementation. Each run used the same release CLI built from
-`9008963ef36bf406cf6d2de3fa05b71798ac1097` and all six rule sets. The input was the
+`08a6608b02488b83f347f0af4d90b83e81b7452a` and all six rule sets. The input was the
 manifest-digest-checked `tears_of_steel_720p.mov`, with ranges 0..2, 2..4 and 6..8 seconds in
 that list order. Both policies used two jobs, two CLI threads per job and CPUs 20 through 23.
 Three pairs alternated original/prefix, prefix/original, original/prefix, without a warmup.

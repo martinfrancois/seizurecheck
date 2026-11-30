@@ -4,7 +4,7 @@
 conflicts without changing original expectations. It does not accept an unresolved interpretation
 merely because a test lists it. This page records the case decisions for the vendored Trace media
 at upstream commit `ef78542aad496827f25064f57aaf13d6a741ba75` and the recorded results on
-psecheck `60cfb366`. The source audit was made against `e81cd87852f6770064ed07aff471891492ae9729`;
+psecheck `bcf49975`. The source audit was made against `e81cd87852f6770064ed07aff471891492ae9729`;
 the vendor inputs, flash ledger and recorded Trace outcomes are unchanged between those revisions.
 The later timing audit in [ADR 0266](../adr/0266-resolve-six-trace-timing-disagreements-from-source-evidence.md)
 and the broadcast audit in [ADR 0287](../adr/0287-the-eight-broadcast-trace-videos-keep-their-measured-failures.md)

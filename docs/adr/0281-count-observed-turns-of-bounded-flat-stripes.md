@@ -10,7 +10,7 @@ informed: [Future maintainers]
 
 ## Context and Problem Statement
 
-At 7bc72c93 all four pattern rule sets pass a 1008 by 720 grating which oscillates
+At 217be525 all four pattern rule sets pass a 1008 by 720 grating which oscillates
 by half a pixel each way in four seconds. Its 120-pixel period and diagonal orientation
 leave few edges crossing sample positions in any given frame. Its peak mature
 six-pair changing area is 458,258 pixels. The limit is 518,400.
@@ -67,7 +67,7 @@ to 31 and NHK/JBA from 29 to 30.
 
 ### Confirmation
 
-On the 1120 by 720 stop drawing, the tile-only Changing spans at 7bc72c93 are frames
+On the 1120 by 720 stop drawing, the tile-only Changing spans at 217be525 are frames
 89–92, 95–96, 99 and 101–104, indexed from zero. A separate geometry calculation followed
 physical boundary indices through the sampled rows and columns. After native admission it
 counted 558,037 mature changing pixels on frame 64, including 397,781 outside the tile
