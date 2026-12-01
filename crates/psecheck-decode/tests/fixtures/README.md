@@ -71,7 +71,8 @@ The script is the record of how each file was made: it holds every FFmpeg comman
 fixed FFmpeg in a container, because the FFmpeg that psecheck links has no encoder, and a fixed
 GStreamer for `asfmux-packet-length-without-its-padding.asf` and
 `flvmux-metadata-with-a-string-longer-than-ffmpeg-reads.flv`, files of its ASF and FLV writers.
-The script names the image by its digest and the versions of the FFmpeg and GStreamer packages.
+The script names the image by its digest and the versions of the FFmpeg, GStreamer and libfaketime
+packages.
 It works in three steps:
 
 1. `examples/fixture_sources.rs` renders the picture sequence to raw files, one per pixel format
@@ -93,7 +94,9 @@ It works in three steps:
    its 3 frames. Its random file ID and its creation date are zeroed.
    `flvmux-metadata-with-a-string-longer-than-ffmpeg-reads.flv` is undamaged: GStreamer's
    `flvmux` pads its metadata with a string of 2,236 spaces, longer than FFmpeg's reader takes,
-   and states the size of the file. Its creation date is zeroed.
+   and states the size of the file. `flvmux` writes its creation date as text, which is one byte
+   shorter on days 1 to 9 of a month, so the script runs it with the clock set to 18 November
+   2026 through libfaketime, then zeroes the date.
    `damaged-flvmux-cut-at-a-frame-boundary.flv` is that file cut where the tag of the third frame
    starts. `written-without-an-index.nut` is undamaged and written with `-write_index 0`, which
    leaves it the same as a NUT file cut at a packet boundary, and it is refused.

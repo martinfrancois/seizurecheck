@@ -22,6 +22,7 @@ media="$fixtures/media"
 alpine_image="docker.io/library/alpine:3.24.4@sha256:f59abe656b692d901e184be3445e084786602108599d2a51d229c0f5a48c71bf"
 alpine_ffmpeg_version=8.1.3
 alpine_gstreamer_version=1.28.3
+alpine_libfaketime_version=0.9.14
 
 if [ "${1:-}" != "--inside" ]; then
   engine="${PSECHECK_CONTAINER_ENGINE:-}"
@@ -45,9 +46,10 @@ if [ "${1:-}" != "--inside" ]; then
     --volume "$sources:/sources:ro,z" \
     "$alpine_image" \
     sh -euc 'apk add --quiet --no-cache bash "ffmpeg~$1" "gstreamer~$2" "gstreamer-tools~$2" \
-      "gst-plugins-base~$2" "gst-plugins-good~$2" "gst-plugins-bad~$2" "gst-libav~$2" >&2
+      "gst-plugins-base~$2" "gst-plugins-good~$2" "gst-plugins-bad~$2" "gst-libav~$2" \
+      "libfaketime~$3" >&2
       exec bash /fixtures/generate.sh --inside' \
-    sh "$alpine_ffmpeg_version" "$alpine_gstreamer_version"
+    sh "$alpine_ffmpeg_version" "$alpine_gstreamer_version" "$alpine_libfaketime_version"
 fi
 
 # From here on the script runs inside the Alpine container.
@@ -562,16 +564,21 @@ flipped() {
 }
 
 # Prints the offset of every place where a file holds the given bytes, written as hexadecimal
-# pairs with spaces between them. Arguments: file, bytes.
+# pairs with spaces between them, and fails when there is none. Arguments: file, bytes. Assign
+# the output to a variable, so that the failure stops the script.
 offsets_of() {
-  od -An -tx1 -v "$1" | tr -s ' ' '\n' | grep -v '^$' | awk -v bytes="$2" '
+  od -An -tx1 -v "$1" | tr -s ' ' '\n' | grep -v '^$' | awk -v bytes="$2" -v file="$1" '
     { held[NR - 1] = $1 }
     END {
       count = split(bytes, wanted, " ")
       for (start = 0; start + count <= NR; start++) {
         found = 1
         for (i = 1; i <= count; i++) if (held[start + i - 1] != wanted[i]) found = 0
-        if (found) print start
+        if (found) { print start; any = 1 }
+      }
+      if (!any) {
+        print file " does not hold the bytes " bytes > "/dev/stderr"
+        exit 1
       }
     }'
 }
@@ -1081,12 +1088,14 @@ packets() {
 # A GIF's delay is the 16 bits after the flags of a graphic control extension, `21 f9 04`, and a
 # WebP's the 24 bits 12 bytes into the data of an `ANMF` chunk, after its 8 bytes of header.
 delay_ranges=()
-for control in $(offsets_of "$media/gif-delays-of-20-ms.gif" "21 f9 04"); do
+controls=$(offsets_of "$media/gif-delays-of-20-ms.gif" "21 f9 04")
+for control in $controls; do
   delay_ranges+=($((control + 4)) 2)
 done
 zeroed "$media/gif-delays-of-20-ms.gif" gif-delays-of-0-ms.gif "${delay_ranges[@]}"
 delay_ranges=()
-for frame in $(offsets_of "$media/webp-delays-of-20-ms.webp" "41 4e 4d 46"); do
+frames=$(offsets_of "$media/webp-delays-of-20-ms.webp" "41 4e 4d 46")
+for frame in $frames; do
   delay_ranges+=($((frame + 20)) 3)
 done
 zeroed "$media/webp-delays-of-20-ms.webp" webp-delays-of-0-ms.webp "${delay_ranges[@]}"
@@ -1767,7 +1776,8 @@ packet "$scratch/two-macroblocks.m2v" 1
 # for 100 ms. Why:
 # docs/adr/0227-a-gif-frame-without-a-graphic-control-extension-lasts-100-ms.md.
 RATE=2 encode "$scratch/gif-delays-of-500-ms.gif" pal8 16x8 3 -c:v gif -loop 0
-mapfile -t controls < <(offsets_of "$scratch/gif-delays-of-500-ms.gif" "21 f9 04")
+controls=$(offsets_of "$scratch/gif-delays-of-500-ms.gif" "21 f9 04")
+mapfile -t controls <<<"$controls"
 without "$scratch/gif-delays-of-500-ms.gif" "${controls[1]}" 8 \
   gif-without-a-graphic-control-extension-before-the-second-image.gif
 
@@ -2516,7 +2526,8 @@ gst-launch-1.0 -q filesrc location="$scratch/three-frames.yuv" blocksize="$frame
 properties=$(offsets_of "$scratch/asfmux.asf" "a1 dc ab 8c 47 a9 cf 11 8e e4 00 c0 0c 20 53 65")
 file_id=$(od -An -tx1 -v -j "$((properties + 24))" -N 16 "$scratch/asfmux.asf" | xargs)
 id_ranges=()
-for at in $(offsets_of "$scratch/asfmux.asf" "$file_id"); do
+file_ids=$(offsets_of "$scratch/asfmux.asf" "$file_id")
+for at in $file_ids; do
   id_ranges+=("$at" 16)
 done
 zeroed "$scratch/asfmux.asf" asfmux-packet-length-without-its-padding.asf \
@@ -2592,13 +2603,33 @@ ff -f lavfi -i color=black:size=64x32:rate=25 -f lavfi -i sine=sample_rate=8000 
 # size of the file. The cut copy ends where the tag of the third frame starts. The creation date
 # is zeroed so that the file is the same on every run. Why:
 # docs/adr/0234-a-complete-flv-file-whose-metadata-ffmpeg-cannot-read-gets-a-verdict.md.
-gst-launch-1.0 -q filesrc location="$scratch/three-frames.yuv" blocksize="$frame_bytes" \
+# flvmux writes the date as text whose length depends on the day of the month: "Tue Dec 1
+# 12:00:00 2026" has 23 bytes, and a day of two digits gives 24 and a file one byte longer. So
+# flvmux runs with the clock set to a fixed day of two digits, and the script checks the date.
+flvmux_date='Wed Nov 18 12:00:00 2026'
+FAKETIME='2026-11-18 12:00:00' FAKETIME_DONT_FAKE_MONOTONIC=1 \
+  LD_PRELOAD=/usr/lib/faketime/libfaketime.so.1 \
+  gst-launch-1.0 -q filesrc location="$scratch/three-frames.yuv" blocksize="$frame_bytes" \
   ! rawvideoparse width=64 height=32 format=i420 framerate=25/1 ! avenc_flv \
   ! flvmux ! filesink location="$scratch/flvmux.flv" >&2
-# The name creationdate, the type of a string and its length of 24 bytes.
-created=$(offsets_of "$scratch/flvmux.flv" "63 72 65 61 74 69 6f 6e 64 61 74 65 02 00 18")
+# The length of the name, 12 bytes, the name creationdate and the type of a string, then the
+# length of the string in 2 bytes.
+created=$(offsets_of "$scratch/flvmux.flv" "00 0c 63 72 65 61 74 69 6f 6e 64 61 74 65 02")
+if [ "$(wc -l <<<"$created")" != 1 ]; then
+  log "flvmux.flv holds more than one creation date"
+  exit 1
+fi
+read -r high low < <(od -An -tu1 -j"$((created + 15))" -N2 "$scratch/flvmux.flv")
+date_bytes=$((high * 256 + low))
+# The length is checked first: the comparison of the text alone would pass a length that takes
+# in the zero byte after the date, because the shell drops zero bytes.
+if [ "$date_bytes" != "${#flvmux_date}" ] ||
+  [ "$(bytes_of "$scratch/flvmux.flv" "$((created + 17))" "$date_bytes")" != "$flvmux_date" ]; then
+  log "flvmux.flv does not hold the creation date $flvmux_date"
+  exit 1
+fi
 zeroed "$scratch/flvmux.flv" flvmux-metadata-with-a-string-longer-than-ffmpeg-reads.flv \
-  "$((created + 15))" 24
+  "$((created + 17))" "$date_bytes"
 packet "$media/flvmux-metadata-with-a-string-longer-than-ffmpeg-reads.flv" 2
 truncated "$media/flvmux-metadata-with-a-string-longer-than-ffmpeg-reads.flv" "$offset" \
   damaged-flvmux-cut-at-a-frame-boundary.flv
