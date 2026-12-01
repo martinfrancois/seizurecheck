@@ -12,7 +12,9 @@ Narrowed by [ADR 0181](0181-sums-over-the-whole-frame-are-counted-on-the-bands-a
 the integral images of admission and of the area stage's windows are counted on the bands and
 carried down from band to band, so they no longer stay on one thread. Narrowed by
 [ADR 0182](0182-the-pattern-detectors-per-pixel-steps-run-on-the-bands.md): the pattern
-detector's per-pixel steps after its frame map run on the bands too.
+detector's per-pixel steps after its frame map run on the bands too. Narrowed by
+[ADR 0315](0315-the-reading-of-bounded-flat-stripes-runs-on-the-bands.md): the reading of bounded
+flat stripes runs on the bands too.
 
 ## Context and Problem Statement
 

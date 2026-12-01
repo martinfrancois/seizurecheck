@@ -1189,7 +1189,9 @@ frame map, time on screen, motion and area, as the median of 5 frames.
   they scale with the cores, because lines are independent. The time on screen, the counts of
   motion per pixel and the tile sums of the pattern area run on the bands too
   ([ADR 0182](../adr/0182-the-pattern-detectors-per-pixel-steps-run-on-the-bands.md)), and so do
-  the sums over each tile's neighbourhood, on bands of rows of tiles. The sums over the window,
+  the sums over each tile's neighbourhood, on bands of rows of tiles, and the reading of bounded
+  flat stripes, its columns in groups of 16 and its rows by band
+  ([ADR 0315](../adr/0315-the-reading-of-bounded-flat-stripes-runs-on-the-bands.md)). The sums over the window,
   the sign tests and the class of each tile, joining tiles into patterns and measuring each
   pattern run on the analysis thread alone.
 - Memory per detector, from the types of its fields: 24 bytes per pixel for the chains of the

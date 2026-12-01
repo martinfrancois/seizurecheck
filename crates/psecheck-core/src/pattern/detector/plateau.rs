@@ -4,8 +4,10 @@
 mod lattice;
 
 use super::super::scan::LEAST_PAIRS;
+use crate::bands::{BAND_ROWS, Bands};
 use crate::rule_set::CriticalDifference;
 use core::cmp::Ordering;
+use core::ops::Range;
 use lattice::{Fit, Pitch};
 
 #[derive(Debug)]
@@ -101,9 +103,23 @@ impl Run {
         }
     }
 
+    /// Whether the run turned at frame `from` or later.
+    fn turned_since(&self, from: u32) -> bool {
+        self.turn >= from
+    }
+
     fn moved(&self, index: usize) -> bool {
         self.incoming[index] || self.outgoing[index]
     }
+}
+
+/// A line of a plane: the pixel it starts at, the pixels between two of its samples, and its
+/// number of samples.
+#[derive(Clone, Copy)]
+struct Line {
+    base: usize,
+    stride: usize,
+    length: usize,
 }
 
 #[derive(Default)]
@@ -139,14 +155,12 @@ impl LineScan {
         self.edges.clear();
     }
 
-    fn read(
-        &mut self,
-        plane: &[u32],
-        base: usize,
-        stride: usize,
-        length: usize,
-        critical: CriticalDifference,
-    ) {
+    fn read(&mut self, plane: &[u32], line: Line, critical: CriticalDifference) {
+        let Line {
+            base,
+            stride,
+            length,
+        } = line;
         let mut last = plane[base];
         let mut levels = [last; 2];
         let mut first_rises = false;
@@ -189,6 +203,23 @@ impl LineScan {
             }
         }
     }
+
+    /// Reads `line` of `plane`, matches its runs with `previous`, the line's runs of the frame
+    /// before, and leaves the new runs in `previous`.
+    fn observe(
+        &mut self,
+        plane: &[u32],
+        line: Line,
+        critical: CriticalDifference,
+        previous: &mut Vec<Run>,
+        frame: u32,
+        from: u32,
+    ) {
+        self.read(plane, line, critical);
+        self.match_history(previous, frame, from);
+        core::mem::swap(previous, &mut self.runs);
+        self.runs.clear();
+    }
 }
 
 #[derive(Debug, Default)]
@@ -198,59 +229,131 @@ pub(super) struct PlateauMotion {
     pub(super) claim: Vec<u8>,
 }
 
-pub(in crate::pattern) const BOTH_AXES: u8 = 3;
+/// The bit of [`PlateauMotion::claim`] that a row sets.
+const ROW_AXIS: u8 = 1;
+/// The bit of [`PlateauMotion::claim`] that a column sets.
+const COLUMN_AXIS: u8 = 2;
+/// A pixel that both its row and its column claim.
+pub(in crate::pattern) const BOTH_AXES: u8 = ROW_AXIS | COLUMN_AXIS;
 
 impl PlateauMotion {
+    /// Reads every row and every column of `plane` on the threads of `bands`: the columns in
+    /// groups of [`BAND_ROWS`], then each band its rows, and each band writes the claims of its
+    /// own pixels. A line reads only its own samples and its own runs of the frame before, and a
+    /// claim is the union of a row's and a column's bit, so no claim depends on the number of
+    /// threads, see `docs/adr/0315-the-reading-of-bounded-flat-stripes-runs-on-the-bands.md`.
     pub(super) fn observe(
         &mut self,
         plane: &[u32],
-        width: usize,
         critical: CriticalDifference,
         frame: u32,
         from: u32,
+        bands: &Bands,
     ) {
+        let width = bands.width();
         let height = plane.len() / width;
-        self.claim.clear();
         self.claim.resize(plane.len(), 0);
-        let mut scan = LineScan::default();
-        for (axis, (lines, length, stride)) in [(height, width, 1), (width, height, width)]
-            .into_iter()
+        let [rows, columns] = &mut self.lines;
+        rows.resize_with(height, Vec::new);
+        columns.resize_with(width, Vec::new);
+        let groups = columns.chunks_mut(BAND_ROWS).enumerate().collect();
+        // The columns with a run that turned at `from` or later, the only ones that can claim.
+        let turned: Vec<usize> = bands
+            .run(groups, |(group, lines)| {
+                let mut scan = LineScan::default();
+                let mut turned = Vec::new();
+                for (column, previous) in (group * BAND_ROWS..).zip(lines) {
+                    let line = Line {
+                        base: column,
+                        stride: width,
+                        length: height,
+                    };
+                    scan.observe(plane, line, critical, previous, frame, from);
+                    if previous.iter().any(|run| run.turned_since(from)) {
+                        turned.push(column);
+                    }
+                }
+                turned
+            })
+            .concat();
+        let columns = &*columns;
+        let jobs = bands
+            .of_mut(&mut self.claim)
+            .zip(rows.chunks_mut(BAND_ROWS))
             .enumerate()
-        {
-            self.lines[axis].resize_with(lines, Vec::new);
-            for (line, previous) in self.lines[axis].iter_mut().enumerate() {
-                let base = if axis == 0 { line * width } else { line };
-                scan.read(plane, base, stride, length, critical);
-                scan.match_history(previous, frame, from);
-                claim_between_moved_edges(&mut self.claim, &scan.runs, base, stride, axis, from);
-                core::mem::swap(previous, &mut scan.runs);
-                scan.runs.clear();
+            .collect();
+        bands.run(jobs, |(band, (claim, lines))| {
+            let first_row = Bands::first_row(band);
+            claim.fill(0);
+            let mut scan = LineScan::default();
+            for ((row, previous), of_row) in (first_row..).zip(lines).zip(claim.chunks_mut(width)) {
+                let line = Line {
+                    base: row * width,
+                    stride: 1,
+                    length: width,
+                };
+                scan.observe(plane, line, critical, previous, frame, from);
+                claim_row(of_row, previous, from);
             }
+            for &column in &turned {
+                claim_column(claim, &columns[column], column, width, first_row, from);
+            }
+        });
+    }
+}
+
+/// The samples of a line between two neighbouring edges that both moved, in each run that turned
+/// at frame `from` or later, as ranges of samples cut to `within`. Only the edges near `within`
+/// are read, so a band reads few of a column's edges.
+fn moved_stretches(
+    runs: &[Run],
+    from: u32,
+    within: Range<usize>,
+) -> impl Iterator<Item = Range<usize>> + '_ {
+    runs.iter()
+        .filter(move |run| run.turned_since(from))
+        .flat_map(move |run| {
+            let positions = &run.positions;
+            // The last edge at or before the start of `within` begins the first stretch that
+            // can reach into it.
+            let first = positions
+                .partition_point(|&at| at as usize <= within.start)
+                .saturating_sub(1);
+            positions
+                .windows(2)
+                .enumerate()
+                .skip(first)
+                .take_while(move |(_, w)| (w[0] as usize) < within.end)
+                .filter(|&(j, _)| run.moved(j) && run.moved(j + 1))
+                .map(move |(_, w)| {
+                    (w[0] as usize).max(within.start)..(w[1] as usize).min(within.end)
+                })
+        })
+}
+
+/// Claims for the row the pixels of `of_row` that [`moved_stretches`] of its `runs` cover.
+fn claim_row(of_row: &mut [u8], runs: &[Run], from: u32) {
+    for stretch in moved_stretches(runs, from, 0..of_row.len()) {
+        for claim in &mut of_row[stretch] {
+            *claim |= ROW_AXIS;
         }
     }
 }
 
-/// Claims for `axis` the pixels of one line that lie between two neighbouring edges that both
-/// moved, in each run that turned at frame `from` or later. The line starts at pixel `base` of
-/// the plane and steps by `stride` pixels.
-fn claim_between_moved_edges(
+/// Claims for the column the pixels of `claim`, the band of rows from `first_row` of a frame
+/// `width` pixels wide, that [`moved_stretches`] of the column's `runs` cover.
+fn claim_column(
     claim: &mut [u8],
     runs: &[Run],
-    base: usize,
-    stride: usize,
-    axis: usize,
+    column: usize,
+    width: usize,
+    first_row: usize,
     from: u32,
 ) {
-    for run in runs {
-        if run.turn < from {
-            continue;
-        }
-        for (j, w) in run.positions.windows(2).enumerate() {
-            if run.moved(j) && run.moved(j + 1) {
-                for at in w[0]..w[1] {
-                    claim[base + at as usize * stride] |= 1 << axis;
-                }
-            }
+    let rows = first_row..first_row + claim.len() / width;
+    for stretch in moved_stretches(runs, from, rows) {
+        for row in stretch {
+            claim[(row - first_row) * width + column] |= COLUMN_AXIS;
         }
     }
 }
@@ -262,6 +365,7 @@ mod held_stripes;
 #[cfg(test)]
 mod tests {
     use super::{BOTH_AXES, PlateauMotion};
+    use crate::bands::Bands;
     use crate::rule_set::CriticalDifference;
 
     const CRITICAL: CriticalDifference = CriticalDifference {
@@ -317,10 +421,10 @@ mod tests {
                     .collect();
                 motion.observe(
                     &plane,
-                    1010,
                     CRITICAL,
                     f + 1,
                     (f + 1).saturating_sub(29).max(1),
+                    &Bands::new(1010),
                 );
                 for ((x, y), &mask) in coords.clone().zip(&motion.claim) {
                     if mask == BOTH_AXES {
@@ -352,10 +456,10 @@ mod tests {
                 let frame = timeline.frames();
                 motion.observe(
                     &picture(shift),
-                    96,
                     CRITICAL,
                     frame,
                     timeline.oldest_within(frame, TURN_MEMORY),
+                    &Bands::new(96),
                 );
                 assert_eq!(motion.claim.contains(&BOTH_AXES), pts == 1300);
             }
@@ -394,7 +498,7 @@ mod tests {
                             timeline.push(t);
                             let frame = timeline.frames();
                             let from = timeline.oldest_within(frame, TURN_MEMORY);
-                            motion.observe(&picture(shift), 96, CRITICAL, frame, from);
+                            motion.observe(&picture(shift), CRITICAL, frame, from, &Bands::new(96));
                             assert_eq!(
                                 motion.claim.contains(&BOTH_AXES),
                                 start == 0 && (300..1300).contains(&t),
@@ -411,7 +515,7 @@ mod tests {
     fn only_moving_bounded_stripes_own_the_turn_until_its_observation_expires() {
         let mut motion = PlateauMotion::default();
         for (frame, shift, from) in [(1, 0, 1), (2, 1, 1), (3, 0, 1), (4, 0, 3), (5, 0, 4)] {
-            motion.observe(&picture(shift), 96, CRITICAL, frame, from);
+            motion.observe(&picture(shift), CRITICAL, frame, from, &Bands::new(96));
             let mut owns = false;
             for (i, sample) in motion.claim.iter().enumerate() {
                 if *sample == BOTH_AXES {
@@ -420,6 +524,78 @@ mod tests {
                 }
             }
             assert_eq!(owns, frame == 3 || frame == 4);
+        }
+    }
+
+    /// Stripes 5 samples apart between samples 8 and 86 of each line along them, on a surround
+    /// of a third level, moved `shift` samples, in a plane 88 samples along the stripes' axis and
+    /// `across` samples across it. With `columns` the stripes lie across the columns, so each
+    /// column reads them. Line 17 across, in the second band or group, holds still.
+    fn stripes(shift: usize, columns: bool, across: usize) -> (Vec<u32>, usize) {
+        let (width, height) = if columns { (across, 88) } else { (88, across) };
+        let mut plane = Vec::with_capacity(width * height);
+        for y in 0..height {
+            for x in 0..width {
+                let (at, line) = if columns { (y, x) } else { (x, y) };
+                let shift = if line == 17 { 0 } else { shift };
+                plane.push(if !(8..86).contains(&at) {
+                    100 << 16
+                } else if ((at + shift) / 5) % 2 == 1 {
+                    200 << 16
+                } else {
+                    0
+                });
+            }
+        }
+        (plane, width)
+    }
+
+    #[test]
+    fn every_number_of_threads_claims_the_pixels_between_the_edges_that_turned() {
+        use core::num::NonZeroUsize;
+
+        // The edges at samples 10, 15 up to 85 move one sample back and return, so the turn at
+        // frame 3 claims samples 10 to 84 of every moving line until the observation expires at
+        // frame 5. A row claims with bit 1 and a column with bit 2. Along the columns the claims
+        // reach into all six bands of the 88 rows, the last of which holds 8 rows, and 20
+        // columns are two groups of columns. Line 17 never moves and claims nothing.
+        for (columns, bit) in [(true, 2), (false, 1)] {
+            for across in [1, 20] {
+                for threads in [1, 2, 3, 16] {
+                    let threads = NonZeroUsize::new(threads).expect("threads");
+                    let width = stripes(0, columns, across).1;
+                    let bands = Bands::with_threads(width, threads).expect("threads");
+                    let mut motion = PlateauMotion::default();
+                    for (frame, shift, from) in
+                        [(1, 0, 1), (2, 1, 1), (3, 0, 1), (4, 0, 3), (5, 0, 4)]
+                    {
+                        let plane = stripes(shift, columns, across).0;
+                        motion.observe(&plane, CRITICAL, frame, from, &bands);
+                        assert_eq!(motion.claim.len(), 88 * across);
+                        let turned = frame == 3 || frame == 4;
+                        for (row, claims) in motion.claim.chunks(width).enumerate() {
+                            for (column, &claim) in claims.iter().enumerate() {
+                                let (along, line) = if columns {
+                                    (row, column)
+                                } else {
+                                    (column, row)
+                                };
+                                let expected = if turned && (10..85).contains(&along) && line != 17
+                                {
+                                    bit
+                                } else {
+                                    0
+                                };
+                                assert_eq!(
+                                    claim, expected,
+                                    "{threads} threads, frame {frame}, row {row}, column \
+                                     {column}, columns {columns}, {across} across"
+                                );
+                            }
+                        }
+                    }
+                }
+            }
         }
     }
 }

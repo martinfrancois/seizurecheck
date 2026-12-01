@@ -160,11 +160,12 @@ How flashes are measured, summed up in the [analysis model](architecture/analysi
 - [ADR 0123](adr/0123-rule-sets-share-a-counting-stage-while-their-runs-are-the-same.md): rule sets share a counting stage while their runs are the same
 - [ADR 0153](adr/0153-a-time-range-is-analysed-with-margins-the-rule-sets-set.md): what a time range's result means, and the margins the rule sets set around it, superseded by ADR 0157
 - [ADR 0173](adr/0173-a-scene-change-failure-in-a-time-range-takes-its-area-from-its-frames-before-the-range-too.md): a scene-change failure in a time range takes its area from its frames before the range too
-- [ADR 0124](adr/0124-work-on-a-frame-runs-in-bands-of-16-rows.md): work on a frame runs in bands of 16 rows, the same on any number of threads, narrowed by ADR 0181 and ADR 0182
+- [ADR 0124](adr/0124-work-on-a-frame-runs-in-bands-of-16-rows.md): work on a frame runs in bands of 16 rows, the same on any number of threads, narrowed by ADR 0181, ADR 0182 and ADR 0315
 - [ADR 0181](adr/0181-sums-over-the-whole-frame-are-counted-on-the-bands-and-carried-down.md): sums over the whole frame are counted on the bands and carried down from band to band
 - [ADR 0276](adr/0276-record-relaxed-tier-strength-on-row-bands.md): relaxed-tier strength records independent row bands after counting finishes
 - [ADR 0277](adr/0277-reuse-completed-stripe-endpoint-marks-within-each-row.md): completed endpoint marks are reused within each row
 - [ADR 0182](adr/0182-the-pattern-detectors-per-pixel-steps-run-on-the-bands.md): the pattern detector's per-pixel steps run on the bands
+- [ADR 0315](adr/0315-the-reading-of-bounded-flat-stripes-runs-on-the-bands.md): the reading of bounded flat stripes runs on the bands
 
 How regular patterns are measured, summed up in the [pattern model](architecture/pattern-model.md):
 
@@ -226,7 +227,7 @@ How regular patterns are measured, summed up in the [pattern model](architecture
 - [ADR 0244](adr/0244-count-single-sample-pulses.md): count single-sample pulses with agreeing neighbours
 - [ADR 0273](adr/0273-scan-retained-pattern-support-on-bands.md): scan retained pattern support on independent bands
 - [ADR 0274](adr/0274-read-motion-evidence-in-its-observation-frame.md): read completed motion evidence in its observation frame and date expiry from that observation
-- [ADR 0281](adr/0281-count-observed-turns-of-bounded-flat-stripes.md) counts observed turns of bounded flat stripes on both axes
+- [ADR 0281](adr/0281-count-observed-turns-of-bounded-flat-stripes.md) counts observed turns of bounded flat stripes on both axes, read on the bands since ADR 0315
 - [ADR 0283](adr/0283-measure-full-frame-textured-stripes-in-held-pictures.md) measures full-frame textured stripes in held pictures
 - [ADR 0285](adr/0285-measure-rows-inside-a-held-dot-rectangle.md) measures connected rows inside a held dot rectangle
 - [ADR 0292](adr/0292-turns-and-returns-do-not-count-where-the-stripes-are-shown-unchanged.md): turns and returned pixels do not count where the sums of grey code values show the stripes unchanged, which passes stationary stripes in MPEG-2 encodes

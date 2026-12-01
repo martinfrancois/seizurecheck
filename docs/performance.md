@@ -850,6 +850,107 @@ all pixels of one stripe on one scan line read the same four, and the work per t
 thread.
 [Issue 164](https://github.com/martinfrancois/psecheck/issues/164) has both.
 
+### The reading of bounded flat stripes on bands
+
+[ADR 0315](adr/0315-the-reading-of-bounded-flat-stripes-runs-on-the-bands.md) moves the reading of
+bounded flat stripes of
+[ADR 0281](adr/0281-count-observed-turns-of-bounded-flat-stripes.md) from the analysis thread onto
+the bands. All runs are of builds in the CI image from `main` at a9614129 and from this change, in
+the `psecheck-perf-profile` container, on 4 processors of the machine that no other work used.
+Other work ran on the other 20, at loads of 13 to 30. Figures of 2026-12-01.
+
+Where the cycles went: the cycles in user mode of `psecheck --threads 4 --json r.json
+big-buck-bunny-fast-cuts-1080p30.mp4`, all six rule sets, 242 frames of 1920 by 1080, sampled
+with `taskset -c 8-11 perf record -e cpu_atom/cycles/u -c 1000003` and split with
+`perf report --sort pid`. The shares are of all cycles of the process. The same command with
+`--threads 24`, still on the 4 processors, gives the analysis thread 11.8% on `main` and 3.4%
+with the change, and took 75.2 s and 62.0 s from the first sample to the last, one run each. The
+clips are those of the pinned media manifest: their SHA3-256 digests match it.
+
+| Thread | `main` | This change |
+| --- | --- | --- |
+| The analysis thread | 12.2% | 3.2% |
+| Each of the four threads of the bands | 21.2% to 22.2% | 23.8% to 24.3% |
+
+The same two profiles by stage: each symbol counts for the module of the code it runs, and a step
+that runs on the bands counts for the module that hands it out. `pattern::detector` holds the
+reading of bounded flat stripes and the per-pixel steps of
+[ADR 0182](adr/0182-the-pattern-detectors-per-pixel-steps-run-on-the-bands.md); `analysis` the
+detection of transitions.
+
+| Module | `main` | This change |
+| --- | --- | --- |
+| `pattern::scan` | 24.9% | 25.1% |
+| `pattern::detector` | 10.2% | 11.4% |
+| `pattern::still` | 10.3% | 10.8% |
+| `flash::counting` | 10.7% | 10.2% |
+| `pattern::frame_map` | 8.4% | 8.1% |
+| `analysis` | 7.2% | 6.8% |
+| `pattern::motion` | 7.9% | 6.7% |
+| `flash::admission` | 5.5% | 5.9% |
+| the C library | 3.3% | 2.9% |
+| `analysis::stages` | 2.8% | 2.9% |
+| `conversion` | 1.6% | 1.9% |
+| `analysis::counting` | 1.4% | 1.6% |
+| `pattern::area` | 1.4% | 1.3% |
+| `flash::window` | 0.9% | 0.9% |
+| `flash::balance` | 0.6% | 0.7% |
+
+On `main`, 8.1% of all cycles were in the pattern detector's scan on the analysis thread.
+`perf report --sort symoff` and `addr2line` on a build with line tables put nearly all of them in
+the reading of the lines of this stage. With the change, what is
+left on the analysis thread is led by clearing memory in the C library (1.9%), the densest window
+of the flash count (0.7%) and the motion window's tracks (0.5%).
+
+Two rounds, each build in turn. The instructions are those in user mode, the fewer of the two
+rounds, and they spread by less than 0.01% between rounds. The processor time is the task clock of
+all threads.
+
+| Run | Instructions, `main` | This change | Processor time, `main` | This change | Wall time, `main` | This change |
+| --- | --- | --- | --- | --- | --- | --- |
+| fast cuts, 4 threads | 1,875.6 billion | 1,887.4 billion (+0.63%) | 175.8 and 166.9 s | 186.5 and 159.0 s | 64.5 and 61.2 s | 56.1 and 47.1 s |
+| forest at 3840 by 2160, first 2 s, 4 threads | 4,019.5 billion | 4,044.9 billion (+0.63%) | 404.6 and 408.8 s | 377.9 and 381.6 s | 137.6 and 139.0 s | 106.7 and 107.1 s |
+| `analysis_speed` all six, sRGB flashing, 60 frames, 1 thread | 424.73 billion | 424.76 billion (+0.008%) | 22.4 and 22.8 s | 17.7 and 19.9 s | | |
+| `analysis_speed` all six, PQ flashing red, 1 thread | 665.23 billion | 665.26 billion (+0.005%) | 34.3 and 32.5 s | 26.6 and 31.2 s | | |
+| `analysis_speed` all six, SDR video pan, 1 thread | 642.62 billion | 642.80 billion (+0.029%) | 49.8 and 44.1 s | 40.4 and 43.6 s | | |
+| `analysis_speed` all six, sRGB noise, 1 thread | 821.20 billion | 823.86 billion (+0.33%) | 92.8 and 84.2 s | 78.5 and 80.7 s | | |
+| `pattern_speed` stripes, period 20 pixels, 30 frames, 1 thread | 104.04 billion | 104.05 billion (+0.010%) | 6.9 and 5.9 s | 5.9 and 5.9 s | | |
+| `pattern_speed` binary noise per pixel, 30 frames, 1 thread | 109.47 billion | 109.69 billion (+0.20%) | 12.2 and 9.8 s | 10.7 and 10.3 s | | |
+
+In each round the wall time is 13% and 23% shorter on the fast cuts and 22% and 23% shorter on
+the forest clip. The processor time of the forest clip is lower in both rounds; that of the fast
+cuts is higher in the first round and lower in the second. The change adds two hand-outs per
+detector and frame and a look-up of the columns that turned; the instruction counts do not
+separate the two. On one thread the processor times in the table differ by up to 22% between the
+builds although the instructions differ by 0.33% or less, and by up to 24% between the two rounds
+of one build. The benchmark below, the fastest of 3 rounds of each build, puts the two within 2.5%
+of each other on one thread. The peak memory is 1,259 to 1,261 MiB on the fast cuts and 5,016 to 5,019 MiB on the
+forest clip for both builds. The JSON reports of these runs are the same bytes on both builds.
+
+The builds were `ci/run cargo build --locked --release -p psecheck-cli -p psecheck-core --example
+analysis_speed --example pattern_speed --bins` on each commit, each run behind `taskset -c 8-11`.
+A first version had each band walk the runs of every column: 1.18% more instructions than `main`
+on the fast cuts and 2.06% more on the noise frame of `pattern_speed`, against 0.63% and 0.20% for
+this one.
+
+`cargo xtask benchmark` of the same two builds, on the same 4 processors:
+
+| Example | Arguments | Threads | `main`, ms per frame | This change, ms per frame | Change / `main` |
+| --- | --- | --- | --- | --- | --- |
+| analysis_speed | all six --content sRGB --picture still | 1 | 133.2 | 134.2 | 101% |
+| analysis_speed | all six --content sRGB --picture flashing | 1 | 397.5 | 394.8 | 99% |
+| analysis_speed | all six --content SDR video --picture pan | 1 | 673.8 | 674.9 | 100% |
+| analysis_speed | all six --content PQ 10 bit --picture flashing red | 1 | 591.0 | 591.3 | 100% |
+| analysis_speed | all six --content sRGB --picture still | 4 | 62.3 | 59.8 | 96% |
+| analysis_speed | all six --content SDR video --picture pan | 4 | 255.5 | 249.9 | 98% |
+| pattern_speed | --picture uniform grey | 1 | 53.5 | 52.2 | 98% |
+| pattern_speed | --picture stripes, period 20 pixels | 1 | 167.7 | 168.0 | 100% |
+| pattern_speed | --picture binary noise per pixel | 1 | 294.6 | 298.9 | 101% |
+| pattern_speed | --picture binary noise per pixel | 4 | 165.2 | 103.6 | 63% |
+
+The pattern check of the noise frame on 4 threads takes 37% less time. The reading itself still
+takes 9.4% of all cycles on the fast cuts, now spread over the threads.
+
 ### Memory per pixel
 
 [Issue 54](https://github.com/martinfrancois/psecheck/issues/54) measured up to 2.5 GB for an

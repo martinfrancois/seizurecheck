@@ -259,10 +259,10 @@ impl PatternDetector {
             .classes(self.stillness.still(), &mut self.classes);
         self.plateau.observe(
             luminance,
-            self.width,
             self.key.critical_difference,
             number,
             turn_from,
+            bands,
         );
         self.pending = Some(Pending { number, dropped });
     }
