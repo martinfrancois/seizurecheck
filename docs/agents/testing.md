@@ -222,8 +222,32 @@ stay out of reach:
   the build and not FFmpeg's C code, so it reaches new code in a demuxer or a decoder only by
   chance and through the seeds. That needs the second FFmpeg build with `-fsanitize-coverage`.
 
-[Issue 226](https://github.com/martinfrancois/psecheck/issues/226) is about closing these gaps.
-ADR 0225 has the result of each run.
+[ADR 0322](../adr/0322-the-decoder-is-fuzzed-with-addresssanitizer-in-rust-and-in-ffmpeg-by-hand.md)
+adds two sanitizer modes for these gaps. The ordinary check builds the stable target and a Rust ASan target. A timed
+search remains separate from CI.
+
+`ci/fuzz-build-ffmpeg.sh HELPER_CHECKOUT SOURCE_ARCHIVES NEW_OUTPUT` builds an instrumented
+native prefix. Use the exact helper revision in `ci/fuzz-native.env` and archives verified by
+that helper. The container provides the dated nightly, Clang runtime, Meson and Ninja. Paths
+must be accessible inside the container; a standalone helper clone avoids an inaccessible
+worktree Git directory. The output prefix is `NEW_OUTPUT/prefix`.
+
+`ci/fuzz-run.sh rust PREFIX NEW_RUN_DIRECTORY` instruments Rust and links the released prefix.
+`ci/fuzz-run.sh native PREFIX NEW_RUN_DIRECTORY` also requires native instrumentation, verified
+with `ci/fuzz-check-instrumentation.sh`. Both default to 7,200 seconds. A fourth argument sets
+the duration for a smoke run. Each directory holds build identities, source digests, the corpus,
+artifacts, logs and exit status. Preserve every artifact and investigate it; an ignored libFuzzer
+crash still makes the wrapper fail.
+
+Where cgroup limits are unavailable, run the command under
+`ci/fuzz-monitor.py --log NEW_LOG -- COMMAND ...`. Its default aggregate RSS threshold and
+available-memory reserve are each 4,096 MiB. It samples every 250 ms and reports a resource stop
+with exit 75. This is a sampled stop mechanism, not a hard cap. Do not use a small virtual-memory
+limit with ASan. A stopped or shortened run does not establish a completed two-hour search.
+
+ADR 0225 has the earlier run results. Record new results with the mode, exact source and native
+identities, duration, resource limits, corpus size and artifact disposition. Instrumented C does
+not imply that assembly routines are instrumented.
 
 A finding in psecheck's own code gets a fix, a fixture made by `generate.sh` that triggers it,
 and a test, as any other decoder behaviour does. A finding whose fix needs a decision, such as a

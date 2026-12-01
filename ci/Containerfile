@@ -102,5 +102,18 @@ ENV CARGO_HOME=/var/cache/psecheck/cargo \
     CARGO_TARGET_DIR=/var/cache/psecheck/target \
     FFMPEG_DIR=/var/cache/psecheck/target/ffmpeg
 
+# Fuzz-only toolchain. The dated official manifest predates adoption by 17 days.
+# Keep stable as the default; ADR 0322 describes the separate native build.
+ARG FUZZ_NIGHTLY=nightly-2026-11-01
+RUN CARGO_HOME=/usr/local/cargo rustup toolchain install "$FUZZ_NIGHTLY" --profile minimal \
+ && printf '%s\n' "$FUZZ_NIGHTLY" > /opt/psecheck/fuzz-nightly
+RUN apt-get update \
+ && apt-get install --yes --no-install-recommends make nasm patch binutils python3-venv util-linux libclang-rt-dev \
+ && rm -rf /var/lib/apt/lists/*
+COPY ci/fuzz-requirements.txt /opt/psecheck/fuzz-requirements.txt
+RUN python3 -m venv /opt/psecheck/fuzz-tools \
+ && /opt/psecheck/fuzz-tools/bin/pip install --disable-pip-version-check \
+      --requirement /opt/psecheck/fuzz-requirements.txt
+
 WORKDIR /work
 CMD ["ci/check.sh"]

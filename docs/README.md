@@ -458,7 +458,11 @@ Platform, language and decoding:
   narrowed by ADR 0227
 - [ADR 0225](adr/0225-the-decoder-is-fuzzed-on-stable-without-a-sanitizer-and-run-by-hand.md):
   the decoder is fuzzed with cargo-fuzz on the stable toolchain without a sanitizer; every check
-  builds the target, a run is started by hand, and the ADR records each run's result
+  builds the target, a run is started by hand, and the ADR records each run's result;
+  narrowed by ADR 0322
+- [ADR 0322](adr/0322-the-decoder-is-fuzzed-with-addresssanitizer-in-rust-and-in-ffmpeg-by-hand.md):
+  every check also builds the fuzz target with AddressSanitizer on a pinned nightly; a run by hand
+  can link a second FFmpeg build with AddressSanitizer and coverage
 - [ADR 0227](adr/0227-a-gif-frame-without-a-graphic-control-extension-lasts-100-ms.md): a GIF
   image without a graphic control extension lasts 100 ms, as browsers show it, where FFmpeg gives
   it the delay of the image before

@@ -8,6 +8,9 @@ informed: [martinfrancois, Future maintainers and coding agents working on this 
 
 # The decoder is fuzzed on stable without a sanitizer and run by hand
 
+Narrowed by [ADR 0322](0322-the-decoder-is-fuzzed-with-addresssanitizer-in-rust-and-in-ffmpeg-by-hand.md), which adds separate
+Rust and native sanitizer builds while retaining the stable build check and manual searches.
+
 ## Context and Problem Statement
 
 psecheck opens any file a user gives it, through FFmpeg's demuxers and decoders and through its

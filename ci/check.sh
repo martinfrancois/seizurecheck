@@ -63,8 +63,10 @@ portable_checks() {
   step third_party_is_current
   step actionlint
   step shellcheck ci/check.sh ci/run ci/in-container.sh ci/issue.sh \
+    ci/fuzz-run.sh ci/fuzz-build-ffmpeg.sh ci/fuzz-check-instrumentation.sh \
     crates/psecheck-decode/tests/fixtures/generate.sh \
     crates/psecheck-testgen/vendor/update-pse-test-media.sh
+  step python3 ci/test-fuzz-monitor.py
 }
 
 platform_checks() {
@@ -92,6 +94,10 @@ fuzz_target_checks() {
   # cargo-fuzz has no --locked and writes the lockfile again, so this checks it first.
   step cargo fetch --locked --manifest-path crates/psecheck-decode/fuzz/Cargo.toml
   step cargo fuzz build -s none --fuzz-dir crates/psecheck-decode/fuzz decode
+  # Rust ASan builds separately; native instrumentation is the manual fuzz build.
+  step cargo +"$(sed -n 's/^ARG FUZZ_NIGHTLY=//p' ci/Containerfile)" fuzz build -s address \
+    --target "$(rustc -vV | sed -n 's/^host: //p')" \
+    --fuzz-dir crates/psecheck-decode/fuzz decode
 }
 
 case "${1:-all}" in

@@ -1,0 +1,3 @@
+# Match the native helper build tools. Fuzzing does not change release builds.
+meson==1.12.1
+ninja==1.13.2
