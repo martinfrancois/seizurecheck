@@ -41,7 +41,8 @@ Before any task, read [Default workflow](docs/agents/default-workflow.md) and fo
 - [Performance](docs/performance.md): read before a change meant to make psecheck faster, and
   before measuring one with `cargo xtask benchmark`.
 - [Dependencies](docs/agents/dependencies.md): read before adding or updating a crate, a tool, a
-  GitHub action or the container image.
+  GitHub action or the container image, and before writing a tool, a script or a workflow step of
+  your own.
 - [Documentation and writing](docs/agents/documentation-and-writing.md): read before writing
   prose, including comments, commit messages and pull request text.
 - [Local CI and platforms](docs/agents/local-ci.md): read when a check fails, when you change

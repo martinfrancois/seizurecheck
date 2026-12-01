@@ -21,10 +21,29 @@ actions, and the container image. The reasons are in
 neither file's versions are repeated anywhere. Keep it that way: a version that appears twice
 will drift.
 
+## Established solutions before own ones
+
+Before you write a library, a tool, a script or a workflow step of your own, search for an
+established one that does the job and try it where it could fit. Established means actively
+maintained, 100 or more GitHub stars, and a release in the last 12 months. The rule covers the
+crates the program uses and the tools around it. Test runners, mutation testing, choosing tests by
+what changed, limits on load and memory, and merge queues are all tools of this kind.
+
+Write or keep your own only where it is a real improvement over the established ones, or overcomes
+a limitation of theirs that nothing else overcomes. In the pull request, name the ones you looked
+at and the limitation that rules each one out, and write a decision record where
+[Specification and decision records](specification-and-decision-records.md#when-a-record-is-required)
+asks for one. "Ours already works" is not such a limitation. When the search finds no established
+one, write your own and say in the pull request what you searched.
+
+The owner, on 1 December 2026 (copyedited): "I don't want you to handle things or solutions for
+them that already exist established, unless there's a genuine improvement or limitation of an
+existing solution that we can only overcome this way."
+
 ## Adding a crate
 
-1. Prefer an established library over hand-written parsing, hashing or encoding. Established means
-   actively maintained, 100 or more GitHub stars, and a release in the last 12 months. Where a
+1. Prefer an established library over hand-written parsing, hashing or encoding, as
+   [Established solutions before own ones](#established-solutions-before-own-ones) says. Where a
    hash function is ours to choose, use SHA3-256.
 2. Check that the version, and every new entry it adds to `Cargo.lock`, was published at least
    seven days ago. `https://crates.io/crates/<name>/versions` shows the dates.
