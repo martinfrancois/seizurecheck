@@ -52,8 +52,13 @@ const MANIFEST_FILE: &str = "manifest.json";
 const PARTIAL_SUFFIX: &str = ".partial";
 
 /// The most files a run checks side by side unless told otherwise. An analysis of 1080p frames
-/// holds about 1 GB, so four stay under about 6 GB with the decoders' memory.
+/// holds about 1 GB, so four stay under about [`MOST_MEGABYTES`] with the decoders' memory.
 const MOST_JOBS: NonZeroUsize = NonZeroUsize::new(4).expect("4 is not 0");
+
+/// The most a run of the harmless clips holds at once, in megabytes: [`MOST_JOBS`] files of
+/// 1080p side by side, or one larger file alone at about 4 GB. The complete check runs the clips
+/// beside the tests only where this fits next to them.
+pub const MOST_MEGABYTES: u64 = 6_000;
 
 /// How many files a run checks side by side on `processors` unless told otherwise: four, or one
 /// per processor when there are fewer, since each command needs a thread of its own.

@@ -28,15 +28,19 @@ fn parse(value: Result<String, VarError>) -> u64 {
             let value = value.to_string_lossy();
             panic!("{VARIABLE} is {value:?}, not a whole number of megabytes")
         }
-        Ok(value) => value
-            .parse::<u64>()
-            .ok()
-            .filter(|&megabytes| megabytes > 0)
-            .and_then(|megabytes| megabytes.checked_mul(1_000_000))
-            .unwrap_or_else(|| {
-                panic!("{VARIABLE} is {value:?}, not a whole number of megabytes above zero")
-            }),
+        Ok(value) => bytes_of(&value).unwrap_or_else(|| {
+            panic!("{VARIABLE} is {value:?}, not a whole number of megabytes above zero")
+        }),
     }
+}
+
+/// The limit in bytes that a value of [`VARIABLE`] sets, or `None` for a value the tests refuse.
+pub fn bytes_of(value: &str) -> Option<u64> {
+    value
+        .parse::<u64>()
+        .ok()
+        .filter(|&megabytes| megabytes > 0)
+        .and_then(|megabytes| megabytes.checked_mul(1_000_000))
 }
 
 #[cfg(test)]

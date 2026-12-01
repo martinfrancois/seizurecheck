@@ -10,6 +10,8 @@ informed: [martinfrancois, Future maintainers and coding agents working on this 
 
 Narrowed by [ADR 0271](0271-order-footage-ranges-by-estimated-prefix-work.md), which orders ranges with usable prefix estimates separately from unknown work.
 
+Narrowed by [ADR 0316](0316-the-real-footage-runs-beside-the-tests-of-the-complete-check.md), which runs the step, in the same start order, beside the tests of the complete check where the memory holds both.
+
 ## Context and Problem Statement
 
 The full check runs `cargo xtask real-footage --offline harmless` whenever `PSECHECK_FOOTAGE` names

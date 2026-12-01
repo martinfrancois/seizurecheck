@@ -2,6 +2,7 @@
 //! from the processors and the free memory of the machine. See
 //! `docs/adr/0305-the-complete-check-takes-the-test-memory-limit-from-the-machine.md`.
 
+use std::env::VarError;
 use std::fs;
 use std::num::NonZeroUsize;
 use std::path::{Path, PathBuf};
@@ -67,6 +68,63 @@ pub fn megabytes(machine: Option<Machine>) -> u64 {
         .min(share_by_processors)
         .min(MOST_MEGABYTES)
         .max(default)
+}
+
+/// The least the tests are counted with beside other work: under a limit of 1.8 GB the pattern
+/// program held 2,803 MB at its peak, because an analysis larger than the limit runs alone. See
+/// `docs/adr/0305-the-complete-check-takes-the-test-memory-limit-from-the-machine.md`.
+const LEAST_PEAK_OF_THE_TESTS: u64 = 3_000;
+
+/// Whether work that holds up to `beside` megabytes fits next to the tests under `tests`, the
+/// value of [`VARIABLE`] as `env::var` reads it: the memory the process can still get holds
+/// both. The tests count with their limit, or with [`LEAST_PEAK_OF_THE_TESTS`] under a smaller
+/// one; an unset limit is the tests' own. Unknown memory and a value the tests refuse leave no
+/// room. Unlike [`megabytes`], this plans with all that is free, not half: a check that starts
+/// at the same moment may find the same memory free. See
+/// `docs/adr/0316-the-real-footage-runs-beside-the-tests-of-the-complete-check.md`.
+#[must_use]
+pub fn room_beside(
+    machine: Option<Machine>,
+    tests: &Result<String, VarError>,
+    beside: u64,
+) -> bool {
+    match (machine, counted_for_the_tests(tests)) {
+        (Some(machine), Some(tests)) => machine.free >= tests.saturating_add(beside),
+        _ => false,
+    }
+}
+
+/// The megabytes [`room_beside`] counts for the tests under `tests`, or `None` for a value the
+/// tests refuse.
+fn counted_for_the_tests(tests: &Result<String, VarError>) -> Option<u64> {
+    let bytes = match tests {
+        Err(VarError::NotPresent) => Some(memory_limit::DEFAULT_BYTES),
+        Err(VarError::NotUnicode(_)) => None,
+        Ok(value) => memory_limit::bytes_of(value),
+    }?;
+    Some((bytes / MEGABYTE).max(LEAST_PEAK_OF_THE_TESTS))
+}
+
+/// [`room_beside`] on this machine, and the sentence that says what it compared.
+pub fn room_on_this_machine(tests: &Result<String, VarError>, beside: u64) -> (bool, String) {
+    let machine = this_machine();
+    let free = machine.map_or_else(
+        || "the memory of this machine is not known".to_owned(),
+        |machine| format!("{} MB free", machine.free),
+    );
+    let value = match tests {
+        Ok(value) => format!("{value:?}"),
+        Err(VarError::NotPresent) => "unset".to_owned(),
+        Err(VarError::NotUnicode(_)) => "not text".to_owned(),
+    };
+    let counted = counted_for_the_tests(tests).map_or_else(
+        || "a limit the tests refuse".to_owned(),
+        |megabytes| format!("{megabytes} MB for the tests"),
+    );
+    (
+        room_beside(machine, tests, beside),
+        format!("{free}, {VARIABLE} {value}: {counted} and {beside} MB beside"),
+    )
 }
 
 /// The megabytes `/proc/meminfo` states as `MemAvailable`, in units of 1,024 bytes.
@@ -326,6 +384,61 @@ mod tests {
     #[test]
     fn without_known_memory_the_tests_keep_their_own_limit() {
         assert_eq!(megabytes(None), 1_800);
+    }
+
+    #[test]
+    fn work_runs_beside_the_tests_only_where_the_free_memory_holds_both() {
+        let tests = Ok("7200".to_owned());
+        assert!(room_beside(Some(machine(8, 13_200)), &tests, 6_000));
+        assert!(!room_beside(Some(machine(8, 13_199)), &tests, 6_000));
+        assert!(
+            !room_beside(None, &tests, 6_000),
+            "unknown memory holds nothing"
+        );
+        assert!(
+            !room_beside(Some(machine(8, 0)), &Ok("1".to_owned()), u64::MAX),
+            "a sum past the largest number holds no less"
+        );
+    }
+
+    #[test]
+    fn under_a_small_limit_the_tests_count_with_what_they_held_at_their_peak() {
+        for tests in [
+            Ok("1".to_owned()),
+            Ok("1800".to_owned()),
+            Err(VarError::NotPresent),
+        ] {
+            assert!(
+                room_beside(Some(machine(8, 9_000)), &tests, 6_000),
+                "{tests:?}"
+            );
+            assert!(
+                !room_beside(Some(machine(8, 8_999)), &tests, 6_000),
+                "{tests:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_limit_the_tests_refuse_runs_nothing_beside_them() {
+        let largest = u64::MAX.to_string();
+        for value in ["", "0", "-1", "7.2", " 7200", "seven", &largest] {
+            let tests = Ok(value.to_owned());
+            assert!(
+                !room_beside(Some(machine(8, u64::MAX)), &tests, 6_000),
+                "{tests:?}"
+            );
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_limit_that_is_no_text_runs_nothing_beside_the_tests() {
+        use std::ffi::OsString;
+        use std::os::unix::ffi::OsStringExt;
+
+        let tests = Err(VarError::NotUnicode(OsString::from_vec(vec![0xff])));
+        assert!(!room_beside(Some(machine(8, u64::MAX)), &tests, 6_000));
     }
 
     #[test]

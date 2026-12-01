@@ -31,6 +31,7 @@ fn main() -> ExitCode {
         }
         Some("real-footage") => real_footage(env::args().skip(2).collect()),
         Some("test-memory") => test_memory(),
+        Some("footage-beside") => footage_beside(),
         _ => {
             eprintln!("usage: cargo xtask <task>");
             eprintln!();
@@ -57,6 +58,11 @@ fn main() -> ExitCode {
             eprintln!(
                 "  test-memory   print the value of {} that the complete check gives the flash \
                  and pattern tests on this machine",
+                test_memory::VARIABLE
+            );
+            eprintln!(
+                "  footage-beside  print `beside` when the memory of this machine holds the tests \
+                 under {} and the real footage at once, `after` otherwise",
                 test_memory::VARIABLE
             );
             ExitCode::from(EXIT_USAGE)
@@ -160,6 +166,17 @@ fn test_memory() -> ExitCode {
         test_memory::VARIABLE
     );
     println!("{megabytes}");
+    ExitCode::SUCCESS
+}
+
+/// Prints `beside` or `after` alone on standard output, for `ci/check.sh` to choose when the real
+/// footage runs, and what it compared on standard error.
+fn footage_beside() -> ExitCode {
+    let tests = env::var(test_memory::VARIABLE);
+    let (room, basis) = test_memory::room_on_this_machine(&tests, footage::MOST_MEGABYTES);
+    let when = if room { "beside" } else { "after" };
+    eprintln!("the real footage runs {when} the tests ({basis})");
+    println!("{when}");
     ExitCode::SUCCESS
 }
 

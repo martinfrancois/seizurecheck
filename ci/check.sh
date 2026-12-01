@@ -67,20 +67,72 @@ portable_checks() {
     crates/psecheck-testgen/vendor/update-pse-test-media.sh
 }
 
+# The real footage runs only where its directory is named, and only from what that directory
+# already holds: a check must not download about 75 MB on every run. Where the memory holds it
+# and the tests at once, it runs beside them, because each keeps processors idle that the other
+# can use: the footage checks its largest files one at a time, and the last tests of a program
+# run on fewer threads than there are processors. Its output follows the smoke test. See
+# docs/adr/0316-the-real-footage-runs-beside-the-tests-of-the-complete-check.md
+real_footage=(cargo xtask real-footage --offline harmless)
+footage_group=
+footage_output=
+
+start_real_footage() {
+  printf '\n==> %s\n' "${real_footage[*]}"
+  echo "It runs beside the tests and the smoke test; its output follows them."
+  footage_output="$(mktemp)"
+  trap stop_real_footage EXIT
+  # A group of its own, so that a step that fails stops the footage with every process it started.
+  set -m
+  "${real_footage[@]}" >"$footage_output" 2>&1 &
+  footage_group=$!
+  set +m
+}
+
+stop_real_footage() {
+  # The footage is the script's only job. Only while bash counts it as running or stopped: once
+  # it has ended, its number may name another group. A stopped group gets CONT so that it ends.
+  if [ -n "$footage_group" ] && [ -n "$(jobs -rp)$(jobs -sp)" ]; then
+    kill -TERM -- "-$footage_group" 2>/dev/null || true
+    kill -CONT -- "-$footage_group" 2>/dev/null || true
+    wait "$footage_group" 2>/dev/null || true
+  fi
+  if [ -n "$footage_output" ]; then
+    rm -f "$footage_output"
+  fi
+}
+
+finish_real_footage() {
+  local status=0
+  wait "$footage_group" || status=$?
+  printf '\n==> output of %s\n' "${real_footage[*]}"
+  cat "$footage_output"
+  stop_real_footage
+  trap - EXIT
+  return "$status"
+}
+
 platform_checks() {
   # psecheck-decode links the FFmpeg libraries this puts in place. It downloads
   # them once and does nothing on a later run.
   step cargo xtask fetch-ffmpeg
   step cargo clippy --locked --workspace --all-targets
   test_memory_limit
+  local footage_when=
+  if [ -n "${PSECHECK_FOOTAGE:-}" ]; then
+    footage_when="$(cargo xtask footage-beside)"
+  fi
+  if [ "$footage_when" = beside ]; then
+    start_real_footage
+  fi
   step cargo test --locked --workspace
   # The program of this platform gives the report the release archives must give, see
   # docs/adr/0138-every-release-archive-checks-a-generated-video-against-a-pinned-digest.md
   step cargo xtask smoke-test
-  # The real footage runs only where its directory is named, and only from what that directory
-  # already holds: a check must not download about 75 MB on every run.
-  if [ -n "${PSECHECK_FOOTAGE:-}" ]; then
-    step cargo xtask real-footage --offline harmless
+  if [ -n "$footage_group" ]; then
+    finish_real_footage
+  elif [ -n "${PSECHECK_FOOTAGE:-}" ]; then
+    step "${real_footage[@]}"
   fi
 }
 

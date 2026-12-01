@@ -40,10 +40,14 @@ broadcasts read-only, for the test that checks them; see
 [the reference set](../reference-set/README.md).
 
 `PSECHECK_FOOTAGE=/path/to/directory ci/run` mounts the directory that keeps the real footage
-and adds a last check, `cargo xtask real-footage --offline harmless`, which runs the harmless
-clips already in that directory through the command and compares the verdicts and report
-digests with the pinned ones. [Real footage](../reference-set/real-footage.md#running-it) says
-how long it took. Fill the directory once with
+and adds a check, `cargo xtask real-footage --offline harmless`, which runs the harmless clips
+already in that directory through the command and compares the verdicts and report digests with
+the pinned ones. Where the free memory holds the tests, their memory limit but at least
+3,000 MB, and 6,000 MB more, it starts before the tests and runs beside them, its output follows
+the smoke test, and a step that fails before its end stops it; elsewhere it runs after the smoke
+test ([ADR 0316](../adr/0316-the-real-footage-runs-beside-the-tests-of-the-complete-check.md)).
+[Real footage](../reference-set/real-footage.md#running-it) says how long it took. Fill the
+directory once with
 `PSECHECK_FOOTAGE=/path/to/directory ci/run cargo xtask real-footage harmless`; see
 [Real footage](../reference-set/real-footage.md).
 
@@ -84,9 +88,10 @@ The checks, in the order `ci/check.sh` runs them:
 | Shell script lint | `shellcheck` on `ci/check.sh`, `ci/run`, `ci/in-container.sh`, `ci/issue.sh`, the script that generates the decoder fixtures and the Trace vendoring script |
 | FFmpeg libraries in place | `cargo xtask fetch-ffmpeg`, which downloads once and then does nothing |
 | Lints | `cargo clippy --locked --workspace --all-targets`, warnings are errors |
+| Real footage, only where `PSECHECK_FOOTAGE` is set, beside the tests and the smoke test where `cargo xtask footage-beside` prints `beside` | `cargo xtask real-footage --offline harmless` |
 | Tests | `cargo test --locked --workspace`, under the memory limit `cargo xtask test-memory` prints when `PSECHECK_TEST_MEMORY_MB` is unset |
 | The program's report | `cargo xtask smoke-test`: the program's JSON report on a generated video has the digest pinned in `xtask/src/smoke.rs` |
-| Real footage, only where `PSECHECK_FOOTAGE` is set | `cargo xtask real-footage --offline harmless` |
+| Real footage, only where `PSECHECK_FOOTAGE` is set, where it did not run beside the tests | `cargo xtask real-footage --offline harmless` |
 | The fuzz target is formatted, its lockfile is current, and it builds | `cargo fmt --check`, `cargo fetch --locked` and `cargo fuzz build -s none` on `crates/psecheck-decode/fuzz`, not in `ci/check.sh platform`; see [Testing](testing.md#fuzzing-the-decoder) |
 
 When a check fails, fix its cause. Never weaken a check, skip it or mark its finding as accepted

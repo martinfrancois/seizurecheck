@@ -157,6 +157,7 @@ How flashes are measured, summed up in the [analysis model](architecture/analysi
 - [ADR 0302](adr/0302-a-3840-by-2160-analysis-under-the-pattern-rule-sets-stays-above-1-gb.md): a 3840 by 2160 analysis under the pattern rule sets stays above 1 GB, with what it holds per pixel
 - [ADR 0190](adr/0190-the-trace-tests-start-workers-in-proportion-to-the-test-memory-limit.md): the Trace tests start workers in proportion to the test memory limit
 - [ADR 0305](adr/0305-the-complete-check-takes-the-test-memory-limit-from-the-machine.md): the complete check takes the test memory limit from the machine
+- [ADR 0316](adr/0316-the-real-footage-runs-beside-the-tests-of-the-complete-check.md): the real footage runs beside the tests of the complete check where the memory holds both, and its output follows them
 - [ADR 0123](adr/0123-rule-sets-share-a-counting-stage-while-their-runs-are-the-same.md): rule sets share a counting stage while their runs are the same
 - [ADR 0153](adr/0153-a-time-range-is-analysed-with-margins-the-rule-sets-set.md): what a time range's result means, and the margins the rule sets set around it, superseded by ADR 0157
 - [ADR 0173](adr/0173-a-scene-change-failure-in-a-time-range-takes-its-area-from-its-frames-before-the-range-too.md): a scene-change failure in a time range takes its area from its frames before the range too
@@ -507,7 +508,8 @@ Evidence and publication:
 - [ADR 0155](adr/0155-the-real-footage-check-reads-time-ranges-side-by-side.md): the real-footage
   check reads time ranges of the long files, several files side by side, narrowed by ADR 0157
 - [ADR 0229](adr/0229-the-real-footage-check-starts-the-longest-runs-first.md): the real-footage
-  check starts the files it checks alone first, then the longest runs, narrowed by ADR 0271
+  check starts the files it checks alone first, then the longest runs, narrowed by ADR 0271 and
+  ADR 0316
 - [ADR 0271](adr/0271-order-footage-ranges-by-estimated-prefix-work.md): order real-footage
   ranges by estimated prefix work, keeping time estimates separate from whole-file frame counts
 - [ADR 0290](adr/0290-pin-the-report-digest-of-each-whole-footage-file.md): pin the report
