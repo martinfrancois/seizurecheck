@@ -633,6 +633,90 @@ fn invalid_motion_codes_get_no_verdict_or_fresh_report() {
 }
 
 #[test]
+fn forbidden_macroblock_syntax_gets_no_verdict_or_fresh_report() {
+    let directory = scratch("forbidden_macroblock_syntax_gets_no_verdict_or_fresh_report");
+    for name in [
+        "damaged-dual-prime-in-a-b-picture-both.m2v",
+        "damaged-dual-prime-in-a-b-picture-forward.m2v",
+        "damaged-dual-prime-in-a-b-picture-backward.m2v",
+        "damaged-picture-ends-in-skipped-macroblocks-p.m2v",
+        "damaged-picture-ends-in-skipped-macroblocks-b.m2v",
+        "damaged-picture-ends-in-skipped-macroblocks-p.m1v",
+        "damaged-picture-ends-in-skipped-macroblocks-b.m1v",
+        "damaged-skip-past-the-picture-end.m2v",
+        "damaged-skip-past-the-picture-end.m1v",
+        "damaged-skip-short-of-the-picture-end.m2v",
+        "damaged-skip-over-a-row-end.m2v",
+        "damaged-slice-over-a-row-end.m2v",
+        "damaged-skip-after-an-intra-macroblock-in-a-b-picture.m2v",
+        "damaged-macroblock-stuffing-p.m2v",
+        "damaged-macroblock-stuffing-b.m2v",
+        "damaged-dc-below-zero.m2v",
+        "damaged-dc-below-zero-at-10-bits.m2v",
+        "damaged-dc-size-9.m2v",
+        "damaged-dc-size-9.m1v",
+    ] {
+        let json = directory.join(format!("{name}.json"));
+        let html = directory.join(format!("{name}.html"));
+        let output = psecheck([
+            "--standard".as_ref(),
+            "wcag-2-3-1".as_ref(),
+            "--json".as_ref(),
+            json.as_os_str(),
+            "--html".as_ref(),
+            html.as_os_str(),
+            fixture(name).as_os_str(),
+        ]);
+        assert_no_verdict(&output);
+        assert!(
+            stderr(&output).contains("the file is damaged"),
+            "{name}: {}",
+            stderr(&output)
+        );
+        assert!(!json.exists(), "{name} wrote a JSON report");
+        assert!(!html.exists(), "{name} wrote an HTML report");
+    }
+}
+
+#[test]
+fn the_controls_of_forbidden_macroblock_syntax_get_a_verdict() {
+    for name in [
+        "mpeg2-frame-prediction-in-a-b-picture-both.m2v",
+        "mpeg2-frame-prediction-in-a-b-picture-forward.m2v",
+        "mpeg2-frame-prediction-in-a-b-picture-backward.m2v",
+        "mpeg2-dual-prime-in-a-p-picture.m2v",
+        "mpeg2-dual-prime-in-a-p-picture-before-a-b-picture.m2v",
+        "mpeg2-skip-inside-a-row-p.m2v",
+        "mpeg2-skip-inside-a-row-b.m2v",
+        "mpeg1-skip-inside-a-row-p.m1v",
+        "mpeg1-skip-inside-a-row-b.m1v",
+        "mpeg1-skip-over-a-row-end.m1v",
+        "mpeg2-without-macroblock-stuffing-p.m2v",
+        "mpeg2-without-macroblock-stuffing-b.m2v",
+        "mpeg1-macroblock-stuffing-p.m1v",
+        "mpeg1-macroblock-stuffing-b.m1v",
+        "mpeg2-dc-edges.m2v",
+        "mpeg2-dc-edges-at-10-bits.m2v",
+        "mpeg1-dc-edges.m1v",
+        "mpeg1-dc-below-zero.m1v",
+    ] {
+        let output = psecheck([
+            "--standard".as_ref(),
+            "wcag-2-3-1".as_ref(),
+            fixture(name).as_os_str(),
+        ]);
+        assert_eq!(output.status.code(), Some(0), "{name}: {}", stderr(&output));
+        let summary = stdout(&output);
+        assert!(
+            summary.lines().any(|line| line
+                .starts_with("WCAG 2.0, 2.1 and 2.2, Success Criterion 2.3.1")
+                && line.ends_with(": pass")),
+            "{name}: {summary}"
+        );
+    }
+}
+
+#[test]
 fn a_frame_time_that_steps_back_with_no_other_time_gets_no_verdict() {
     let output = psecheck([fixture("times-step-back-at-a-join.mkv").as_os_str()]);
 

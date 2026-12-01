@@ -1,8 +1,8 @@
 # MPEG macroblock checks
 
 This inventory supports [issue 166](https://github.com/martinfrancois/psecheck/issues/166).
-It separates checked values, ignored syntax and unresolved context restrictions.
-It does not establish that every malformed MPEG stream is refused.
+It separates checked values, ignored syntax and context restrictions, and says for each which
+test or which reason covers it. It does not establish that every malformed MPEG stream is refused.
 
 ## Source and evidence
 
@@ -62,6 +62,24 @@ patch bytes. Each helper target passed all 19 smoke groups. That helper evidence
 does not replace the consumer's full checks or establish its cross-platform
 reference results.
 
+## Forbidden macroblock syntax correction
+
+The rows on later address increments, later MPEG-2 stuffing, skipped macroblocks, the motion
+type and the DC difference were open after the quantiser correction.
+[ADR 0309](../adr/0309-the-pinned-ffmpeg-build-refuses-forbidden-mpeg-macroblock-syntax.md)
+closes them. Complete streams built by hand showed which forbidden syntax FFmpeg 9.0.2 decoded
+without an error, and the fourth patch of the helper refuses it under `explode`: dual prime
+outside a P picture, a picture that ends in skipped macroblocks, an MPEG-2 intra DC below zero,
+an MPEG-1 DC differential of 9 bits or more, and MPEG-2 macroblock stuffing.
+[Helper ADR 0010](https://github.com/martinfrancois/ffmpeg-decode-static/blob/main/docs/adr/0010-reject-forbidden-mpeg-macroblock-syntax.md)
+names the clauses and the measurements against libmpeg2.
+
+The helper keeps 47 streams and decodes each strict and lenient with one and two slice threads.
+The consumer keeps 37 fixtures: 15 that got a verdict before and are `Damaged` now, 4 that were
+`Damaged` before through FFmpeg's own checks, and 18 controls. `tests/decode/macroblock_syntax.rs`
+and two command tests cover them. The streams are frame pictures. Dual prime in a B field
+picture goes through the same check and has no stream of its own.
+
 ## Reads and guards
 
 | Value | Decoder or consumer check | Evidence or remaining limit |
@@ -69,22 +87,22 @@ reference results.
 | Slice quantiser | `mpeg_decode_slice` rejects zero; the consumer also rejects zero in the slice header. | Consumer slice-header tests include zero. Macroblock updates are separate. |
 | Extra slice information | The decoder checks termination of the skipped information. | Payload values do not enter reconstruction state. Framing still matters. |
 | Initial macroblock address | Invalid VLC and an address outside the row fail. The consumer also checks increment overflow and MPEG-2 stuffing. | Consumer first-column and raster-order tests cover these checks. |
-| Later address increments | Invalid VLC, invalid end-of-slice conditions and skips in I pictures fail. | Cross-row and final-macroblock skip constraints remain incompletely verified. |
-| Later MPEG-2 stuffing | The decoder consumes stuffing without a codec-specific refusal. | Removing only this code leaves reconstruction state unchanged. This is a data-flow reason, not a tested damaged-file refusal. |
-| Skipped macroblocks | P skips use zero forward motion; B skips reuse previous motion and reject an intra predecessor. | B skips at a row boundary need further context evidence; the decoder has a FIXME at that boundary. |
+| Later address increments | Invalid VLC, invalid end-of-slice conditions and skips in I pictures fail. Since ADR 0309 an increment that reaches or passes the end of the picture with no macroblock after it fails too. | Fixtures: `damaged-picture-ends-in-skipped-macroblocks-*`, `damaged-skip-past-the-picture-end.*`, and `damaged-skip-short-of-the-picture-end.m2v` for an increment that stops before the end. An MPEG-2 skip or slice over a row end fails through the decoder's count of macroblocks when it decodes on one thread, as psecheck does: `damaged-skip-over-a-row-end.m2v`, `damaged-slice-over-a-row-end.m2v`. MPEG-1 allows a skip over a row end: `mpeg1-skip-over-a-row-end.m1v`. |
+| Later MPEG-2 stuffing | Since ADR 0309 the stuffing code fails in MPEG-2, before the first and before a later increment. MPEG-1 keeps it. | Fixtures: `damaged-macroblock-stuffing-*.m2v`, with `mpeg2-without-macroblock-stuffing-*` and `mpeg1-macroblock-stuffing-*` as controls. Before the first increment the consumer refused it already. |
+| Skipped macroblocks | P skips use zero forward motion; B skips reuse previous motion and reject an intra predecessor. | Fixtures: `damaged-skip-after-an-intra-macroblock-in-a-b-picture.m2v`, and `*-skip-inside-a-row-*` as controls in P and B pictures of both codecs. FFmpeg 9.0.2 has no open note at a row boundary. |
 | Macroblock type | Invalid I codes and invalid P/B VLCs fail in `mpeg_decode_mb`. | Tables restrict the resulting flags. No dedicated malformed-type regression was identified in the retained suites. |
 | DCT type | One bit selects either defined layout. Picture flags control its presence. | The consumer checks progressive/frame flag consistency. This does not prove every contextual combination. |
 | Macroblock quantiser update | At 33c4bb04, all three reads lacked a zero check. At 4dbdfb0, each rejects zero under the strict MPEG policy. | Maintained helper stream/direct cases and consumer API/CLI regressions cover the correction described above. The consumer pin includes this correction. |
 | Concealment field selection | The decoder consumes and discards this bit. | Changing this bit alone does not change reconstruction operands or predictors in this path. |
 | Concealment marker | A zero marker logs at INFO; the caller ignores the returned marker value. | The bit has fixed length and does not enter reconstruction arithmetic. It is not a tested refusal, and this says nothing about another decoder's response. |
-| Motion type | Zero fails; dual-prime motion in a progressive sequence fails. | No local P-picture-only guard was found in the dual-prime branch. Admission of a forbidden B-picture combination remains unverified. |
-| Motion field selection | One bit selects a field. | Both scalar values are defined. Availability and legality of the reference field remain contextual constraints. |
+| Motion type | Zero fails; dual-prime motion in a progressive sequence fails. Since ADR 0309 dual prime outside a P picture fails. | Fixtures: `damaged-dual-prime-in-a-b-picture-*`, with `mpeg2-dual-prime-in-a-p-picture.m2v` and `mpeg2-frame-prediction-in-a-b-picture-*` as controls. Dual prime in a P picture with B pictures between it and its reference is forbidden and not checked: its arithmetic does not use the distance, and FFmpeg and libmpeg2 gave the same frames for `mpeg2-dual-prime-in-a-p-picture-before-a-b-picture.m2v`. |
+| Motion field selection | One bit selects a field. | Both scalar values are defined. In a frame picture the bit chooses between the two fields of one reference frame, which are decoded together, so it cannot make a macroblock read a picture other than the one its direction names. Whether that reference frame is in the stream does not depend on the bit. The consumer checks it through the group structure (ADR 0186) and, for B pictures before the second reference picture, through the closed mark (ADR 0299). In a field picture the reference field can be missing or forbidden, and the consumer gives field pictures no verdict (ADR 0186). |
 | Coded block pattern | An invalid or zero combined pattern fails after the bounded chroma extension. | Extension bits select block subsets. No dedicated malformed-pattern regression was identified. |
 | Motion VLC and callers | Invalid VLC returns `InvalidData`; all ten callers check status separately from the signed vector. | Retained direct cases cover frame, field, 16x8, dual-prime and concealment paths, with negative-vector controls. Public stream cases cover frame-coded MPEG-1/2 B pictures. |
 | Motion sign, residual and predictor | The sign is one bit; residual width follows `f_code`; modulo conversion bounds the vector. | Direct cases cover sign, predictor reuse, residual and wrapping. The consumer checks used `f_code` values; the helper alone normalizes zero to one. |
 | Dual-prime differential | The complete prefix choices yield zero, plus one or minus one. | There is no unused scalar code. Truncation is a framing question. |
-| DC size VLC | The luma and chroma prefix tables are complete for full lookahead. | Enumerating every nine-bit luma and ten-bit chroma lookahead finds one entry each. Truncation and codec-specific size restrictions are separate. |
-| DC difference and predictor | The coefficient patch rejects scaled DC outside the supported signed coefficient range. | Dedicated size/precision and predictor-boundary cases remain missing. The numeric guard is not proof of every syntax restriction. |
+| DC size VLC | The luma and chroma prefix tables are complete for full lookahead. Since ADR 0309 an MPEG-1 differential of 9 bits or more fails: MPEG-1 has the sizes 0 to 8, and the decoder reads both codecs with MPEG-2's table. | Enumerating every nine-bit luma and ten-bit chroma lookahead finds one entry each. Fixture: `damaged-dc-size-9.m1v`. Truncation is separate. |
+| DC difference and predictor | The coefficient patch rejects scaled DC outside the supported signed coefficient range, which is the upper end of MPEG-2's range at every precision. Since ADR 0309 an MPEG-2 DC below zero fails. | Fixtures: `damaged-dc-below-zero.m2v`, `damaged-dc-below-zero-at-10-bits.m2v`, `damaged-dc-size-9.m2v`, with `*-dc-edges*` as controls at 8 and 10 bits. An MPEG-1 DC below zero from differentials of 8 bits or fewer is not checked: no rule against it was found, and FFmpeg and libmpeg2 gave the same frames for `mpeg1-dc-below-zero.m1v`. |
 | AC run/level VLC | Invalid codes map to a run beyond the scan; all four readers check the scan index. | Escape and accepted-reader cases exist. A dedicated ordinary-VLC and scan-overflow matrix is absent. |
 | AC sign and escape run | Both sign-bit values are defined; the six-bit run advances the scan index, which is bounded. | No additional scalar range exists beyond scan overflow. Not every scan boundary has a dedicated test. |
 | MPEG-1 escaped level | Decoded zero and minus 256 fail under strict decoding. | Intra/inter zero cases exist. A dedicated minus-256 case and full encoding-form audit remain missing. |
@@ -111,10 +129,16 @@ reconstructed pictures; omitted or replaced pictures are a separate problem.
 
 ## Completion boundary
 
-Issue 166 remains open. The retained motion cases cover its motion-reader
-requirement. The zero macroblock quantiser correction has maintained helper and
-consumer regression evidence, and the released helper is pinned. Motion-type/picture
-compatibility, address-skip boundaries and DC size/precision/encoding constraints still need bounded evidence. Ignored
-stuffing and marker syntax have the data-flow reasons above, not demonstrated
-refusals. Tests of ordinary pictures or whole footage do not resolve these
-specific decoder questions.
+The retained motion cases cover the motion-reader requirement of issue 166. The
+zero macroblock quantiser correction and the forbidden-syntax correction have
+maintained helper and consumer regression evidence, and the released helper is
+pinned. Every value above that the decoder takes without a check now names a
+test, or the reason why the value cannot change a picture, or, for the two
+combinations left unchecked, the measurement that two decoders show the same
+frames. The concealment bits keep their data-flow reasons, not demonstrated
+refusals. Where the decoder has a check and the suites hold no stream of their
+own for it, as for an invalid macroblock type, an invalid coded block pattern
+and parts of the AC readers, the row says so.
+
+This inventory covers the values FFmpeg's macroblock decoder reads. It is not a
+proof of conformance: a rule of the standards that no row names is not checked.

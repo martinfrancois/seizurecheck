@@ -378,6 +378,9 @@ Platform, language and decoding:
   zero bytes after the last slice of an MPEG-1 or MPEG-2 picture stay in the packet and count as
   stuffing where the pictures shown around them are numbered without a gap, so video at a
   constant bit rate gets a verdict; narrowed by ADR 0198
+- [ADR 0309](adr/0309-the-pinned-ffmpeg-build-refuses-forbidden-mpeg-macroblock-syntax.md):
+  the FFmpeg build psecheck links refuses five more kinds of forbidden MPEG macroblock syntax, so
+  such a file gets no verdict; exported motion vectors and an own macroblock reader were rejected
 - [ADR 0184](adr/0184-the-decode-crate-is-built-as-one-codegen-unit-in-release-builds.md):
   release builds compile `psecheck-decode` as one codegen unit, so that a change to one part of
   the decoder does not move the time of another, narrowed by ADR 0311

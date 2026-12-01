@@ -585,7 +585,7 @@ three 32x16 MPEG-2 pictures at 25 fps, one slice per picture, with linear
 quantisation, default matrices and the normal scan. They cover the three
 macroblock quantiser-update branches in FFmpeg's `mpeg_decode_mb`, separately
 from the slice quantiser check. [Issue 166](https://github.com/martinfrancois/psecheck/issues/166)
-tracks this macroblock validation gap.
+tracked this macroblock validation gap.
 
 The slice quantiser code stays 2. In each control the first macroblock updates it
 to 2; its damaged twin changes only that five-bit update from `00010` to `00000`.
@@ -613,3 +613,48 @@ H.262, February 2000, sections 6.2.5, 6.3.16 and 6.3.17 define the macroblock
 update; section 7.4.2.2 and Table 7-6 mark zero forbidden. The controls' code 2
 is permitted. The refusal requirement follows those clauses, not an assumption
 that every value rejected at slice level must also be rejected in a macroblock.
+
+## Macroblock syntax the standards forbid
+
+37 literal streams written by `generate.sh`, under this repository's licence. Each `damaged-`
+file holds one kind of macroblock syntax that ISO/IEC 11172-2 (MPEG-1) or ITU-T H.262 (MPEG-2)
+forbids, and each `mpeg1-` or `mpeg2-` file is a control without it.
+[ADR 0309](../../../../docs/adr/0309-the-pinned-ffmpeg-build-refuses-forbidden-mpeg-macroblock-syntax.md)
+has the decision. The bytes come from the generator of the FFmpeg build psecheck links,
+[`samples/mpeg-macroblock-syntax/generate.py`](https://github.com/martinfrancois/ffmpeg-decode-static/blob/main/samples/mpeg-macroblock-syntax/generate.py),
+and four streams from the same builder with other rows.
+
+Every stream is 64 pixels wide, 4 macroblocks, at 25 fps, with default matrices and one slice for
+each macroblock row. The progressive streams have 48 lines and the interlaced ones 64. MPEG-2
+states main profile at main level and 4 Mbit/s. Coded order is I, P, B. A predicted macroblock
+has zero vectors and no coefficients, and an intra macroblock a DC coefficient in each block.
+
+| File | What it holds | Clause | Result |
+| --- | --- | --- | --- |
+| `damaged-dual-prime-in-a-b-picture-both.m2v`, `-forward`, `-backward` | Interlaced frame pictures. One macroblock of the B picture has motion type 3, dual prime, predicted in both directions or in one | H.262 7.6.1: dual prime is for P pictures | Damaged |
+| `mpeg2-frame-prediction-in-a-b-picture-both.m2v`, `-forward`, `-backward` | The same three streams with frame prediction in that macroblock | | 3 frames |
+| `mpeg2-dual-prime-in-a-p-picture.m2v` | Dual prime in a macroblock of a P picture | | 2 frames |
+| `mpeg2-dual-prime-in-a-p-picture-before-a-b-picture.m2v` | The same, with a B picture shown between the P picture and its reference | H.262 7.6.1 forbids it, and psecheck does not check it: ADR 0309 | 3 frames |
+| `damaged-picture-ends-in-skipped-macroblocks-p.m2v`, `-b.m2v`, `-p.m1v`, `-b.m1v` | The last slice of the P or B picture ends in an address increment of 4 after its first macroblock, with no macroblock after it | H.262 6.1.2, ISO/IEC 11172-2 2.4.1: the last macroblock of a slice is not skipped | Damaged |
+| `damaged-skip-past-the-picture-end.m2v`, `.m1v` | The same in a P picture with an increment of 9, more than the picture has left | The same | Damaged |
+| `damaged-skip-short-of-the-picture-end.m2v` | The same with an increment of 3, which leaves one macroblock that the slice does not hold | H.262 6.2.5: a macroblock follows its address increment | Damaged, before ADR 0309 too |
+| `damaged-skip-over-a-row-end.m2v` | The first slice of the P picture skips from its first macroblock to the first of the next row | H.262 6.1.2: a slice stays in one row | Damaged, before ADR 0309 too |
+| `damaged-slice-over-a-row-end.m2v` | The first slice of the P picture holds 5 macroblocks | The same | Damaged, before ADR 0309 too |
+| `damaged-skip-after-an-intra-macroblock-in-a-b-picture.m2v` | The last slice of the B picture skips two macroblocks after an intra one | H.262 6.3.17 | Damaged, before ADR 0309 too |
+| `mpeg2-skip-inside-a-row-p.m2v`, `-b.m2v`, `mpeg1-skip-inside-a-row-p.m1v`, `-b.m1v` | The last slice skips two macroblocks between two coded ones | | 2 or 3 frames |
+| `mpeg1-skip-over-a-row-end.m1v` | One slice for the P picture, with a skip over the end of a row, which MPEG-1 allows | | 2 frames |
+| `damaged-macroblock-stuffing-p.m2v`, `-b.m2v` | The code `0000 0001 111` before the second address increment of the last slice | H.262 6.3.17 and D.9.2: MPEG-2 has no macroblock stuffing | Damaged |
+| `mpeg2-without-macroblock-stuffing-p.m2v`, `-b.m2v` | The same pictures without the code | | 2 or 3 frames |
+| `mpeg1-macroblock-stuffing-p.m1v`, `-b.m1v` | The same pictures with the code in MPEG-1, which has it | | 2 or 3 frames |
+| `damaged-dc-below-zero.m2v` | Two I pictures. The first luma block has the DC value -1 | H.262 7.2.1: the DC lies in 0 to 2^(8 + intra_dc_precision) - 1 | Damaged |
+| `damaged-dc-below-zero-at-10-bits.m2v` | The same at a DC precision of 10 bits | The same | Damaged |
+| `damaged-dc-size-9.m2v`, `.m1v` | The DC goes from 255 to -1 through a differential of 9 bits | The same, and ISO/IEC 11172-2 2.4.2.8: MPEG-1 has the sizes 0 to 8 | Damaged |
+| `mpeg2-dc-edges.m2v`, `mpeg1-dc-edges.m1v` | The DC values 0, 255 and 128 | | 2 frames |
+| `mpeg2-dc-edges-at-10-bits.m2v` | The DC values 0, 1023 and 512 at a precision of 10 bits | | 2 frames |
+| `mpeg1-dc-below-zero.m1v` | The DC value -1 through a differential of 8 bits. MPEG-1 states no range for it, and psecheck does not check it: ADR 0309 | | 2 frames |
+
+The 15 files that are damaged since ADR 0309 decoded to their end with the FFmpeg build before
+it, [v9.0.2-3](https://github.com/martinfrancois/ffmpeg-decode-static/releases/tag/v9.0.2-3), and
+got a verdict. The tests in `tests/decode/macroblock_syntax.rs` name the error of each file and
+the frames it gives before it, and the command tests require exit 2 without a verdict or a fresh
+report.

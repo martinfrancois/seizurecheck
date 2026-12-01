@@ -264,10 +264,19 @@ that comparison remains for other mismatches.
 
 The consumer now pins the verified release containing these patches through
 `crates/psecheck-decode/ffmpeg-pin.toml`. Neither the patches nor these regressions
-establish complete macroblock conformance or close issue 166. The [macroblock inventory](../research/mpeg-macroblock-checks.md)
+establish complete macroblock conformance. The [macroblock inventory](../research/mpeg-macroblock-checks.md)
 separates the historical audit at 33c4bb04, the corrected quantiser branches,
-ignored syntax and context restrictions still awaiting evidence. The stuffing
+ignored syntax and context restrictions. The stuffing
 proof still cannot identify a macroblock's end independently of FFmpeg.
+
+A fourth patch followed with
+[ADR 0309](0309-the-pinned-ffmpeg-build-refuses-forbidden-mpeg-macroblock-syntax.md): the build
+also refuses dual prime outside a P picture, a picture that ends in skipped macroblocks, an
+MPEG-2 intra DC below zero, an MPEG-1 DC differential of 9 bits or more and MPEG-2 macroblock
+stuffing. With it every value the inventory lists as taken without a check has a test or a
+stated reason, which is what issue 166 asked for. What holds after it: a stream with one of the
+checked kinds of forbidden macroblock syntax gets no verdict, and a stream that breaks a rule no
+row of the inventory names can still get one.
 
 FFmpeg does not look at the bits after the last macroblock at all in three cases
 (`mpeg_decode_slice`): an I picture with the shape of D-10 (4:2:2, intra DC precision 10 bits,
