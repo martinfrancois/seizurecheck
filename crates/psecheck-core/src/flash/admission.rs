@@ -122,6 +122,31 @@ impl FinePatternFilter {
         if !has(Direction::Rising) || !has(Direction::Falling) {
             return false;
         }
+        let balanced = self.drop_balanced(transitions, frame, scratch, admitted, bands);
+        let mut dropped = false;
+        for direction in DIRECTIONS {
+            if !balanced[direction.index()] {
+                continue;
+            }
+            dropped |=
+                self.restore_in_blocks(direction, transitions, frame, scratch, admitted, bands);
+        }
+        dropped
+    }
+
+    /// The balance test: drops from `admitted` every transition whose box
+    /// holds rising and falling transitions in balance, and returns for each
+    /// direction whether it dropped one. It leaves the pixels with a rising
+    /// transition counted in `scratch.set` and those with a falling one in
+    /// `scratch.other_set`, where [`Self::restore_in_blocks`] reads them.
+    fn drop_balanced(
+        self,
+        transitions: &[Option<Direction>],
+        frame: FrameSize,
+        scratch: &mut Scratch,
+        admitted: &mut [Option<Direction>],
+        bands: &Bands,
+    ) -> [bool; 2] {
         let is = |direction: Direction| move |pixel: usize| transitions[pixel] == Some(direction);
         scratch
             .set
@@ -150,7 +175,7 @@ impl FinePatternFilter {
                 let rising = rising_set.count(left, top, right, bottom);
                 let falling = falling_set.count(left, top, right, bottom);
                 if self.balance.is_balanced(rising, falling) {
-                    // Dropped, unless the block test below takes it back.
+                    // Dropped, unless the block test takes it back.
                     *transition = None;
                     balanced[direction.index()] = true;
                 }
@@ -163,50 +188,58 @@ impl FinePatternFilter {
                 *any |= in_band;
             }
         }
+        balanced
+    }
 
-        let mut dropped = false;
-        for direction in DIRECTIONS {
-            if !balanced[direction.index()] {
-                continue;
-            }
-            let set = match direction {
-                Direction::Rising => &scratch.set,
-                Direction::Falling => &scratch.other_set,
-            };
-            let block_pixels = u64::from(self.block) * u64::from(self.block);
-            // A frame narrower or lower than a block holds no whole block.
-            let fits = usize::try_from(self.block)
-                .is_ok_and(|block| block <= frame.width && block <= frame.height);
-            let any_block = fits
-                && scratch
-                    .cover
-                    .mark(set, self.block, self.block, bands, |count| {
-                        u64::from(count) == block_pixels
-                    });
-            let cover = &scratch.cover;
-            let dropped_of_bands = bands.map(admitted, |first, of_band| {
-                let mut dropped = false;
-                let transitions_of_band = &transitions[first..][..of_band.len()];
-                for (offset, (transition, kept)) in transitions_of_band
-                    .iter()
-                    .zip(of_band.iter_mut())
-                    .enumerate()
-                {
-                    if *transition != Some(direction) || kept.is_some() {
-                        continue;
-                    }
-                    let pixel = first + offset;
-                    if any_block && cover.covers(pixel % frame.width, pixel / frame.width) {
-                        *kept = Some(direction);
-                    } else {
-                        dropped = true;
-                    }
+    /// The block test for one direction: puts back into `admitted` every
+    /// transition in `direction` that the balance test dropped and that a
+    /// block with a transition in that direction in every pixel holds.
+    /// Returns whether a transition in `direction` stays dropped.
+    fn restore_in_blocks(
+        self,
+        direction: Direction,
+        transitions: &[Option<Direction>],
+        frame: FrameSize,
+        scratch: &mut Scratch,
+        admitted: &mut [Option<Direction>],
+        bands: &Bands,
+    ) -> bool {
+        let set = match direction {
+            Direction::Rising => &scratch.set,
+            Direction::Falling => &scratch.other_set,
+        };
+        let block_pixels = u64::from(self.block) * u64::from(self.block);
+        // A frame narrower or lower than a block holds no whole block.
+        let fits = usize::try_from(self.block)
+            .is_ok_and(|block| block <= frame.width && block <= frame.height);
+        let any_block = fits
+            && scratch
+                .cover
+                .mark(set, self.block, self.block, bands, |count| {
+                    u64::from(count) == block_pixels
+                });
+        let cover = &scratch.cover;
+        let dropped_of_bands = bands.map(admitted, |first, of_band| {
+            let mut dropped = false;
+            let transitions_of_band = &transitions[first..][..of_band.len()];
+            for (offset, (transition, kept)) in transitions_of_band
+                .iter()
+                .zip(of_band.iter_mut())
+                .enumerate()
+            {
+                if *transition != Some(direction) || kept.is_some() {
+                    continue;
                 }
-                dropped
-            });
-            dropped |= dropped_of_bands.contains(&true);
-        }
-        dropped
+                let pixel = first + offset;
+                if any_block && cover.covers(pixel % frame.width, pixel / frame.width) {
+                    *kept = Some(direction);
+                } else {
+                    dropped = true;
+                }
+            }
+            dropped
+        });
+        dropped_of_bands.contains(&true)
     }
 }
 

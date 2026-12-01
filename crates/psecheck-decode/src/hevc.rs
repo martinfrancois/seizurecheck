@@ -292,19 +292,7 @@ impl ColourDescriptions {
                 self.sequence_sets.insert(id, set);
             }
         } else if kind == PICTURE_PARAMETER_SET {
-            if let (Some(id), Some(sequence_set)) = (bits.unsigned(), bits.unsigned()) {
-                let slice_fields = (|| {
-                    let _dependent_slice_segments = bits.take(1)?;
-                    Some((bits.take(1)? == 1, bits.take(3)?))
-                })();
-                self.picture_sets.insert(
-                    id,
-                    PictureSet {
-                        sequence_set,
-                        slice_fields,
-                    },
-                );
-            }
+            self.picture_set(&mut bits);
         } else if kind == PREFIX_SEI {
             if configuration {
                 self.transfers.configuration_unit(&payload);
@@ -314,44 +302,70 @@ impl ColourDescriptions {
         } else if kind == END_OF_SEQUENCE || kind == END_OF_STREAM {
             self.after_end = true;
         } else if base_layer && SLICES.iter().any(|slices| slices.contains(&kind)) {
-            let starts_picture = bits.take(1) == Some(1);
-            // A clean random access picture starts a coded video sequence when it is the first
-            // picture or follows the end of one.
-            let starts = SEQUENCE_STARTS.contains(&kind)
-                || (kind == CRA_NUT && (!self.picture_read || self.after_end));
-            if starts_picture {
-                self.transfers.picture(starts);
-                self.picture_read = true;
-                self.after_end = false;
-            }
-            if RANDOM_ACCESS_SLICES.contains(&kind) {
-                let _no_output_of_prior_pictures = bits.take(1);
-            }
-            // A slice whose sets are missing is one FFmpeg refuses and reports.
-            let picture_set = bits
-                .unsigned()
-                .and_then(|id| self.picture_sets.get(&id).copied());
-            let set = picture_set
-                .and_then(|picture_set| self.sequence_sets.get(&picture_set.sequence_set).copied());
-            if starts_picture {
-                let unit = Unit {
-                    kind,
-                    temporal_id: (second & 0b111) - 1,
-                    starts,
-                };
-                let fields = picture_set
-                    .and_then(|picture_set| picture_set.slice_fields)
-                    .zip(set.and_then(|set| set.order));
-                self.take_place(unit, fields, &mut bits);
-            }
-            if let Some(set) = set {
-                self.descriptions.take(set.description);
-                let rate = match self.video_sets.get(&set.video_set) {
-                    Some(&Timing::Stated(rate)) => rate,
-                    Some(Timing::Absent) | None => set.rate,
-                };
-                self.rates.take(rate);
-            }
+            self.slice(kind, *second, &mut bits);
+        }
+    }
+
+    /// Takes a picture parameter set: the sequence parameter set it names and the two fields
+    /// of it that a slice header needs.
+    fn picture_set(&mut self, bits: &mut Bits) {
+        if let (Some(id), Some(sequence_set)) = (bits.unsigned(), bits.unsigned()) {
+            let slice_fields = (|| {
+                let _dependent_slice_segments = bits.take(1)?;
+                Some((bits.take(1)? == 1, bits.take(3)?))
+            })();
+            self.picture_sets.insert(
+                id,
+                PictureSet {
+                    sequence_set,
+                    slice_fields,
+                },
+            );
+        }
+    }
+
+    /// Takes a slice of the base layer, of unit type `kind`, from the bits after the unit's
+    /// header, whose second byte is `second`. The first slice of a picture goes to
+    /// [`Self::take_place`], and a slice whose parameter sets are known gives their description
+    /// and whether they state a frame rate.
+    fn slice(&mut self, kind: u8, second: u8, bits: &mut Bits) {
+        let starts_picture = bits.take(1) == Some(1);
+        // A clean random access picture starts a coded video sequence when it is the first
+        // picture or follows the end of one.
+        let starts = SEQUENCE_STARTS.contains(&kind)
+            || (kind == CRA_NUT && (!self.picture_read || self.after_end));
+        if starts_picture {
+            self.transfers.picture(starts);
+            self.picture_read = true;
+            self.after_end = false;
+        }
+        if RANDOM_ACCESS_SLICES.contains(&kind) {
+            let _no_output_of_prior_pictures = bits.take(1);
+        }
+        // A slice whose sets are missing is one FFmpeg refuses and reports.
+        let picture_set = bits
+            .unsigned()
+            .and_then(|id| self.picture_sets.get(&id).copied());
+        let set = picture_set
+            .and_then(|picture_set| self.sequence_sets.get(&picture_set.sequence_set).copied());
+        if starts_picture {
+            let unit = Unit {
+                kind,
+                temporal_id: (second & 0b111) - 1,
+                starts,
+            };
+            let fields = picture_set
+                .and_then(|picture_set| picture_set.slice_fields)
+                .zip(set.and_then(|set| set.order));
+            self.take_place(unit, fields, bits);
+        }
+        if let Some(set) = set {
+            self.descriptions.take(set.description);
+            let rate = match self.video_sets.get(&set.video_set) {
+                Some(&Timing::Stated(rate)) => rate,
+                Some(Timing::Absent) | None => set.rate,
+            };
+            self.rates.take(rate);
         }
     }
 }

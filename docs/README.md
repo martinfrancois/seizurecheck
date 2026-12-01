@@ -644,3 +644,6 @@ committed.
 
 - [ADR 0301](adr/0301-an-issue-shows-its-state-through-its-status-field.md): an issue shows its
   state through GitHub's status field, and labels say its priority, its size and why it waits
+- [ADR 0310](adr/0310-long-functions-are-split-where-each-part-can-be-checked-alone.md): long
+  functions are split where each part can be checked alone, and Clippy's cognitive complexity
+  lint stays off

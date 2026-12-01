@@ -55,6 +55,19 @@ may use floats freely.
   other. Do that before adding a third.
 - When goals conflict, maintainability comes first, then readability, then performance.
 
+## Long functions
+
+Split a function that decides a result into named steps when a reader can hold each step alone
+against the rule it implements. Values that travel together through the steps become a type. Do
+not split to reach a number: a parser that reads the fields of a header in the order the standard
+prints them stays whole, and so does a loop whose steps all read the same values of one pixel.
+
+The number that shows where to look is the cognitive complexity of `rust-code-analysis-cli`, with
+closures counted into the function that holds them. A function outside tests above 25 is split,
+or a decision record says why it stays.
+[ADR 0310](../adr/0310-long-functions-are-split-where-each-part-can-be-checked-alone.md) has the
+command, the functions that stay and why Clippy's `cognitive_complexity` lint is off.
+
 ## Safety
 
 - `psecheck-core` forbids `unsafe` with `#![forbid(unsafe_code)]`, and it never depends on FFmpeg

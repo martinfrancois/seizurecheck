@@ -222,20 +222,34 @@ impl PlateauMotion {
                 let base = if axis == 0 { line * width } else { line };
                 scan.read(plane, base, stride, length, critical);
                 scan.match_history(previous, frame, from);
-                for run in &scan.runs {
-                    if run.turn < from {
-                        continue;
-                    }
-                    for (j, w) in run.positions.windows(2).enumerate() {
-                        if run.moved(j) && run.moved(j + 1) {
-                            for at in w[0]..w[1] {
-                                self.claim[base + at as usize * stride] |= 1 << axis;
-                            }
-                        }
-                    }
-                }
+                claim_between_moved_edges(&mut self.claim, &scan.runs, base, stride, axis, from);
                 core::mem::swap(previous, &mut scan.runs);
                 scan.runs.clear();
+            }
+        }
+    }
+}
+
+/// Claims for `axis` the pixels of one line that lie between two neighbouring edges that both
+/// moved, in each run that turned at frame `from` or later. The line starts at pixel `base` of
+/// the plane and steps by `stride` pixels.
+fn claim_between_moved_edges(
+    claim: &mut [u8],
+    runs: &[Run],
+    base: usize,
+    stride: usize,
+    axis: usize,
+    from: u32,
+) {
+    for run in runs {
+        if run.turn < from {
+            continue;
+        }
+        for (j, w) in run.positions.windows(2).enumerate() {
+            if run.moved(j) && run.moved(j + 1) {
+                for at in w[0]..w[1] {
+                    claim[base + at as usize * stride] |= 1 << axis;
+                }
             }
         }
     }

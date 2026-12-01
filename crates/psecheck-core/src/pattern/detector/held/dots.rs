@@ -112,8 +112,28 @@ impl Dots {
         })
     }
 
+    /// The rectangle's patterns at each pair threshold of `native.pairs`, with the pixels they
+    /// add to the native count of the frame and take from it.
     pub(in crate::pattern::detector) fn areas(&mut self, native: &Native<'_>) -> Vec<DotArea> {
         let height = self.coverage.len() / self.width;
+        let roles = self.roles_over(native, height);
+        self.area.components(
+            [self.width, height],
+            self.tiles,
+            &vec![Class::Stationary; self.tiles.count()],
+            &roles,
+            &mut self.found,
+        );
+        let mature = self.onset <= native.on_screen_from;
+        let mut areas = self.found_areas(native, mature);
+        self.count_against(native, mature, &mut areas);
+        areas
+    }
+
+    /// The roles of the rectangle's tiles over the native frame: a tile is dropped when a
+    /// native tile under one of its corners is not stationary, and when it holds a pixel of a
+    /// native pattern that is claimed along both axes.
+    fn roles_over(&self, native: &Native<'_>, height: usize) -> Vec<TileRole> {
         let mut roles = self.roles.clone();
         for (tile, role) in roles.iter_mut().enumerate() {
             let x = tile % self.tiles.columns * self.tiles.side;
@@ -139,14 +159,12 @@ impl Dots {
                 }
             }
         }
-        self.area.components(
-            [self.width, height],
-            self.tiles,
-            &vec![Class::Stationary; self.tiles.count()],
-            &roles,
-            &mut self.found,
-        );
-        let mature = self.onset <= native.on_screen_from;
+        roles
+    }
+
+    /// One area per pair threshold of `native.pairs`, each with the found patterns that hold a
+    /// pixel at that threshold, their bounds in the native frame.
+    fn found_areas(&self, native: &Native<'_>, mature: bool) -> Vec<DotArea> {
         let left = u32::try_from(self.left).expect("a frame width");
         let top = u32::try_from(self.top).expect("a frame height");
         let mut areas: Vec<_> = native.pairs.iter().map(|_| DotArea::default()).collect();
@@ -168,6 +186,16 @@ impl Dots {
                 }
             }
         }
+        areas
+    }
+
+    /// Counts each counted pixel of the rectangle into the area of every pair threshold its
+    /// count reaches, by what the native frame holds at the same pixel. A mature rectangle counts
+    /// a pixel the native frame does not keep at that threshold into `mature_added`, and a pixel
+    /// the native frame holds for too short a time into `short_removed`. A rectangle that is not
+    /// mature counts a pixel the native frame neither keeps nor holds for too short a time into
+    /// `short_added`.
+    fn count_against(&self, native: &Native<'_>, mature: bool, areas: &mut [DotArea]) {
         for (row, coverage) in self.coverage.chunks_exact(self.width).enumerate() {
             let y = self.top + row;
             for (col, &count) in coverage.iter().enumerate() {
@@ -184,7 +212,7 @@ impl Dots {
                 for (&least, area) in native
                     .pairs
                     .iter()
-                    .zip(&mut areas)
+                    .zip(areas.iter_mut())
                     .take_while(|&(least, _)| *least <= count)
                 {
                     if mature {
@@ -196,7 +224,6 @@ impl Dots {
                 }
             }
         }
-        areas
     }
 }
 

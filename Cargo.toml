@@ -37,6 +37,8 @@ unimplemented = "warn"
 # clippy::float_arithmetic stays off for the workspace: reports and statistics
 # may use floats. A module whose arithmetic decides a verdict opts in with
 # `#![deny(clippy::float_arithmetic)]`, see docs/agents/rust-style.md.
+# clippy::cognitive_complexity stays off too: it does not report the functions that are hard to
+# read, see docs/adr/0310-long-functions-are-split-where-each-part-can-be-checked-alone.md.
 
 # `cargo test` renders all 15,052 frames of Trace's 346 test videos at 1920 x 1080 and hashes the
 # distinct ones. Unoptimised, one set of 12 videos took 35.5 s; with these overrides the whole

@@ -1182,26 +1182,7 @@ impl MotionWindow {
     /// End extra eligibility when either side of the selected support loses correspondence.
     /// Clearing observations before new votes also checks the history preceding a reversal.
     fn advance_support(&mut self, planes: Planes<'_>, bands: &Bands) {
-        let mut needed = vec![0_u8; self.tiles.count()];
-        for tile in 0..self.tiles.count() {
-            for direction in 0..DIRECTIONS.len() {
-                for scope in 0..SCOPES {
-                    if self.retained[tile][direction][scope].at == 0
-                        && self.observations[tile][direction][scope]
-                            .iter()
-                            .all(|observation| observation.at == 0)
-                    {
-                        continue;
-                    }
-                    needed[tile] |= bit(direction);
-                    if scope == 1 {
-                        for (_, near) in self.tiles.neighbours(tile) {
-                            needed[near] |= bit(direction);
-                        }
-                    }
-                }
-            }
-        }
+        let needed = self.support_needed();
         let masks = support::scan(planes, &needed, self.tiles, &self.tile_of, bands);
         for tile in 0..self.tiles.count() {
             let around = self
@@ -1225,6 +1206,37 @@ impl MotionWindow {
                 }
             }
         }
+    }
+
+    /// Per tile, the directions whose support [`Self::advance_support`] has to read, as bits: a
+    /// tile's own for each direction and scope it remembers a way or a turn of, and those of its
+    /// neighbours when the scope is the neighbourhood.
+    fn support_needed(&self) -> Vec<u8> {
+        let mut needed = vec![0_u8; self.tiles.count()];
+        for tile in 0..self.tiles.count() {
+            for direction in 0..DIRECTIONS.len() {
+                for scope in 0..SCOPES {
+                    if !self.remembers(tile, direction, scope) {
+                        continue;
+                    }
+                    needed[tile] |= bit(direction);
+                    if scope == 1 {
+                        for (_, near) in self.tiles.neighbours(tile) {
+                            needed[near] |= bit(direction);
+                        }
+                    }
+                }
+            }
+        }
+        needed
+    }
+
+    /// Whether the tile holds a retained turn or an observed way along `direction` in `scope`.
+    fn remembers(&self, tile: usize, direction: usize, scope: usize) -> bool {
+        self.retained[tile][direction][scope].at != 0
+            || self.observations[tile][direction][scope]
+                .iter()
+                .any(|observation| observation.at != 0)
     }
 
     /// Marks the tiles whose edges turned at frame `number`: agreed on the way along a direction
@@ -1255,74 +1267,99 @@ impl MotionWindow {
     /// `docs/adr/0167-a-tile-is-changing-when-the-edges-of-its-neighbourhood-turn.md`.
     fn mark_edges(&mut self, number: u32, oldest: u32) {
         for tile in 0..self.tiles.count() {
-            // A tile whose stripes pulse turns, so a tile inside a stripe that does not pulse
-            // reads the pulse of its neighbours from the tiles at the stripe's ends.
-            let present = self.present[tile];
-            if present > 0 && at_least(self.sums[tile][PULSED], RETURNED_SHARE, present) {
-                self.marked[tile][TURNED] = number;
-                self.marked[tile][PULSING] = number;
-            }
+            self.mark_pulse(tile, number);
             if self.moved[tile].iter().any(went_one_way) {
                 self.marked[tile][AGREED] = number;
             }
-            let window = &mut self.window_ways[tile];
-            let [around, alone] = &self.moved[tile];
-            // Frames from before the tile held no pattern pixel would bring back the way it forgot.
-            if window.forgot < oldest {
-                for direction in 0..DIRECTIONS.len() {
-                    let Some(way) =
-                        flow_way(around, direction).or_else(|| flow_way(alone, direction))
-                    else {
-                        continue;
-                    };
-                    let (at, to) = window.frame_turn[direction];
-                    if window.way[direction] == -way && !(to == way && read_from(at, oldest)) {
-                        self.marked[tile][TURNED] = number;
-                    }
-                    window.way[direction] = way;
-                }
-            }
+            self.mark_window_turn(tile, number, oldest);
             for direction in 0..DIRECTIONS.len() {
-                for (sense, rising) in [false, true].into_iter().enumerate() {
-                    let way_of = |moves: &Moves| {
-                        let of_kind =
-                            |forward: bool| u64::from(moves[edge_move(direction, rising, forward)]);
-                        agreed_way(of_kind(false), of_kind(true))
-                    };
-                    let at_frame = way_of(&self.around[tile].moves)
-                        .map(|way| (way, 1))
-                        .or_else(|| way_of(&self.seen[tile].moves).map(|way| (way, 0)));
-                    let Some((way, scope)) = at_frame else {
-                        continue;
-                    };
-                    let previous = self.observations[tile][direction][scope][sense];
-                    if previous.at > 0 && previous.way == -way {
-                        self.retained[tile][direction][scope] = RetainedTurn {
-                            at: number,
-                            earlier: previous.at,
-                            kind: sense,
-                        };
-                    }
-                    self.observations[tile][direction][scope][sense] =
-                        Observation { at: number, way };
-                    let last = &mut self.way[tile][direction][sense];
-                    if *last == -way {
-                        self.marked[tile][TURNED] = number;
-                        self.window_ways[tile].frame_turn[direction] = (number, way);
-                    }
-                    *last = way;
+                for rising in [false, true] {
+                    self.mark_frame_turn(tile, direction, rising, number);
                 }
             }
             if self.present[tile] == 0 {
-                self.way[tile] = [[0; KINDS]; DIRECTIONS.len()];
-                self.observations[tile] =
-                    [[[Observation::default(); KINDS]; SCOPES]; DIRECTIONS.len()];
-                self.retained[tile] = [[RetainedTurn::default(); SCOPES]; DIRECTIONS.len()];
-                let window = &mut self.window_ways[tile];
-                window.way = [0; DIRECTIONS.len()];
-                window.forgot = number;
+                self.forget_ways(tile, number);
             }
         }
+    }
+
+    /// Marks the tile as turned and pulsing at frame `number` when its stripes pulse.
+    fn mark_pulse(&mut self, tile: usize, number: u32) {
+        // A tile whose stripes pulse turns, so a tile inside a stripe that does not pulse
+        // reads the pulse of its neighbours from the tiles at the stripe's ends.
+        let present = self.present[tile];
+        if present > 0 && at_least(self.sums[tile][PULSED], RETURNED_SHARE, present) {
+            self.marked[tile][TURNED] = number;
+            self.marked[tile][PULSING] = number;
+        }
+    }
+
+    /// Marks the tile as turned at frame `number` when its edges went over the window one way
+    /// along a direction against the way they last went over it, and keeps the new way. The
+    /// turn is not marked when the edges of one frame turned to that way and that turn is still
+    /// read from frame `oldest`.
+    fn mark_window_turn(&mut self, tile: usize, number: u32, oldest: u32) {
+        let window = &mut self.window_ways[tile];
+        let [around, alone] = &self.moved[tile];
+        // Frames from before the tile held no pattern pixel would bring back the way it forgot.
+        if window.forgot >= oldest {
+            return;
+        }
+        for direction in 0..DIRECTIONS.len() {
+            let Some(way) = flow_way(around, direction).or_else(|| flow_way(alone, direction))
+            else {
+                continue;
+            };
+            let (at, to) = window.frame_turn[direction];
+            if window.way[direction] == -way && !(to == way && read_from(at, oldest)) {
+                self.marked[tile][TURNED] = number;
+            }
+            window.way[direction] = way;
+        }
+    }
+
+    /// Marks the tile as turned at frame `number` when its edges of one kind, the falling ones
+    /// or with `rising` the rising ones, agreed on a way along `direction` against the one they
+    /// last agreed on. The edges of the neighbourhood count first, and those of the tile alone
+    /// where the neighbourhood does not agree. The way is kept, as an observation of its scope
+    /// too, and a turn of the scope is retained.
+    fn mark_frame_turn(&mut self, tile: usize, direction: usize, rising: bool, number: u32) {
+        let sense = usize::from(rising);
+        let way_of = |moves: &Moves| {
+            let of_kind = |forward: bool| u64::from(moves[edge_move(direction, rising, forward)]);
+            agreed_way(of_kind(false), of_kind(true))
+        };
+        let at_frame = way_of(&self.around[tile].moves)
+            .map(|way| (way, 1))
+            .or_else(|| way_of(&self.seen[tile].moves).map(|way| (way, 0)));
+        let Some((way, scope)) = at_frame else {
+            return;
+        };
+        let previous = self.observations[tile][direction][scope][sense];
+        if previous.at > 0 && previous.way == -way {
+            self.retained[tile][direction][scope] = RetainedTurn {
+                at: number,
+                earlier: previous.at,
+                kind: sense,
+            };
+        }
+        self.observations[tile][direction][scope][sense] = Observation { at: number, way };
+        let last = &mut self.way[tile][direction][sense];
+        if *last == -way {
+            self.marked[tile][TURNED] = number;
+            self.window_ways[tile].frame_turn[direction] = (number, way);
+        }
+        *last = way;
+    }
+
+    /// Forgets the ways of a tile that holds no pattern pixel at frame `number`.
+    fn forget_ways(&mut self, tile: usize, number: u32) {
+        self.way[tile] = [[0; KINDS]; DIRECTIONS.len()];
+        self.observations[tile] = [[[Observation::default(); KINDS]; SCOPES]; DIRECTIONS.len()];
+        self.retained[tile] = [[RetainedTurn::default(); SCOPES]; DIRECTIONS.len()];
+        let window = &mut self.window_ways[tile];
+        window.way = [0; DIRECTIONS.len()];
+        window.forgot = number;
     }
 
     /// The class of every tile at the newest frame, into `out`. `still` holds what the
