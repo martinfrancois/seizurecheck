@@ -175,8 +175,6 @@ Browsers show the frames of a GIF or an animated PNG up to where the file ends, 
 the frames psecheck refuses to analyse, minus those that are gone. Look at this again if a writer
 turns up that leaves out the mark.
 
-A complete animated PNG whose `acTL` chunk lies past the first 2,048 bytes that FFmpeg probes is
-opened as a still PNG, so FFmpeg reads one picture and the file gets no verdict, as a still image
-or for another reason psecheck finds in that picture first
-([issue 329](https://github.com/martinfrancois/psecheck/issues/329)). This record does not change
-that.
+A complete animated PNG whose chunks before its first frame do not fit the first 2,048 bytes that
+FFmpeg probes is opened with FFmpeg's APNG reader as well, so this record applies to it
+([ADR 0313](0313-an-animated-png-longer-than-ffmpeg-s-probe-before-its-first-frame-is-read-as-an-animation.md)).

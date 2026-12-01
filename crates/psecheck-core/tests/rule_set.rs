@@ -163,15 +163,17 @@ fn only_iso_9241_391_is_provisional() {
 /// All four count bounded flat stripes whose rows and columns have observed a turn.
 /// They also measure held textured stripes and verified rows inside a held dot rectangle.
 /// They raised it again when a turn stopped counting where the grey code values show the edges
-/// in place, and returned pixels where they show the stripes unchanged.
+/// in place, and returned pixels where they show the stripes unchanged. Every rule set raised it
+/// once more when an animated PNG whose chunks before its first frame FFmpeg's probe does not
+/// reach began to be read as an animation.
 #[test]
 fn the_rule_sets_pin_their_analysis_versions() {
     for rule_set in BROADCAST {
-        assert_eq!(rule_set.analysis_version, 34, "{}", rule_set.standard);
+        assert_eq!(rule_set.analysis_version, 35, "{}", rule_set.standard);
     }
-    assert_eq!(WCAG_2_3_1.analysis_version, 16);
-    assert_eq!(TRACE_2024.analysis_version, 12);
-    assert_eq!(NHK_JBA_2020.analysis_version, 33);
+    assert_eq!(WCAG_2_3_1.analysis_version, 17);
+    assert_eq!(TRACE_2024.analysis_version, 13);
+    assert_eq!(NHK_JBA_2020.analysis_version, 34);
 }
 
 #[test]

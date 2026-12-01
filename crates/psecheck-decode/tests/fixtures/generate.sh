@@ -699,6 +699,28 @@ for name in ffv1-420-8-bt601-625.mkv apng-rgb-8.apng gif-transparent.gif; do
   packet "$media/$name" 2
   flipped "$media/$name" $((offset + size / 2)) "damaged-data-${name%%-*}.${name##*.}"
 done
+# An animated PNG whose chunks before its first frame do not fit the 2,048 bytes FFmpeg's probe
+# reads first: `apng-rgba-8.apng` with a text chunk of 4,096 bytes after `IHDR`, and that file
+# written twice. Why psecheck reads them as animations:
+# docs/adr/0313-an-animated-png-longer-than-ffmpeg-s-probe-before-its-first-frame-is-read-as-an-animation.md.
+long_text="apng-with-a-text-chunk-longer-than-ffmpeg-probes.apng"
+log "$long_text"
+{
+  printf 'tEXtComment\000'
+  head -c 4088 /dev/zero | tr '\000' x
+} >"$scratch/text-chunk"
+# gzip ends with the CRC-32 of what it read, low byte first; PNG stores it high byte first.
+read -r crc0 crc1 crc2 crc3 < <(gzip -c "$scratch/text-chunk" | tail -c 8 | head -c 4 | od -An -tx1)
+{
+  # The signature and `IHDR`.
+  head -c 33 "$media/apng-rgba-8.apng"
+  printf '\000\000\020\000'
+  cat "$scratch/text-chunk"
+  printf '%b' "\\x$crc3\\x$crc2\\x$crc1\\x$crc0"
+  tail -c +34 "$media/apng-rgba-8.apng"
+} >"$media/$long_text"
+log "${long_text%.apng}-written-twice.apng"
+cat "$media/$long_text" "$media/$long_text" >"$media/${long_text%.apng}-written-twice.apng"
 # Fifty FFV1 frames, the nine of the source over and over, with the 21st damaged, 0.8 s in: a
 # range that ends before it reads none of it.
 encode "$scratch/ffv1-50-frames.mkv" yuv420p 16x8 50 -vf loop=loop=-1:size=9 "${ffv1[@]}"

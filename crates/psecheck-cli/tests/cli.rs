@@ -883,6 +883,32 @@ fn a_still_image_gets_no_verdict() {
 }
 
 #[test]
+fn an_animated_png_longer_than_ffmpeg_probes_before_its_first_frame_gets_the_verdict_of_its_frames()
+{
+    // Played for ever, the three frames of `apng-rgba-8.apng`, 100 ms each, fail every rule set.
+    // Read as still pictures, the first file got no verdict and the second passed.
+    for name in [
+        "apng-with-a-text-chunk-longer-than-ffmpeg-probes.apng",
+        "apng-with-a-text-chunk-longer-than-ffmpeg-probes-written-twice.apng",
+    ] {
+        let output = psecheck([fixture(name).as_os_str()]);
+
+        assert_eq!(output.status.code(), Some(1), "{name}: {}", stderr(&output));
+        let report = stdout(&output);
+        let verdicts: Vec<&str> = report
+            .lines()
+            .filter_map(|line| line.split_once(", analysis version ").map(|(_, rest)| rest))
+            .map(|rest| rest.split_once(": ").map_or(rest, |(_, verdict)| verdict))
+            .collect();
+        assert_eq!(
+            verdicts,
+            ["fail", "fail", "fail", "fail, provisional", "fail", "fail"],
+            "{name}: {report}"
+        );
+    }
+}
+
+#[test]
 fn a_report_that_cannot_be_written_takes_the_verdict_away() {
     let directory = scratch("a_report_that_cannot_be_written_takes_the_verdict_away");
     let video = flashing_video(&directory);

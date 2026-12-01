@@ -53,6 +53,12 @@ const CRC_LENGTH: i64 = 4;
 /// The CRC of every `IEND` chunk, which has no data: the CRC-32 of its type.
 const IEND_CRC: [u8; 4] = [0xAE, 0x42, 0x60, 0x82];
 
+/// The longest chunk FFmpeg's APNG probe takes, in bytes of data.
+const LONGEST_PROBED_CHUNK: u32 = 0x7fff_ffff;
+
+/// The bytes of an `IHDR` chunk's data after the width and the height.
+const IHDR_AFTER_THE_SIZE: i64 = 5;
+
 /// How the frames of an animated PNG or a GIF get their times.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Timing {
@@ -354,15 +360,213 @@ fn chunks<R: Read + Seek>(file: &mut BufReader<R>) -> io::Result<Option<(Chunks,
     }
 }
 
+/// Whether the file at `path` passes the test of FFmpeg's APNG probe (`apng_probe` in
+/// `libavformat/apngdec.c`) when the test reads the whole file. FFmpeg reads only the first 2,048
+/// bytes of a file to choose its reader, and gives a PNG file whose chunks up to the first `IDAT`
+/// chunk do not fit them to its reader of still pictures, which reads the default image alone.
+/// psecheck opens a file that passes here with the APNG reader. A file it cannot read does not
+/// pass, and FFmpeg's choice stands. Only a regular file is read: the bytes of a pipe would be
+/// gone before FFmpeg reads them. Why:
+/// `docs/adr/0313-an-animated-png-longer-than-ffmpeg-s-probe-before-its-first-frame-is-read-as-an-animation.md`.
+pub(crate) fn is_animated(path: &Path) -> bool {
+    std::fs::metadata(path).is_ok_and(|metadata| metadata.is_file())
+        && File::open(path)
+            .and_then(regular_file_passes)
+            .unwrap_or(false)
+}
+
+/// Whether `file` passes the test, read only when it is a regular file: the path may name
+/// another file by the time it is opened.
+fn regular_file_passes(file: File) -> io::Result<bool> {
+    if !file.metadata()?.is_file() {
+        return Ok(false);
+    }
+    passes_the_probe(BufReader::new(file))
+}
+
+/// The test of `apng_probe`: the PNG signature, then up to the first `IDAT` chunk an `IHDR`
+/// chunk of 13 bytes with a size FFmpeg takes and after it an `acTL` chunk of 8 bytes that
+/// states at least one frame, or a second such `IHDR` chunk, which the probe counts alike.
+/// Every chunk before the `IDAT` chunk is whole.
+fn passes_the_probe(mut file: impl Read + Seek) -> io::Result<bool> {
+    let mut signature = [0; SIGNATURE.len()];
+    if !plays::filled(&mut file, &mut signature)? || signature != SIGNATURE {
+        return Ok(false);
+    }
+    // How many `IHDR` and `acTL` chunks were read, counted as the probe counts them. Past 2 no
+    // chunk passes, so the count stops there.
+    let mut found = 0_u8;
+    loop {
+        let mut header = [0; CHUNK_HEADER_LENGTH];
+        if !plays::filled(&mut file, &mut header)? {
+            return Ok(false);
+        }
+        let length = u32::from_be_bytes([header[0], header[1], header[2], header[3]]);
+        if length > LONGEST_PROBED_CHUNK {
+            return Ok(false);
+        }
+        let rest = match &header[4..] {
+            b"IDAT" => return Ok(found == 2),
+            b"IHDR" => {
+                let mut size = [0; 8];
+                if length != 13 || !plays::filled(&mut file, &mut size)? {
+                    return Ok(false);
+                }
+                let width = u32::from_be_bytes([size[0], size[1], size[2], size[3]]);
+                let height = u32::from_be_bytes([size[4], size[5], size[6], size[7]]);
+                if found == 2 || !ffmpeg_takes_the_size(width, height) {
+                    return Ok(false);
+                }
+                found += 1;
+                IHDR_AFTER_THE_SIZE
+            }
+            b"acTL" => {
+                let mut frames = [0; 4];
+                if found != 1
+                    || length != ANIMATION_CONTROL_LENGTH
+                    || !plays::filled(&mut file, &mut frames)?
+                    || frames == [0; 4]
+                {
+                    return Ok(false);
+                }
+                found += 1;
+                i64::from(ANIMATION_CONTROL_LENGTH) - 4
+            }
+            _ => i64::from(length),
+        };
+        // A chunk that ends past the file leaves no header to read after it.
+        file.seek_relative(rest + CRC_LENGTH)?;
+    }
+}
+
+/// Whether FFmpeg takes a picture of `width` by `height` pixels (`av_image_check_size` in
+/// `libavutil/imgutils.c`).
+fn ffmpeg_takes_the_size(width: u32, height: u32) -> bool {
+    width > 0
+        && height > 0
+        && 8 * (u128::from(width) + 128) * (u128::from(height) + 128)
+            < u128::from(i32::MAX.unsigned_abs())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
     use std::io::Cursor;
 
     /// A chunk of `kind` with `data`, and a CRC of zeros.
     fn chunk(kind: [u8; 4], data: &[u8]) -> Vec<u8> {
         let length = u32::try_from(data.len()).unwrap().to_be_bytes();
         [&length[..], &kind, data, &[0; 4]].concat()
+    }
+
+    fn header(width: u32, height: u32) -> Vec<u8> {
+        let data = [
+            &width.to_be_bytes(),
+            &height.to_be_bytes(),
+            [8, 6, 0, 0, 0].as_slice(),
+        ]
+        .concat();
+        chunk(*b"IHDR", &data)
+    }
+
+    fn animation_control(frames: u32) -> Vec<u8> {
+        chunk(*b"acTL", &[frames.to_be_bytes(), [0; 4]].concat())
+    }
+
+    fn probed(chunks: &[Vec<u8>]) -> bool {
+        passes_the_probe(Cursor::new(
+            [SIGNATURE.as_slice(), &chunks.concat()].concat(),
+        ))
+        .expect("read")
+    }
+
+    #[test]
+    fn the_probe_finds_an_animation_control_chunk_after_any_length_of_other_chunks() {
+        let text = chunk(*b"tEXt", &[b'x'; 4096]);
+        let image = chunk(*b"IDAT", &[0; 4]);
+        assert!(probed(&[
+            header(16, 8),
+            animation_control(3),
+            image.clone()
+        ]));
+        assert!(probed(&[
+            header(16, 8),
+            text.clone(),
+            animation_control(3),
+            image.clone()
+        ]));
+        assert!(probed(&[
+            header(16, 8),
+            animation_control(3),
+            text.clone(),
+            image.clone()
+        ]));
+        // FFmpeg's probe counts a second `IHDR` chunk as it counts `acTL`.
+        assert!(probed(&[header(16, 8), header(16, 8), image.clone()]));
+        // The data of the first `IDAT` chunk need not be in the file.
+        assert!(probed(&[
+            header(16, 8),
+            animation_control(3),
+            image[..8].to_vec()
+        ]));
+    }
+
+    #[test]
+    fn the_probe_refuses_what_ffmpegs_probe_refuses() {
+        let image = chunk(*b"IDAT", &[0; 4]);
+        let cases = [
+            vec![header(16, 8), image.clone()],
+            vec![header(16, 8), animation_control(0), image.clone()],
+            vec![animation_control(3), header(16, 8), image.clone()],
+            vec![
+                header(16, 8),
+                header(16, 8),
+                animation_control(3),
+                image.clone(),
+            ],
+            vec![header(0, 8), animation_control(3), image.clone()],
+            vec![header(16_256, 16_256), animation_control(3), image.clone()],
+            vec![header(16, 8), header(16, 8), header(16, 8), image.clone()],
+            vec![header(16, 8), animation_control(3)],
+            vec![header(16, 8), chunk(*b"tEXt", &[b'x'; 16])[..12].to_vec()],
+            // An `IHDR` chunk of 12 bytes and an `acTL` chunk of 7, each followed by one byte
+            // more, so that a walk that took them for 13 and 8 bytes would land on the next chunk.
+            vec![
+                chunk(*b"IHDR", &[0, 0, 0, 16, 0, 0, 0, 8, 8, 6, 0, 0]),
+                vec![0],
+                animation_control(3),
+                image.clone(),
+            ],
+            vec![
+                header(16, 8),
+                chunk(*b"acTL", &[0, 0, 0, 3, 0, 0, 0]),
+                vec![0],
+                image.clone(),
+            ],
+            // An `IDAT` chunk that states more than 2^31 - 1 bytes.
+            vec![
+                header(16, 8),
+                animation_control(3),
+                [[0x80, 0, 0, 0], *b"IDAT"].concat(),
+            ],
+        ];
+        for (index, chunks) in cases.iter().enumerate() {
+            assert!(!probed(chunks), "case {index}");
+        }
+        // A signature with its last byte changed, before chunks that pass.
+        let mut file = SIGNATURE.to_vec();
+        file[SIGNATURE.len() - 1] = 0;
+        file.extend([header(16, 8), animation_control(3), image].concat());
+        assert!(!passes_the_probe(Cursor::new(file)).expect("read"));
+    }
+
+    #[test]
+    fn the_probe_takes_the_largest_picture_ffmpeg_takes() {
+        // FFmpeg takes a picture while 8 x (width + 128) x (height + 128) stays below 2^31 - 1.
+        assert!(ffmpeg_takes_the_size(16_256, 16_255));
+        assert!(!ffmpeg_takes_the_size(16_256, 16_256));
+        assert!(!ffmpeg_takes_the_size(i32::MAX.unsigned_abs() + 1, 1));
     }
 
     #[test]

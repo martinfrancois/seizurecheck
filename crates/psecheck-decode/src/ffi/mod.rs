@@ -1505,6 +1505,15 @@ fn open_input(
         .map_err(|_| OpenFault::Unreadable("the path holds a zero byte".to_owned()))?;
     let unreadable =
         |code: c_int| OpenFault::Unreadable(what_failed(sink, ffmpeg::Error::from(code)));
+    // FFmpeg chooses the reader from the first 2,048 bytes and reads an animated PNG whose chunks
+    // before its first frame do not fit them as a still picture. Why:
+    // `docs/adr/0313-an-animated-png-longer-than-ffmpeg-s-probe-before-its-first-frame-is-read-as-an-animation.md`.
+    let reader = if crate::apng::is_animated(Path::new(path)) {
+        // SAFETY: the name is a C string with static lifetime, and FFmpeg's readers are static.
+        unsafe { sys::av_find_input_format(c"apng".as_ptr()) }
+    } else {
+        ptr::null()
+    };
     // SAFETY: `url` is a C string that outlives the call. FFmpeg takes the options, frees the
     // ones it uses and hands back the rest, which `Dictionary::own` frees. On success the
     // context is valid, and `Input` owns it from `wrap` on and closes it when dropped, also
@@ -1512,12 +1521,8 @@ fn open_input(
     unsafe {
         let mut context = ptr::null_mut();
         let mut left = options.disown();
-        let opened = sys::avformat_open_input(
-            &raw mut context,
-            url.as_ptr(),
-            ptr::null_mut(),
-            &raw mut left,
-        );
+        let opened =
+            sys::avformat_open_input(&raw mut context, url.as_ptr(), reader, &raw mut left);
         drop(Dictionary::own(left));
         if opened < 0 {
             return Err(unreadable(opened));

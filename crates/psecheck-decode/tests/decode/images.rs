@@ -3,7 +3,7 @@
 use std::time::Duration;
 
 use psecheck_core::frame::{Frame, Pixels, TimeBase};
-use psecheck_decode::{Backdrop, DecodeError, Options, VideoFile};
+use psecheck_decode::{Backdrop, DecodeError, Options, PlayCount, VideoFile};
 
 use crate::{fixture, frames, once, open};
 
@@ -149,6 +149,32 @@ fn every_kind_of_animated_image_loops() {
                 second.timestamp().pts - first.timestamp().pts,
                 pass,
                 "{name}"
+            );
+        }
+    }
+}
+
+#[test]
+fn an_animated_png_longer_than_ffmpeg_probes_before_its_first_frame_is_read_as_an_animation() {
+    // Why: `docs/adr/0313-an-animated-png-longer-than-ffmpeg-s-probe-before-its-first-frame-is-read-as-an-animation.md`.
+    // `lossless.rs` compares the pixels of both files with the rendered source.
+    for name in [
+        "apng-with-a-text-chunk-longer-than-ffmpeg-probes.apng",
+        // The file a second time after the first `IEND` chunk: a browser shows the first.
+        "apng-with-a-text-chunk-longer-than-ffmpeg-probes-written-twice.apng",
+    ] {
+        let mut video = open(name, &once());
+        assert_eq!(video.info().container, "apng", "{name}");
+        assert_eq!(video.info().play_count, Some(PlayCount::Forever), "{name}");
+        // Three frames 100 ms apart: frame n starts at n tenths of a second, exactly.
+        let read: Vec<Frame> = video.by_ref().map(Result::unwrap).collect();
+        assert_eq!(read.len(), 3, "{name}");
+        for (tenths, frame) in (0_i64..).zip(&read) {
+            let timestamp = frame.timestamp();
+            assert_eq!(
+                timestamp.pts * 10 * i64::from(timestamp.time_base.numerator()),
+                tenths * i64::from(timestamp.time_base.denominator()),
+                "{name}, frame {tenths}"
             );
         }
     }

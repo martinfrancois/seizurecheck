@@ -13,6 +13,8 @@ dbc987e4e3ff88d6e9cd72dd5ac7a9f598a49b7fd895cd41c76fe8a85a4bcc2a  apng-frames-of
 24652c5a1c5af940cf414b43e48a07cb8892907d134663124687e2ae3b4d3a75  apng-rgb-16.apng
 23d2156c286516e1b5797b888d318b0d971a282375232dedcbce08b4a6250c42  apng-rgb-8.apng
 9661be89e3aebae1b7ce22f72422474f518f05fad52b6dff5920ed4c7ef3d8e4  apng-rgba-8.apng
+9661be89e3aebae1b7ce22f72422474f518f05fad52b6dff5920ed4c7ef3d8e4  apng-with-a-text-chunk-longer-than-ffmpeg-probes-written-twice.apng
+9661be89e3aebae1b7ce22f72422474f518f05fad52b6dff5920ed4c7ef3d8e4  apng-with-a-text-chunk-longer-than-ffmpeg-probes.apng
 3daf663a07deebb91fadb4c6aff4af6bc373b641cbff079941571f8df12e5fee  asf-h264-after-audio.asf
 911eaf652d212885ee0f750b825adacdc3a86384981444edcaf9231870f7823f  asf-h264-header-object.asf
 52b516174f4985e59a48a343e1b66f7a979db4dddd82a0efeee89cc174773dfa  asf-h264-multiple-slices.asf

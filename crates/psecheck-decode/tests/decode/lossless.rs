@@ -251,6 +251,14 @@ fn images_decode_to_the_source_on_a_white_backdrop() {
         fixture("apng-rgb-8.apng", "rgb24"),
         fixture("apng-rgb-16.apng", "rgb48be"),
         fixture("apng-rgba-8.apng", "rgba"),
+        fixture(
+            "apng-with-a-text-chunk-longer-than-ffmpeg-probes.apng",
+            "rgba",
+        ),
+        fixture(
+            "apng-with-a-text-chunk-longer-than-ffmpeg-probes-written-twice.apng",
+            "rgba",
+        ),
         grey("apng-gray-8.apng", "gray"),
         grey("apng-graya-16.apng", "ya16be"),
         fixture("webp-rgba.webp", "rgba"),
