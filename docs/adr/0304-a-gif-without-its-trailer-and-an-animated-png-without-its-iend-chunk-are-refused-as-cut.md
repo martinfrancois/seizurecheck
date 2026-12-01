@@ -20,9 +20,11 @@ such a file cut before its trailer or its `IEND` chunk gets a verdict on the fra
 and no note.
 
 Both formats end with a mark. A GIF ends with the trailer, the byte 0x3B, which the GIF89a
-specification requires after the last block. A PNG ends with its `IEND` chunk, which the PNG
-specification requires as the last chunk; an animated PNG is a PNG. FFmpeg 9.0.2 reads both
-formats without the mark: its GIF demuxer hands on raw bytes until the file ends
+specification (Version 89a, 31 July 1990, section 27) requires after the last block. A PNG ends
+with its `IEND` chunk, which the PNG specification (Third Edition, W3C Recommendation of 24 June
+2025, sections 5.6 and 11.2.4) requires as the last chunk; an animated PNG is a PNG, and its
+`acTL` chunk is defined in section 11.3.6.1 of that edition. FFmpeg 9.0.2 reads both formats
+without the mark: its GIF demuxer hands on raw bytes until the file ends
 (`gif_read_packet` in `libavformat/gifdec.c`), and its APNG demuxer ends a frame at the next
 `fcTL` chunk, at `IEND`, or where the file ends (`apng_read_packet` in
 `libavformat/apngdec.c`), and nothing logs a missing mark.
@@ -71,12 +73,16 @@ mark is required by both formats and written by every writer found, also to a pi
 shows a cut, and it is the only option that also catches a cut between two data chunks of a frame.
 
 psecheck reads the blocks of a GIF, and the chunks of an animated PNG, from the start of the file.
-Where they reach the trailer or `IEND`, the file is whole, and bytes after the mark are left to
-FFmpeg's reading, as before. Where they run to the end of the file without it, psecheck refuses
-the file as damaged once FFmpeg has read every frame, as ADR 0222 does for an Ogg stream without
-its end-of-stream flag. A GIF whose blocks stop at a byte that starts no block is left to FFmpeg's
-reading too. The message names the missing mark: "the GIF ends without the trailer that ends
-every GIF", "the animated PNG ends without the IEND chunk that ends every PNG".
+Where they reach the trailer, or an `IEND` chunk that states no data, as the PNG specification
+requires, and holds the CRC of an `IEND` chunk, the file is whole, and bytes after the mark are left to
+FFmpeg's reading, as before: they do not make the file count as cut, and a GIF with bytes after
+its trailer keeps FFmpeg's time for an image without a graphic control extension
+([ADR 0227](0227-a-gif-frame-without-a-graphic-control-extension-lasts-100-ms.md)). Where they
+run to the end of the file without it, psecheck refuses the file as damaged once FFmpeg has
+read every frame, as ADR 0222 does for an Ogg stream without its end-of-stream flag. A GIF whose
+blocks stop at a byte that starts no block is left to FFmpeg's reading too. The message names the
+missing mark: "the GIF ends without the trailer that ends every GIF", "the animated PNG ends
+without the IEND chunk that ends every PNG".
 
 ### Consequences
 
@@ -85,7 +91,9 @@ every GIF", "the animated PNG ends without the IEND chunk that ends every PNG".
 * Good, because no writer has to be trusted for a count: the mark is a fixed byte or chunk.
 * Bad, because a file that a writer stopped before its last byte or chunk, with every frame
   complete, is refused too, where a browser shows every frame. No such file was found.
-* Neutral, because a file cut inside a frame was refused before, by FFmpeg, and still is.
+* Neutral, because a file cut inside a chunk of a frame, or inside a GIF image, was refused
+  before wherever FFmpeg's decoder failed on it, and is now refused in every case. A cut between
+  two data chunks of a frame was not refused before, and is now.
 
 ### Confirmation
 
@@ -94,11 +102,17 @@ every GIF", "the animated PNG ends without the IEND chunk that ends every PNG".
 `a_complete_file_of_a_container_that_states_its_length_reads_to_its_end_without_a_note` in
 `crates/psecheck-decode/tests/decode/stated_length.rs`, on the fixtures that `generate.sh` cuts
 from `gif-transparent.gif`, `apng-delays-of-a-thirtieth.apng` and `apng-frames-of-two-chunks.apng`:
-without the mark, before the last frame, between the two data chunks of the last frame, and
-inside the last frame. The unit tests
+without the mark, before the last frame, between the two data chunks of the last frame, inside
+the last frame, inside the CRC of the `IEND` chunk, where FFmpeg stops at the chunk's type and
+reads every frame, with the type of the last data chunk changed to `IEND`, where FFmpeg stops
+before that chunk's data, and with an empty chunk named `IEND` and a CRC of zeros before the last
+frame, where FFmpeg stops before that frame.
+`a_gif_or_animated_png_without_the_mark_that_ends_it_gets_no_verdict` in
+`crates/psecheck-cli/tests/cli.rs` runs the command on two of them. The unit tests
 `the_blocks_of_a_gif_end_at_its_trailer_or_where_the_file_ends` in `plays.rs` and
 `the_chunks_of_a_png_end_at_its_iend_chunk_or_where_the_file_ends` in `apng.rs` cover bytes after
-the mark, a byte that starts no block, and cuts inside a block or chunk. Run
+the mark, a byte that starts no block, an `IEND` chunk that states data, which is refused, and
+cuts inside a block or chunk, the `IEND` chunk included. Run
 `cargo test --locked -p psecheck-decode`.
 
 ## Pros and Cons of the Options
@@ -111,7 +125,7 @@ is missing.
 * Good, because it catches every cut that leaves whole blocks or chunks, at a frame boundary or
   not.
 * Good, because it uses the statement and the refusal of ADR 0222.
-* Bad, because it reads the blocks or chunks of the file once more, after the reading at open
+* Bad, because it reads the blocks or chunks of the file once more, besides the reading at open
   that finds the delays.
 
 ### Give such a file the note of ADR 0217
@@ -160,3 +174,9 @@ and on FFmpeg's writer. The real-footage GIF and animated PNG both end with thei
 Browsers show the frames of a GIF or an animated PNG up to where the file ends, so a viewer sees
 the frames psecheck refuses to analyse, minus those that are gone. Look at this again if a writer
 turns up that leaves out the mark.
+
+A complete animated PNG whose `acTL` chunk lies past the first 2,048 bytes that FFmpeg probes is
+opened as a still PNG, so FFmpeg reads one picture and the file gets no verdict, as a still image
+or for another reason psecheck finds in that picture first
+([issue 329](https://github.com/martinfrancois/psecheck/issues/329)). This record does not change
+that.

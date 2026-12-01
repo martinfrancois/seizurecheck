@@ -576,6 +576,29 @@ fn a_file_damaged_in_its_last_frame_gets_no_verdict() {
 }
 
 #[test]
+fn a_gif_or_animated_png_without_the_mark_that_ends_it_gets_no_verdict() {
+    for (name, reason) in [
+        (
+            "damaged-gif-without-its-trailer.gif",
+            "the GIF ends without the trailer that ends every GIF",
+        ),
+        (
+            "damaged-apng-cut-inside-its-iend-chunk.apng",
+            "the animated PNG ends without the IEND chunk that ends every PNG",
+        ),
+    ] {
+        let output = psecheck([fixture(name).as_os_str()]);
+
+        assert_no_verdict(&output);
+        assert!(
+            stderr(&output).contains(reason),
+            "{name}: {}",
+            stderr(&output)
+        );
+    }
+}
+
+#[test]
 fn invalid_motion_codes_get_no_verdict_or_fresh_report() {
     let directory = scratch("invalid_motion_codes_get_no_verdict_or_fresh_report");
     for name in [

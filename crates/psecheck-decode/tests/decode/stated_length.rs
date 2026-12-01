@@ -98,6 +98,17 @@ fn a_gif_or_animated_png_without_the_mark_that_ends_it_is_damaged() {
             3,
             APNG,
         ),
+        // FFmpeg stops at the type of the IEND chunk and reads every frame.
+        ("damaged-apng-cut-inside-its-iend-chunk.apng", 3, APNG),
+        // FFmpeg stops at the data chunk named IEND and reads the chunk before it as the last
+        // frame.
+        ("damaged-apng-with-a-data-chunk-named-iend.apng", 3, APNG),
+        // FFmpeg stops at the chunk named IEND, whose CRC is not that of an IEND chunk.
+        (
+            "damaged-apng-with-an-empty-chunk-named-iend-before-its-last-frame.apng",
+            2,
+            APNG,
+        ),
     ] {
         let (frames, error) = error_of(name);
         let DecodeError::Damaged { message: found, .. } = error else {
@@ -112,19 +123,18 @@ fn a_gif_or_animated_png_cut_inside_a_frame_is_damaged_in_ffmpegs_reading() {
     for (name, said) in [
         (
             "damaged-gif-cut-inside-its-last-frame.gif",
-            "LZW decode failed",
+            "gif: LZW decode failed",
         ),
         (
             "damaged-apng-cut-inside-its-last-frame.apng",
-            "marks the packet as corrupt",
+            "the container marks the packet as corrupt",
         ),
     ] {
         let (frames, error) = error_of(name);
         let DecodeError::Damaged { message, .. } = error else {
             panic!("{name} gives {error:?}");
         };
-        assert!(message.contains(said), "{name}: {message}");
-        assert_eq!(frames, 2, "{name}");
+        assert_eq!((frames, message.as_str()), (2, said), "{name}");
     }
 }
 

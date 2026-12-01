@@ -11,8 +11,8 @@ two formats as the last cut files psecheck does not see.
 - A GIF file whose blocks run to the end of the file without the trailer is refused as damaged.
 - An APNG file whose chunks run to the end of the file without the `IEND` chunk is refused as
   damaged.
-- Bytes after the trailer or the `IEND` chunk change nothing. A GIF whose blocks stop at a byte
-  that starts no block is left to FFmpeg's reading.
+- Bytes after the trailer or the `IEND` chunk do not make the file count as cut. A GIF whose
+  blocks stop at a byte that starts no block is left to FFmpeg's reading.
 
 ## Capabilities
 

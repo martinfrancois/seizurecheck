@@ -543,7 +543,14 @@ truncated() {
   head -c "$2" "$1" >"$media/$3"
 }
 
-# Copies a file with every bit of the byte at an offset turned over. Arguments as above.
+# Writes bytes over a fixture. Arguments: the fixture, the offset and the bytes, with escapes
+# for printf's %b.
+written_over() {
+  printf '%b' "$3" | dd of="$media/$1" bs=1 seek="$2" conv=notrunc status=none
+}
+
+# Copies a file with every bit of the byte at an offset turned over. Arguments: the file, the
+# offset and the name of the copy in the media directory.
 flipped() {
   log "$3"
   cp "$1" "$media/$3"
@@ -608,6 +615,19 @@ last_chunk=$(($(offsets_of "$apng" "66 64 41 54" | tail -n 1) - 4))
 truncated "$apng" "$last_frame" damaged-apng-cut-before-its-last-frame.apng
 truncated "$apng" "$last_chunk" damaged-apng-cut-between-the-chunks-of-its-last-frame.apng
 truncated "$apng" $((last_chunk + 100)) damaged-apng-cut-inside-its-last-frame.apng
+truncated "$apng" $(($(stat -c %s "$apng") - 1)) damaged-apng-cut-inside-its-iend-chunk.apng
+# The type of the last data chunk damaged into IEND: FFmpeg stops before that chunk's data.
+named_iend=damaged-apng-with-a-data-chunk-named-iend.apng
+log "$named_iend"
+cp "$apng" "$media/$named_iend"
+written_over "$named_iend" $((last_chunk + 4)) 'IEND'
+# An empty chunk named IEND, with a CRC of zeros, before the last frame: FFmpeg stops there.
+log damaged-apng-with-an-empty-chunk-named-iend-before-its-last-frame.apng
+{
+  head -c "$last_frame" "$apng"
+  printf '\000\000\000\000IEND\000\000\000\000'
+  tail -c "+$((last_frame + 1))" "$apng"
+} >"$media/damaged-apng-with-an-empty-chunk-named-iend-before-its-last-frame.apng"
 # Three fragments of three frames, with each fragment's audio after its video. The movie has
 # no `mehd`; a complete fragment can be the last one with or without a random access index.
 fragmented="$media/fragmented.mp4"
@@ -2272,11 +2292,6 @@ number_at() {
     number=$((number << 8 | bytes[byte]))
   done
   printf '%s' "$number"
-}
-# Writes bytes over a fixture. Arguments: the fixture, the offset and the bytes, with escapes
-# for printf's %b.
-written_over() {
-  printf '%b' "$3" | dd of="$media/$1" bs=1 seek="$2" conv=notrunc status=none
 }
 # Copies a fixture. Arguments: the fixture and the name of the copy.
 avi_copied() {

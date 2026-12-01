@@ -75,7 +75,10 @@ aae23a1eb84908577ee83515e9b46e8d934307ad078febbf3d8897b3bfe5c61d  cut-before-a-g
 b1b8e0b4cad79dd1a81d104ddd8066e76fd82ae1f1a992a5c788fb659db5f4ed  cut-in-the-last-picture.m2v
 refused  damaged-apng-cut-before-its-last-frame.apng
 refused  damaged-apng-cut-between-the-chunks-of-its-last-frame.apng
+refused  damaged-apng-cut-inside-its-iend-chunk.apng
 refused  damaged-apng-cut-inside-its-last-frame.apng
+refused  damaged-apng-with-a-data-chunk-named-iend.apng
+refused  damaged-apng-with-an-empty-chunk-named-iend-before-its-last-frame.apng
 refused  damaged-apng-without-its-end.apng
 refused  damaged-audio-and-video.ts
 refused  damaged-b-picture-first-in-a-group-marked-closed.m2v

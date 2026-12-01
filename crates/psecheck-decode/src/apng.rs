@@ -50,6 +50,9 @@ const CHUNK_HEADER_LENGTH: usize = 8;
 /// The length of the CRC after a chunk's data.
 const CRC_LENGTH: i64 = 4;
 
+/// The CRC of every `IEND` chunk, which has no data: the CRC-32 of its type.
+const IEND_CRC: [u8; 4] = [0xAE, 0x42, 0x60, 0x82];
+
 /// How the frames of an animated PNG or a GIF get their times.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Timing {
@@ -293,8 +296,8 @@ pub(crate) fn statement(
     })
 }
 
-/// The animation chunks of a PNG file, and whether they reach its `IEND` chunk. The file's other
-/// chunks are skipped unread. `None` for a file that is no PNG. A file whose chunks end early
+/// The animation chunks of a PNG file, and whether they reach the end of its `IEND` chunk, which
+/// holds no data and the CRC every `IEND` chunk has. The file's other chunks are skipped unread. `None` for a file that is no PNG. A file whose chunks end early
 /// gives the chunks up to there, as FFmpeg reads the frames up to there.
 fn chunks<R: Read + Seek>(file: &mut BufReader<R>) -> io::Result<Option<(Chunks, bool)>> {
     let mut signature = [0; SIGNATURE.len()];
@@ -312,7 +315,18 @@ fn chunks<R: Read + Seek>(file: &mut BufReader<R>) -> io::Result<Option<(Chunks,
         }
         let length = u32::from_be_bytes([header[0], header[1], header[2], header[3]]);
         match &header[4..] {
-            b"IEND" => return Ok(Some((chunks, true))),
+            // After the first `fcTL` chunk, FFmpeg stops at the chunk's type. Where it read the
+            // frames before without an error, a cut in its CRC, or a damaged length or type that
+            // gives a chunk of that type data or another CRC, shows only here. One after `IHDR`
+            // and before the first `fcTL` chunk FFmpeg copies into the header it decodes first,
+            // where it ends the decoding with an error of its own, such as "IEND without all
+            // image", unless a damaged chunk already ended it, such as one in place of `IHDR` or
+            // a first `fcTL` chunk of the wrong length after it.
+            b"IEND" => {
+                let mut crc = [0; IEND_CRC.len()];
+                let whole = length == 0 && plays::filled(file, &mut crc)? && crc == IEND_CRC;
+                return Ok(Some((chunks, whole)));
+            }
             b"acTL" if length == ANIMATION_CONTROL_LENGTH && chunks.plays.is_none() => {
                 let mut data = [0; ANIMATION_CONTROL_LENGTH as usize];
                 if !plays::filled(file, &mut data)? {
@@ -345,7 +359,7 @@ mod tests {
     use super::*;
     use std::io::Cursor;
 
-    /// A chunk of `kind` with `data`, and a check value this module does not read.
+    /// A chunk of `kind` with `data`, and a CRC of zeros.
     fn chunk(kind: [u8; 4], data: &[u8]) -> Vec<u8> {
         let length = u32::try_from(data.len()).unwrap().to_be_bytes();
         [&length[..], &kind, data, &[0; 4]].concat()
@@ -358,23 +372,51 @@ mod tests {
                 .unwrap()
                 .map(|(_, ended)| ended)
         };
+        // The CRC of every IEND chunk, the CRC-32 of its type.
+        let mut end = chunk(*b"IEND", &[]);
+        end[8..].copy_from_slice(&[0xAE, 0x42, 0x60, 0x82]);
         let whole = [
             &SIGNATURE[..],
             &chunk(*b"acTL", &[0, 0, 0, 1, 0, 0, 0, 0]),
             &chunk(*b"fcTL", &[0; FRAME_CONTROL_LENGTH as usize]),
             &chunk(*b"IDAT", &[1, 2, 3]),
-            &chunk(*b"IEND", &[]),
+            &end,
         ]
         .concat();
         assert_eq!(reaches_its_end(&whole), Some(true));
         // Bytes after the IEND chunk change nothing.
         assert_eq!(reaches_its_end(&[&whole[..], &[7; 9]].concat()), Some(true));
-        // Cut before the IEND chunk, in the check value of the data chunk, in the data of the
-        // frame's control chunk and in the data of the animation control chunk.
-        for cut in [12, 14, 50, 73] {
+        // Cut inside the CRC of the IEND chunk, before the IEND chunk, in the CRC
+        // of the data chunk, in the data of the frame's control chunk and in the data of the
+        // animation control chunk.
+        for cut in [1, 4, 12, 14, 50, 73] {
             let file = &whole[..whole.len() - cut];
             assert_eq!(reaches_its_end(file), Some(false), "{cut} bytes cut");
         }
+        // An IEND chunk has no data. One that states data has a damaged length or type, such as
+        // the last data chunk of a frame named IEND, which FFmpeg stops before. Here only the
+        // length of the IEND chunk is damaged, and its CRC is that of an IEND chunk.
+        let mut with_data = end.clone();
+        with_data[3] = 1;
+        let with_data = [&whole[..whole.len() - end.len()], &with_data].concat();
+        assert_eq!(reaches_its_end(&with_data), Some(false));
+        // An empty chunk named IEND with another CRC, here that of an empty tIME chunk, as where
+        // a length and a type were damaged together. Here it stands before the only frame, where
+        // FFmpeg would copy it into the header it decodes first; after the first fcTL chunk,
+        // FFmpeg stops at it before the frames after it. The scan refuses it in both places.
+        let renamed = [&[0, 0, 0, 0][..], b"IEND", &[0xF9, 0x33, 0xDA, 0xCF]].concat();
+        let last_control = whole
+            .windows(4)
+            .rposition(|bytes| bytes == b"fcTL")
+            .expect("the file has frames");
+        let last_frame_and_end = &whole[last_control - 4..];
+        let early = [
+            &whole[..whole.len() - last_frame_and_end.len()],
+            &renamed,
+            last_frame_and_end,
+        ]
+        .concat();
+        assert_eq!(reaches_its_end(&early), Some(false));
         assert_eq!(reaches_its_end(b"GIF89a"), None);
     }
 

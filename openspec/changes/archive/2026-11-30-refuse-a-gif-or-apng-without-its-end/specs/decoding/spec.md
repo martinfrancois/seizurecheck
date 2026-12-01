@@ -4,7 +4,7 @@
 
 The decoder SHALL end with a damage error where the blocks of a GIF file run to the end of the
 file without its trailer, or the chunks of an APNG file run to the end of the file without its
-`IEND` chunk. Bytes after the mark SHALL change nothing. Why:
+`IEND` chunk. Bytes after the mark SHALL NOT make the file count as cut. Why:
 `docs/adr/0304-a-gif-without-its-trailer-and-an-animated-png-without-its-iend-chunk-are-refused-as-cut.md`.
 
 #### Scenario: A GIF without its trailer
