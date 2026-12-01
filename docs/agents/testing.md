@@ -176,6 +176,14 @@ it says how to regenerate and what the licence is.
   that states a literal expected value.
 - A lossless fixture is compared sample for sample with rendered frames. The pinned SHA3-256
   digests cover every fixture and are how a platform that decodes differently is found.
+- psecheck analyses files as real tools write them. It refuses, with the message of FFmpeg or of
+  its check and where in the file it happened: damage from real faults (a cut or truncated file,
+  lost frames, zeroed or flipped bytes) where it detects it, every message of FFmpeg that ADR 0080
+  and the records that narrow it count as damage, and structure no tool writes where a simple
+  check finds it (a few lines, no new parser). Do not add a reading that gives a verdict on what
+  is left of a damaged file; the readings `main` has stay until a separate decision. Crafting that only a new parser could detect goes on the limits page
+  ([ADR 0317](../adr/0317-a-damaged-file-or-one-no-tool-writes-is-refused-with-its-reason.md)).
+  A file that a common tool wrote and finished without trouble must get a verdict.
 - A new test of a damaged file asserts the kind of error, its message and the frames handed
   out before it. The decoder runs on one thread, so all three are the same in every run
   ([ADR 0200](../adr/0200-the-decoder-runs-on-one-thread.md)).

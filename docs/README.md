@@ -330,6 +330,12 @@ Platform, language and decoding:
   video are opened
 - [ADR 0080](adr/0080-an-error-in-ffmpegs-log-ends-the-decoding.md): what counts as damage in a
   file; narrowed by ADR 0191, ADR 0198 and ADR 0202
+- [ADR 0317](adr/0317-a-damaged-file-or-one-no-tool-writes-is-refused-with-its-reason.md):
+  psecheck analyses files as real tools write them; a file players would refuse or play with
+  problems, and structure no tool writes where a simple check finds it, is refused with its
+  reason and where in the file it is; no new reading gives a verdict on what is left of a
+  damaged file, the existing ones stay, and crafting that only a large effort could detect is a
+  documented limit
 - [ADR 0081](adr/0081-rotation-and-pixel-shape-are-reported-not-applied.md): rotation,
   pixel shape and container cropping are not applied; narrowed by ADR 0204 and ADR 0212
 - [ADR 0082](adr/0082-the-video-stream-is-the-one-ffmpeg-picks.md): which video stream is decoded

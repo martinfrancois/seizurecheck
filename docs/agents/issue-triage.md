@@ -154,7 +154,12 @@ When asked to triage the issues, go through every open issue, not a sample:
 
 1. Read the issue, its comments and the code it points to. If `main` already does what the issue
    asks, by every point of its "Done means", close it with a comment that names the pull request
-   or the code. Likeness is not enough.
+   or the code. Likeness is not enough. An issue that asks for a new reading that gives a verdict on
+   what is left of a damaged or cut file, or for a reading aimed at one crafted pattern of bytes, is
+   closed as not planned, with a comment that names the message psecheck refuses the file with or
+   the limit that covers it. One that asks to refuse a contradiction no tool writes, with a simple
+   check, stays open
+   ([ADR 0317](../adr/0317-a-damaged-file-or-one-no-tool-writes-is-refused-with-its-reason.md)).
 2. Bring the body up to date where it no longer says what is true, and check the status, the
    labels and the "blocked by" links against this page.
 3. Run `ci/issue.sh audit`, fix what it lists, and repeat until one whole pass changes nothing.

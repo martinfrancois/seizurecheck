@@ -38,7 +38,8 @@ machine without a C compiler", never as "here" or "this host".
 - An issue that finds a case where psecheck can pass what a standard's text may fail, or judges
   other pictures than a player shows, gets its row in `docs/what-a-pass-does-not-cover.md` in the
   pull request that files or finds it. If you file it outside a pull request, add the row in a
-  pull request of its own. The pull request that closes the issue removes the row.
+  pull request of its own. The pull request that fixes the case removes the row; a case whose
+  issue is closed as not planned keeps it.
 - Detailed agent guidance goes into the page under `docs/agents/` that owns the topic. `AGENTS.md`
   stays a short router with the rules every task needs.
 

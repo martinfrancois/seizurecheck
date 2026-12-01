@@ -83,6 +83,15 @@ the smallest change, decline a nit in one line, and answer a wrong finding with 
 that have a `code-review-loop` skill use it. The default is 3 rounds, and up to 5 for changes that
 touch security, data loss or concurrency.
 
+A reviewer of a decoder or input change judges it against files that real tools write and the
+damage real faults cause, such as a cut, lost frames, or zeroed or flipped bytes. A finding about
+bytes no real tool writes is answered one of two ways: where a refusal of the contradiction is
+simple (a few lines, no new parser), the author adds it with a test and a message that says what
+is wrong and where; where it needs a new parser or deep logic of a format, the author declines it
+in one line as a known limitation on [What a pass does not cover](../what-a-pass-does-not-cover.md),
+and it does not reopen the review
+([ADR 0317](../adr/0317-a-damaged-file-or-one-no-tool-writes-is-refused-with-its-reason.md)).
+
 Codex agents use `codex review` as the review engine, covering both Standards and Spec. Keep
 the same round budget and a ledger of findings. The first round covers the whole change; later
 rounds cover changed code and unresolved findings. Stop early when only nits remain. A failed

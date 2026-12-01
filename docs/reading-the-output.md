@@ -310,10 +310,9 @@ that ends without it as damaged. Why:
 A Matroska, AVI, MXF, NUT or fragmented MP4 recording that stops inside a packet, as a recorder
 leaves it when a crash or a full disk stops it, gets no verdict. psecheck refuses it as damaged
 and analyses none of the whole frames before the cut: it would have to know which packets the
-file holds whole, and it cannot yet tell such a cut from damage earlier in the file.
-[Issue 190](https://github.com/martinfrancois/psecheck/issues/190) and
-[issue 239](https://github.com/martinfrancois/psecheck/issues/239) track a verdict on those
-frames.
+file holds whole, and it cannot tell such a cut from damage earlier in the file. Such a file has
+to be repaired or written again before psecheck can check it. Why:
+[ADR 0317](adr/0317-a-damaged-file-or-one-no-tool-writes-is-refused-with-its-reason.md).
 
 FFmpeg logs an error for some complete files, which psecheck then refuses as damaged. Two of
 them look like a file cut short, and stay refused: a NUT file written without the index at its
