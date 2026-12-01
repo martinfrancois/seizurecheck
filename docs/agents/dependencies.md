@@ -65,8 +65,35 @@ existing solution that we can only overcome this way."
 ## New releases wait seven days
 
 A release of anything is used only once it is seven days old. Most bad releases are found and
-pulled within that time. A security fix is exempt: apply it at once, and say in the pull request
-which advisory it fixes.
+pulled within that time. Two kinds of release are exempt.
+
+**Security fixes.** Apply a security fix at once, and say in the pull request which advisory it
+fixes.
+
+**Releases of psecheck's own FFmpeg build.** A release of
+[ffmpeg-decode-static](#the-ffmpeg-libraries) may be pinned before it is seven days old, when the
+pull request that pins it tests the build in three ways:
+
+1. `every_fixture_decodes_to_its_pinned_digest` passes, and every row that
+   `crates/psecheck-decode/tests/fixtures/digests.txt` already holds keeps its value, a digest or
+   `refused`. A fixture that the pull request adds gets a new row.
+2. The 23 MPEG-2 samples of FFmpeg's test suite, listed in
+   [MPEG video samples of FFmpeg's test suite](../research/mpeg-samples-of-ffmpegs-test-suite.md),
+   give the same result as on `main`: the same exit code, the same report where there is one, and
+   the same reason where psecheck refuses the sample. A sample whose result the pull request
+   changes on purpose, through a change of psecheck's own code, is named in the pull request with
+   the reason.
+3. The real footage passes as the complete check runs it, `cargo xtask real-footage --offline
+   harmless` with `PSECHECK_FOOTAGE` set, and the run skips no clip. See
+   [Real footage](../reference-set/real-footage.md#running-it).
+
+The exemption removes only the wait. The steps in
+[Moving to another FFmpeg build](#moving-to-another-ffmpeg-build) apply as for any other release.
+Say in the pull request what ran and where the results are. If any of the three tests fails, the
+exemption does not apply. The exemption covers what the helper repository adds, its patches and
+build scripts. The FFmpeg version, dav1d, zlib and the build images inside a release wait seven
+days in the helper repository, whose `renovate.json` sets the same wait. The reasons are in
+[ADR 0321](../adr/0321-a-release-of-the-own-ffmpeg-build-skips-the-wait-when-the-pinning-pull-request-tests-it.md).
 
 Renovate applies the wait on its own (`minimumReleaseAge` in `renovate.json`). When you update
 something by hand, check the release date yourself.
@@ -144,6 +171,18 @@ reviews. The pull request changes only the tag, and the download fails until the
 
 The crates `ffmpeg-next` and `ffmpeg-sys-next` must fit the FFmpeg version of the build. The
 release notes of the build say which crate version it was tested with.
+
+### Patches to FFmpeg
+
+The helper repository applies patches of its own to FFmpeg, listed in
+`patches/ffmpeg-<version>/series` there. Every patch has an open psecheck issue that tracks its
+upstream state, titled "Offer the FFmpeg patch for ... upstream". Create the issue in the same step
+as the patch, and link in it what FFmpeg's tracker, mailing list and pull requests hold about the
+case. Sending a patch to FFmpeg is the owner's step.
+
+When an FFmpeg release carries the fix, the helper repository drops the patch, psecheck pins the
+build of that release, and the pull request that pins it closes the issue. While psecheck is private, the helper
+repository must not name it, so the issue lives here.
 
 ## When the toolchain reaches Rust 1.100
 

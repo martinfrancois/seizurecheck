@@ -39,7 +39,7 @@ Repository setup, written with the first commit:
 - [ADR 0004](adr/0004-macos-and-windows-jobs-run-on-demand-while-the-repository-is-private.md):
   macOS and Windows jobs run on demand while the repository is private
 - [ADR 0005](adr/0005-dependency-updates-wait-seven-days-and-arrive-in-weekly-bundles.md):
-  dependency updates wait seven days and arrive in weekly bundles
+  dependency updates wait seven days and arrive in weekly bundles, narrowed by ADR 0321
 - [ADR 0006](adr/0006-start-the-workspace-with-a-core-library-and-a-command-line-crate.md): the
   Cargo workspace starts with a core library and a command-line crate
 
@@ -300,6 +300,9 @@ Platform, language and decoding:
 - [ADR 0025](adr/0025-lgpl-obligations-for-the-built-in-ffmpeg.md): meeting FFmpeg's LGPL
 - [ADR 0030](adr/0030-ffmpeg-helper-repo-and-platform-verification.md): a public FFmpeg helper repository while
   private
+- [ADR 0321](adr/0321-a-release-of-the-own-ffmpeg-build-skips-the-wait-when-the-pinning-pull-request-tests-it.md):
+  a release of the own FFmpeg build may be pinned without the seven-day wait when the pinning pull
+  request tests it, and every patch of the build has an issue that tracks its upstream state
 - [ADR 0020](adr/0020-apache-2-0-licence.md): Apache-2.0
 - [ADR 0072](adr/0072-the-ffmpeg-archive-is-fetched-by-an-xtask-from-one-pin-file.md): the pinned
   FFmpeg build is fetched and checked by `cargo xtask fetch-ffmpeg`

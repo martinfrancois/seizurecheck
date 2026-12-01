@@ -8,6 +8,11 @@ informed: [Future maintainers and coding agents working on this repository]
 
 # Dependency updates wait seven days and arrive in weekly bundles while the repository is private
 
+Narrowed by
+[ADR 0321](0321-a-release-of-the-own-ffmpeg-build-skips-the-wait-when-the-pinning-pull-request-tests-it.md),
+which exempts a release of the own FFmpeg build from the wait when the pull request that pins it
+tests the build.
+
 ## Context and Problem Statement
 
 psecheck pins everything it builds with: crates, the Rust toolchain, Node and OpenSpec, cargo-deny
