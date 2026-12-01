@@ -55,6 +55,45 @@ thread_local! {
     static ENTERED: Cell<*const Sink> = const { Cell::new(ptr::null()) };
 }
 
+#[cfg(test)]
+thread_local! {
+    /// Every line FFmpeg logs on this thread while [`traced`] runs, and whether it is an error,
+    /// for the differential test of the H.264 frame-number reader.
+    static TRACE: std::cell::RefCell<Option<Vec<(bool, String)>>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+/// Runs `run` and gives every line FFmpeg logged on this thread meanwhile, at any level, and
+/// whether it is an error.
+#[cfg(test)]
+pub(crate) fn traced<T>(run: impl FnOnce() -> T) -> (T, Vec<(bool, String)>) {
+    TRACE.set(Some(Vec::new()));
+    let outcome = run();
+    (outcome, TRACE.take().unwrap_or_default())
+}
+
+/// Puts `line` into the lines [`traced`] gathers, among FFmpeg's, as an error or not.
+#[cfg(test)]
+pub(crate) fn trace(is_error: bool, line: &str) {
+    TRACE.with_borrow_mut(|lines| {
+        if let Some(lines) = lines {
+            lines.push((is_error, line.to_owned()));
+        }
+    });
+}
+
+/// Whether [`traced`] runs on this thread.
+fn tracing() -> bool {
+    #[cfg(test)]
+    {
+        TRACE.with_borrow(Option::is_some)
+    }
+    #[cfg(not(test))]
+    {
+        false
+    }
+}
+
 /// How many error messages belonged to no file.
 static STRAYS: AtomicU64 = AtomicU64::new(0);
 /// The newest of those messages.
@@ -206,7 +245,8 @@ unsafe extern "C" fn callback<V>(
     // SAFETY: `format` is a C string, see the function's contract.
     let is_start_code =
         (level & 0xff) == sys::AV_LOG_DEBUG && unsafe { CStr::from_ptr(format) } == LOG_FORMAT;
-    if !is_error && !is_start_code {
+    let traced = tracing();
+    if !is_error && !is_start_code && !traced {
         return;
     }
     // SAFETY: `av_log_format_line2` takes these parameters, with the same C `va_list` in the
@@ -232,7 +272,15 @@ unsafe extern "C" fn callback<V>(
         CStr::from_ptr(line.as_ptr()).to_string_lossy()
     };
     let text = text.trim();
-    if text.is_empty() {
+    #[cfg(test)]
+    if traced {
+        TRACE.with_borrow_mut(|lines| {
+            lines
+                .get_or_insert_default()
+                .push((is_error, text.to_owned()));
+        });
+    }
+    if text.is_empty() || (!is_error && !is_start_code) {
         return;
     }
     // SAFETY: `context` is what FFmpeg passed, see the function's contract.

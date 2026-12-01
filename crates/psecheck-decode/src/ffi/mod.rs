@@ -9,10 +9,12 @@
 
 #![expect(
     unsafe_code,
-    reason = "FFmpeg is a C library. This module and its child are the only places in the \
+    reason = "FFmpeg is a C library. This module and its children are the only places in the \
               workspace that call it."
 )]
 
+#[cfg(test)]
+pub(crate) mod h264_oracle;
 mod log;
 
 use std::cell::{Cell, RefCell};

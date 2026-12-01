@@ -123,6 +123,8 @@ pub(crate) struct FrameNumbers {
     /// of a set whose pictures are shown in decoding order.
     decoded: i64,
     transfers: Transfers,
+    #[cfg(test)]
+    read: Vec<Option<u32>>,
 }
 
 impl Default for FrameNumbers {
@@ -139,6 +141,8 @@ impl Default for FrameNumbers {
             order_count: Unwrapped::default(),
             decoded: 0,
             transfers: Transfers::new("H.264"),
+            #[cfg(test)]
+            read: Vec::new(),
         }
     }
 }
@@ -335,7 +339,12 @@ impl FrameNumbers {
         let head = &payload[..payload.len().min(SLICE_HEADER_BYTES)];
         let head = without_emulation_prevention(head);
         let reference = is_idr || header & REFERENCE_BITS != 0;
-        let Some((number, sequence)) = self.frame_number(&head) else {
+        let read = self.frame_number(&head);
+        #[cfg(test)]
+        if kind != unit_type::SLICE_DATA_PARTITION_A {
+            self.read.push(read.map(|(number, _)| number));
+        }
+        let Some((number, sequence)) = read else {
             // The count starts again at the next picture others depend on.
             self.previous = None;
             if starts_picture(&head) {
@@ -808,6 +817,9 @@ impl<'data> Bits<'data> {
         })
     }
 }
+
+#[cfg(test)]
+mod differential;
 
 #[cfg(test)]
 mod tests {
