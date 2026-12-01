@@ -102,6 +102,32 @@ requests: see
 After the merge, or when you stop before the issue is done, bring the issue up to date as
 [Issues](issue-triage.md#keep-the-status-true-while-you-work) says, and run `ci/issue.sh audit`.
 
+## Before the first release
+
+psecheck has no release yet, and nobody else uses it. The owner's rule, in his words
+(copyedited):
+
+> Since we are not public yet, we should aim to make the code clean. If something is not needed
+> anymore, it should just be removed or renamed to be better. We don't need to keep compatibility
+> with anything.
+
+So, until the first release:
+
+- Rename an option, a field, a file, a fixture or a test, and keep no alias for the old name.
+- Remove what is no longer needed. Do not mark it deprecated.
+- Change a format, and do not read the earlier one too. Write no migration, no fallback for an
+  earlier layout and no "old name still accepted" code.
+- Name a test, a fixture or a comment after what it checks, never after an earlier behaviour,
+  such as "legacy", "old" or "previously refused".
+- Docs and specs say what psecheck does now. They do not tell readers about a former name, or
+  what an earlier analysis version or schema version covered. The commit history keeps that.
+
+The rule covers earlier states of psecheck only. Formats, codecs, containers and standards of other
+tools are the product's job. After the first release, the usual care for released software
+applies.
+[ADR 0318](../adr/0318-no-compatibility-with-an-earlier-psecheck-before-the-first-release.md) has
+the decision.
+
 ## While the repository is private
 
 Nothing public names psecheck before the owner publishes it. That covers issues and comments in

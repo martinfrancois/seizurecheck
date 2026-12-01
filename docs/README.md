@@ -530,7 +530,8 @@ Releases, with the steps in [Releasing](releasing.md):
   every release archive checks a generated video against a pinned digest
 - [ADR 0139](adr/0139-each-release-publishes-the-reference-set-results-from-the-pinned-digests.md):
   each release publishes the reference-set results from the pinned digests, narrowed by ADR 0238
-- [ADR 0238](adr/0238-release-results-name-each-video.md): release results name each video
+- [ADR 0238](adr/0238-release-results-name-each-video.md): release results name each video,
+  narrowed by ADR 0318
 - [ADR 0254](adr/0254-windows-release-linking-requests-reproducible-output.md): Windows release
   linking requests reproducible output; Windows binary comparisons remain outstanding.
 
@@ -540,6 +541,8 @@ How the work is run:
 - [ADR 0039](adr/0039-review-loop-then-agent-merges.md): review loop, then the agent merges
 - [ADR 0303](adr/0303-one-complete-check-may-cover-several-pull-requests-while-the-repository-is-private.md):
   one complete check may cover several approved pull requests until the repository is public
+- [ADR 0318](adr/0318-no-compatibility-with-an-earlier-psecheck-before-the-first-release.md):
+  no compatibility with an earlier psecheck before the first release
 - [ADR 0037](adr/0037-build-order.md): the build order
 
 ## Reference set

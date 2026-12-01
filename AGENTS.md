@@ -24,6 +24,9 @@ Before any task, read [Default workflow](docs/agents/default-workflow.md) and fo
 - Nothing that may not be shared goes into the repository, in any form. No standards document or
   extract of one goes in either, whatever its licence. Restate a standard's rule in your own words
   and cite the clause.
+- Until the first release, keep no compatibility with an earlier state of psecheck: rename, remove
+  or change the format, and write no alias, deprecation or migration.
+  [Default workflow](docs/agents/default-workflow.md#before-the-first-release) has the rule.
 - When the user corrects a repeatable mistake or states a preference for this repository, write it
   into the page under `docs/agents/` that owns the topic, in the same change. Keep this file short
   and put details in those pages.

@@ -8,6 +8,9 @@ informed: [martinfrancois, Future maintainers and coding agents working on this 
 
 # Release results name each video
 
+Narrowed by [ADR 0318](0318-no-compatibility-with-an-earlier-psecheck-before-the-first-release.md),
+which drops the comparison with a format 1 predecessor: no release ever published one.
+
 ## Context and Problem Statement
 
 The release publishes the digests of the Trace results, as decided in

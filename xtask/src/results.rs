@@ -24,7 +24,8 @@ pub const DIGEST_FILE: &str = "crates/psecheck-core/tests/flash/result_digest.rs
 const TRACE_FILE: &str = "crates/psecheck-core/tests/flash/trace-reference-results.tsv";
 
 /// The version of the format of the file this task writes. It goes up with any change to the
-/// format, so that a comparison with an older file knows what it reads.
+/// format, so that a comparison refuses a file it cannot read. Why it reads no other format:
+/// `docs/adr/0318-no-compatibility-with-an-earlier-psecheck-before-the-first-release.md`.
 const FORMAT_VERSION: u64 = 2;
 
 /// The table in [`DIGEST_FILE`]: its declared length and its body.
@@ -259,20 +260,19 @@ fn results(repository: &Path, version: &str, previous: Option<&Value>) -> Result
     file.insert("format_version".into(), json!(FORMAT_VERSION));
     file.insert("tool_version".into(), json!(version));
     if let Some(previous) = previous {
-        file.insert("changes".into(), changes(&rule_sets, previous)?);
-        match previous["format_version"].as_u64() {
-            Some(1) => {}
-            Some(FORMAT_VERSION) => {
-                let verdicts = video_verdict_changes(&trace, &footage, previous)?;
-                file.insert("video_verdict_changes".into(), verdicts);
-            }
-            _ => {
-                return Err(format!(
-                    "cannot compare previous results format \"{}\": expected version 1 or {FORMAT_VERSION}",
-                    previous["format_version"]
-                ));
-            }
+        let format = previous.get("format_version");
+        if format.and_then(Value::as_u64) != Some(FORMAT_VERSION) {
+            let found = format.map_or_else(
+                || "no format_version".to_owned(),
+                |format| format!("format_version {format}"),
+            );
+            return Err(format!(
+                "cannot compare with the previous results: the file has {found}, and this task reads format_version {FORMAT_VERSION} only"
+            ));
         }
+        file.insert("changes".into(), changes(&rule_sets, previous)?);
+        let verdicts = video_verdict_changes(&trace, &footage, previous)?;
+        file.insert("video_verdict_changes".into(), verdicts);
     }
     file.insert("rule_sets".into(), Value::Array(rule_sets));
     file.insert("trace".into(), trace);
@@ -375,6 +375,8 @@ pub fn write(repository: &Path, previous: Option<&Path>, out: &Path) -> Result<(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    use std::env;
 
     use crate::repository;
 
@@ -552,19 +554,64 @@ no_verdict = "the file has no video"
     }
 
     #[test]
-    fn compares_digest_only_releases_without_claiming_no_video_verdict_changed() {
-        let mut previous = results(repository(), "1.0.0", None).expect("the results");
-        let fields = previous.as_object_mut().expect("results");
-        fields.insert("format_version".to_owned(), json!(1));
-        fields.remove("trace");
-        fields.remove("real_footage");
-        let now = results(repository(), "1.1.0", Some(&previous)).expect("the results");
-        assert_eq!(now["changes"], json!([]));
-        assert!(
-            !now.as_object()
-                .expect("results")
-                .contains_key("video_verdict_changes")
+    fn refuses_a_previous_file_of_another_format() {
+        let current = results(repository(), "1.0.0", None).expect("the results");
+        // A file of format 1 held the rule sets and their Trace digests, and no per-video results.
+        let mut digests_only = json!({"format_version": 1, "tool_version": "1.0.0"});
+        digests_only["rule_sets"] = current["rule_sets"].clone();
+        let mut without_format = current.clone();
+        without_format
+            .as_object_mut()
+            .expect("results")
+            .remove("format_version");
+        let numbered = |format: Value| {
+            let mut previous = current.clone();
+            previous["format_version"] = format;
+            previous
+        };
+        for (previous, found) in [
+            (digests_only, "format_version 1"),
+            (numbered(json!(3)), "format_version 3"),
+            (numbered(json!("2")), "format_version \"2\""),
+            (numbered(Value::Null), "format_version null"),
+            (without_format, "no format_version"),
+            // Without any other field, so that the format is checked before any field is read.
+            (json!({}), "no format_version"),
+            (json!({"format_version": 3}), "format_version 3"),
+        ] {
+            assert_eq!(
+                results(repository(), "1.1.0", Some(&previous)),
+                Err(format!(
+                    "cannot compare with the previous results: the file has {found}, and this task reads format_version 2 only"
+                )),
+                "{found}"
+            );
+        }
+    }
+
+    #[test]
+    fn writes_no_file_when_the_previous_file_has_another_format() {
+        let directory = env::temp_dir().join(format!(
+            "psecheck-xtask-results-{}-another-format",
+            std::process::id()
+        ));
+        // A directory of this name left by an earlier process of the same number goes first.
+        let _ = fs::remove_dir_all(&directory);
+        fs::create_dir(&directory).expect("the temporary directory can be written");
+        let previous = directory.join("previous.json");
+        let out = directory.join("reference-results.json");
+        fs::write(&previous, r#"{"format_version": 1}"#).expect("the file can be written");
+        let written = write(repository(), Some(&previous), &out);
+        let left = out.exists();
+        let _ = fs::remove_dir_all(&directory);
+        assert_eq!(
+            written,
+            Err(
+                "cannot compare with the previous results: the file has format_version 1, and this task reads format_version 2 only"
+                    .to_owned()
+            )
         );
+        assert!(!left, "no results file is written");
     }
 
     #[test]

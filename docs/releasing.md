@@ -162,8 +162,8 @@ ci/run cargo xtask checksums dist
 
 ### Reference-set results
 
-Format version 2 retains the tool version and the rule-set metadata and Trace digests under
-`rule_sets`. The per-video objects have these sources:
+The file is in format version 2, given in `format_version`. It holds the tool version, and the
+rule-set metadata and Trace digests under `rule_sets`. The per-video objects have these sources:
 
 | Field | What it records |
 | --- | --- |
@@ -172,12 +172,12 @@ Format version 2 retains the tool version and the rule-set metadata and Trace di
 | `pattern_tests` | The expected verdict of the pattern check for each rule set in the synthetic pattern test's definition. |
 | `documented_rebuilds` | The expected verdict for each rule set on each synthetic rebuild, with the kind of flash expected for a fail. |
 
-With `--previous`, `changes` lists changes to the rule sets' analysis versions and Trace digests.
-When both files have per-video results, `video_verdict_changes` lists flips between pass and fail
-for the same Trace or real-footage video key and rule set. Each entry includes the earlier and
-current outcomes. Trace entries show the broken limits. Real-footage recordings give the verdict
-and analysis version. See the release changelog for the code changes behind them. A predecessor
-in format version 1 supports only the rule-set comparison.
+`--previous` takes the file of the release before, in the same format; a file with another
+`format_version`, or none, is refused. `changes` lists changes to the rule sets' analysis versions and Trace digests, and
+`video_verdict_changes` lists flips between pass and fail for the same Trace or real-footage video
+key and rule set. Each entry includes the earlier and current outcomes. Trace entries show the
+broken limits. Real-footage recordings give the verdict and analysis version. See the release
+changelog for the code changes behind them.
 
 When an intended change moves a Trace verdict or its broken limits, update the digest pins as
 the existing test directs. Then record the outcomes in the same change:

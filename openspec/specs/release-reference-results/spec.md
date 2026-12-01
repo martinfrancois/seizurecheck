@@ -28,11 +28,12 @@ fetching or analysing footage.
 - **AND** `pattern_tests` MUST list each synthetic pattern test's expected pattern verdicts
 - **AND** `documented_rebuilds` MUST list each rebuild's expected verdicts and the expected kind of flash for a fail
 
-### Requirement: Compare with the preceding release
+### Requirement: Compare with the preceding release of the same format
 
-When given `--previous`, the command MUST retain the rule-set comparison of analysis versions and
-Trace digests in `changes`. When the preceding release has per-video results, the command MUST
-also provide `video_verdict_changes` for Trace and real footage.
+When given `--previous`, the command MUST read a preceding file of its own format only. It MUST
+retain the rule-set comparison of analysis versions and Trace digests in `changes`, and MUST
+provide `video_verdict_changes` for Trace and real footage. Why:
+`docs/adr/0318-no-compatibility-with-an-earlier-psecheck-before-the-first-release.md`.
 
 #### Scenario: The same video changes verdict
 
@@ -44,7 +45,8 @@ also provide `video_verdict_changes` for Trace and real footage.
 - **WHEN** an entry is added or removed, has no verdict in either release, or retains its verdict with changed detail
 - **THEN** the command MUST omit that entry from `video_verdict_changes`
 
-#### Scenario: The preceding release contains digests only
+#### Scenario: The preceding file has another format
 
-- **WHEN** the preceding file uses format version 1
-- **THEN** the command MUST write `changes` and omit `video_verdict_changes`
+- **WHEN** the preceding file has a `format_version` other than the command's own, or none
+- **THEN** the command MUST write no file and end with an error that names the format the
+  preceding file has and the one the command reads
