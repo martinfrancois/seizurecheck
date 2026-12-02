@@ -6,17 +6,18 @@ use std::collections::VecDeque;
 use super::clock::FrameNumber;
 use super::counting::Bounds;
 use crate::bands::Bands;
+use crate::conversion::CodeValues;
 use crate::photometry::component_changed;
 use crate::rule_set::{AreaLimit, FlashRule};
 
 /// The bounding rectangle of every change in displayed RGB, including changes
 /// that did not reach a flash threshold. A partial rectangle already over the
 /// area limit suffices to rule out a small rectangle for this picture.
-fn changed_bounds(
+fn changed_bounds<C: CodeValues>(
     width: usize,
     first_row: usize,
-    before: &[[u16; 3]],
-    now: &[[u16; 3]],
+    before: &[C],
+    now: &[C],
     light: &[u32],
     too_large: impl Fn(Bounds) -> bool,
 ) -> Option<Bounds> {
@@ -29,7 +30,8 @@ fn changed_bounds(
         if old == new {
             continue;
         }
-        let moved = |(a, b): (&[u16; 3], &[u16; 3])| {
+        let moved = |(a, b): (&C, &C)| {
+            let (a, b) = (a.rgb(), b.rgb());
             (0..3).any(|channel| component_changed(light, a[channel], b[channel]))
         };
         let mut pairs = old.iter().zip(new);
@@ -121,11 +123,11 @@ impl SmallBursts {
             .map_or(window_from, |&(_, from)| from.min(window_from))
     }
 
-    pub(crate) fn picture_changes(
+    pub(crate) fn picture_changes<C: CodeValues>(
         &self,
         bands: &Bands,
-        before: &[[u16; 3]],
-        now: &[[u16; 3]],
+        before: &[C],
+        now: &[C],
         light: &[u32],
     ) -> Option<Bounds> {
         let jobs = bands.of(before).zip(bands.of(now)).enumerate().collect();
@@ -226,7 +228,8 @@ mod tests {
                     // The final observation advances the count window,
                     // including when the picture itself stayed still.
                     let from = if frame == 3 { start + 1 } else { 1 };
-                    let changed = bursts.picture_changes(&bands, &before, &now, &[0, 1]);
+                    let changed =
+                        bursts.picture_changes::<[u16; 3]>(&bands, &before, &now, &[0, 1]);
                     bursts.observe(frame + 1, from, changed);
                     before = now;
                     if frame >= start {

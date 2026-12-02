@@ -8,20 +8,21 @@ use core::cmp::Ordering;
 
 use super::clock::FrameNumber;
 use super::detection::Direction;
+use crate::conversion::CodeValues;
 use crate::photometry::{Photometer, component_changed, is_saturated_red};
 use crate::rule_set::ChromaticityDistance;
 
 /// What the red test reads of one frame under one photometric model.
 #[derive(Clone, Copy, Debug)]
-pub(crate) struct RedPlanes<'a> {
+pub(crate) struct RedPlanes<'a, C> {
     /// Whether each pixel is a saturated red.
     pub(crate) saturated_red: &'a [bool],
     /// The R'G'B' code values of each pixel, which its chromaticity comes
     /// from.
-    pub(crate) code_values: &'a [[u16; 3]],
+    pub(crate) code_values: &'a [C],
 }
 
-impl RedPlanes<'_> {
+impl<C> RedPlanes<'_, C> {
     /// The `pixels` pixels of the planes from `first` on.
     pub(crate) fn band(self, first: usize, pixels: usize) -> Self {
         Self {
@@ -56,10 +57,10 @@ struct RedTransition {
 /// without this, the synchrony gate adds a pixel that turned red up to 66 ms
 /// ago to an area that changes now. See
 /// `docs/adr/0071-a-transition-is-dated-at-the-frames-in-which-the-pixel-changes.md`.
-fn transition(
+fn transition<C: CodeValues>(
     pixel: usize,
-    now: RedPlanes<'_>,
-    earlier: &[RedPlanes<'_>],
+    now: RedPlanes<'_, C>,
+    earlier: &[RedPlanes<'_, C>],
     photometer: &Photometer,
     distance: ChromaticityDistance,
 ) -> Option<RedTransition> {
@@ -73,9 +74,9 @@ fn transition(
         if frame.saturated_red[pixel] == red {
             continue;
         }
-        let colour =
-            *colour_now.get_or_insert_with(|| photometer.chromaticity(now.code_values[pixel]));
-        let colour_then = photometer.chromaticity(frame.code_values[pixel]);
+        let colour = *colour_now
+            .get_or_insert_with(|| photometer.chromaticity(now.code_values[pixel].rgb()));
+        let colour_then = photometer.chromaticity(frame.code_values[pixel].rgb());
         if distance.separates(colour, colour_then) {
             return Some(RedTransition {
                 direction: if red {
@@ -104,9 +105,9 @@ pub(crate) struct Detected {
 /// `now` holds the band at the newest frame and `earlier` the same band at
 /// the earlier frames it is compared with, newest first. `transitions` gets one
 /// transition or `None` per pixel of the band.
-pub(crate) fn detect(
-    now: RedPlanes<'_>,
-    earlier: &[RedPlanes<'_>],
+pub(crate) fn detect<C: CodeValues>(
+    now: RedPlanes<'_, C>,
+    earlier: &[RedPlanes<'_, C>],
     photometer: &Photometer,
     distance: ChromaticityDistance,
     transitions: &mut [Option<Direction>],
@@ -185,6 +186,13 @@ impl ChannelLeg {
         self.marks & Self::EMITTED != 0
     }
 
+    #[expect(
+        clippy::inline_always,
+        reason = "with two widths of code values the loop over the pixels calls this from two \
+                  places and no longer inlines it; with `ShareExtrema::advance` that cost 1% more \
+                  instructions on red frames of 10-bit video"
+    )]
+    #[inline(always)]
     fn advance(
         &mut self,
         before: [u16; 3],
@@ -231,11 +239,11 @@ impl ChannelLeg {
 
 /// Adds red transitions whose endpoints lie on one observed monotone RGB leg.
 /// A change to a second channel ends the comparison at its previous sample.
-pub(crate) fn detect_single_channel(
+pub(crate) fn detect_single_channel<C: CodeValues>(
     number: FrameNumber,
     legs: &mut [ChannelLeg],
-    before: RedPlanes<'_>,
-    now: RedPlanes<'_>,
+    before: RedPlanes<'_, C>,
+    now: RedPlanes<'_, C>,
     photometer: &Photometer,
     distance: ChromaticityDistance,
     transitions: &mut [Option<Direction>],
@@ -243,8 +251,8 @@ pub(crate) fn detect_single_channel(
     let mut added = false;
     for (i, (leg, transition)) in legs.iter_mut().zip(transitions).enumerate() {
         let Some(origin) = leg.advance(
-            before.code_values[i],
-            now.code_values[i],
+            before.code_values[i].rgb(),
+            now.code_values[i].rgb(),
             before.saturated_red[i],
             now.saturated_red[i],
             number,
@@ -254,7 +262,7 @@ pub(crate) fn detect_single_channel(
         };
         if let (Some(start), Some(end)) = (
             photometer.chromaticity(origin),
-            photometer.chromaticity(now.code_values[i]),
+            photometer.chromaticity(now.code_values[i].rgb()),
         ) && distance.separates(Some(start), Some(end))
         {
             *transition = Some(if now.saturated_red[i] {
@@ -370,6 +378,13 @@ impl Sample<'_> {
 
 impl ShareExtrema {
     /// Takes a sample and gives the transition it completes.
+    #[expect(
+        clippy::inline_always,
+        reason = "with two widths of code values the loop over the pixels calls this from two \
+                  places and no longer inlines it; with `ChannelLeg::advance` that cost 1% more \
+                  instructions on red frames of 10-bit video"
+    )]
+    #[inline(always)]
     fn advance(&mut self, sample: &Sample<'_>) -> Option<Direction> {
         let Sample {
             before,
@@ -564,11 +579,11 @@ impl ShareExtrema {
 /// share. A transition is dated at the first frame that is on the other
 /// side of the saturated-red test from the turning point and far enough
 /// from it.
-pub(crate) fn detect_share_extrema(
+pub(crate) fn detect_share_extrema<C: CodeValues>(
     number: FrameNumber,
     states: &mut [ShareExtrema],
-    before: RedPlanes<'_>,
-    now: RedPlanes<'_>,
+    before: RedPlanes<'_, C>,
+    now: RedPlanes<'_, C>,
     photometer: &Photometer,
     distance: ChromaticityDistance,
     transitions: &mut [Option<Direction>],
@@ -580,8 +595,8 @@ pub(crate) fn detect_share_extrema(
             continue;
         }
         let found = state.advance(&Sample {
-            before: shown,
-            now: seen,
+            before: shown.rgb(),
+            now: seen.rgb(),
             now_red: now.saturated_red[i],
             number,
             photometer,

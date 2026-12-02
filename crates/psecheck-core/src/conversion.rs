@@ -208,6 +208,62 @@ pub fn rgb_row(frame: &Frame, row: usize, out: &mut Vec<[u16; 3]>) {
     rgb_row_into(frame, row, out);
 }
 
+/// The R'G'B' code values of one pixel, in as many bits per component as the analysis keeps.
+/// Video of 8 bits keeps them in a byte each, see
+/// `docs/adr/0323-the-code-values-of-8-bit-video-are-kept-in-8-bits.md`.
+pub(crate) trait CodeValues: Copy + Default + PartialEq + Send + Sync {
+    /// The code values `rgb`, which fit the bits of this type: a frame holds no sample above the
+    /// highest code value of its bit depth, and the conversion clamps to it.
+    fn of(rgb: [u16; 3]) -> Self;
+
+    /// The code values in 16 bits each.
+    fn rgb(self) -> [u16; 3];
+
+    /// Sets `out` to the packed R'G'B' `samples`, three per pixel, which fit the bits of this
+    /// type as in [`Self::of`].
+    fn copy_from(samples: &[u16], out: &mut [Self]);
+}
+
+impl CodeValues for [u16; 3] {
+    fn of(rgb: [u16; 3]) -> Self {
+        rgb
+    }
+
+    fn rgb(self) -> [u16; 3] {
+        self
+    }
+
+    fn copy_from(samples: &[u16], out: &mut [Self]) {
+        let (pixels, _) = samples.as_chunks::<RGB_COMPONENTS>();
+        out.copy_from_slice(pixels);
+    }
+}
+
+impl CodeValues for [u8; 3] {
+    fn of(rgb: [u16; 3]) -> Self {
+        rgb.map(narrow)
+    }
+
+    fn rgb(self) -> [u16; 3] {
+        self.map(u16::from)
+    }
+
+    fn copy_from(samples: &[u16], out: &mut [Self]) {
+        // One flat loop over the samples: narrowing pixel by pixel through `[u16; 3]` took about
+        // 21 instructions per pixel.
+        for (out, &sample) in out.as_flattened_mut().iter_mut().zip(samples) {
+            *out = narrow(sample);
+        }
+    }
+}
+
+/// The code value `code` of 8-bit video in a byte. The bound holds by construction, so the
+/// loops over the pixels keep no panic; a debug build still checks it.
+fn narrow(code: u16) -> u8 {
+    debug_assert!(u8::try_from(code).is_ok(), "{code} is above a byte");
+    u8::try_from(code).unwrap_or(u8::MAX)
+}
+
 /// Sets `out`, which holds one pixel per column, to the R'G'B' code values of
 /// one row of `frame`, left to right, by the rule of [`rgb_row`].
 ///
@@ -215,15 +271,14 @@ pub fn rgb_row(frame: &Frame, row: usize, out: &mut Vec<[u16; 3]>) {
 ///
 /// When `row` is not below the frame's height, or `out` does not hold one
 /// pixel per column.
-pub(crate) fn rgb_row_into(frame: &Frame, row: usize, out: &mut [[u16; 3]]) {
+pub(crate) fn rgb_row_into<C: CodeValues>(frame: &Frame, row: usize, out: &mut [C]) {
     let width = frame.width();
     assert!(row < frame.height(), "row {row} is outside the frame");
     assert_eq!(out.len(), width, "one pixel per column");
     match frame.pixels() {
         Pixels::PackedRgb(samples) => {
             let row_samples = &samples[row * width * RGB_COMPONENTS..][..width * RGB_COMPONENTS];
-            let (pixels, _) = row_samples.as_chunks::<RGB_COMPONENTS>();
-            out.copy_from_slice(pixels);
+            C::copy_from(row_samples, out);
         }
         Pixels::PlanarYCbCr {
             subsampling,
@@ -241,7 +296,7 @@ pub(crate) fn rgb_row_into(frame: &Frame, row: usize, out: &mut [[u16; 3]]) {
             let cb = &cb[chroma_start..][..chroma_width];
             let cr = &cr[chroma_start..][..chroma_width];
             for (column, (&luma, out)) in luma.iter().zip(out).enumerate() {
-                *out = converter.convert([luma, cb[column >> shift], cr[column >> shift]]);
+                *out = C::of(converter.convert([luma, cb[column >> shift], cr[column >> shift]]));
             }
         }
     }

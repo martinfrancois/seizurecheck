@@ -23,7 +23,6 @@ use crate::bands::Bands;
 use crate::flash::admission::{FrameSize, Scratch};
 use crate::flash::balance::Boxes;
 use crate::flash::clock::{Clock, ClockError, Edge, FIRST_FRAME_NUMBER, FrameNumber};
-use crate::flash::history::History;
 use crate::frame::{Frame, FrameFormat, Timestamp};
 use crate::pattern::{PatternDetector, Staging, Timeline};
 use crate::rule_set::Interval;
@@ -44,7 +43,7 @@ use counting::CountingStage;
 use rule_state::{RuleState, frame_pixels};
 use setup::Lengths;
 use spans::Gate;
-use stages::{DetectionStage, PhotometryStage, RedDetectionStage};
+use stages::{CodeValueHistory, DetectionStage, PhotometryStage, RedDetectionStage};
 
 pub use crate::flash::balance::BalancedTransitions;
 pub use crate::flash::counting::Bounds;
@@ -66,7 +65,7 @@ pub struct Analyzer {
     /// the chromaticity of a pixel from them, and only for a pixel whose
     /// saturated-red flag changed, see
     /// `docs/adr/0067-red-detection-keeps-code-values-and-measures-chromaticity-on-demand.md`.
-    code_values: History<[u16; 3]>,
+    code_values: CodeValueHistory,
     photometries: Vec<PhotometryStage>,
     detections: Vec<DetectionStage>,
     red_detections: Vec<RedDetectionStage>,

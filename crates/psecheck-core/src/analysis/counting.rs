@@ -489,18 +489,18 @@ impl Analyzer {
     /// contribute to the sampled count. A qualified gradual excursion
     /// between extrema has no fixed lookback.
     fn bound_concurrent_area(&mut self, number: FrameNumber, window_from: FrameNumber) {
-        let Some(before) = self.code_values.since(number - 1).next() else {
+        if !self.code_values.holds_frame_since(number - 1) {
             return;
-        };
+        }
         for rule in &mut self.rules {
             let Some(bursts) = &mut rule.small_bursts else {
                 continue;
             };
             let detection = &self.detections[rule.detection];
-            let changed = bursts[0].picture_changes(
+            let changed = self.code_values.picture_changes(
+                &bursts[0],
                 &self.bands,
-                before,
-                self.code_values.now(),
+                number,
                 self.photometries[detection.photometry].photometer.table(),
             );
             for (kind, bursts) in rule.kinds.iter().zip(bursts) {

@@ -8,6 +8,10 @@ informed: [martinfrancois, Future maintainers and coding agents working on this 
 
 # A 3840 by 2160 analysis under the pattern rule sets stays above 1 GB
 
+Narrowed by [ADR 0323](0323-the-code-values-of-8-bit-video-are-kept-in-8-bits.md): a change for
+memory may make the analysis up to about 1% slower, by the owner's decision of 2026-12-01, and the
+code values of 8-bit video are kept in 8 bits, 3 bytes per pixel less for each frame kept.
+
 ## Context and Problem Statement
 
 The pattern tests `uhd-period-6` and `uhd-period-8` analyse 16 still frames of 3840 by 2160 pixels,

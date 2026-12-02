@@ -8,6 +8,9 @@ informed: [martinfrancois, Future maintainers and coding agents working on this 
 
 # Red detection keeps code values and measures chromaticity on demand
 
+Narrowed by [ADR 0323](0323-the-code-values-of-8-bit-video-are-kept-in-8-bits.md): the code
+values of 8-bit video are kept in 8 bits per component.
+
 ## Context and Problem Statement
 
 A red transition compares a pixel with its earlier samples inside the lookback: whether exactly

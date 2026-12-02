@@ -1,6 +1,7 @@
 //! Setting up an analysis: the state of each selected rule set, its pattern detectors and its
 //! readings of gradual red changes.
 
+use super::stages::CodeValueHistory;
 use crate::bands::Bands;
 use crate::colour::{Primaries, Transfer};
 use crate::flash::admission::{FinePatternFilter, FrameSize, Scratch};
@@ -8,7 +9,6 @@ use crate::flash::balance::Boxes;
 use crate::flash::clock::Clock;
 use crate::flash::concurrent::SmallBursts;
 use crate::flash::extended::ExtendedFlashingState;
-use crate::flash::history::History;
 use crate::flash::scene::SceneChanges;
 use crate::frame::{FrameError, FrameFormat};
 use crate::pattern::{Band, DetectorKey, GreyCodes, PatternDetector, PatternRuleState, Staging};
@@ -95,7 +95,7 @@ impl Analyzer {
             viewing_condition,
             clock: Clock::new(longest_interval(rule_sets)),
             frames: 0,
-            code_values: History::new(pixels),
+            code_values: CodeValueHistory::new(format.bit_depth, pixels),
             photometries: Vec::new(),
             detections: Vec::new(),
             red_detections: Vec::new(),

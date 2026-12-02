@@ -1031,7 +1031,7 @@ same ([ADR 0123](adr/0123-rule-sets-share-a-counting-stage-while-their-runs-are-
 | Stage | Planes | Bytes per pixel |
 | --- | --- | --- |
 | The frame | packed R'G'B', 16 bits per sample | 6 |
-| Code values | R'G'B' of 3 frames, 16 bits per component | 18 |
+| Code values | R'G'B' of 3 frames, 16 bits per component, 8 bits for 8-bit video ([ADR 0323](adr/0323-the-code-values-of-8-bit-video-are-kept-in-8-bits.md)) | 18, 9 for 8-bit video |
 | Photometry, per photometric model | luminance of 3 frames (32 bits) and saturated-red flags of 3 frames (8 bits) | 15 |
 | Detection, per stage | transitions | 1, and 4 more for the luminance of NHK/JBA's transitions |
 | WCAG's adjacent extrema | the lowest and highest luminance since a turn, and the direction | 12, 20 before |
@@ -1062,3 +1062,84 @@ holds 7 bytes per pixel and detector, and the record measured 79 MB more on its 
 bytes per pixel, about 58 MB at 1920 by 1080. Its phase in the free top bits of its frame numbers
 would take it to 24 bytes, but the phase needs 3 bits and a frame number leaves 2, so it would be
 split over two of them. That was not tried.
+
+### The code values of 8-bit video in 8 bits
+
+[ADR 0323](adr/0323-the-code-values-of-8-bit-video-are-kept-in-8-bits.md) keeps the R'G'B' code
+values of 8-bit video in a byte per component: 3 bytes per pixel less for each frame the analysis
+keeps, 9 for the three frames it keeps at 30 frames per second. Release builds of `main` at
+9ceed5bd and of the change, each run in the `psecheck-perf-profile` container behind
+`taskset -c 8-11`, in turn, three rounds, on 2026-12-01. The load average was 7.2 at the start and
+1.5 at the end. Instructions in user mode are the fewest of the three rounds, the processor time
+(task clock) the least, and the peak resident set of the process the highest. The JSON reports of
+the command were the same bytes on both builds.
+
+| Run | Instructions, `main` | Change | Processor time, `main` | Change | Peak, `main` | Change |
+| --- | --- | --- | --- | --- | --- | --- |
+| `psecheck`, all six, 4 threads, fast cuts clip, 1920 by 1080, 8-bit, 30 fps | 1,887.0 billion | +0.57% | 125.2 s | -0.3% | 1,259.4 MiB | -18.0 MiB |
+| `psecheck`, all six, 4 threads, forest clip, first 2 s, 3840 by 2160, 8-bit, 60 fps | 4,044.8 billion | +0.53% | 299.5 s | -0.1% | 5,018.6 MiB | -120.1 MiB |
+| `psecheck`, all six, 4 threads, red flashes, 1920 by 1080, 8-bit | 2,367.4 billion | +0.83% | 104.4 s | +0.1% | 1,087.3 MiB | +0.3 MiB |
+| `analysis_speed`, all six, 1 thread, sRGB, flashing, 60 frames | 424.8 billion | +0.59% | 17.0 s | +1.0% | 792.8 MiB | -17.7 MiB |
+| `analysis_speed`, all six, 1 thread, sRGB, noise, 60 frames | 823.9 billion | +0.83% | 70.2 s | +0.4% | 955.1 MiB | -17.9 MiB |
+| `analysis_speed`, all six, 1 thread, SDR video, pan, 60 frames | 642.8 billion | +0.34% | 35.7 s | +0.8% | 1,011.4 MiB | -17.5 MiB |
+| `analysis_speed`, all six, 1 thread, PQ 10 bit, flashing red, 60 frames | 665.3 billion | -0.08% | 25.7 s | +0.8% | 996.4 MiB | +1.5 MiB |
+
+The 8-bit runs at 1920 by 1080 held 17.5 to 18.0 MiB less: the 9 bytes per pixel are 17.8 MiB.
+The forest clip at 60 frames per second keeps five frames and held 120.1 MiB less. The peak of the
+red flashes moved between 1,063.7 and 1,087.6 MiB over the runs of one build, so the 18 MiB do not
+show there. PQ 10 bit keeps 16 bits; its peak was 996.4 MiB in each run of `main` and 997.5 to
+997.9 MiB with the change, 1.5 MiB more that the change does not explain.
+
+On flashing sRGB and on PQ 10 bit every run of the change took longer than every run of `main`:
+16.98 to 17.04 s against 17.15 to 17.26 s, and 25.70 to 25.74 s against 25.90 to 25.98 s. Those
+two moved by less than 0.7% between rounds of one build, so their +1.0% and +0.8% are a slowdown.
+On the pan, the noise and the three command runs the times of the two builds overlapped.
+
+`analysis_speed "all six" --size 2160p --frames 20 --repeat 2`, three rounds of each build, time
+per frame and the highest peak at 3840 by 2160. The load at the start of a run was below 3 in the
+first and third rounds and between 8 and 15 in the second:
+
+| Run | `main` | Change |
+| --- | --- | --- |
+| sRGB, flashing | 1,102.5, 1,107.5, 1,113.2 ms; 3,021.6 MiB | 1,113.5, 1,113.8, 1,114.4 ms; 2,950.6 MiB |
+| SDR video, pan | 2,456.1, 2,520.0, 2,475.2 ms; 3,730.2 MiB | 2,733.8, 2,549.3, 2,540.1 ms; 3,659.0 MiB |
+
+The fastest runs of the change were 1.0% and 3.4% slower; the runs of `main` on the pan spread by
+2.6%. The peaks were 71.0 and 71.2 MiB lower, the 9 bytes per pixel.
+
+An earlier comparison against `main` at c42af22c, before the base moved, ran the same cases in two
+and three rounds with other work on the machine. Its differences in instructions were these within 0.1
+percentage point, and it showed no time difference: at 3840 by 2160 the fastest runs differed by -0.7% on flashing sRGB
+and +0.5% on the pan.
+
+Two versions before this one were dropped. The first narrowed with a check that panics on a value
+above a byte, and kept the steps of WCAG's gradual red as they were: on flashing sRGB frames it
+counted 2.7% more instructions, and 1.06% more on PQ 10 bit, which keeps 16 bits. A profile by
+instructions on PQ 10 bit showed why: with two widths of code values, the loop over the pixels
+calls the two steps of each gradual red reading from two places, and the compiler stopped inlining
+them. `#[inline]` changed nothing; `#[inline(always)]` took PQ 10 bit back to `main` (-0.08%) and
+flashing sRGB to +1.13%. The second narrowed each packed pixel through `[u16; 3]`, 21 instructions
+per pixel in that loop; narrowing the samples in one flat loop took flashing sRGB to +0.59%.
+
+The commands, from the repository's root, with `PSECHECK_FOOTAGE` naming the folder of the real
+footage that `cargo xtask real-footage` fetches. The red flashes were an APNG made for the
+measurement and kept outside the repository, so they are left out. The build copies the binaries
+out of the build volume. Each run goes through `perf stat` in the profile container, keeps the
+JSON report in `target/perfbin/out` and prints the peak resident set of the command in KiB:
+
+```sh
+ci/run cargo build --locked --release -p psecheck-cli -p psecheck-core --example analysis_speed --bins
+ci/run sh -c 'mkdir -p /work/target/perfbin/out && cp /var/cache/psecheck/target/release/psecheck /var/cache/psecheck/target/release/examples/analysis_speed /work/target/perfbin/'
+p() { podman run --rm --security-opt seccomp=unconfined --security-opt label=disable \
+  -v "$PWD/target/perfbin:/b" -v "$PSECHECK_FOOTAGE:/footage:ro" localhost/psecheck-perf-profile \
+  python3 -c 'import resource, subprocess, sys; subprocess.run(sys.argv[1:]); print(resource.getrusage(resource.RUSAGE_CHILDREN).ru_maxrss, "KiB")' \
+  taskset -c 8-11 perf stat -e cpu_atom/instructions/u,task-clock -- "$@"; }
+p /b/psecheck --threads 4 --json /b/out/fast-cuts.json /footage/big-buck-bunny-fast-cuts-1080p30.mp4
+p /b/psecheck --threads 4 --to 2 --json /b/out/forest.json /footage/big-buck-bunny-forest-2160p60.mp4
+p /b/analysis_speed "all six" --content sRGB --picture flashing --frames 60
+p /b/analysis_speed "all six" --content sRGB --picture noise --frames 60
+p /b/analysis_speed "all six" --content "SDR video" --picture pan --frames 60
+p /b/analysis_speed "all six" --content "PQ 10 bit" --picture "flashing red" --frames 60
+p /b/analysis_speed "all six" --content sRGB --picture flashing --size 2160p --frames 20 --repeat 2
+p /b/analysis_speed "all six" --content "SDR video" --picture pan --size 2160p --frames 20 --repeat 2
+```
