@@ -119,6 +119,11 @@ refused  damaged-edit-list-hiding-b-pictures-predicting-forward-in-a-closed-grou
 refused  damaged-empty-packet.nut
 refused  damaged-empty.mp4
 refused  damaged-ffmpeg-same-length-final-tag.flv
+refused  damaged-field-picture-with-a-slice-cut-short.m2v
+refused  damaged-field-picture-with-slices-that-overlap.m2v
+refused  damaged-field-picture-without-a-slice.m2v
+refused  damaged-field-pictures-of-one-parity.m2v
+refused  damaged-field-pictures-of-two-frames.m2v
 refused  damaged-field-predicted-b-pictures-predicting-forward-in-a-closed-group.m2v
 refused  damaged-flvmux-cut-at-a-frame-boundary.flv
 refused  damaged-flvmux-same-length-final-tag.flv
@@ -147,10 +152,13 @@ refused  damaged-missing-frame.h264
 refused  damaged-missing-frame.mp4
 refused  damaged-mxf-cut-in-fill.mxf
 refused  damaged-not-a-video.mp4
+refused  damaged-p-field-of-an-i-frame-predicted-from-the-frame-before.m2v
+refused  damaged-p-field-predicted-from-before-the-stream.m2v
 refused  damaged-picture-ends-in-skipped-macroblocks-b.m1v
 refused  damaged-picture-ends-in-skipped-macroblocks-b.m2v
 refused  damaged-picture-ends-in-skipped-macroblocks-p.m1v
 refused  damaged-picture-ends-in-skipped-macroblocks-p.m2v
+refused  damaged-second-field-picture-with-a-slice-cut-short.m2v
 refused  damaged-sequence-end-code-in-a-slice.m1v
 refused  damaged-sequence-end-code-in-a-slice.m2v
 refused  damaged-skip-after-an-intra-macroblock-in-a-b-picture.m2v
@@ -309,6 +317,16 @@ ea61564dd6b2757e8c42bce93604ea22f99f0f9407571feab858cf55b978c7fa  mpeg2-edit-lis
 0f2beeeb7b07be63156c655be188ccb0eff3b795a9c9475b7c7db28141ecb12e  mpeg2-field-patch-bff.ts
 8fa35b2535ab41423c7be5f7d3878b0182486a80b30656d0fe1adec4ba3ecdbb  mpeg2-field-patch-missing-pts.ts
 8fa35b2535ab41423c7be5f7d3878b0182486a80b30656d0fe1adec4ba3ecdbb  mpeg2-field-patch-tff.ts
+13cab8c1b190a23220f326d05b85ba9d57fdb239fd9d9e9c73a8f6a811e21369  mpeg2-field-pictures-422.m2v
+c0b56efe4e5434c4df9da29c87f154123b9f4530d4a74fe6886877f22853070f  mpeg2-field-pictures-bottom-first.m2v
+93d2e434389c8a479e135329b9fbd72d9d3e05697248d692a135cf8b5c2c3cc0  mpeg2-field-pictures-bottom-first.ts
+9359936491c4da0513de147a86f8d16349d2fbeb2ed272b5abde7d1fff8ef26f  mpeg2-field-pictures-of-two-sequences.m2v
+73f25f6f7f643f86f86fd99f4c30d221c9c750e922b1351e5ff6dd5ac2ddd831  mpeg2-field-pictures-starting-with-an-open-group.m2v
+d0882558a12de910583e437cf69d99268216936a600bd272aae2f1dbf28fc815  mpeg2-field-pictures-stopping-after-a-first-field.m2v
+ea991b48d46947fb14945339671b21cc3e8b5fc9ef4658ea0b6334f5c577073e  mpeg2-field-pictures-top-first.m2v
+81e16a34dae4d0358f0342063582ef9205281eaff107e0f00703d5f738539d8a  mpeg2-field-pictures-top-first.mpg
+a2e678b9e7b25c5041595f20b172aa6b1c56f4131c7ab493306513116bf089fc  mpeg2-field-pictures-with-i-fields.m2v
+347bb07d8e3798e09ef802b59c1fbe2befa54be46da46a2b329c214481f84b66  mpeg2-field-pictures-with-skipped-macroblocks.m2v
 3165bd1322fb44affc9ff4acc2af3be6561bc07288eae51ca4440ec1b2ec16a1  mpeg2-field-predicted-b-pictures-predicting-backward-in-a-closed-group.m2v
 516db551c6e149db38b577b8dbab6346bca95c688297d156072de82d9e41c0bb  mpeg2-first-sequence-header-only-in-the-container.mkv
 f4dcc8b75ad72b4f2810b55d3503b5c720d718e4b5198263b01b74da9fe70e21  mpeg2-frame-prediction-in-a-b-picture-backward.m2v
@@ -444,6 +462,7 @@ refused  times-step-back-at-a-join.mkv
 ae96affa43ec259fdfb1f1a777f6a42c74279367c1fa0c37e94c03a334eee7a0  two-video-streams.mkv
 45057a22e355da959184e507250ab91b10cbd906cce4e5a1030701dd1e3c0a22  unnoticed-cut-at-a-frame-boundary.h264
 80262962b7a3d1c6c9c5fba2f255822c6830d09eb44fcd1bc3bf12cc49deef67  unnoticed-missing-frame-nothing-depends-on.h264
+refused  unproven-b-field-pictures-first-in-a-group-marked-closed.m2v
 refused  unproven-b-picture-of-intra-macroblocks-first-in-a-closed-group.m1v
 refused  unproven-codec-tag-vcr2.avi
 refused  unproven-colour-chunks-after-none.mkv
@@ -478,6 +497,7 @@ refused  unproven-no-frame-rate-after-one.hevc
 refused  unproven-no-range-comment-after-one.avi
 refused  unproven-no-transfer-message-after-one.hevc
 refused  unproven-other-transfer-message.hevc
+refused  unproven-p-field-picture-after-a-sequence-end-code.m2v
 refused  unproven-picture-cut-before-its-first-slice.mkv
 refused  unproven-range-comment-after-none.avi
 refused  unproven-reserved-start-code.m2v
@@ -491,6 +511,7 @@ refused  unproven-sequence-end-code-before-an-mpeg-1-sequence.m2v
 refused  unproven-sequence-end-code-before-an-open-group.m1v
 refused  unproven-sequence-end-code-before-an-open-group.m2v
 refused  unproven-sequence-end-code-before-interlaced-frames.m2v
+refused  unproven-sequence-end-code-between-two-field-pictures.m2v
 refused  unproven-sequence-extension-after-a-group-header.m2v
 refused  unproven-slice-written-twice.m2v
 refused  unproven-start-code-cut-between-two-packets.mkv
@@ -501,6 +522,8 @@ refused  unproven-two-frames-in-one-packet.mkv
 refused  unproven-unspecified-transfer-message-after-hlg.hevc
 refused  unproven-user-data-and-a-sequence-end-code-at-the-end.m2v
 refused  unproven-zeros-for-a-b-picture-before-a-cut-last-picture.m2v
+refused  unproven-zeros-for-a-first-field-picture.m2v
+refused  unproven-zeros-for-a-second-field-picture.m2v
 d7b451e4b84e5bb19d7124718a3eac4becfaa1ac29bd0c10d3f153e2840d3202  unstated-length-written-to-a-pipe.asf
 9f166409175b22086fac11895b73686f8256a51abdfb7e11716ea82f3c258716  unstated-length-written-to-a-pipe.avi
 d0d95c9971afd3353c5f5b48fc356eb69aaa6920453d3628d032d2dc32c35824  unstated-length-written-to-a-pipe.flv

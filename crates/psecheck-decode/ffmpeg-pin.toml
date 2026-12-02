@@ -11,17 +11,15 @@
 # `cargo xtask dist` takes the musl archives for Linux and the static C runtime for Windows, for
 # the release archives (docs/adr/0136-five-release-archives-with-musl-linux-and-a-static-windows-runtime.md).
 
-# A release before v9.0.2-4 decodes forbidden MPEG macroblock syntax without an error, and such a
-# file gets a verdict: docs/adr/0309-the-pinned-ffmpeg-build-refuses-forbidden-mpeg-macroblock-syntax.md
-release = "v9.0.2-4"
+release = "v9.0.2-5"
 url = "https://github.com/martinfrancois/ffmpeg-decode-static/releases/download/{release}/ffmpeg-decode-static-{target}.tar.xz"
 
 [sha3-256]
-aarch64-apple-darwin = "afb5ba194c012b3a111e742594e1b29234a76f838473ff69ce6a32d59b35c68d"
-aarch64-unknown-linux-gnu = "3886ff98e38721ea220d6dc59ed26a5542fbdeabe3146d569e311c7bc637fbe1"
-aarch64-unknown-linux-musl = "a5b5450b51ad94887090738026249e4deff5f41c78b81d52f213ba0dfa0e54ea"
-x86_64-apple-darwin = "ccde6bfd0849d195d1372503ae53c745bbffa9cc46aee6778da9632781618da7"
-x86_64-pc-windows-msvc = "e2f616f249a6c732f2da7531bc4e65474582777c0da954e47833cb35fea03b8f"
-x86_64-pc-windows-msvc-crt-static = "e2f4ff55a44d744f3431157e480a2fe55c0f31378c6324d37d432cd9ccc56a8f"
-x86_64-unknown-linux-gnu = "cdd84f5aca7fd846af86669a9abca1d5609ab23194cfd2aa5d3823132e7beae6"
-x86_64-unknown-linux-musl = "6abca6a59a830fe48ab544b0bf5d76a4c9ff87f0459fb0be65e218d9ec12b6d3"
+aarch64-apple-darwin = "a854c4cf845f0ba285aae40c513a56c0f951ee47b0a4a930aefc316eb914dd09"
+aarch64-unknown-linux-gnu = "8604b9507368a33d37e9476a1fdf842960d6278dfcd1289dbe9a051dcb35ddf7"
+aarch64-unknown-linux-musl = "2c9065967190bd19c8c857102356c24de62d1b6b446f8a9bbebfa16bd66a671e"
+x86_64-apple-darwin = "7dfb0d954a9ffae539578b71675a5abebe747593e7fb3479b4e9c90003c31cc7"
+x86_64-pc-windows-msvc = "1e8bf0a798d00f4efe908b31af421166f57b1d72be39cf63410df500824c7885"
+x86_64-pc-windows-msvc-crt-static = "ad4e54f66ff731c52d01a4dd092e94402ce2a51dddca4bf1374e261074cb87ba"
+x86_64-unknown-linux-gnu = "9b4e84291a04e21b948b45054e8f85c3c075caa8af612f855b02fd3a17c0201b"
+x86_64-unknown-linux-musl = "5ba4542e4edbe2c9d392fd7f5052e3e4c44db77d7410ff0bf6b6fe03234a76eb"

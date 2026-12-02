@@ -176,3 +176,35 @@ frame is compared with libmpeg2's third where the report counts 2 such pictures.
 Of the 15 files without a verdict, 3 wait for issue 104 and 1 for issue 151, 1 has a header
 value outside the set, 1 is not MPEG-2 video, 3 are cut samples (issue 175 has one of
 them), 3 have no pictures to compare, and 3 are in containers psecheck does not read.
+
+## With the field pictures of ADR 0307
+
+[ADR 0307](../adr/0307-a-frame-coded-as-two-field-pictures-is-read-when-one-packet-holds-both.md)
+reads a frame coded as two field pictures when one packet holds both. Measured on 2026-11-30
+against `main` at c1997d1, with the FFmpeg build that follows the macroblocks of field pictures.
+Four samples have field pictures. One gets a verdict now, and each of the other three has
+another reason:
+
+| Sample | Before | With ADR 0307 | Why |
+| --- | --- | --- | --- |
+| `mpeg2/sony-ct3.bs` | not read: field picture | pass | 7 frames: 3 of two field pictures between 4 frame pictures |
+| `mpeg2/t.mpg` | not read: field picture | not read: a packet holds one field picture of a frame, at frame 352 | 351 frames of two field pictures are read. A sequence end code stands between the two field pictures of the last frame, so FFmpeg's parser puts each in a packet of its own |
+| `mpeg2/mpeg2_field_encoding.ts` | not read: field picture, at byte 184804 | not read: 4 or more zero bytes follow a picture header, at byte 184804 | 7 zero bytes stand between the picture header and the picture coding extension of 59 of its 62 pictures. ADR 0183 puts them outside the set |
+| `mpeg2/hhi_burst_422_short.bits` | not read: an intra DC precision of 11 bits | the same | [Issue 135](https://github.com/martinfrancois/psecheck/issues/135) |
+
+The frames psecheck analyses, against the `ffmpeg` program 8.1.3, libmpeg2 0.5.1 and the decoder
+of the MPEG Software Simulation Group, as the mean difference of a frame of 255:
+
+| Stream | Frames of psecheck | FFmpeg 8.1.3 | libmpeg2, largest of any frame | Reference decoder, largest of any frame |
+| --- | --- | --- | --- | --- |
+| `mpeg2/sony-ct3.bs` | 7 | every sample equal | 0.029 | 0.009 |
+| `mpeg2/t.mpg`, its first 351 frames | 351 | every sample equal | 0.069 | 0.013 |
+
+The decoders do not agree on the last frame of `mpeg2/t.mpg`: FFmpeg shows 353 frames, libmpeg2
+352 and the reference decoder 351. psecheck refuses the file there.
+
+Of the 14 files without a verdict, 1 has a sequence end code between two field pictures, 2 have
+4 or more zero bytes after a header or an extension (issue 151 has one of them), 1 has a header
+value outside the set, 1 is not MPEG-2 video, 3 are cut samples (issue 175 has one of them), 3
+have no pictures to compare, and 3 are in containers psecheck does not read.
+

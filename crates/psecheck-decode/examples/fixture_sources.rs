@@ -9,6 +9,8 @@
 //! for that pixel format. The tests render the same definition again and compare.
 //! The `bt2020-cl-` files instead hold independent constant-luminance vectors described
 //! in the fixture README. Their literals do not call the production colour converter.
+//! The `.m2v` files in `field-pictures` are whole MPEG-2 streams coded as field pictures, which
+//! no encoder in the container of `generate.sh` writes: `tests/support/field_pictures.rs`.
 
 #[path = "../tests/support/mod.rs"]
 #[expect(
@@ -21,8 +23,8 @@ use std::fs;
 use std::path::Path;
 use std::process::ExitCode;
 
-use support::pattern;
 use support::rawformat::{self, Picture, RawFormat};
+use support::{field_pictures, pattern};
 
 /// How many frames a source holds: three rounds of the definition's three pictures, enough for
 /// the fixtures that test timing.
@@ -139,6 +141,21 @@ fn write_constant_luminance(directory: &Path) -> std::io::Result<()> {
     Ok(())
 }
 
+/// Writes the streams of field pictures into the directory `field-pictures`, and their names
+/// into `names.txt` there. `generate.sh` copies the streams that file lists, so a file of an
+/// earlier run under another name stays where it is and reaches no fixture.
+fn write_field_pictures(directory: &Path) -> std::io::Result<()> {
+    let streams = directory.join("field-pictures");
+    fs::create_dir_all(&streams)?;
+    let mut names = String::new();
+    for (name, stream) in field_pictures::fixtures() {
+        fs::write(streams.join(format!("{name}.m2v")), stream.bytes())?;
+        names.push_str(name);
+        names.push('\n');
+    }
+    fs::write(streams.join("names.txt"), names)
+}
+
 fn main() -> ExitCode {
     let Some(directory) = std::env::args_os().nth(1) else {
         eprintln!("usage: fixture_sources <directory>");
@@ -186,6 +203,13 @@ fn main() -> ExitCode {
         field_stripes,
     ) {
         eprintln!("cannot write the field-stripes source: {error}");
+        return ExitCode::FAILURE;
+    }
+    if let Err(error) = write_field_pictures(directory) {
+        eprintln!(
+            "cannot write the streams of field pictures \"{}\": {error}",
+            directory.display()
+        );
         return ExitCode::FAILURE;
     }
     if let Err(error) = write_constant_luminance(directory) {

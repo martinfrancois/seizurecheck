@@ -262,8 +262,8 @@ It works in three steps:
    picture after it: the picture missing there is shown before one that is left.
    `unproven-sequence-extension-after-a-group-header.m2v`,
    `unproven-extension-start-code-in-mpeg-1.m1v` and `unproven-reserved-start-code.m2v` put a start
-   code where the syntax has none, and `unproven-field-picture.m2v` marks a picture as a
-   top field. `unproven-codec-tag-vcr2.avi` is `mpeg2.m2v` in an AVI file under the code `VCR2`,
+   code where the syntax has none, and `unproven-field-picture.m2v` marks a picture of the
+   progressive sequence as a top field. `unproven-codec-tag-vcr2.avi` is `mpeg2.m2v` in an AVI file under the code `VCR2`,
    for which FFmpeg swaps the chroma planes. `unproven-start-code-in-the-data-of-a-slice.m2v`
    is two pictures, and the slice of the first is written by hand: a coefficient escape with
    the level 0 forms a slice start code that unpatched FFmpeg reads as coefficients.
@@ -658,3 +658,51 @@ it, [v9.0.2-3](https://github.com/martinfrancois/ffmpeg-decode-static/releases/t
 got a verdict. The tests in `tests/decode/macroblock_syntax.rs` name the error of each file and
 the frames it gives before it, and the command tests require exit 2 without a verdict or a fresh
 report.
+
+## MPEG-2 frames coded as two field pictures
+
+FFmpeg's MPEG-2 encoder writes frame pictures only, so these streams are written bit by bit:
+`tests/support/field_pictures.rs` has the writer, the list of streams and the frames a decoder
+that follows the standard shows for the sound ones. `examples/fixture_sources.rs` writes each as
+`field-pictures/<name>.m2v` with a list of the names, and `generate.sh` copies the streams of
+that list. Every macroblock is flat. An intra macroblock codes
+one DC value for each plane, and a predicted one copies a macroblock of a reference field with a
+zero vector or takes the average of two, so every sample is known without a decoder.
+`tests/decode/field_pictures.rs` compares the decoded frames with those.
+
+Each stream has 10 frames of 96 by 64 pixels at 25 frames per second, in open groups of I, B, B,
+P, B and B frames, unless its row says otherwise. An I frame is an I field with a P field that
+predicts from that I field alone.
+
+| File | What it holds |
+|---|---|
+| `mpeg2-field-pictures-top-first.m2v` | the top field of each frame first |
+| `mpeg2-field-pictures-bottom-first.m2v` | the bottom field first |
+| `mpeg2-field-pictures-422.m2v` | 4:2:2 chroma |
+| `mpeg2-field-pictures-with-i-fields.m2v` | I frames of two I fields, the bottom field first, 96 lines and so three macroblock rows a field |
+| `mpeg2-field-pictures-with-skipped-macroblocks.m2v` | I and P frames only, with skipped macroblocks in the P fields |
+| `mpeg2-field-pictures-of-two-sequences.m2v` | the stream with I frames of two I fields, twice: a sequence end code stands between two sequences, and 20 frames are shown |
+| `unproven-p-field-picture-after-a-sequence-end-code.m2v` | the first file twice: the first frame after the sequence end code is an I field with a P field, which may read the last frame before the code |
+| `mpeg2-field-pictures-top-first.mpg` | the packets of the first file in a program stream |
+| `mpeg2-field-pictures-bottom-first.ts` | the packets of the second file in a transport stream |
+| `mpeg2-field-pictures-starting-with-an-open-group.m2v` | the second group and the third of a stream of 13 frames: the two B frames after its first I frame predict from the group that is gone and are left out, so 7 frames are shown |
+| `mpeg2-field-pictures-stopping-after-a-first-field.m2v` | the first file without the second field picture of its last frame in coded order and without the sequence end code: 9 frames are shown and the decoder notes the cut |
+| `damaged-field-picture-without-a-slice.m2v` | the second P field of the second frame in coded order has no slice on its first row |
+| `damaged-field-picture-with-a-slice-cut-short.m2v` | the last slice of the first B field of the fourth frame in coded order ends after two of its six macroblocks. FFmpeg finds it when the second field starts |
+| `damaged-second-field-picture-with-a-slice-cut-short.m2v` | the same in the second P field of the second frame, the last slice of its packet |
+| `damaged-field-picture-with-slices-that-overlap.m2v` | in that P field the first slice ends after two macroblocks and a second slice of the last row codes four macroblocks again: the field has 12 macroblocks, as a whole one has, and FFmpeg refuses the slice that starts at macroblock 6 where macroblock 2 is next |
+| `damaged-field-pictures-of-two-frames.m2v` | the second field picture of the second frame has another temporal reference than the first |
+| `damaged-field-pictures-of-one-parity.m2v` | it says it is a top field, as the first is |
+| `damaged-p-field-predicted-from-before-the-stream.m2v` | one macroblock of the P field of the first frame predicts from the field of its own parity, which no frame of the stream holds |
+| `damaged-p-field-of-an-i-frame-predicted-from-the-frame-before.m2v` | one macroblock of the P field of the I frame that starts the second group predicts from the field of its own parity, which is in the P frame before. The standard lets that P field read the I field alone |
+| `unproven-zeros-for-a-second-field-picture.m2v` | zero bytes stand where the second field picture of the second frame was |
+| `unproven-zeros-for-a-first-field-picture.m2v` | zero bytes stand where the first field picture of the fourth frame was. FFmpeg's parser puts the second with the next sequence header into one packet |
+| `unproven-b-field-pictures-first-in-a-group-marked-closed.m2v` | the stream that starts with an open group, with its groups marked closed: FFmpeg decodes the two B frames after the first I frame with a grey frame in place of the group before, and the check of that mark is for frame pictures |
+| `unproven-sequence-end-code-between-two-field-pictures.m2v` | a sequence end code follows the first field picture of the fifth frame, so FFmpeg's parser puts each field picture in a packet of its own |
+
+FFmpeg's `ffmpeg` program, libmpeg2 0.5.1 and the reference decoder of the MPEG Software
+Simulation Group decode the sound streams to the same frames. Of the stream that starts with
+an open group they also show the two B frames that are left out here, and not all to the same
+samples. Why a frame of two field pictures
+is read, and what stays refused:
+`docs/adr/0307-a-frame-coded-as-two-field-pictures-is-read-when-one-packet-holds-both.md`.

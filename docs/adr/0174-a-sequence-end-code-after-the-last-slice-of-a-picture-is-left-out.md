@@ -17,7 +17,10 @@ which refuses every field picture and says of a layout this record refuses that 
 not read it, not that the file is damaged, and by
 [ADR 0183](0183-zero-stuffing-is-judged-by-the-order-the-pictures-are-shown-in.md),
 which keeps zero bytes before a code in the packet and judges them, in MPEG-2 too, by the order
-the pictures are shown in.
+the pictures are shown in, and by
+[ADR 0307](0307-a-frame-coded-as-two-field-pictures-is-read-when-one-packet-holds-both.md),
+which reads a sequence after the code whose first frame is two I field pictures and refuses
+one whose first frame is an I field picture with a P field picture.
 
 ## Context and Problem Statement
 

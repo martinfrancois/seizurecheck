@@ -143,6 +143,10 @@ const ERROR_DETECTION: &str = "+crccheck+bitstream+buffer";
 /// FFmpeg reads them, so the switch is a second check behind its own. Why:
 /// `docs/adr/0186-mpeg-video-gets-a-verdict-only-inside-a-set-psecheck-reads-itself.md`.
 ///
+/// For a field picture the switch is the only check of the macroblocks inside a slice: the
+/// linked FFmpeg build follows them from the first of each field picture to its last. Why:
+/// `docs/adr/0307-a-frame-coded-as-two-field-pictures-is-read-when-one-packet-holds-both.md`.
+///
 /// `compliant` stands where the other decoders have `bitstream`. This decoder reads `bitstream`
 /// in five places, and in four of them `compliant` does the same: an `f_code` of 0 in a picture
 /// header and a size or an aspect ratio of 0 in a sequence header. The fifth fails a picture

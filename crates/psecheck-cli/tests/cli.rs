@@ -886,10 +886,75 @@ fn a_layout_psecheck_does_not_read_is_not_called_damage() {
         stderr(&output),
         format!(
             "psecheck: {}: psecheck does not read the layout of the video at frame 1, at or \
-             shortly before the packet at byte 290: a picture coded as one field of a frame (a \
-             field picture). There is no verdict.\n",
+             shortly before the packet at byte 290: a field picture whose picture coding \
+             extension sets top_field_first, repeat_first_field or progressive_frame, or that \
+             stands in a progressive sequence. There is no verdict.\n",
             file.display()
         )
+    );
+}
+
+/// `docs/adr/0307-a-frame-coded-as-two-field-pictures-is-read-when-one-packet-holds-both.md`.
+#[test]
+fn a_stream_of_field_pictures_gets_a_verdict_and_the_same_one_in_a_program_stream() {
+    let verdicts = |name: &str| {
+        let output = psecheck([fixture(name).as_os_str(), "--json".as_ref(), "-".as_ref()]);
+        assert_eq!(output.status.code(), Some(1), "{name}: {}", stderr(&output));
+        let report = support::json(&output);
+        assert_eq!(report["video"]["duration"]["seconds"], 0.4, "{name}");
+        IDENTIFIERS.map(|id| support::rule_set(&report, id)["verdict"].clone())
+    };
+
+    // In the order of `IDENTIFIERS`.
+    let expected = ["pass", "pass", "fail", "pass", "fail", "pass"];
+    for name in [
+        "mpeg2-field-pictures-top-first.m2v",
+        "mpeg2-field-pictures-top-first.mpg",
+    ] {
+        assert_eq!(verdicts(name), expected, "{name}");
+    }
+}
+
+#[test]
+fn a_damaged_field_picture_gets_no_verdict() {
+    for (name, said) in [
+        (
+            "damaged-field-picture-with-slices-that-overlap.m2v",
+            "the file is damaged at frame 1",
+        ),
+        (
+            "damaged-field-pictures-of-one-parity.m2v",
+            "the file is damaged at frame 1",
+        ),
+        (
+            "unproven-zeros-for-a-second-field-picture.m2v",
+            "psecheck does not read the layout of the video at frame 1",
+        ),
+    ] {
+        let output = psecheck([fixture(name).as_os_str()]);
+
+        assert_no_verdict(&output);
+        assert!(
+            stderr(&output).contains(said),
+            "{name}: {}",
+            stderr(&output)
+        );
+    }
+}
+
+#[test]
+fn the_field_presentation_refuses_a_stream_of_field_pictures() {
+    let output = psecheck([
+        fixture("mpeg2-field-pictures-bottom-first.ts").as_os_str(),
+        "--presentation".as_ref(),
+        "spatial-bob-repeat".as_ref(),
+    ]);
+
+    assert_no_verdict(&output);
+    assert!(
+        stderr(&output).contains("cannot prepare presentation \"spatial-bob-repeat\""),
+        "stderr was: {}",
+        stderr(&output)
     );
 }
 

@@ -1,8 +1,9 @@
 //! MPEG-1 and MPEG-2 video gets a verdict only inside the set of layouts psecheck reads itself:
 //! `docs/adr/0186-mpeg-video-gets-a-verdict-only-inside-a-set-psecheck-reads-itself.md`.
 //! psecheck refuses each `unproven-` file here by naming what it does not read. FFmpeg decodes
-//! each without an error, but for the field picture and the stream that starts inside a
-//! sequence. A file is called damaged only where a part of a picture is missing.
+//! each without an error, but for the field picture in a progressive sequence and the stream
+//! that starts inside a sequence. A file is called damaged only where a part of a picture is
+//! missing.
 //!
 //! `tests/fixtures/generate.sh` says how each file is made.
 
@@ -29,7 +30,8 @@ fn a_layout_outside_the_set_is_refused_by_name() {
         ),
         (
             "unproven-field-picture.m2v",
-            "a picture coded as one field of a frame (a field picture)",
+            "a field picture whose picture coding extension sets top_field_first, \
+             repeat_first_field or progressive_frame, or that stands in a progressive sequence",
         ),
         (
             "unproven-reserved-start-code.m2v",

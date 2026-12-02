@@ -368,7 +368,7 @@ Platform, language and decoding:
 - [ADR 0174](adr/0174-a-sequence-end-code-after-the-last-slice-of-a-picture-is-left-out.md):
   a sequence end code after the last slice of an MPEG-1 or MPEG-2 picture is left out before
   FFmpeg reads it, where a new sequence with the same parameters that needs no picture from
-  before it follows; narrowed by ADR 0183, ADR 0185 and ADR 0186
+  before it follows; narrowed by ADR 0183, ADR 0185, ADR 0186 and ADR 0307
 - [ADR 0185](adr/0185-every-mpeg-sequence-end-code-is-checked-and-a-sequence-header-keeps-its-values.md):
   every MPEG sequence end code is checked, and the file is refused where the stream goes on after
   one FFmpeg reads past, or where a sequence header changes its values without a code; narrowed by
@@ -376,12 +376,16 @@ Platform, language and decoding:
 - [ADR 0186](adr/0186-mpeg-video-gets-a-verdict-only-inside-a-set-psecheck-reads-itself.md):
   MPEG-1 and MPEG-2 video gets a verdict only when psecheck has read every start code, header and
   slice start of the stream itself and found each inside a stated set; a refusal says whether the
-  file is damaged or psecheck does not read its layout; narrowed by ADR 0183, ADR 0198 and
-  ADR 0299
+  file is damaged or psecheck does not read its layout; narrowed by ADR 0183, ADR 0198,
+  ADR 0299 and ADR 0307
 - [ADR 0299](adr/0299-the-closed-mark-of-an-mpeg-group-is-checked-through-ffmpegs-motion-vectors.md):
   the `closed_gop` mark of an MPEG group is checked through the motion vectors FFmpeg exports for
   the B pictures it decodes before the stream's second I or P picture, and a stream whose mark is
   false for one of them gets no verdict
+- [ADR 0307](adr/0307-a-frame-coded-as-two-field-pictures-is-read-when-one-packet-holds-both.md):
+  an MPEG-2 frame coded as two field pictures is read when one packet holds both and the second
+  is the other field of the same frame; the linked FFmpeg follows the macroblocks of each field
+  picture when it decodes strictly
 - [ADR 0183](adr/0183-zero-stuffing-is-judged-by-the-order-the-pictures-are-shown-in.md):
   zero bytes after the last slice of an MPEG-1 or MPEG-2 picture stay in the packet and count as
   stuffing where the pictures shown around them are numbered without a gap, so video at a

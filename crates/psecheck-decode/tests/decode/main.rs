@@ -21,6 +21,7 @@ mod digests;
 mod end_codes;
 mod every_run;
 mod facts;
+mod field_pictures;
 mod frame_slots;
 mod images;
 mod lossless;

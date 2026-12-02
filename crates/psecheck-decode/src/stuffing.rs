@@ -606,7 +606,7 @@ impl<P: AsRef<[u8]>> HeldPackets<P> {
         // A sequence end code after the rows that are left says that the stream did not stop
         // inside the picture.
         self.may_be_cut_last = syntax
-            .without_its_last_row()
+            .ended_inside_its_frame()
             .filter(|_| !holds_a_sequence_end_code(data));
         if let Ok(facts) = &read {
             self.left_out.b_pictures_without_a_forward_reference +=
@@ -1744,6 +1744,58 @@ mod tests {
                 ..LeftOut::default()
             }
         );
+    }
+
+    #[test]
+    fn a_last_frame_that_stops_inside_or_after_its_first_field_picture_is_left_out() {
+        use testing::{BOTTOM, TOP, field, fields, interlaced_headers};
+        let first = [interlaced_headers(), fields(0, I, P)].concat();
+        let top = field(1, P, TOP);
+        let bottom = field(1, P, BOTTOM);
+        let row = testing::slice(2, 0).len();
+        for cut in [
+            // The recording stops between the two field pictures, inside the first, or inside
+            // the second.
+            top.clone(),
+            top[..top.len() - row].to_vec(),
+            [&top[..], &bottom[..bottom.len() - row]].concat(),
+            // Zero bytes stand where the second was: the frames before are those of a
+            // recording that stops there, ADR 0198.
+            [&top[..], &[0; 64][..]].concat(),
+        ] {
+            let mut held = HeldPackets::mpeg(&[]);
+            held.hold(first.clone());
+            held.hold(cut);
+            assert_eq!(held.release(), Some((first.clone(), Ok(WHOLE))));
+            assert_eq!(held.release(), None);
+            held.end();
+            assert_eq!(held.release(), None);
+            assert!(held.is_empty());
+            assert_eq!(
+                held.left_out(),
+                LeftOut {
+                    last_picture_cut_short: true,
+                    ..LeftOut::default()
+                }
+            );
+        }
+        // Inside the stream, or before a sequence end code, a frame without its second field
+        // picture is refused.
+        for (lone, next) in [
+            (top.clone(), Some(fields(2, P, P))),
+            ([&top[..], &SEQUENCE_END_CODE[..]].concat(), None),
+        ] {
+            let mut held = HeldPackets::mpeg(&[]);
+            held.hold(first.clone());
+            held.hold(lone.clone());
+            if let Some(next) = next {
+                held.hold(next);
+            }
+            assert_eq!(held.release(), Some((first.clone(), Ok(WHOLE))));
+            assert_eq!(held.release(), Some((lone, Err(Outside::OneFieldOfAFrame))));
+            held.end();
+            assert_eq!(held.left_out(), LeftOut::default());
+        }
     }
 
     #[test]

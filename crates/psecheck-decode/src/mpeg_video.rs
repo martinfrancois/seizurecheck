@@ -326,6 +326,11 @@ pub(crate) enum Outside {
     /// predict from a picture before the code, which FFmpeg still holds and a decoder that
     /// starts the sequence afresh does not.
     BPictureAfterANewSequence,
+    /// A B frame of two field pictures before the stream's second I or P picture, in a group
+    /// marked `closed_gop`. FFmpeg decodes it with a grey frame in place of the picture before
+    /// the group. ADR 0299 shows through FFmpeg's motion vectors whether a B picture predicts
+    /// from that frame, and measured them for frame pictures only.
+    BFieldsFirstInAClosedGroup,
     /// B pictures follow the I picture of a group that sets `broken_link`, M2 6.3.8: the
     /// picture they predict from is gone. FFmpeg decodes and shows them.
     BrokenLink,
@@ -333,8 +338,25 @@ pub(crate) enum Outside {
     DcPrecision,
     /// `picture_structure` is reserved (0).
     PictureStructure,
-    /// A picture coded as one field of a frame.
-    FieldPicture,
+    /// A packet holds the first field picture of a frame and not the second. A frame coded as
+    /// two field pictures is read when one packet holds both, as FFmpeg's parser makes the
+    /// packets of an elementary, a program and a transport stream.
+    OneFieldOfAFrame,
+    /// The second field picture of a packet is not the other field of the frame the first
+    /// belongs to, M2 6.1.1.4.1. FFmpeg decodes the two into one frame all the same.
+    Fields(FieldMismatch),
+    /// A field picture that sets `top_field_first`, `repeat_first_field` or
+    /// `progressive_frame`, or stands in a progressive sequence, which M2 6.3.10 forbids.
+    /// FFmpeg gives its frame a field order or a repeated field by these flags.
+    FieldFlags,
+    /// As many zero bytes stand between the two field pictures of a frame as the headers of a
+    /// picture have at least. Zeros from the first field of one frame to the second field of a
+    /// later one look the same, and FFmpeg decodes one frame out of the two fields.
+    ZerosBetweenFields,
+    /// The first frame of the sequence after a sequence end code is an I field picture with a P
+    /// field picture. The P field may predict from the frame before the code, which FFmpeg
+    /// still holds and a decoder that starts the sequence afresh does not.
+    PFieldAfterANewSequence,
     /// A combination of `progressive_sequence`, `progressive_frame`, `frame_pred_frame_dct`,
     /// `top_field_first` and `repeat_first_field` that M2 6.3.10 forbids.
     FrameFlags,
@@ -381,6 +403,20 @@ pub(crate) enum Outside {
     StartCodeReadAsData,
 }
 
+/// Why two field pictures in one packet are not the two fields of one frame.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum FieldMismatch {
+    /// Their temporal references differ.
+    TemporalReference,
+    /// Both are top fields, or both are bottom fields.
+    Parity,
+    /// The second has a coding type that M2 6.1.1.4.1 does not put after the first: an I field
+    /// is followed by an I or a P field, a P field by a P field and a B field by a B field.
+    CodingTypes,
+    /// The second picture is a frame picture.
+    FramePicture,
+}
+
 impl Outside {
     /// Whether a stream's first packet is refused for this because the stream starts inside a
     /// sequence, as a recording cut out of a longer stream does: before its first sequence
@@ -401,7 +437,7 @@ impl Outside {
     /// Whether the stream is damaged or cut short, rather than written in a layout psecheck does
     /// not read. A part of a picture that no slice codes counts as damage: the profiles of
     /// MPEG-2 have a slice for every macroblock (the restricted slice structure, M2 6.1.2.2),
-    /// and so has MPEG-1 (M1 2.4.1).
+    /// and so has MPEG-1 (M1 2.4.1). So does a frame without one of its two field pictures.
     pub(crate) fn damaged(self) -> bool {
         matches!(
             self,
@@ -410,7 +446,15 @@ impl Outside {
                 | Self::FirstSliceNotAtTheStart
                 | Self::RowWithoutASlice
                 | Self::LastRowWithoutASlice
+                | Self::Fields(_)
         )
+    }
+
+    /// Whether a packet refused for this ends inside its frame: before the last macroblock row
+    /// of a picture, or before the second field picture. A recording that stops inside its last
+    /// frame ends in such a packet.
+    fn ends_inside_a_frame(self) -> bool {
+        matches!(self, Self::LastRowWithoutASlice | Self::OneFieldOfAFrame)
     }
 }
 
@@ -590,6 +634,12 @@ impl fmt::Display for Outside {
                  of the sequence after it is a B picture, which may predict from a picture \
                  before the code",
             ),
+            Self::BFieldsFirstInAClosedGroup => formatter.write_str(
+                "a B frame of two field pictures stands before the second I or P picture of the \
+                 stream in a group marked closed. FFmpeg decodes it with a grey frame in place \
+                 of the picture before the group, and psecheck checks that mark for frame \
+                 pictures only",
+            ),
             Self::BrokenLink => formatter.write_str(
                 "B pictures follow the I picture of a group of pictures that sets broken_link, \
                  so the picture they predict from is gone. FFmpeg decodes and shows them",
@@ -598,9 +648,44 @@ impl fmt::Display for Outside {
             Self::PictureStructure => {
                 formatter.write_str("the picture structure code 0, which is reserved")
             }
-            Self::FieldPicture => {
-                formatter.write_str("a picture coded as one field of a frame (a field picture)")
-            }
+            Self::OneFieldOfAFrame => formatter.write_str(
+                "a packet of the video stream holds one field picture of a frame and not the \
+                 other. psecheck reads a frame coded as two field pictures when one packet \
+                 holds both",
+            ),
+            Self::Fields(FieldMismatch::TemporalReference) => formatter.write_str(
+                "the two field pictures of a packet have different temporal references, so \
+                 they are not the two fields of one frame. FFmpeg decodes them into one frame",
+            ),
+            Self::Fields(FieldMismatch::Parity) => formatter.write_str(
+                "the two field pictures of a packet are both top fields or both bottom fields, \
+                 so they are not the two fields of one frame. FFmpeg decodes them into one \
+                 frame",
+            ),
+            Self::Fields(FieldMismatch::CodingTypes) => formatter.write_str(
+                "the second field picture of a frame has a coding type that cannot follow the \
+                 first: an I field is followed by an I or a P field, a P field by a P field \
+                 and a B field by a B field",
+            ),
+            Self::Fields(FieldMismatch::FramePicture) => formatter.write_str(
+                "a frame picture follows the first field picture of a frame, where the second \
+                 field picture belongs",
+            ),
+            Self::FieldFlags => formatter.write_str(
+                "a field picture whose picture coding extension sets top_field_first, \
+                 repeat_first_field or progressive_frame, or that stands in a progressive \
+                 sequence",
+            ),
+            Self::ZerosBetweenFields => formatter.write_str(
+                "as many zero bytes stand between the two field pictures of a frame as the \
+                 headers of a picture take, where psecheck cannot tell stuffing from pictures \
+                 overwritten with zeros",
+            ),
+            Self::PFieldAfterANewSequence => formatter.write_str(
+                "a sequence end code ends a picture, and the first frame of the sequence after \
+                 it is an I field picture with a P field picture, which may predict from a \
+                 picture before the code",
+            ),
             Self::FrameFlags => formatter.write_str(
                 "a picture coding extension whose flags for progressive and repeated fields \
                  contradict each other or the sequence",
@@ -1091,7 +1176,7 @@ struct Shape {
     mpeg2: bool,
     /// The width in macroblocks.
     columns: u32,
-    /// The macroblock rows of a frame picture.
+    /// The macroblock rows of a frame picture, or of a field picture in [`Self::of_a_field`].
     rows: u32,
     /// `progressive_sequence`, true for MPEG-1.
     progressive: bool,
@@ -1099,6 +1184,17 @@ struct Shape {
     chroma_420: bool,
     /// `low_delay`.
     low_delay: bool,
+}
+
+impl Shape {
+    /// The shape of a field picture of the sequence: a field has half the macroblock rows of an
+    /// interlaced frame, M2 6.3.3.
+    fn of_a_field(self) -> Self {
+        Self {
+            rows: self.rows / 2,
+            ..self
+        }
+    }
 }
 
 /// The bytes of a sequence header after its start code, without quantiser matrices.
@@ -1124,10 +1220,45 @@ struct Group {
     reason = "mirrors four independent bits of the MPEG picture coding extension"
 )]
 struct Coding {
+    /// The field a field picture codes, or `None` for a frame picture.
+    field: Option<Parity>,
     top_field_first: bool,
     repeat_first_field: bool,
     progressive_frame: bool,
     chroma_420_type: bool,
+}
+
+/// The field of a frame that a field picture codes, M2 table 6-14.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Parity {
+    Top,
+    Bottom,
+}
+
+/// What the first field picture of a frame says that the second has to agree with.
+#[derive(Clone, Copy, Debug)]
+struct FirstField {
+    reference: u16,
+    coding_type: CodingType,
+    parity: Parity,
+    forward_reference: ForwardReference,
+}
+
+impl FirstField {
+    /// The first field picture of a frame, when the picture read is a field picture.
+    fn of(
+        field: Option<Parity>,
+        reference: u16,
+        coding_type: CodingType,
+        forward_reference: ForwardReference,
+    ) -> Option<Self> {
+        field.map(|parity| Self {
+            reference,
+            coding_type,
+            parity,
+            forward_reference,
+        })
+    }
 }
 
 /// Presentation declarations belonging to one parsed MPEG-2 frame picture.
@@ -1172,8 +1303,8 @@ pub(crate) struct Syntax {
     /// last sequence end code.
     references: u64,
     /// What the packet read last holds before its slices, when it is outside the set because
-    /// its picture has no slice on its last macroblock row.
-    without_its_last_row: Option<PacketFacts>,
+    /// it ends inside its frame.
+    ended_inside_its_frame: Option<PacketFacts>,
     /// Presentation metadata of the last complete packet only.
     presentation: Option<MpegPresentation>,
 }
@@ -1242,12 +1373,15 @@ impl Syntax {
     /// it, or why the stream is outside the set.
     ///
     /// A packet holds, in this order: a sequence header with its extensions or none, a group
-    /// header or none, one whole picture, and after its last slice zero bytes, a sequence end
-    /// code, both or neither. FFmpeg keeps its place in the syntax for one packet only
-    /// (`decode_chunks` in `libavcodec/mpeg12dec.c`), so a picture in two packets or two pictures
-    /// in one decode differently than the stream read whole.
+    /// header or none, one whole frame, and after its last slice zero bytes, a sequence end
+    /// code, both or neither. The frame is one frame picture or the two field pictures of one
+    /// frame. FFmpeg keeps its place in the syntax for one packet only (`decode_chunks` in
+    /// `libavcodec/mpeg12dec.c`), so a picture in two packets or two frames in one decode
+    /// differently than the stream read whole.
+    /// Why field pictures are read in pairs:
+    /// `docs/adr/0307-a-frame-coded-as-two-field-pictures-is-read-when-one-packet-holds-both.md`.
     pub(crate) fn packet(&mut self, data: &[u8]) -> Result<PacketFacts, Outside> {
-        self.without_its_last_row = None;
+        self.ended_inside_its_frame = None;
         self.presentation = None;
         if let Some(outside) = self.configuration {
             return Err(outside);
@@ -1298,16 +1432,17 @@ impl Syntax {
             self.take_picture(coding_type, group.is_some(), starts_a_sequence, shape)?;
         let mut repeats = false;
         let mut presentation = None;
+        let mut first_field = None;
         if shape.mpeg2 {
-            let unit = units.take()?.ok_or(Outside::NoPicture { after })?;
-            if unit.extension_identifier() != Some(extension::PICTURE_CODING) {
-                return Err(Outside::NoPictureCodingExtension);
-            }
-            let coding = picture_coding_extension(unit.body, coding_type, shape)?;
+            let (coding, centered) = picture_coding(&mut units, &mut after, coding_type, shape)?;
             repeats = coding.repeat_first_field;
-            after = Element::PictureCodingExtension;
-            let centered = picture_extensions(&mut units, &mut after, coding, shape)?;
-            if centered && !repeats && forward_reference == ForwardReference::InTheStream {
+            first_field = FirstField::of(coding.field, reference, coding_type, forward_reference);
+            // The proof of presentation is for frame pictures: ADR 0264.
+            if centered
+                && !repeats
+                && first_field.is_none()
+                && forward_reference == ForwardReference::InTheStream
+            {
                 presentation = self
                     .last
                     .as_ref()
@@ -1327,12 +1462,29 @@ impl Syntax {
             end_code: false,
             forward_reference,
         };
-        if let Err(outside) = slices(&mut units, after, shape) {
-            if outside == Outside::LastRowWithoutASlice {
-                self.without_its_last_row = Some(headers);
+        let frame = match first_field {
+            None => slices(&mut units, after, shape, Follows::TheEnd),
+            Some(first) => self.field_pictures(&mut units, after, shape, first),
+        };
+        if let Err(outside) = frame {
+            if outside.ends_inside_a_frame() {
+                self.ended_inside_its_frame = Some(headers);
             }
             return Err(outside);
         }
+        let end_code = self.take_end_code(&mut units)?;
+        let picture_end = data.len() - if end_code { SEQUENCE_END_CODE.len() } else { 0 };
+        self.presentation = presentation;
+        Ok(PacketFacts {
+            zeros_to_prove: ends_in_zeros(&data[..picture_end], SHORTEST_ELEMENT),
+            end_code,
+            ..headers
+        })
+    }
+
+    /// Reads what follows the last slice of a frame in its packet: a sequence end code that
+    /// ends the packet, or nothing. Gives whether the code is there.
+    fn take_end_code(&mut self, units: &mut Units<'_>) -> Result<bool, Outside> {
         let end_code = match units.take()? {
             None => false,
             Some(unit) if unit.code == code::SEQUENCE_END && unit.rest.is_empty() => true,
@@ -1343,20 +1495,72 @@ impl Syntax {
             self.end_codes += 1;
             self.references = 0;
         }
-        let picture_end = data.len() - if end_code { SEQUENCE_END_CODE.len() } else { 0 };
-        self.presentation = presentation;
-        Ok(PacketFacts {
-            zeros_to_prove: ends_in_zeros(&data[..picture_end], SHORTEST_ELEMENT),
-            end_code,
-            ..headers
-        })
+        Ok(end_code)
     }
 
-    /// What the packet read last holds before its slices, when it was refused because its
-    /// picture has no slice on its last macroblock row: a recording that stops inside its last
-    /// picture ends in such a packet.
-    pub(crate) fn without_its_last_row(&self) -> Option<PacketFacts> {
-        self.without_its_last_row
+    /// Reads the slices of the first field picture of a frame and the second field picture
+    /// after them: its own picture header, its own picture coding extension with the extensions
+    /// and user data after it, and its own slices. The second is the other field of the same
+    /// frame, M2 6.1.1.4.1.
+    fn field_pictures(
+        &self,
+        units: &mut Units<'_>,
+        after: Element,
+        shape: Shape,
+        first: FirstField,
+    ) -> Result<(), Outside> {
+        let field = shape.of_a_field();
+        slices(units, after, field, Follows::TheSecondField)?;
+        let unit = units.take()?.ok_or(Outside::OneFieldOfAFrame)?;
+        let (reference, coding_type) = picture_header(unit.body, shape.mpeg2)?;
+        if reference != first.reference {
+            return Err(Outside::Fields(FieldMismatch::TemporalReference));
+        }
+        let follows_the_first = matches!(
+            (first.coding_type, coding_type),
+            (CodingType::Intra, CodingType::Intra | CodingType::Predicted)
+                | (CodingType::Predicted, CodingType::Predicted)
+                | (CodingType::Bidirectional, CodingType::Bidirectional)
+        );
+        if !follows_the_first {
+            return Err(Outside::Fields(FieldMismatch::CodingTypes));
+        }
+        let mut after = Element::PictureHeader;
+        let (coding, _) = picture_coding(units, &mut after, coding_type, shape)?;
+        match coding.field {
+            None => return Err(Outside::Fields(FieldMismatch::FramePicture)),
+            Some(parity) if parity == first.parity => {
+                return Err(Outside::Fields(FieldMismatch::Parity));
+            }
+            Some(_) => {}
+        }
+        slices(units, after, field, Follows::TheEnd)?;
+        // The two refusals below are asked last, so that damage in the pair is reported as
+        // damage and a recording that stops inside the pair is read as one.
+        //
+        // The motion vectors that show whether a B picture predicts from the grey frame FFmpeg
+        // decodes it with are measured for frame pictures: ADR 0299.
+        if first.forward_reference == ForwardReference::GreyForAClosedGroup {
+            return Err(Outside::BFieldsFirstInAClosedGroup);
+        }
+        // FFmpeg still holds the frame before a sequence end code, and a P field picture may
+        // read its own field of that frame where a frame picture after an I picture cannot.
+        let first_reference_after_an_end_code = self.end_codes > 0 && self.references == 1;
+        if first_reference_after_an_end_code
+            && first.coding_type == CodingType::Intra
+            && coding_type == CodingType::Predicted
+        {
+            return Err(Outside::PFieldAfterANewSequence);
+        }
+        Ok(())
+    }
+
+    /// What the packet read last holds before its slices, when it was refused because it ends
+    /// inside its frame: its picture has no slice on its last macroblock row, or it holds the
+    /// first field picture of a frame and not the second. A recording that stops inside its
+    /// last frame ends in such a packet.
+    pub(crate) fn ended_inside_its_frame(&self) -> Option<PacketFacts> {
+        self.ended_inside_its_frame
     }
 
     /// The pictures per second the stream's first sequence header states, once psecheck has read
@@ -1806,28 +2010,57 @@ fn picture_coding_extension(
     if dc_precision == 3 {
         return Err(Outside::DcPrecision);
     }
-    // M2 table 6-14: 3 is a frame picture, 1 and 2 are the fields.
-    match structure {
+    // M2 table 6-14: 3 is a frame picture, 1 is the top field and 2 the bottom field.
+    let field = match structure {
         0 => return Err(Outside::PictureStructure),
-        3 => {}
-        _ => return Err(Outside::FieldPicture),
-    }
+        1 => Some(Parity::Top),
+        2 => Some(Parity::Bottom),
+        _ => None,
+    };
     let interlaced_frame = !progressive_frame;
+    if field.is_some() {
+        // M2 6.3.10: a field picture is a field of an interlaced frame in an interlaced
+        // sequence, and states no field order and no repeated field. It also clears
+        // `frame_pred_frame_dct`, which encoders in use set all the same: no decoder reads
+        // the flag in a field picture, whose macroblocks always state their prediction.
+        if shape.progressive || progressive_frame || top_field_first || repeat_first_field {
+            return Err(Outside::FieldFlags);
+        }
     // M2 6.3.10: an interlaced frame is not in a progressive sequence and repeats no field, a
     // progressive frame predicts by frame, and a progressive sequence states a field order
     // only together with a repeated frame.
-    if (interlaced_frame && (shape.progressive || repeat_first_field))
+    } else if (interlaced_frame && (shape.progressive || repeat_first_field))
         || (progressive_frame && !frame_pred_frame_dct)
         || (top_field_first && shape.progressive && !repeat_first_field)
     {
         return Err(Outside::FrameFlags);
     }
     Ok(Coding {
+        field,
         top_field_first,
         repeat_first_field,
         progressive_frame,
         chroma_420_type,
     })
+}
+
+/// Reads the picture coding extension of an MPEG-2 picture and what follows it before the first
+/// slice. Gives what the extension says, and whether a picture display extension leaves the
+/// picture centred.
+fn picture_coding(
+    units: &mut Units<'_>,
+    after: &mut Element,
+    coding_type: CodingType,
+    shape: Shape,
+) -> Result<(Coding, bool), Outside> {
+    let unit = units.take()?.ok_or(Outside::NoPicture { after: *after })?;
+    if unit.extension_identifier() != Some(extension::PICTURE_CODING) {
+        return Err(Outside::NoPictureCodingExtension);
+    }
+    let coding = picture_coding_extension(unit.body, coding_type, shape)?;
+    *after = Element::PictureCodingExtension;
+    let centered = picture_extensions(units, after, coding, shape)?;
+    Ok((coding, centered))
 }
 
 /// Reads what may follow a picture coding extension before the first slice: a quant matrix
@@ -1908,6 +2141,7 @@ fn picture_display_extension(body: &[u8], coding: Coding, shape: Shape) -> Resul
         coding.repeat_first_field,
         coding.top_field_first,
     ) {
+        _ if coding.field.is_some() => 1,
         (true, true, true) | (false, true, _) => 3,
         (true, true, false) | (false, false, _) => 2,
         (true, false, _) => 1,
@@ -2021,7 +2255,16 @@ fn first_column(body: &[u8], shape: Shape) -> Result<u32, Outside> {
 /// of another picture were. A whole slice of this picture cannot hide in them: FFmpeg counts
 /// the macroblocks it decodes, and with `explode` it fails a picture that lacks one. Zeros over
 /// the last bytes of a slice are not seen here: ADR 0183, "What the proof does not see".
-fn slices(units: &mut Units<'_>, after: Element, shape: Shape) -> Result<(), Outside> {
+///
+/// The same holds for the zero bytes between the two field pictures of a frame. The proof of
+/// ADR 0183 does not reach them: both fields have one temporal reference, and so has the frame
+/// at the same place of a later group.
+fn slices(
+    units: &mut Units<'_>,
+    after: Element,
+    shape: Shape,
+    follows: Follows,
+) -> Result<(), Outside> {
     let picture_headers = if shape.mpeg2 {
         SHORTEST_PICTURE_HEADER + SHORTEST_PICTURE_CODING_EXTENSION
     } else {
@@ -2061,17 +2304,43 @@ fn slices(units: &mut Units<'_>, after: Element, shape: Shape) -> Result<(), Out
     // What stands where the syntax has no more than a sequence end code is named before a row
     // without a slice: the picture is not cut short there.
     let after = before.map_or(after, |_| Element::Slice);
-    match (before, units.peek()?) {
-        (_, Some(unit)) if unit.code != code::SEQUENCE_END => Err(Units::out_of_order(unit, after)),
+    let next = units.peek()?;
+    // The picture header of the second field picture, after the slices of the first.
+    let second_field = follows == Follows::TheSecondField
+        && before.is_some()
+        && next.is_some_and(|unit| unit.code == code::PICTURE);
+    match (before, next) {
+        (_, Some(unit)) if unit.code != code::SEQUENCE_END && !second_field => {
+            Err(Units::out_of_order(unit, after))
+        }
         (None, Some(unit)) => Err(Units::out_of_order(unit, after)),
         (None, None) => Err(Outside::NoPicture { after }),
+        // The frame goes on after the row that is missing, so it is not cut short there.
+        (Some((row, _)), _) if shape.mpeg2 && row + 1 != shape.rows && second_field => {
+            Err(Outside::RowWithoutASlice)
+        }
         (Some((row, _)), _) if shape.mpeg2 && row + 1 != shape.rows => {
             Err(Outside::LastRowWithoutASlice)
         }
         (Some(_), _) if bits_after_zeros => Err(Outside::BitsAfterZeros(Element::Slice)),
         (Some(_), _) if zeros_between => Err(Outside::ZerosBetweenSlices),
+        (Some(_), _) if second_field && ends_in_zeros(last, picture_headers) => {
+            Err(Outside::ZerosBetweenFields)
+        }
+        (Some(_), _) if follows == Follows::TheSecondField && !second_field => {
+            Err(Outside::OneFieldOfAFrame)
+        }
         (Some(_), _) => Ok(()),
     }
+}
+
+/// What the syntax has after the slices of a picture in its packet.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Follows {
+    /// The end of the packet, with a sequence end code before it or without one.
+    TheEnd,
+    /// The second field picture of the frame.
+    TheSecondField,
 }
 
 /// Whether `bytes` end in `count` zero bytes or more.
@@ -2509,14 +2778,72 @@ pub(crate) mod testing {
         ]
         .concat()
     }
+    /// `picture_structure` of a top and of a bottom field picture, M2 table 6-14.
+    pub(crate) const TOP: u32 = 1;
+    pub(crate) const BOTTOM: u32 = 2;
+
+    /// The headers of an interlaced MPEG-2 sequence of 64 by 64 pixels: a frame picture has four
+    /// macroblock rows and a field picture two.
+    pub(crate) fn interlaced_headers() -> Vec<u8> {
+        [
+            Sequence {
+                height: 64,
+                ..Sequence::default()
+            }
+            .bytes(),
+            SequenceExtension {
+                progressive: false,
+                ..SequenceExtension::default()
+            }
+            .bytes(),
+        ]
+        .concat()
+    }
+
+    /// The picture coding extension of a field picture.
+    pub(crate) fn field_coding(coding_type: u32, structure: u32) -> Coding {
+        Coding {
+            structure,
+            frame_pred_frame_dct: false,
+            chroma_420_type: false,
+            progressive_frame: false,
+            ..Coding::of(coding_type)
+        }
+    }
+
+    /// A field picture: its header, the coding extension `coding` and a slice for each of the
+    /// two macroblock rows of a field.
+    pub(crate) fn field_coded(reference: u32, coding_type: u32, coding: Coding) -> Vec<u8> {
+        [
+            picture_header(reference, coding_type, 7),
+            coding.bytes(),
+            slice(1, 0),
+            slice(2, 0),
+        ]
+        .concat()
+    }
+
+    /// A field picture of the field `structure`.
+    pub(crate) fn field(reference: u32, coding_type: u32, structure: u32) -> Vec<u8> {
+        field_coded(reference, coding_type, field_coding(coding_type, structure))
+    }
+
+    /// A frame of two field pictures, the top field first.
+    pub(crate) fn fields(reference: u32, first: u32, second: u32) -> Vec<u8> {
+        [
+            field(reference, first, TOP),
+            field(reference, second, BOTTOM),
+        ]
+        .concat()
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::testing::{
-        B, Coding, Group, I, P, RATE_24, Sequence, SequenceExtension, Writer, mpeg1_headers,
-        mpeg1_picture, mpeg2_headers, mpeg2_picture, picture_header, sequence_display_extension,
-        slice, user_data,
+        B, BOTTOM, Coding, Group, I, P, RATE_24, Sequence, SequenceExtension, TOP, Writer, field,
+        field_coded, field_coding, fields, interlaced_headers, mpeg1_headers, mpeg1_picture,
+        mpeg2_headers, mpeg2_picture, picture_header, sequence_display_extension, slice, user_data,
     };
     use super::*;
 
@@ -3839,7 +4166,7 @@ mod tests {
     }
 
     #[test]
-    fn a_picture_is_a_frame_picture_with_at_most_10_bits_of_dc() {
+    fn a_picture_has_a_picture_structure_and_at_most_10_bits_of_dc() {
         let default = Coding::of(I);
         let with = |coding| first_coded(SequenceExtension::default(), coding);
         inside(&[with(Coding {
@@ -3860,19 +4187,520 @@ mod tests {
             })]),
             Outside::PictureStructure
         );
-        for structure in [1, 2] {
-            assert_eq!(
-                refused(&[with(Coding {
-                    structure,
-                    ..default
-                })]),
-                Outside::FieldPicture
-            );
-        }
         inside(&[with(Coding {
             composite_display: true,
             ..default
         })]);
+    }
+
+    /// The first packet of an interlaced MPEG-2 stream: its headers, the group header `group`
+    /// and `pictures`.
+    fn first_of_fields_in(group: Group, pictures: &[u8]) -> Vec<u8> {
+        [interlaced_headers(), group.bytes(), pictures.to_vec()].concat()
+    }
+
+    /// The same in an open group.
+    fn first_of_fields(pictures: &[u8]) -> Vec<u8> {
+        first_of_fields_in(Group::default(), pictures)
+    }
+
+    /// An interlaced frame picture of the sequence of [`interlaced_headers`].
+    fn interlaced_frame(reference: u32, coding_type: u32) -> Vec<u8> {
+        [
+            picture_header(reference, coding_type, 7),
+            Coding {
+                frame_pred_frame_dct: false,
+                chroma_420_type: false,
+                progressive_frame: false,
+                ..Coding::of(coding_type)
+            }
+            .bytes(),
+            (1..=4).flat_map(|row| slice(row, 0)).collect(),
+        ]
+        .concat()
+    }
+
+    #[test]
+    fn a_frame_coded_as_two_field_pictures_in_one_packet_is_inside_the_set() {
+        for (first, second) in [(TOP, BOTTOM), (BOTTOM, TOP)] {
+            let frame = |reference, types: (u32, u32)| {
+                [
+                    field(reference, types.0, first),
+                    field(reference, types.1, second),
+                ]
+                .concat()
+            };
+            let facts = inside(&[
+                first_of_fields(&frame(0, (I, P))),
+                frame(3, (P, P)),
+                frame(1, (B, B)),
+                frame(2, (B, B)),
+                [Group::default().bytes(), frame(0, (I, I))].concat(),
+                // A stream may code some frames as frame pictures and others as field pictures.
+                interlaced_frame(1, P),
+            ]);
+            // A frame is one picture of the stream, of the coding type of its first field.
+            assert_eq!(
+                facts
+                    .iter()
+                    .map(|facts| (facts.coding_type, facts.reference))
+                    .collect::<Vec<_>>(),
+                [
+                    (CodingType::Intra, 0),
+                    (CodingType::Predicted, 3),
+                    (CodingType::Bidirectional, 1),
+                    (CodingType::Bidirectional, 2),
+                    (CodingType::Intra, 0),
+                    (CodingType::Predicted, 1),
+                ]
+            );
+            for facts in facts {
+                assert_eq!(facts.forward_reference, ForwardReference::InTheStream);
+                assert!(!facts.zeros_to_prove);
+                assert!(!facts.repeats);
+                assert!(!facts.end_code);
+            }
+        }
+    }
+
+    #[test]
+    fn the_p_field_of_an_i_frame_is_no_second_reference_picture() {
+        // FFmpeg holds one reference frame after an I field with a P field, as after an I
+        // frame: it leaves out the B pictures of an open group.
+        let facts = inside(&[
+            first_of_fields(&fields(2, I, P)),
+            fields(0, B, B),
+            fields(1, B, B),
+            fields(5, P, P),
+            fields(3, B, B),
+        ]);
+        assert_eq!(
+            facts
+                .iter()
+                .map(|facts| facts.forward_reference)
+                .collect::<Vec<_>>(),
+            [
+                ForwardReference::InTheStream,
+                ForwardReference::Missing,
+                ForwardReference::Missing,
+                ForwardReference::InTheStream,
+                ForwardReference::InTheStream,
+            ]
+        );
+    }
+
+    #[test]
+    fn b_field_pictures_that_ffmpeg_decodes_from_a_grey_frame_are_refused() {
+        let closed = Group {
+            closed: true,
+            ..Group::default()
+        };
+        // In a group marked closed FFmpeg decodes the B pictures before the second I or P
+        // picture with a grey frame in place of the picture before the group. Whether one
+        // predicts from it is checked for frame pictures only: ADR 0299.
+        for first in [fields(2, I, P), interlaced_frame(2, I)] {
+            assert_eq!(
+                refused(&[first_of_fields_in(closed, &first), fields(0, B, B)]),
+                Outside::BFieldsFirstInAClosedGroup
+            );
+        }
+        // After the second reference frame the B field pictures have both their references.
+        inside(&[
+            first_of_fields_in(closed, &fields(0, I, P)),
+            fields(3, P, P),
+            fields(1, B, B),
+            fields(2, B, B),
+        ]);
+        // Damage in such a pair is still damage, and a recording may stop inside it.
+        let first = first_of_fields_in(closed, &fields(2, I, P));
+        assert_eq!(
+            refused(&[first.clone(), [field(0, B, TOP), field(0, B, TOP)].concat()]),
+            Outside::Fields(FieldMismatch::Parity)
+        );
+        let mut syntax = Syntax::default();
+        assert!(syntax.packet(&first).is_ok());
+        assert_eq!(
+            syntax.packet(&field(0, B, TOP)).err(),
+            Some(Outside::OneFieldOfAFrame)
+        );
+        assert!(syntax.ended_inside_its_frame().is_some());
+    }
+
+    #[test]
+    fn the_two_field_pictures_of_a_packet_are_the_two_fields_of_one_frame() {
+        let second_of = |second: Vec<u8>| first_of_fields(&[field(0, I, TOP), second].concat());
+        assert_eq!(
+            refused(&[second_of(field(1, P, BOTTOM))]),
+            Outside::Fields(FieldMismatch::TemporalReference)
+        );
+        assert_eq!(
+            refused(&[second_of(field(0, P, TOP))]),
+            Outside::Fields(FieldMismatch::Parity)
+        );
+        assert_eq!(
+            refused(&[first_of_fields(
+                &[field(0, I, BOTTOM), field(0, I, BOTTOM)].concat()
+            )]),
+            Outside::Fields(FieldMismatch::Parity)
+        );
+        assert_eq!(
+            refused(&[second_of(interlaced_frame(0, P))]),
+            Outside::Fields(FieldMismatch::FramePicture)
+        );
+        assert_eq!(
+            refused(&[second_of(field(0, B, BOTTOM))]),
+            Outside::Fields(FieldMismatch::CodingTypes)
+        );
+        for (first, second) in [(P, I), (P, B), (B, I), (B, P)] {
+            assert_eq!(
+                refused(&[
+                    first_of_fields(&fields(0, I, I)),
+                    fields(3, P, P),
+                    fields(1, first, second)
+                ]),
+                Outside::Fields(FieldMismatch::CodingTypes),
+                "{first} then {second}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_packet_holds_both_field_pictures_of_a_frame_and_no_more() {
+        let one_field = first_of_fields(&field(0, I, TOP));
+        let mut syntax = Syntax::default();
+        assert_eq!(
+            syntax.packet(&one_field).err(),
+            Some(Outside::OneFieldOfAFrame)
+        );
+        // A recording may stop between the two field pictures of its last frame.
+        assert!(syntax.ended_inside_its_frame().is_some());
+        assert_eq!(
+            refused(&[[one_field.clone(), SEQUENCE_END_CODE.to_vec()].concat()]),
+            Outside::OneFieldOfAFrame
+        );
+        // What FFmpeg's parser puts after a field picture whose other field is missing.
+        for (after, found) in [
+            (interlaced_headers(), Element::SequenceHeader),
+            (Group::default().bytes(), Element::GroupHeader),
+            (user_data(), Element::UserData),
+        ] {
+            assert_eq!(
+                refused(&[[one_field.clone(), after, fields(1, P, P)].concat()]),
+                Outside::Order {
+                    found,
+                    after: Element::Slice
+                }
+            );
+        }
+        for third in [field(1, P, TOP), interlaced_frame(1, P)] {
+            assert_eq!(
+                refused(&[first_of_fields(&[fields(0, I, P), third].concat())]),
+                Outside::MoreThanOnePicture
+            );
+        }
+        assert_eq!(
+            refused(&[first_of_fields(
+                &[interlaced_frame(0, I), field(1, P, TOP)].concat()
+            )]),
+            Outside::MoreThanOnePicture
+        );
+        // The header of a P field is 9 bytes long, and its coding extension as long. A first
+        // field picture without a slice is refused as a frame picture without one is.
+        let headers_alone = field(1, P, TOP)[..18].to_vec();
+        assert_eq!(
+            refused(&[
+                first_of_fields(&fields(0, I, P)),
+                [headers_alone, field(1, P, BOTTOM)].concat()
+            ]),
+            Outside::Order {
+                found: Element::PictureHeader,
+                after: Element::PictureCodingExtension
+            }
+        );
+        for (length, expected) in [
+            (
+                9,
+                Outside::NoPicture {
+                    after: Element::PictureHeader,
+                },
+            ),
+            (
+                18,
+                Outside::NoPicture {
+                    after: Element::PictureCodingExtension,
+                },
+            ),
+        ] {
+            let cut = [field(0, I, TOP), field(0, P, BOTTOM)[..length].to_vec()].concat();
+            let mut syntax = Syntax::default();
+            assert_eq!(syntax.packet(&first_of_fields(&cut)).err(), Some(expected));
+            assert!(syntax.ended_inside_its_frame().is_none());
+        }
+    }
+
+    #[test]
+    fn the_flags_of_a_field_picture_are_those_of_a_field() {
+        let field_of = |coding: Coding| field_coded(0, I, coding);
+        let sound = field_coding(I, TOP);
+        for coding in [
+            Coding {
+                top_field_first: true,
+                ..sound
+            },
+            Coding {
+                repeat_first_field: true,
+                ..sound
+            },
+            Coding {
+                progressive_frame: true,
+                ..sound
+            },
+        ] {
+            assert_eq!(
+                refused(&[first_of_fields(&field_of(coding))]),
+                Outside::FieldFlags
+            );
+            let second = Coding {
+                structure: BOTTOM,
+                ..coding
+            };
+            assert_eq!(
+                refused(&[first_of_fields(
+                    &[field(0, I, TOP), field_of(second)].concat()
+                )]),
+                Outside::FieldFlags
+            );
+        }
+        // A progressive sequence has no field pictures.
+        assert_eq!(
+            refused(&[first_coded(SequenceExtension::default(), sound)]),
+            Outside::FieldFlags
+        );
+        // The other flags are each field's own. Encoders in use set `frame_pred_frame_dct` in
+        // field pictures, where no decoder reads it.
+        let other = Coding {
+            frame_pred_frame_dct: true,
+            dc_precision: 2,
+            concealment_motion_vectors: true,
+            f_codes: [3, 4, 15, 15],
+            structure: BOTTOM,
+            ..sound
+        };
+        inside(&[first_of_fields(
+            &[field(0, I, TOP), field_of(other)].concat(),
+        )]);
+    }
+
+    /// A field picture with the slices `slices`.
+    fn field_of_slices(coding_type: u32, structure: u32, slices: &[Vec<u8>]) -> Vec<u8> {
+        [
+            picture_header(0, coding_type, 7),
+            field_coding(coding_type, structure).bytes(),
+            slices.concat(),
+        ]
+        .concat()
+    }
+
+    #[test]
+    fn each_field_picture_has_a_slice_on_each_macroblock_row_of_a_field() {
+        let whole = [slice(1, 0), slice(2, 0)];
+        let pair = |first: &[Vec<u8>], second: &[Vec<u8>]| {
+            first_of_fields(
+                &[
+                    field_of_slices(I, TOP, first),
+                    field_of_slices(P, BOTTOM, second),
+                ]
+                .concat(),
+            )
+        };
+        inside(&[pair(&whole, &whole)]);
+        // The first field stops early and the second follows: a part of the frame is missing.
+        assert_eq!(
+            refused(&[pair(&[slice(1, 0)], &whole)]),
+            Outside::RowWithoutASlice
+        );
+        for (first, second, expected) in [
+            (
+                &[slice(2, 0)][..],
+                &whole[..],
+                Outside::FirstSliceNotAtTheStart,
+            ),
+            (
+                &whole[..],
+                &[slice(2, 0)][..],
+                Outside::FirstSliceNotAtTheStart,
+            ),
+            (
+                &whole[..],
+                &[slice(1, 1), slice(2, 0)][..],
+                Outside::FirstSliceNotAtTheStart,
+            ),
+            (
+                &whole[..],
+                &[slice(1, 0), slice(2, 1)][..],
+                Outside::RowWithoutASlice,
+            ),
+            (
+                &[slice(1, 0), slice(2, 1)][..],
+                &whole[..],
+                Outside::RowWithoutASlice,
+            ),
+            (
+                &[slice(1, 0), slice(1, 0), slice(2, 0)][..],
+                &whole[..],
+                Outside::SliceOrder,
+            ),
+            (
+                &whole[..],
+                &[slice(1, 0), slice(1, 0), slice(2, 0)][..],
+                Outside::SliceOrder,
+            ),
+            // A frame picture of this sequence has four macroblock rows, a field picture two.
+            (
+                &[slice(1, 0), slice(2, 0), slice(3, 0)][..],
+                &whole[..],
+                Outside::SliceOutsideThePicture,
+            ),
+            (
+                &whole[..],
+                &[slice(1, 0), slice(2, 0), slice(3, 0)][..],
+                Outside::SliceOutsideThePicture,
+            ),
+        ] {
+            assert_eq!(refused(&[pair(first, second)]), expected);
+        }
+        // A packet that ends before the last row of either field may be the end of a recording.
+        for cut in [
+            first_of_fields(&field_of_slices(I, TOP, &[slice(1, 0)])),
+            pair(&whole, &[slice(1, 0)]),
+        ] {
+            let mut syntax = Syntax::default();
+            assert_eq!(
+                syntax.packet(&cut).err(),
+                Some(Outside::LastRowWithoutASlice)
+            );
+            assert!(syntax.ended_inside_its_frame().is_some());
+        }
+        let mut syntax = Syntax::default();
+        assert_eq!(
+            syntax.packet(&pair(&[slice(1, 0)], &whole)).err(),
+            Some(Outside::RowWithoutASlice)
+        );
+        assert!(syntax.ended_inside_its_frame().is_none());
+    }
+
+    #[test]
+    fn zero_bytes_between_two_field_pictures_are_stuffing_while_too_few_for_the_headers_of_a_picture()
+     {
+        let between = |zeros: usize| {
+            first_of_fields(&[field(0, I, TOP), vec![0; zeros], field(0, P, BOTTOM)].concat())
+        };
+        for zeros in [0, 1, 16] {
+            assert!(!inside(&[between(zeros)])[0].zeros_to_prove, "{zeros}");
+        }
+        for zeros in [17, 18, 1_000] {
+            assert_eq!(
+                refused(&[between(zeros)]),
+                Outside::ZerosBetweenFields,
+                "{zeros}"
+            );
+        }
+        // Zero bytes after the second field are those after the last slice of a frame picture.
+        let after = |zeros: usize| first_of_fields(&[fields(0, I, P), vec![0; zeros]].concat());
+        assert!(!inside(&[after(3)])[0].zeros_to_prove);
+        assert!(inside(&[after(4)])[0].zeros_to_prove);
+    }
+
+    #[test]
+    fn each_field_picture_has_its_own_extensions() {
+        let with = |first: Vec<u8>, second: Vec<u8>| {
+            first_of_fields(
+                &[
+                    picture_header(0, I, 7),
+                    field_coding(I, TOP).bytes(),
+                    first,
+                    slice(1, 0),
+                    slice(2, 0),
+                    picture_header(0, P, 7),
+                    field_coding(P, BOTTOM).bytes(),
+                    second,
+                    slice(1, 0),
+                    slice(2, 0),
+                ]
+                .concat(),
+            )
+        };
+        let matrices = quant_matrix_extension([true, true, false, false], 16);
+        inside(&[with(matrices.clone(), matrices.clone())]);
+        inside(&[with(user_data(), user_data())]);
+        // M2 6.3.12: a field picture has one frame centre offset.
+        inside(&[with(
+            picture_display_extension(1),
+            picture_display_extension(1),
+        )]);
+        for (first, second) in [
+            (picture_display_extension(2), vec![]),
+            (vec![], picture_display_extension(2)),
+        ] {
+            assert_eq!(
+                refused(&[with(first, second)]),
+                Outside::BitsAfter(Element::PictureDisplayExtension)
+            );
+        }
+        assert_eq!(
+            refused(&[with(vec![], [matrices.clone(), matrices].concat())]),
+            Outside::ExtensionTwice(Element::QuantMatrixExtension)
+        );
+    }
+
+    #[test]
+    fn a_p_field_in_the_first_frame_after_a_sequence_end_code_is_refused() {
+        let ended = [
+            first_of_fields(&fields(0, I, P)),
+            SEQUENCE_END_CODE.to_vec(),
+        ]
+        .concat();
+        assert!(inside(std::slice::from_ref(&ended))[0].end_code);
+        assert_eq!(
+            refused(&[ended.clone(), first_of_fields(&fields(0, I, P))]),
+            Outside::PFieldAfterANewSequence
+        );
+        // Two field pictures there that are not the fields of one frame are damage.
+        let both_top = [field(0, I, TOP), field(0, P, TOP)].concat();
+        assert_eq!(
+            refused(&[ended.clone(), first_of_fields(&both_top)]),
+            Outside::Fields(FieldMismatch::Parity)
+        );
+        // A stream that ends inside that first frame is a recording that stops there: the
+        // frame is left out, so its P field reads nothing.
+        let whole = first_of_fields(&fields(0, I, P));
+        let cut = whole[..whole.len() - slice(2, 0).len()].to_vec();
+        let mut syntax = Syntax::default();
+        syntax.packet(&ended).unwrap();
+        assert_eq!(
+            syntax.packet(&cut).err(),
+            Some(Outside::LastRowWithoutASlice)
+        );
+        assert!(syntax.ended_inside_its_frame().is_some());
+        // The P fields of a later frame predict from the frames of the new sequence.
+        inside(&[
+            ended,
+            first_of_fields(&fields(0, I, I)),
+            fields(1, P, P),
+            [Group::default().bytes(), fields(0, I, P)].concat(),
+        ]);
+    }
+
+    #[test]
+    fn a_frame_of_two_field_pictures_has_no_proof_of_its_presentation() {
+        // The field presentation of ADR 0264 has its proof for frame pictures only.
+        let mut syntax = Syntax::default();
+        syntax
+            .packet(&first_of_fields(&interlaced_frame(0, I)))
+            .unwrap();
+        assert!(syntax.presentation().is_some());
+        syntax.packet(&fields(1, P, P)).unwrap();
+        assert_eq!(syntax.presentation(), None);
     }
 
     #[test]
@@ -4846,10 +5674,18 @@ mod tests {
     #[test]
     fn a_refusal_says_what_psecheck_does_not_read_and_names_damage_only_where_it_is() {
         assert_eq!(
-            Outside::FieldPicture.to_string(),
-            "a picture coded as one field of a frame (a field picture)"
+            Outside::OneFieldOfAFrame.to_string(),
+            "a packet of the video stream holds one field picture of a frame and not the other. \
+             psecheck reads a frame coded as two field pictures when one packet holds both"
         );
-        assert!(!Outside::FieldPicture.damaged());
+        // A container may store each field picture in a packet of its own.
+        assert!(!Outside::OneFieldOfAFrame.damaged());
+        assert!(!Outside::FieldFlags.damaged());
+        assert_eq!(
+            Outside::Fields(FieldMismatch::TemporalReference).to_string(),
+            "the two field pictures of a packet have different temporal references, so they \
+             are not the two fields of one frame. FFmpeg decodes them into one frame"
+        );
         assert_eq!(
             Outside::Order {
                 found: Element::UserData,
@@ -4867,6 +5703,11 @@ mod tests {
             Outside::FirstSliceNotAtTheStart,
             Outside::RowWithoutASlice,
             Outside::LastRowWithoutASlice,
+            // So is a frame without one of its two field pictures.
+            Outside::Fields(FieldMismatch::TemporalReference),
+            Outside::Fields(FieldMismatch::Parity),
+            Outside::Fields(FieldMismatch::CodingTypes),
+            Outside::Fields(FieldMismatch::FramePicture),
         ] {
             assert!(damage.damaged(), "{damage:?}");
         }

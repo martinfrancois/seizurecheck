@@ -1634,7 +1634,7 @@ spliced "$mpeg1" "$((offset + first_slice))" "$mpeg2" "$coding" 9 \
   unproven-extension-start-code-in-mpeg-1.m1v
 # The second picture of mpeg2.m2v marked as a top field: picture_structure is the last 2 bits of
 # the third byte after the start code of the picture coding extension, 3 for a frame and 1 for a
-# top field. FFmpeg's encoder writes no field pictures.
+# top field. The sequence is progressive, where the standard has no field pictures.
 rewritten "$mpeg2" "$((coding + 6))" 252 1 unproven-field-picture.m2v
 # A reserved start code with one byte before the fifth picture of mpeg2.m2v. FFmpeg skips it.
 inserted "$mpeg2" 4 '\000\000\001\260\125' unproven-reserved-start-code.m2v
@@ -2790,6 +2790,35 @@ printf '%b' '\000\000\001\263\004\000\060\023\011\304\040\240\000\000\001\265\02
 printf '%b' '\000\000\001\263\004\000\060\023\011\304\040\240\000\000\001\265\024\212\000\001\000\000\000\000\001\270\000\010\000\100\000\000\001\000\000\017\377\370\000\000\001\265\217\377\373\101\200\000\000\001\001\023\377\077\367\373\377\277\200\027\362\176\042\376\241\112\122\042\376\241\112\122\042\376\241\112\122\042\000\000\001\002\023\374\317\112\122\042\376\241\112\122\042\376\241\112\122\042\376\241\112\122\042\000\000\001\003\023\366\024\245\042\057\352\024\245\042\057\352\024\245\042\057\352\024\245\042\040\000\000\001\000\000\117\377\370\000\000\001\265\217\377\373\101\200\000\000\001\001\023\376\270\122\224\210\277\215\322\224\210\277\215\322\224\210\277\215\322\224\210\200\000\000\001\002\023\375\241\112\122\042\376\067\112\122\042\376\067\112\122\042\376\067\112\122\042\000\000\001\003\023\366\024\245\042\057\343\164\245\042\057\343\164\245\042\057\343\164\245\042\040\000\000\001\267' >"$media/mpeg2-dc-edges-at-10-bits.m2v"
 printf '%b' '\000\000\001\263\004\000\060\023\377\377\340\240\000\000\001\270\000\010\000\100\000\000\001\000\000\017\377\370\000\000\001\001\023\374\377\176\377\276\001\174\236\042\372\224\245\042\057\251\112\122\042\372\224\245\042\040\000\000\001\002\023\363\064\245\042\057\251\112\122\042\372\224\245\042\057\251\112\122\042\000\000\001\003\023\331\112\122\042\372\224\245\042\057\251\112\122\042\372\224\245\042\040\000\000\001\000\000\117\377\370\000\000\001\001\023\372\345\051\110\213\343\122\224\210\276\065\051\110\213\343\122\224\210\200\000\000\001\002\023\366\224\245\042\057\215\112\122\042\370\324\245\042\057\215\112\122\042\000\000\001\003\023\331\112\122\042\370\324\245\042\057\215\112\122\042\370\324\245\042\040\000\000\001\267' >"$media/mpeg1-dc-edges.m1v"
 printf '%b' '\000\000\001\263\004\000\060\023\377\377\340\240\000\000\001\270\000\010\000\100\000\000\001\000\000\017\377\370\000\000\001\001\023\374\375\176\201\245\362\170\213\352\122\224\210\276\245\051\110\213\352\122\224\210\200\000\000\001\002\023\363\064\245\042\057\251\112\122\042\372\224\245\042\057\251\112\122\042\000\000\001\003\023\331\112\122\042\372\224\245\042\057\251\112\122\042\372\224\245\042\040\000\000\001\000\000\117\377\370\000\000\001\001\023\372\345\051\110\213\343\122\224\210\276\065\051\110\213\343\122\224\210\200\000\000\001\002\023\366\224\245\042\057\215\112\122\042\370\324\245\042\057\215\112\122\042\000\000\001\003\023\331\112\122\042\370\324\245\042\057\215\112\122\042\370\324\245\042\040\000\000\001\267' >"$media/mpeg1-dc-below-zero.m1v"
+
+# --- MPEG-2 frames coded as two field pictures -------------------------------------------------
+# FFmpeg's MPEG-2 encoder writes frame pictures only, so examples/fixture_sources.rs writes
+# these streams bit by bit. tests/support/field_pictures.rs lists them, says what is wrong with
+# each one that must be refused, and knows every sample of the sound ones. names.txt lists the
+# streams of this run: the directory may hold files of an earlier one.
+while read -r name; do
+  log "$name.m2v"
+  cp "$sources/field-pictures/$name.m2v" "$media/"
+done <"$sources/field-pictures/names.txt"
+# Two sequences joined with the sequence end code of the first between them. The first frame
+# of the second is two I field pictures in the one file and an I field picture with a P field
+# picture in the other.
+log mpeg2-field-pictures-of-two-sequences.m2v
+cat "$media/mpeg2-field-pictures-with-i-fields.m2v" \
+  "$media/mpeg2-field-pictures-with-i-fields.m2v" \
+  >"$media/mpeg2-field-pictures-of-two-sequences.m2v"
+log unproven-p-field-picture-after-a-sequence-end-code.m2v
+cat "$media/mpeg2-field-pictures-top-first.m2v" "$media/mpeg2-field-pictures-top-first.m2v" \
+  >"$media/unproven-p-field-picture-after-a-sequence-end-code.m2v"
+# The same packets in a program stream and in a transport stream. An elementary stream states
+# no time for its I and P pictures, and FFmpeg works them out for the two containers.
+field_pictures=(-map_metadata -1 -fflags +bitexact)
+log mpeg2-field-pictures-top-first.mpg
+ff -fflags +genpts -i "$media/mpeg2-field-pictures-top-first.m2v" -c copy "${field_pictures[@]}" \
+  -f vob "$media/mpeg2-field-pictures-top-first.mpg"
+log mpeg2-field-pictures-bottom-first.ts
+ff -fflags +genpts -i "$media/mpeg2-field-pictures-bottom-first.m2v" -c copy \
+  "${field_pictures[@]}" -f mpegts "$media/mpeg2-field-pictures-bottom-first.ts"
 
 rm -r "$scratch"
 ls -l "$media" >&2

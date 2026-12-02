@@ -22,7 +22,10 @@ stores it, and leaves out a last picture that stops before its last macroblock r
 [ADR 0299](0299-the-closed-mark-of-an-mpeg-group-is-checked-through-ffmpegs-motion-vectors.md),
 which checks the `closed_gop` mark through FFmpeg's motion vectors in place of taking it at its
 word, refuses a stream whose mark is false for a B picture it decodes before its second I or P
-picture, and drops the interpretation `closed-gop-flag-taken-at-its-word`.
+picture, and drops the interpretation `closed-gop-flag-taken-at-its-word`, and by
+[ADR 0307](0307-a-frame-coded-as-two-field-pictures-is-read-when-one-packet-holds-both.md),
+which puts a frame coded as two field pictures inside the set when one packet holds both and
+the second is the other field of the same frame.
 
 ## Context and Problem Statement
 

@@ -900,8 +900,8 @@ FFmpeg's times and count the frames whose delay FFmpeg rounded.
 
 The decoder SHALL leave out a sequence end code that ends an MPEG-1 or MPEG-2 video packet after a
 slice when nothing follows it, or when a new sequence follows that repeats the last sequence
-header and sequence extensions set before the code, starts with an I picture of a whole frame
-and has no B picture right after that frame.
+header and sequence extensions set before the code, starts with an I frame picture or two I
+field pictures, and has no B picture right after that frame.
 It SHALL refuse the file, saying why, for any other such code. Why:
 `docs/adr/0174-a-sequence-end-code-after-the-last-slice-of-a-picture-is-left-out.md`.
 
@@ -938,8 +938,15 @@ It SHALL refuse the file, saying why, for any other such code. Why:
 
 #### Scenario: A first I picture coded as fields
 
-- **WHEN** the code comes before a sequence whose first I picture codes one field of a frame
-- **THEN** decoding ends with an error that names the field picture
+- **WHEN** the code comes before a sequence whose first frame is an I field picture with a P
+  field picture
+- **THEN** decoding ends with an error that says the P field picture may predict from a picture
+  before the code
+
+#### Scenario: A first frame coded as two I field pictures
+
+- **WHEN** the code comes before a sequence whose first frame is two I field pictures
+- **THEN** the packet is read without the code
 
 #### Scenario: A new sequence that does not start with an I picture
 
@@ -1048,8 +1055,8 @@ any other stream it SHALL end with an error that names what it found.
 
 #### Scenario: A field picture
 
-- **WHEN** a picture of an MPEG-2 stream is coded as one field of a frame
-- **THEN** decoding ends with an error that names the field picture
+- **WHEN** a picture of a progressive MPEG-2 sequence is marked as one field of a frame
+- **THEN** decoding ends with an error that names the flags of the field picture
 
 #### Scenario: A picture or a start code cut between two packets
 
@@ -1060,7 +1067,8 @@ any other stream it SHALL end with an error that names what it found.
 
 #### Scenario: More than one picture in a packet
 
-- **WHEN** a Matroska packet holds a picture header after the slices of a picture
+- **WHEN** a Matroska packet holds a picture header after the slices of a frame picture, or
+  after the slices of the second field picture of a frame
 - **THEN** decoding ends with an error that says the packet holds more than one picture
 
 #### Scenario: A sequence end code that does not end a packet after a slice
@@ -1185,10 +1193,11 @@ be not read, not damage. Why:
 
 #### Scenario: A layout that is not read
 
-- **WHEN** a picture of an MPEG-2 stream is coded as a field picture
+- **WHEN** a picture of a progressive MPEG-2 sequence is marked as a field picture
 - **THEN** the error reads "psecheck does not read the layout of the video at frame 1, at or
-  shortly before the packet at byte 290: a picture coded as one field of a frame (a field
-  picture)"
+  shortly before the packet at byte 290: a field picture whose picture coding extension sets
+  top_field_first, repeat_first_field or progressive_frame, or that stands in a progressive
+  sequence"
 
 #### Scenario: A picture cut short
 
@@ -2777,3 +2786,119 @@ without a verdict or a fresh report. ADR 0309 says why.
 - **WHEN** the first luma block of an MPEG-1 I picture reaches the DC value -1 through a
   differential of 8 bits
 - **THEN** every frame decodes
+
+### Requirement: An MPEG-2 frame coded as two field pictures
+
+The decoder SHALL yield a frame of an MPEG-2 stream that is coded as two field pictures only
+when one packet holds both, the second is the other field of the same frame, the slices of each
+cover its field once, and the P field of an I frame predicts from the I field alone. It SHALL
+leave out a last frame that the stream ends inside, and SHALL end with an error for any other
+field picture. Why:
+`docs/adr/0307-a-frame-coded-as-two-field-pictures-is-read-when-one-packet-holds-both.md`.
+
+#### Scenario: A stream of field pictures
+
+- **WHEN** an MPEG-2 stream codes each of its 10 frames as two field pictures, I frames as an I
+  field with a P field or as two I fields, with P and B frames, the top or the bottom field
+  first, with 4:2:0 or 4:2:2 chroma, as an elementary, a program or a transport stream
+- **THEN** its 10 frames are yielded with the samples the standard gives, each one frame period
+  after the one before
+
+#### Scenario: A slice of a field picture that stops early
+
+- **WHEN** a slice of a field picture ends after its second macroblock, in the first or in the
+  second field picture of a frame
+- **THEN** decoding ends with a damage error
+
+#### Scenario: Slices of a field picture that overlap
+
+- **WHEN** one slice of a field picture ends four macroblocks early and another slice codes four
+  macroblocks of its row a second time
+- **THEN** decoding ends with a damage error that names the macroblock a slice starts at
+
+#### Scenario: A row of a field picture without a slice
+
+- **WHEN** a macroblock row of a field picture has no slice and another row of it has one, and
+  the stream does not end with that field picture as a recording that stops there does
+- **THEN** decoding ends with a damage error that says part of the picture is not coded
+
+#### Scenario: A field picture without any slice
+
+- **WHEN** the first field picture of a frame has its headers and no slice, and the second
+  follows
+- **THEN** decoding ends with an error that says a picture header follows a picture coding
+  extension
+- **WHEN** the second field picture of a frame has its headers and no slice, and its packet
+  ends there
+- **THEN** decoding ends with an error that says the packet holds no whole picture
+
+#### Scenario: Zero bytes where a field picture was
+
+- **WHEN** zero bytes stand where the second field picture of a frame was
+- **THEN** decoding ends with an error that names the zero bytes between two field pictures
+
+#### Scenario: 16 and 17 zero bytes between two field pictures
+
+- **WHEN** 16 zero bytes stand between the two field pictures of a frame
+- **THEN** the frame is read
+- **WHEN** 17 zero bytes stand there
+- **THEN** decoding ends with an error that names the zero bytes between two field pictures
+
+#### Scenario: Field pictures of two frames
+
+- **WHEN** the second field picture of a packet has another temporal reference than the first,
+  or the parity of the first
+- **THEN** decoding ends with a damage error that says the two are not the fields of one frame
+
+#### Scenario: A second picture that cannot follow the first field picture
+
+- **WHEN** a frame picture follows a first field picture in its packet, or a field picture of
+  a coding type that ISO/IEC 13818-2 (2000) clause 6.1.1.4.1 does not put after the first, as
+  a B field after an I field or an I field after a P field
+- **THEN** decoding ends with a damage error that names what follows the first field picture
+
+#### Scenario: A field picture with the flags of a frame
+
+- **WHEN** a field picture sets `top_field_first`, `repeat_first_field` or `progressive_frame`
+- **THEN** decoding ends with an error that names the flags of the field picture
+
+#### Scenario: One field picture in a packet
+
+- **WHEN** a sequence end code stands between the two field pictures of a frame, so that
+  FFmpeg's parser puts each in a packet of its own
+- **THEN** decoding ends with an error that says a packet holds one field picture of a frame
+
+#### Scenario: A recording that stops inside its last frame
+
+- **WHEN** a stream ends after the first field picture of a frame, or before the last macroblock
+  row of either field picture, without a sequence end code
+- **THEN** the frames before that frame are yielded, and the decoder notes that the last picture
+  is cut short
+
+#### Scenario: A P field that predicts from before the stream
+
+- **WHEN** a macroblock of the P field picture of the first frame of a stream predicts from the
+  field of its own parity
+- **THEN** decoding ends with a damage error
+
+#### Scenario: A P field of an I frame that predicts from the frame before
+
+- **WHEN** a later frame is an I field picture with a P field picture, and a macroblock of the P
+  field picture predicts from the field of its own parity, which is in the frame before
+- **THEN** decoding ends with a damage error that names the macroblock
+
+#### Scenario: B field pictures first in a group marked closed
+
+- **WHEN** a B frame of two field pictures that are the two fields of one frame stands before
+  the second I or P picture of a stream, in a group marked `closed_gop` and not `broken_link`
+- **THEN** decoding ends with an error that says the mark is checked for frame pictures only
+- **AND** when the two field pictures are not the two fields of one frame, decoding ends with
+  that damage
+- **AND** when the stream ends after the first of the two, the frame is left out as one that the
+  recording stops inside
+
+#### Scenario: B field pictures of an open group at the start
+
+- **WHEN** a stream starts with an I field picture with a P field picture, in an open group, and
+  two B frames follow before the next reference frame
+- **THEN** the two B frames are left out and counted, and the other frames are yielded

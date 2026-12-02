@@ -48,8 +48,8 @@ _Avoid_: Unsupported, out of scope, the whole list of what a pass leaves out
 
 **Not read**:
 Said of a video psecheck cannot read correctly because of its layout or reconstruction arithmetic.
-Examples include an MPEG-2 stream with field pictures or a stream whose headers describe the
-colours in different ways. The file may be well
+Examples include an MPEG-2 stream that stores each field picture in a packet of its own or a
+stream whose headers describe the colours in different ways. The file may be well
 formed, but nothing shows that the decoder gives the pictures, with their colour description,
 that another decoder shows, so there is no verdict. For MPEG-1 and
 MPEG-2 video the layouts that are read form a stated set.

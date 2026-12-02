@@ -140,10 +140,10 @@ error.
 
 #### Scenario: A video whose layout psecheck does not read
 
-- **WHEN** a user checks an MPEG-2 stream with a field picture
+- **WHEN** a user checks an MPEG-2 stream with a field picture in a progressive sequence
 - **THEN** the exit code is 2
 - **AND** standard error says that psecheck does not read the layout of the video, where, and
-  that the stream has a field picture, and does not say that the file is damaged
+  what the field picture sets, and does not say that the file is damaged
 
 #### Scenario: A file damaged in its first frame
 
