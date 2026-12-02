@@ -32,6 +32,9 @@ const CHUNK_HEADER_LENGTH: u64 = 8;
 
 /// The length of the type that starts the data of a `RIFF` or `LIST` chunk.
 const LIST_TYPE_LENGTH: u64 = 4;
+/// How many lists inside one another inside the list `movi` the walk for contradictions follows.
+/// A writer puts the chunks of a frame in a list `rec ` inside `movi`, and nothing deeper.
+const DEEPEST_LISTS: usize = 16;
 
 /// VLC leaves out a chunk whose header and data, rounded up to an even length, take more bytes
 /// than this (`AVI_READCHUNK_ENTER` in `modules/demux/avi/libavi.c`).
@@ -268,14 +271,63 @@ impl Indexes {
 
 /// Reads the indexes of the stream with the number `stream` of the AVI file at `path`.
 pub(crate) fn read(path: &Path, stream: usize) -> io::Result<Indexes> {
-    let mut file = BufReader::new(File::open(path)?);
-    let length = file.seek(SeekFrom::End(0))?;
-    Reader {
-        file,
-        position: length,
-        length,
+    Reader::open(path)?.indexes(stream)
+}
+
+/// Where the chunks stored in the list `movi` of the AVI file at `path` contradict the file, as
+/// FFmpeg reads them in the order they are stored: a chunk FFmpeg searches byte by byte, which
+/// is no chunk of a stream, a chunk `JUNK` that holds a whole chunk of a stream, which FFmpeg
+/// passes over with it, a chunk, its header or the list the file ends inside, a list shorter
+/// than its type, and a chunk that reaches past the end of its list. FFmpeg reads on past each
+/// without an error, in words. `None` where the chunks show none of
+/// these, and at a list FFmpeg does not read into or a change of palette it does not read whole,
+/// where psecheck stops looking. Why:
+/// `docs/adr/0319-lengths-and-names-that-contradict-the-file-are-refused.md`.
+pub(crate) fn contradiction(path: &Path) -> io::Result<Option<String>> {
+    Reader::open(path)?.contradiction()
+}
+
+/// That the file ends inside the chunk whose data starts at `data`, in words, or `None`. FFmpeg
+/// marks the packet it reads from such a chunk as corrupt. Why:
+/// `docs/adr/0319-lengths-and-names-that-contradict-the-file-are-refused.md`.
+pub(crate) fn ends_inside_the_chunk_of(path: &Path, data: u64) -> io::Result<Option<String>> {
+    Reader::open(path)?.ends_inside_the_chunk_of(data)
+}
+
+/// That FFmpeg, with `streams` streams, does not read `chunk` as a chunk of a stream, but
+/// searches it byte by byte, in words.
+fn not_read_as_a_chunk(chunk: &Chunk, streams: usize) -> String {
+    let name = chunk.name.escape_ascii();
+    match stream_number(chunk.name).filter(|&number| number < streams) {
+        Some(number) => format!(
+            "the AVI chunk at byte {} is named \"{name}\", which FFmpeg does not read as a chunk \
+             of stream {number}",
+            chunk.start
+        ),
+        None => format!(
+            "the AVI chunk at byte {} is named \"{name}\", which names no stream of the file",
+            chunk.start
+        ),
     }
-    .indexes(stream)
+}
+
+/// That `chunk` reaches past the end of `list`, the list it is in.
+fn past_the_end(chunk: &Chunk, list: &Chunk) -> String {
+    format!(
+        "the AVI chunk at byte {} states {} bytes, which reach past the end of the list at byte \
+         {}, which states {} bytes",
+        chunk.start, chunk.length, list.start, list.length
+    )
+}
+
+/// That the file, of `length` bytes, ends inside `chunk`, a chunk or a list of the kind `kind`.
+fn ends_inside(kind: &str, chunk: &Chunk, length: u64) -> String {
+    format!(
+        "the file ends inside the {kind} at byte {}, which states {} bytes and has {}",
+        chunk.start,
+        chunk.length,
+        length - chunk.data_start()
+    )
 }
 
 /// A chunk of a RIFF file.
@@ -373,6 +425,18 @@ struct Reader<R> {
     /// Where the next byte read comes from.
     position: u64,
     length: u64,
+}
+
+impl Reader<File> {
+    fn open(path: &Path) -> io::Result<Self> {
+        let mut file = BufReader::new(File::open(path)?);
+        let length = file.seek(SeekFrom::End(0))?;
+        Ok(Self {
+            file,
+            position: length,
+            length,
+        })
+    }
 }
 
 impl<R: Read + Seek> Reader<R> {
@@ -570,6 +634,134 @@ impl<R: Read + Seek> Reader<R> {
             InOrder::PaletteChange if !self.is_a_whole_palette_change(chunk)? => Step::Search,
             taken => Step::Over(taken),
         })
+    }
+
+    /// What [`contradiction`] gives.
+    fn contradiction(&mut self) -> io::Result<Option<String>> {
+        let Some(riff) = self.chunk(0)?.filter(|chunk| &chunk.name == b"RIFF") else {
+            return Ok(None);
+        };
+        let Some((header, movi)) = self.ffmpeg_header_and_movi(&riff)? else {
+            return Ok(None);
+        };
+        let streams = self.ffmpeg_streams(&header)?;
+        // FFmpeg reads a list `movi` of length 0, as a writer to a pipe leaves it, to the end of
+        // the file (`avi_read_header`). A writer to a pipe can also leave 0xFFFFFFFF.
+        let stated = !matches!(movi.length, 0 | u32::MAX);
+        let end = if stated {
+            movi.end().min(self.length)
+        } else {
+            self.length
+        };
+        let mut next = movi.data_start() + LIST_TYPE_LENGTH;
+        // The lists inside `movi` the walk is in, the innermost last.
+        let mut lists: Vec<Chunk> = Vec::new();
+        while next < end {
+            let Some(chunk) = self.chunk(next)? else {
+                return Ok(Some(format!(
+                    "the file ends inside the header of the AVI chunk at byte {next}, after {} \
+                     of its {CHUNK_HEADER_LENGTH} bytes",
+                    self.length - next
+                )));
+            };
+            if chunk.end() > self.length {
+                return Ok(Some(ends_inside("AVI chunk", &chunk, self.length)));
+            }
+            if stated && chunk.end() > movi.end() {
+                return Ok(Some(past_the_end(&chunk, &movi)));
+            }
+            // Each list lies inside the one around it, as checked when the walk went into it, so
+            // only the innermost list that has not ended bounds the chunk.
+            while lists.last().is_some_and(|list| chunk.start >= list.end()) {
+                lists.pop();
+            }
+            if let Some(list) = lists.last()
+                && chunk.end() > list.end()
+            {
+                return Ok(Some(past_the_end(&chunk, list)));
+            }
+            if matches!(&chunk.name, b"LIST" | b"RIFF") {
+                if u64::from(chunk.length) < LIST_TYPE_LENGTH {
+                    return Ok(Some(format!(
+                        "the AVI list at byte {} states {} bytes, fewer than the \
+                         {LIST_TYPE_LENGTH} of its type",
+                        chunk.start, chunk.length
+                    )));
+                }
+                if lists.len() == DEEPEST_LISTS {
+                    return Ok(Some(format!(
+                        "the AVI list at byte {} lies inside {DEEPEST_LISTS} lists inside the list \
+                         movi, and psecheck follows lists only {DEEPEST_LISTS} deep",
+                        chunk.start
+                    )));
+                }
+            }
+            next = match self.step_in_order(&chunk, streams)? {
+                Step::Into(start) => {
+                    lists.push(chunk);
+                    start
+                }
+                Step::Search if in_order(chunk.name, streams) == InOrder::Searched => {
+                    if matches!(&chunk.name, b"LIST" | b"RIFF") {
+                        return Ok(None);
+                    }
+                    return Ok(Some(not_read_as_a_chunk(&chunk, streams)));
+                }
+                // A change of palette FFmpeg does not read whole.
+                Step::Search => return Ok(None),
+                Step::Over(_) => {
+                    if &chunk.name == b"JUNK"
+                        && let Some((stream, held)) = self.chunk_of_a_stream_in(&chunk, streams)?
+                    {
+                        return Ok(Some(format!(
+                            "the JUNK chunk at byte {} holds a chunk of stream {stream} at byte \
+                             {held}",
+                            chunk.start
+                        )));
+                    }
+                    chunk.next()
+                }
+            };
+        }
+        // The file ends where a chunk ends, inside the list. The byte of padding after the last
+        // chunk is not counted, so that a file without it is not called cut for that alone.
+        if stated && movi.end() > next.max(self.length) {
+            return Ok(Some(ends_inside("AVI list movi", &movi, self.length)));
+        }
+        Ok(None)
+    }
+
+    /// What [`ends_inside_the_chunk_of`] gives for the chunk whose data starts at `data`.
+    fn ends_inside_the_chunk_of(&mut self, data: u64) -> io::Result<Option<String>> {
+        let Some(start) = data.checked_sub(CHUNK_HEADER_LENGTH) else {
+            return Ok(None);
+        };
+        Ok(self
+            .chunk(start)?
+            .filter(|chunk| chunk.end() > self.length)
+            .map(|chunk| ends_inside("AVI chunk", &chunk, self.length)))
+    }
+
+    /// The number of the stream and the byte of the first whole chunk of a stream that starts
+    /// inside the data of `junk`, in a file where FFmpeg sets up `streams` streams: at an even
+    /// offset, as a writer would put it, with data, and with letters VLC knows, so that bytes of
+    /// padding are not taken for one. `None` where none does, and for a chunk longer than VLC
+    /// reads, which psecheck does not search.
+    fn chunk_of_a_stream_in(
+        &mut self,
+        junk: &Chunk,
+        streams: usize,
+    ) -> io::Result<Option<(usize, u64)>> {
+        if CHUNK_HEADER_LENGTH + u64::from(junk.length) > LONGEST_CHUNK_VLC_READS {
+            return Ok(None);
+        }
+        let Some(data) = self.bytes(junk.data_start(), u64::from(junk.length))? else {
+            return Ok(None);
+        };
+        Ok((0..data.len())
+            .step_by(2)
+            .find_map(|at| Some((held_stream(&data[at..], streams)?, at)))
+            .map(|(stream, at)| (stream, junk.data_start() + at as u64)))
     }
 
     /// What the stream headers and the stored chunks show where VLC takes other chunks of the
@@ -1101,6 +1293,24 @@ fn in_order(name: [u8; 4], streams: usize) -> InOrder {
     }
 }
 
+/// The stream of a whole chunk with data at the start of `bytes`, with letters VLC knows, a
+/// packet or a change of palette, in a file where FFmpeg sets up `streams` streams.
+fn held_stream(bytes: &[u8], streams: usize) -> Option<usize> {
+    let header = usize::try_from(CHUNK_HEADER_LENGTH).expect("8 fits");
+    let held = Chunk::from_header(0, bytes.get(..header)?);
+    let length = usize::try_from(held.length).ok()?;
+    let stream = match in_order(held.name, streams) {
+        InOrder::Packet(stream) => stream,
+        // A change of palette changes the colours of the pictures after it.
+        InOrder::PaletteChange => stream_number(held.name)?,
+        InOrder::PassedOver | InOrder::Searched => return None,
+    };
+    (matches!(named(held.name), Named::Of(_) | Named::Palette)
+        && length != 0
+        && length <= bytes.len() - header)
+        .then_some(stream)
+}
+
 /// What VLC takes a chunk with this name for, from the two letters after its number.
 fn named(name: [u8; 4]) -> Named {
     let [.., first, second] = name;
@@ -1577,6 +1787,406 @@ mod tests {
         assert_eq!(ffmpeg_streams(&[*b"pads", *b"vids", *b"auds"]), 2);
         assert_eq!(ffmpeg_streams(&[*b"iavs", *b"auds"]), 1);
         assert_eq!(ffmpeg_streams(&[*b"vids", *b"iavs"]), 2);
+    }
+
+    /// An AVI file with a video and an audio stream, whose list `movi` starts at byte 176 and
+    /// holds `chunks` from byte 188 on, and `after` follows it.
+    fn avi_with(chunks: &[u8], after: &[u8]) -> Vec<u8> {
+        let lists: Vec<u8> = [*b"vids", *b"auds"]
+            .iter()
+            .flat_map(|kind| {
+                let strh = stored(*b"strh", &[kind.as_slice(), &[0; 52]].concat());
+                stored(*b"LIST", &[b"strl".as_slice(), &strh].concat())
+            })
+            .collect();
+        let header = stored(*b"LIST", &[b"hdrl".as_slice(), &lists].concat());
+        let movi = stored(*b"LIST", &[b"movi".as_slice(), chunks].concat());
+        stored(
+            *b"RIFF",
+            &[b"AVI ".as_slice(), &header, &movi, after].concat(),
+        )
+    }
+
+    /// What [`contradiction`] gives for the video, stream 0, of `bytes`.
+    fn walked(bytes: Vec<u8>) -> Option<String> {
+        let length = u64::try_from(bytes.len()).expect("a short test file");
+        Reader {
+            file: BufReader::new(Cursor::new(bytes)),
+            position: 0,
+            length,
+        }
+        .contradiction()
+        .expect("reading memory cannot fail")
+    }
+
+    #[test]
+    fn chunks_ffmpeg_reads_in_order_contradict_nothing() {
+        let rec = [b"rec ".as_slice(), &stored(*b"00db", &[0; 8])].concat();
+        let chunks = [
+            stored(*b"00dc", &[0; 8]),
+            // A chunk of odd length and its padding, and the audio.
+            stored(*b"01wb", &[0; 9]),
+            stored(*b"JUNK", &[0; 40]),
+            // JUNK chunks that hold a chunk of stream 0 with letters VLC does not know, one at an
+            // odd offset, one without data, and one longer than the JUNK chunk.
+            stored(*b"JUNK", &stored(*b"00\0\0", &[0; 8])),
+            stored(*b"JUNK", &stored(*b"00zz", &[0; 8])),
+            stored(*b"JUNK", &[&[0][..], &stored(*b"00dc", &[0; 8])].concat()),
+            stored(*b"JUNK", &stored(*b"00dc", &[])),
+            stored(*b"JUNK", &stored(*b"00dc", &[0; 8])[..12]),
+            stored(*b"LIST", &rec),
+            // An empty list.
+            stored(*b"LIST", b"rec "),
+            stored(*b"ix00", &[0; 24]),
+        ]
+        .concat();
+        assert_eq!(walked(avi_with(&chunks, &[])), None);
+        // The walk reaches a chunk after all of them, at byte 452.
+        let after = [chunks.as_slice(), &stored(*b"02dc", &[0; 8])].concat();
+        assert_eq!(
+            walked(avi_with(&after, &[])).as_deref(),
+            Some("the AVI chunk at byte 452 is named \"02dc\", which names no stream of the file")
+        );
+        // The last chunk without its byte of padding, which the list counts.
+        let mut without_padding = avi_with(
+            &[chunks.as_slice(), &stored(*b"00dc", &[0; 9])].concat(),
+            &[],
+        );
+        without_padding.pop();
+        assert_eq!(walked(without_padding), None);
+        // psecheck stops at a list FFmpeg does not read into and at a change of palette FFmpeg
+        // does not read whole, where FFmpeg looks for the next chunk byte by byte.
+        let info = stored(*b"LIST", &[b"INFO".as_slice(), &[0; 8]].concat());
+        let palette = stored(*b"00pc", &[0; 6]);
+        for stop in [info, palette] {
+            let chunks = [stop.as_slice(), &stored(*b"02dc", &[0; 8])].concat();
+            assert_eq!(walked(avi_with(&chunks, &[])), None);
+        }
+    }
+
+    #[test]
+    fn a_list_movi_of_length_0_or_0xffffffff_reaches_to_the_end_of_the_file() {
+        // A chunk named for no stream right after the list, at byte 204.
+        let file = avi_with(&stored(*b"00dc", &[0; 8]), &stored(*b"02dc", &[0; 8]));
+        assert_eq!(walked(file.clone()), None);
+        for length in [0, u32::MAX] {
+            let mut alone = avi_with(&stored(*b"00dc", &[0; 8]), &[]);
+            alone[180..184].copy_from_slice(&length.to_le_bytes());
+            assert_eq!(walked(alone), None, "{length}");
+            let mut unstated = file.clone();
+            unstated[180..184].copy_from_slice(&length.to_le_bytes());
+            assert_eq!(
+                walked(unstated),
+                Some(
+                    "the AVI chunk at byte 204 is named \"02dc\", which names no stream of the file"
+                    .to_owned()
+                ),
+                "{length}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_chunk_named_for_no_stream_or_hidden_in_junk_is_said_with_its_byte() {
+        let video = stored(*b"00dc", &[0; 8]);
+        for (second, message) in [
+            (
+                stored(*b"02dc", &[0; 8]),
+                "the AVI chunk at byte 204 is named \"02dc\", which names no stream of the file",
+            ),
+            (
+                stored(*b"\x00\x01dc", &[0; 8]),
+                "the AVI chunk at byte 204 is named \"\\x00\\x01dc\", which names no stream of \
+                 the file",
+            ),
+            (
+                stored(*b"00wc", &[0; 8]),
+                "the AVI chunk at byte 204 is named \"00wc\", which FFmpeg does not read as a \
+                 chunk of stream 0",
+            ),
+            (
+                stored(*b"JUNK", &[&[0; 2][..], &video].concat()),
+                "the JUNK chunk at byte 204 holds a chunk of stream 0 at byte 214",
+            ),
+            (
+                stored(*b"JUNK", &stored(*b"00db", &[0; 8])),
+                "the JUNK chunk at byte 204 holds a chunk of stream 0 at byte 212",
+            ),
+            // A chunk of the audio, one of stream 0 named as audio, which FFmpeg reads as one
+            // of the video, and one with the letters `AC` VLC takes for video.
+            (
+                stored(*b"JUNK", &stored(*b"01wb", &[0; 8])),
+                "the JUNK chunk at byte 204 holds a chunk of stream 1 at byte 212",
+            ),
+            (
+                stored(*b"JUNK", &stored(*b"00wb", &[0; 8])),
+                "the JUNK chunk at byte 204 holds a chunk of stream 0 at byte 212",
+            ),
+            (
+                stored(*b"JUNK", &stored(*b"00AC", &[0; 8])),
+                "the JUNK chunk at byte 204 holds a chunk of stream 0 at byte 212",
+            ),
+            // A change of palette, which changes the colours of the pictures after it.
+            (
+                stored(*b"JUNK", &stored(*b"00pc", &[0; 8])),
+                "the JUNK chunk at byte 204 holds a chunk of stream 0 at byte 212",
+            ),
+        ] {
+            let chunks = [video.as_slice(), &second].concat();
+            assert_eq!(walked(avi_with(&chunks, &[])), Some(message.to_owned()));
+        }
+    }
+
+    #[test]
+    fn a_file_that_ends_inside_a_chunk_its_header_or_the_list_is_cut() {
+        // Two chunks of 16 bytes, the second at byte 204; the file has 220 bytes.
+        let video = stored(*b"00dc", &[0; 8]);
+        let file = avi_with(&[video.as_slice(), &video].concat(), &[]);
+        assert_eq!(file.len(), 220);
+        assert_eq!(walked(file.clone()), None);
+        let cut = |length: usize| walked(file[..length].to_vec());
+        assert_eq!(
+            cut(204),
+            Some(
+                "the file ends inside the AVI list movi at byte 176, which states 36 bytes and \
+                 has 20"
+                    .to_owned()
+            )
+        );
+        for held in 1..8 {
+            assert_eq!(
+                cut(204 + held),
+                Some(format!(
+                    "the file ends inside the header of the AVI chunk at byte 204, after \
+                         {held} of its 8 bytes"
+                )),
+                "{held}"
+            );
+        }
+        for held in 0..8 {
+            assert_eq!(
+                cut(212 + held),
+                Some(format!(
+                    "the file ends inside the AVI chunk at byte 204, which states 8 bytes and \
+                         has {held}"
+                )),
+                "{held}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_junk_chunk_longer_than_vlc_reads_is_not_searched() {
+        // A JUNK chunk at byte 188 with a chunk of the video at its start, as long as VLC reads
+        // with its header, 100,000,000 bytes, and 1 byte longer, followed by a chunk named for
+        // no stream, which the walk goes on to.
+        for (length, found) in [
+            (
+                99_999_992_u32,
+                "the JUNK chunk at byte 188 holds a chunk of stream 0 at byte 196",
+            ),
+            (
+                99_999_993,
+                "the AVI chunk at byte 100000190 is named \"02dc\", which names no stream of the \
+                 file",
+            ),
+        ] {
+            let junk = [
+                &b"JUNK"[..],
+                &length.to_le_bytes(),
+                &stored(*b"00dc", &[0; 8]),
+            ]
+            .concat();
+            let mut file = avi_with(&junk, &[]);
+            let junk_end =
+                196 + usize::try_from(length).expect("fits") + usize::from(length % 2 == 1);
+            file.resize(junk_end, 0);
+            file.extend(stored(*b"02dc", &[0; 8]));
+            let movi = u32::try_from(file.len() - 184).expect("fits");
+            file[180..184].copy_from_slice(&movi.to_le_bytes());
+            let riff = u32::try_from(file.len() - 8).expect("fits");
+            file[4..8].copy_from_slice(&riff.to_le_bytes());
+            assert_eq!(walked(file).as_deref(), Some(found), "{length}");
+        }
+    }
+
+    #[test]
+    fn a_chunk_that_reaches_past_the_list_movi_is_said_with_its_byte() {
+        // The list states 36 bytes and ends at byte 220, where the second chunk of 16 bytes,
+        // at byte 204, would end; the second chunk states 9 bytes, 1 more than the list holds.
+        let video = stored(*b"00dc", &[0; 8]);
+        let longer = [&b"00dc"[..], &9_u32.to_le_bytes(), &[0; 8]].concat();
+        let chunks = [video.as_slice(), &longer].concat();
+        let mut file = avi_with(&chunks, &[0; 2]);
+        file[180..184].copy_from_slice(&36_u32.to_le_bytes());
+        assert_eq!(
+            walked(file),
+            Some(
+                "the AVI chunk at byte 204 states 9 bytes, which reach past the end of the list at \
+                 byte 176, which states 36 bytes"
+                    .to_owned()
+            )
+        );
+    }
+
+    #[test]
+    fn a_list_inside_movi_shorter_than_its_type_or_than_its_chunks_is_said_with_its_byte() {
+        let video = stored(*b"00dc", &[0; 8]);
+        // Lists at byte 188 that state 2 and 3 bytes, whose type FFmpeg reads all the same, of a
+        // type FFmpeg reads into or not, and a part `AVIX` of 3 bytes.
+        for (name, length, kind, message) in [
+            (
+                b"LIST",
+                2_u32,
+                b"rec ",
+                "the AVI list at byte 188 states 2 bytes, fewer than the 4 of its type",
+            ),
+            (
+                b"LIST",
+                3,
+                b"rec ",
+                "the AVI list at byte 188 states 3 bytes, fewer than the 4 of its type",
+            ),
+            (
+                b"LIST",
+                2,
+                b"re\0\0",
+                "the AVI list at byte 188 states 2 bytes, fewer than the 4 of its type",
+            ),
+            (
+                b"RIFF",
+                3,
+                b"AVIX",
+                "the AVI list at byte 188 states 3 bytes, fewer than the 4 of its type",
+            ),
+        ] {
+            let short = [&name[..], &length.to_le_bytes(), kind, &video].concat();
+            assert_eq!(
+                walked(avi_with(&short, &[])).as_deref(),
+                Some(message),
+                "{message}"
+            );
+        }
+        // An empty list of 4 bytes at byte 188 contradicts nothing: the walk goes on to the chunk
+        // after it at byte 216, which names no stream.
+        let empty = [
+            &b"LIST"[..],
+            &4_u32.to_le_bytes(),
+            b"rec ",
+            &video,
+            &stored(*b"02dc", &[0; 8]),
+        ]
+        .concat();
+        assert_eq!(
+            walked(avi_with(&empty, &[])).as_deref(),
+            Some("the AVI chunk at byte 216 is named \"02dc\", which names no stream of the file")
+        );
+        // A list `rec ` at byte 188 of 20 bytes, whose chunk at byte 200 states 9 bytes and has
+        // 8 before the list ends, and a chunk after the list.
+        let crossing = [&b"00dc"[..], &9_u32.to_le_bytes(), &[0; 8]].concat();
+        let rec = [&b"LIST"[..], &20_u32.to_le_bytes(), b"rec ", &crossing].concat();
+        let chunks = [rec.as_slice(), &[0; 2], &video].concat();
+        assert_eq!(
+            walked(avi_with(&chunks, &[])).as_deref(),
+            Some(
+                "the AVI chunk at byte 200 states 9 bytes, which reach past the end of the list at \
+                 byte 188, which states 20 bytes"
+            )
+        );
+        // A list `rec ` at byte 188 of 32 bytes that holds an empty one at byte 200 and a chunk
+        // at byte 212 of 9 bytes, 1 more than the outer list has left.
+        let empty = stored(*b"LIST", b"rec ");
+        let outer = [
+            &b"LIST"[..],
+            &32_u32.to_le_bytes(),
+            b"rec ",
+            &empty,
+            &crossing,
+        ]
+        .concat();
+        let chunks = [outer.as_slice(), &[0; 2], &video].concat();
+        assert_eq!(
+            walked(avi_with(&chunks, &[])).as_deref(),
+            Some(
+                "the AVI chunk at byte 212 states 9 bytes, which reach past the end of the list at \
+                 byte 188, which states 32 bytes"
+            )
+        );
+    }
+
+    #[test]
+    fn the_innermost_list_bounds_a_chunk() {
+        // A list `rec ` at byte 188 of 36 bytes around one at byte 200 of 20 bytes, whose chunk
+        // at byte 212 states 9 bytes and has 8 before the inner list ends, and 12 before the
+        // outer one ends.
+        let crossing = [&b"00dc"[..], &9_u32.to_le_bytes(), &[0; 8]].concat();
+        let inner = [&b"LIST"[..], &20_u32.to_le_bytes(), b"rec ", &crossing].concat();
+        let outer = [
+            &b"LIST"[..],
+            &36_u32.to_le_bytes(),
+            b"rec ",
+            &inner,
+            &[0; 4],
+        ]
+        .concat();
+        assert_eq!(
+            walked(avi_with(&outer, &[])).as_deref(),
+            Some(
+                "the AVI chunk at byte 212 states 9 bytes, which reach past the end of the list at \
+                 byte 200, which states 20 bytes"
+            )
+        );
+    }
+
+    #[test]
+    fn lists_inside_one_another_are_followed_16_deep() {
+        // `depth` lists `rec ` inside one another from byte 188, each 12 bytes after the one
+        // around it, the innermost holding a chunk of stream 0.
+        let nested = |depth: usize| {
+            (0..depth).fold(stored(*b"00dc", &[0; 8]), |inner, _| {
+                stored(*b"LIST", &[b"rec ".as_slice(), &inner].concat())
+            })
+        };
+        // The 16 lists end where the chunk of the video ends, and the walk goes on to the chunk
+        // after them at byte 396, which names no stream.
+        let after = stored(*b"02dc", &[0; 8]);
+        assert_eq!(
+            walked(avi_with(&[nested(16), after].concat(), &[])).as_deref(),
+            Some("the AVI chunk at byte 396 is named \"02dc\", which names no stream of the file")
+        );
+        let refused = Some(
+            "the AVI list at byte 380 lies inside 16 lists inside the list movi, and psecheck \
+             follows lists only 16 deep",
+        );
+        assert_eq!(walked(avi_with(&nested(17), &[])).as_deref(), refused);
+        // A list `INFO` as the 17th, which FFmpeg does not read into.
+        let info = (0..16).fold(stored(*b"LIST", b"INFO"), |inner, _| {
+            stored(*b"LIST", &[b"rec ".as_slice(), &inner].concat())
+        });
+        assert_eq!(walked(avi_with(&info, &[])).as_deref(), refused);
+    }
+
+    #[test]
+    fn a_corrupt_packet_is_matched_to_the_chunk_the_file_ends_inside() {
+        // Two chunks of 16 bytes, at bytes 188 and 204, their data 8 bytes later.
+        let video = stored(*b"00dc", &[0; 8]);
+        let file = avi_with(&[video.as_slice(), &video].concat(), &[]);
+        let at = |length: usize, data: u64| {
+            Reader {
+                file: BufReader::new(Cursor::new(file[..length].to_vec())),
+                position: 0,
+                length: u64::try_from(length).expect("a short test file"),
+            }
+            .ends_inside_the_chunk_of(data)
+            .expect("reading memory cannot fail")
+        };
+        assert_eq!(
+            at(215, 212).as_deref(),
+            Some("the file ends inside the AVI chunk at byte 204, which states 8 bytes and has 3")
+        );
+        assert_eq!(at(215, 196), None);
+        assert_eq!(at(220, 212), None);
+        assert_eq!(at(215, 4), None);
     }
 
     /// Whether FFmpeg reads a file otherwise from a pipe whose `RIFF` header gives the size

@@ -263,7 +263,6 @@ fn images_decode_to_the_source_on_a_white_backdrop() {
         grey("apng-graya-16.apng", "ya16be"),
         fixture("webp-rgba.webp", "rgba"),
         fixture("gif-transparent.gif", "pal8"),
-        fixture("gif-transparent-behind-an-id3-tag.gif", "pal8"),
         long("gif-one-frame.gif", "pal8", 1),
         // Single pictures of the same two codecs.
         long("still.png", "rgb24", 1),

@@ -1,5 +1,5 @@
 ---
-status: accepted
+status: superseded by [ADR 0320](0320-a-gif-that-does-not-start-with-its-signature-is-refused.md)
 date: 2026-11-30
 decision-makers: [implementing coding agent]
 consulted: []
@@ -7,6 +7,8 @@ informed: [martinfrancois]
 ---
 
 # A GIF behind other bytes is checked for its trailer from its signature
+
+Superseded by [ADR 0320](0320-a-gif-that-does-not-start-with-its-signature-is-refused.md), which refuses a GIF that does not start with its signature before its trailer is checked.
 
 ## Context and Problem Statement
 

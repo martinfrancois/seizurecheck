@@ -470,7 +470,10 @@ Platform, language and decoding:
   narrowed by ADR 0312
 - [ADR 0312](adr/0312-a-gif-behind-other-bytes-is-checked-for-its-trailer-from-its-signature.md):
   a GIF behind other bytes, such as an ID3 tag, is checked for its trailer from its first
-  signature, where FFmpeg reads it
+  signature, where FFmpeg reads it; superseded by ADR 0320
+- [ADR 0320](adr/0320-a-gif-that-does-not-start-with-its-signature-is-refused.md): a GIF that does
+  not start with its signature is refused with the byte where the signature is, as Chromium does
+  not show it
 - [ADR 0223](adr/0223-an-avi-file-gets-a-verdict-only-where-ffmpeg-reads-its-chunks-alike-from-a-pipe.md):
   an AVI file gets no verdict where a stored chunk is longer than the size its header `RIFF`
   gives, so that FFmpeg reads it from the file and searches it for other chunks from a pipe
@@ -497,6 +500,10 @@ Platform, language and decoding:
 
 - [ADR 0242](adr/0242-mxf-stated-footers-must-fit-the-file.md): an MXF header's stated
   footer must fit the file, and a zero header footer offset gets the unstated-length note
+- [ADR 0319](adr/0319-lengths-and-names-that-contradict-the-file-are-refused.md): an AVI chunk
+  named for no stream, a `JUNK` chunk that holds a chunk of the video, an AVI chunk or MXF item
+  the file ends inside, and a feature a decoder does not implement are refused with the byte; a
+  walk over every MXF item is not built
 - [ADR 0243](adr/0243-count-coded-pictures-in-asf-media-objects.md): count supported coded pictures in ASF media
   objects and in FFmpeg packets to detect silently omitted video frames
 - [ADR 0251](adr/0251-flv-tags-must-fit-and-agree-with-their-backward-sizes.md): FLV tag bounds and backward sizes must agree with the file

@@ -104,9 +104,7 @@ It works in three steps:
    200 bytes, cut before its last packet, in its second frame, of which the file holds the start.
    `damaged-gif-without-its-trailer.gif` is `gif-transparent.gif` without its last byte, the
    trailer; the two `damaged-gif-cut-` files are cut before the graphic control extension of
-   its last image and halfway through that image. `gif-transparent-behind-an-id3-tag.gif` and
-   `damaged-gif-without-its-trailer-behind-an-id3-tag.gif` are `gif-transparent.gif` and the copy
-   without its trailer behind an empty ID3v2.4 tag of 10 bytes. `apng-frames-of-two-chunks.apng` holds three
+   its last image and halfway through that image. `apng-frames-of-two-chunks.apng` holds three
    frames whose data FFmpeg's encoder splits into two chunks each. The four `damaged-apng-cut-`
    files are that file cut before the `fcTL` chunk of its last frame, before the second data
    chunk of that frame, 100 bytes into that chunk, and 1 byte before its end, inside the CRC of
@@ -706,3 +704,42 @@ an open group they also show the two B frames that are left out here, and not al
 samples. Why a frame of two field pictures
 is read, and what stays refused:
 `docs/adr/0307-a-frame-coded-as-two-field-pictures-is-read-when-one-packet-holds-both.md`.
+
+## Lengths and names that contradict the file
+
+The five AVI files are copies of `unstated-length-written-to-a-pipe.avi`, three Motion JPEG
+pictures in chunks `00dc` at bytes 1248, 1576 and 1880.
+`damaged-chunk-named-for-no-stream.avi` names the second chunk `0Xdc`.
+`damaged-junk-chunk-holding-a-picture.avi` puts a chunk `JUNK` around the second chunk, so that
+it holds the whole chunk. `damaged-junk-chunk-reaching-past-the-end.avi` names the second chunk
+`JUNK` and gives it a length of 1,000,000 bytes. `damaged-cut-inside-a-packet.avi` is cut halfway
+through the data of the third chunk, and `damaged-cut-inside-a-chunk-header.avi` 3 bytes into its
+header. `damaged-chunk-named-for-no-stream-and-cut-inside-a-packet.avi` is the copy with the chunk
+named `0Xdc`, cut as the first of these two, which is refused for the cut, at the packet FFmpeg
+marks as corrupt. `damaged-list-movi-reaching-past-the-end.avi` gives the list `movi` a length
+of 2,000 bytes, past the end of the file, and `damaged-chunk-reaching-past-the-list-movi.avi` a
+length that ends it 100 bytes into the third chunk. `damaged-junk-chunk-holding-a-chunk-named-as-audio.avi`
+puts a chunk `JUNK` around the second chunk renamed `00wb`, `damaged-junk-chunk-holding-a-palette-change.avi`
+around it renamed `00pc`, a change of palette, `damaged-chunk-reaching-past-its-list-rec.avi`
+a list `rec ` that states 100 bytes fewer than the second chunk in it needs, and
+`damaged-list-shorter-than-its-type.avi` a list of 2 bytes, with the type `rec `, before the third
+chunk. `damaged-avix-part-shorter-than-its-type.avi` puts there a part `AVIX` of 3 bytes, and
+`damaged-list-inside-16-others.avi` 17 lists `rec ` inside one another around the third chunk.
+
+`mpeg2-written-to-a-pipe.mxf` is three MPEG-2 pictures that FFmpeg wrote to a pipe; its header
+gives 0 as the place of its footer, which is at byte 8704. `damaged-cut-inside-a-packet.mxf` is it cut halfway through the data of the third picture
+item at byte 8192, and `damaged-cut-inside-a-key.mxf` 7 bytes into that item's key.
+`damaged-fill-item-with-the-length-byte-80.mxf` and `damaged-fill-item-with-the-length-byte-89.mxf`
+give the fill item after the third picture item, at byte 8435, the length byte 0x80, which FFmpeg
+reads as 0, and 0x89, a length in 9 bytes, which FFmpeg does not read.
+`damaged-fill-item-reaching-past-the-end.mxf` is `mpeg2-long.mxf` with a length of 1,048,576
+bytes in the first fill item after its third picture; the footer its header states is still
+there.
+
+`damaged-missing-frame-after-a-data-partition.mp4` is `damaged-missing-frame.mp4` with an H.264
+data partition A of frame number 4 in front of the frame after the gap, in the same sample, so
+that the frame numbers show no gap. FFmpeg does not decode data partitions and logs that it does
+not implement them.
+
+`damaged-gif-behind-an-id3-tag.gif` is `gif-transparent.gif` behind an empty ID3v2.4 tag of
+10 bytes.

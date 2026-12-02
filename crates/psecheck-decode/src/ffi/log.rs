@@ -22,8 +22,13 @@
 //! The MPEG-1 and MPEG-2 video decoder logs each start code it finds, at the debug level, when
 //! psecheck asks it to. Those lines go to the sink too, apart from the errors. Why:
 //! `crate::mpeg_start_codes`.
+//!
+//! A decoder that meets a feature FFmpeg does not implement, such as H.264 data partitioning,
+//! logs it as a warning and decodes on without that part of the stream. Such a line from a
+//! decoder for a video stream goes to the sink as an error too. Why:
+//! `docs/adr/0319-lengths-and-names-that-contradict-the-file-are-refused.md`.
 
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::ffi::{CStr, c_char, c_int, c_void};
 use std::mem;
 use std::ptr;
@@ -53,7 +58,16 @@ struct Message {
 thread_local! {
     /// The sink of the file this thread is calling FFmpeg for, or null.
     static ENTERED: Cell<*const Sink> = const { Cell::new(ptr::null()) };
+    /// The last warning FFmpeg logged on this thread, which names the feature that the line
+    /// [`MISSING_FEATURE`] says is not implemented.
+    static LAST_WARNING: RefCell<String> = const { RefCell::new(String::new()) };
 }
+
+/// The format of the line FFmpeg logs right after the name of a feature it does not implement,
+/// on the same thread (`missing_feature_sample` in `libavutil/log.c`).
+const MISSING_FEATURE: &CStr = c" is not implemented. Update your FFmpeg version to the newest \
+    one from Git. If the problem still occurs, it means that your file has a feature which has \
+    not been implemented.\n";
 
 #[cfg(test)]
 thread_local! {
@@ -245,8 +259,9 @@ unsafe extern "C" fn callback<V>(
     // SAFETY: `format` is a C string, see the function's contract.
     let is_start_code =
         (level & 0xff) == sys::AV_LOG_DEBUG && unsafe { CStr::from_ptr(format) } == LOG_FORMAT;
+    let is_warning = level >= 0 && (level & 0xff) == sys::AV_LOG_WARNING;
     let traced = tracing();
-    if !is_error && !is_start_code && !traced {
+    if !is_error && !is_start_code && !is_warning && !traced {
         return;
     }
     // SAFETY: `av_log_format_line2` takes these parameters, with the same C `va_list` in the
@@ -280,12 +295,21 @@ unsafe extern "C" fn callback<V>(
                 .push((is_error, text.to_owned()));
         });
     }
-    if text.is_empty() || (!is_error && !is_start_code) {
+    // SAFETY: `format` is a C string, see the function's contract.
+    let missing = is_warning && unsafe { CStr::from_ptr(format) } == MISSING_FEATURE;
+    let feature = if is_warning {
+        LAST_WARNING.replace(text.to_owned())
+    } else {
+        String::new()
+    };
+    if text.is_empty() || (!is_error && !is_start_code && !missing) {
         return;
     }
     // SAFETY: `context` is what FFmpeg passed, see the function's contract.
     let (sink, read_ahead) = match unsafe { destination_of(context) } {
-        Destination::Sink(sink) => (sink, false),
+        // A missing feature counts only where a decoder for the video logged it.
+        Destination::Sink(_) if missing => return,
+        Destination::Decoder(sink) | Destination::Sink(sink) => (sink, false),
         Destination::ReadAhead(sink) => (sink, true),
         Destination::Dropped => return,
     };
@@ -300,9 +324,14 @@ unsafe extern "C" fn callback<V>(
     }
     // SAFETY: `context` is what FFmpeg passed, see the function's contract.
     let name = unsafe { name_of(context) };
+    let text = if missing {
+        format!("{feature} is not implemented")
+    } else {
+        text.to_owned()
+    };
     let message = match name {
         Some(name) => format!("{name}: {text}"),
-        None => text.to_owned(),
+        None => text,
     };
     // SAFETY: a pointer from a decoder context outlives the context, because the file that owns
     // both drops the decoder first. A pointer from the thread-local is valid while the guard
@@ -349,7 +378,9 @@ unsafe fn name_of(context: *mut c_void) -> Option<String> {
 
 /// Where a message goes.
 enum Destination {
-    /// The sink of a file, or null for a stray.
+    /// The sink of the file whose video the decoder psecheck opened decodes.
+    Decoder(*const Sink),
+    /// The sink of a file, or null for a stray, for a message from outside a decoder.
     Sink(*const Sink),
     /// The same, for a message of one of FFmpeg's own decoders for a video stream.
     ReadAhead(*const Sink),
@@ -402,7 +433,7 @@ unsafe fn destination_of(context: *mut c_void) -> Destination {
             // Only `Source::open` sets the field in this process. FFmpeg's own contexts, which
             // read ahead while a file opens, leave it null.
             if !opaque.is_null() {
-                return Destination::Sink(opaque.cast_const().cast());
+                return Destination::Decoder(opaque.cast_const().cast());
             }
             if is_never_video(kind) {
                 return Destination::Dropped;

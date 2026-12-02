@@ -604,13 +604,10 @@ truncated "$gif" $(($(stat -c %s "$gif") - 1)) damaged-gif-without-its-trailer.g
 last_image=$(offsets_of "$gif" "21 f9 04" | tail -n 1)
 truncated "$gif" "$last_image" damaged-gif-cut-before-its-last-frame.gif
 truncated "$gif" $(((last_image + $(stat -c %s "$gif")) / 2)) damaged-gif-cut-inside-its-last-frame.gif
-# The whole GIF and the one without its trailer behind an empty ID3v2.4 tag of 10 bytes. FFmpeg's
-# GIF reader starts at the first GIF signature in the file and reads the same frames.
-for name in gif-transparent damaged-gif-without-its-trailer; do
-  log "$name-behind-an-id3-tag.gif"
-  { printf 'ID3\004\000\000\000\000\000\000' && cat "$media/$name.gif"; } \
-    >"$media/$name-behind-an-id3-tag.gif"
-done
+# The whole GIF behind an empty ID3v2.4 tag of 10 bytes. FFmpeg's GIF reader starts at the first
+# GIF signature in the file and reads the same frames, and Chromium does not show the file.
+log damaged-gif-behind-an-id3-tag.gif
+{ printf 'ID3\004\000\000\000\000\000\000' && cat "$gif"; } >"$media/damaged-gif-behind-an-id3-tag.gif"
 # Frames of 256 by 128 from testsrc2 take two data chunks each, as FFmpeg's encoder writes at
 # most 4096 bytes into one. Each length counts back the 4 bytes of a chunk's length.
 apng="$media/apng-frames-of-two-chunks.apng"
@@ -2743,6 +2740,170 @@ cp "$media/mpeg2-quantiser-motion.m2v" "$media/damaged-zero-quantiser-motion.m2v
 for offset in 78 107; do
   printf '\040' | dd of="$media/damaged-zero-quantiser-motion.m2v" bs=1 seek="$offset" conv=notrunc 2>/dev/null
 done
+
+# --- Lengths and names that contradict the file ---------------------------------------------------
+# FFmpeg reads past each of these without an error and shows fewer pictures than the file holds,
+# or ends the reading without saying that the file ends early. Why:
+# docs/adr/0319-lengths-and-names-that-contradict-the-file-are-refused.md.
+# Prints a number as escapes of its bytes for printf's %b, the most significant byte first.
+# Arguments: the number and how many bytes it takes.
+big_endian() {
+  local escapes='' byte
+  for ((byte = $2 - 1; byte >= 0; byte--)); do
+    escapes+=$(printf '\\0%03o' $(($1 >> 8 * byte & 255)))
+  done
+  printf '%s' "$escapes"
+}
+# The AVI file written to a pipe holds three Motion JPEG pictures, each in a chunk `00dc`.
+# FFmpeg gives the offset of a chunk's data, after its 8 bytes of name and length.
+piped_avi=unstated-length-written-to-a-pipe.avi
+# Writes a copy of that file with bytes put in before the chunk whose data `packet` found.
+# Arguments: the name of the copy and the bytes, as `printf %b` reads them.
+avi_with_before_the_chunk() {
+  log "$1"
+  {
+    head -c $((offset - 8)) "$media/$piped_avi"
+    printf '%b' "$2"
+    tail -c "+$((offset - 7))" "$media/$piped_avi"
+  } >"$media/$1"
+}
+packet "$media/$piped_avi" 1
+# The second chunk renamed `0Xdc`, a name of no stream. FFmpeg, which reads the chunks of a file
+# without an index in the order they are stored, looks for the next chunk byte by byte.
+avi_overwritten "$piped_avi" damaged-chunk-named-for-no-stream.avi $((offset - 8)) 0Xdc
+# The second chunk inside a chunk `JUNK`, which FFmpeg passes over by its length.
+avi_with_before_the_chunk damaged-junk-chunk-holding-a-picture.avi \
+  "JUNK$(little_endian $((8 + size + size % 2)) 4)"
+# The second chunk renamed `JUNK`, with a length that reaches past the end of the file.
+avi_overwritten "$piped_avi" damaged-junk-chunk-reaching-past-the-end.avi $((offset - 8)) \
+  "JUNK$(little_endian 1000000 4)"
+# Cut in the middle of the data of the third chunk, and 3 bytes into its name.
+packet "$media/$piped_avi" 2
+truncated "$media/$piped_avi" $((offset + size / 2)) damaged-cut-inside-a-packet.avi
+truncated "$media/$piped_avi" $((offset - 5)) damaged-cut-inside-a-chunk-header.avi
+# The chunk named for no stream, and the cut in the third chunk: the packet FFmpeg marks as
+# corrupt is the first damage the reading meets, and the cut is its reason.
+truncated "$media/damaged-chunk-named-for-no-stream.avi" $((offset + size / 2)) \
+  damaged-chunk-named-for-no-stream-and-cut-inside-a-packet.avi
+# The list `movi`, whose length the writer to a pipe leaves as 0xFFFFFFFF, given 2,000 bytes,
+# past the end of the file, and given a length that ends it 100 bytes into the third chunk. The
+# length counts from the type `movi`.
+movi=$(offsets_of "$media/$piped_avi" '6d 6f 76 69')
+if [ "$(wc -l <<<"$movi")" != 1 ]; then
+  log "$piped_avi does not hold the type movi once"
+  exit 1
+fi
+avi_overwritten "$piped_avi" damaged-list-movi-reaching-past-the-end.avi $((movi - 4)) \
+  "$(little_endian 2000 4)"
+avi_overwritten "$piped_avi" damaged-chunk-reaching-past-the-list-movi.avi $((movi - 4)) \
+  "$(little_endian $((offset - 8 + 100 - movi)) 4)"
+# The second chunk inside a chunk `JUNK`, renamed `00wb`, the letters of audio, which FFmpeg
+# would read as a chunk of stream 0, the video, or `00pc`, a change of the palette of stream 0.
+packet "$media/$piped_avi" 1
+for renamed in wb:chunk-named-as-audio pc:palette-change; do
+  name=damaged-junk-chunk-holding-a-${renamed#*:}.avi
+  log "$name"
+  {
+    head -c $((offset - 8)) "$media/$piped_avi"
+    printf 'JUNK%b00%s' "$(little_endian $((8 + size + size % 2)) 4)" "${renamed%%:*}"
+    tail -c "+$((offset - 3))" "$media/$piped_avi"
+  } >"$media/$name"
+done
+# The second chunk inside a list `rec ` that states 100 bytes fewer than it holds. Before the
+# third chunk, a list of 2 bytes with the type `rec `, a part `AVIX` of 3 bytes, and the chunk
+# inside 17 lists `rec ` inside one another. FFmpeg passes over the 12 bytes of the header and
+# type of a list or a part `AVIX` inside `movi` and reads the chunks after them.
+avi_with_before_the_chunk damaged-chunk-reaching-past-its-list-rec.avi \
+  "LIST$(little_endian $((4 + 8 + size - 100)) 4)rec "
+packet "$media/$piped_avi" 2
+avi_with_before_the_chunk damaged-list-shorter-than-its-type.avi "LIST$(little_endian 2 4)rec "
+avi_with_before_the_chunk damaged-avix-part-shorter-than-its-type.avi \
+  "RIFF$(little_endian 3 4)AVIX"
+# The list `depth` lists out from the chunk holds its type, the 12 bytes of each list inside it
+# and the chunk: 4 + 12 * (depth - 1) + 8 + size + size % 2 bytes.
+lists=''
+for ((depth = 17; depth >= 1; depth--)); do
+  lists+="LIST$(little_endian $((12 * depth + size + size % 2)) 4)rec "
+done
+avi_with_before_the_chunk damaged-list-inside-16-others.avi "$lists"
+# An MXF file written to a pipe holds three MPEG-2 pictures, and its header does not give where
+# its footer is, at byte 8704, because the writer cannot seek back. FFmpeg gives the
+# offset of an item's key, and its writer gives each length in 4 bytes: 0x83 and the number in
+# 3 bytes. Cut in the middle of the data of the third item, and 7 bytes into its key.
+piped mpeg2-written-to-a-pipe.mxf yuv420p 64x32 -c:v mpeg2video -q:v 2 -f mxf
+piped_mxf="$media/mpeg2-written-to-a-pipe.mxf"
+packet "$piped_mxf" 2
+truncated "$piped_mxf" $((offset + 20 + size / 2)) damaged-cut-inside-a-packet.mxf
+truncated "$piped_mxf" $((offset + 7)) damaged-cut-inside-a-key.mxf
+# The fill item after the third picture, with 0x80 in place of its length, which FFmpeg reads as
+# 0, and with 0x89, a length in 9 bytes, which FFmpeg does not read.
+piped_fill=$((offset + 20 + size))
+if [ "$(bytes_of "$piped_mxf" "$piped_fill" 17 | od -An -tx1 | tr -d ' \n')" != \
+  060e2b34010101020301021001000000"83" ]; then
+  log "the item after the third picture of $piped_mxf is not a fill item with a length in 4 bytes"
+  exit 1
+fi
+for length in 80 89; do
+  log "damaged-fill-item-with-the-length-byte-$length.mxf"
+  cp "$piped_mxf" "$media/damaged-fill-item-with-the-length-byte-$length.mxf"
+  written_over "damaged-fill-item-with-the-length-byte-$length.mxf" $((piped_fill + 16)) \
+    "$(big_endian $((16#$length)) 1)"
+done
+# The 48 pictures with a stated footer, and the first fill item after the third picture given a
+# length of 1,048,576, past the end of the file. FFmpeg passes over it and reads no more
+# pictures, and the footer is still where the header says.
+packet "$media/mpeg2-long.mxf" 2
+fill_item=$(offsets_of "$media/mpeg2-long.mxf" '06 0e 2b 34 01 01 01 02 03 01 02 10 01 00 00 00' |
+  awk -v after="$offset" '$1 > after && !found { print; found = 1 }')
+if [ "$(bytes_of "$media/mpeg2-long.mxf" $((fill_item + 16)) 1 | od -An -tx1 | tr -d ' ')" != 83 ]; then
+  log "the fill item after the third picture of mpeg2-long.mxf does not give its length in 4 bytes"
+  exit 1
+fi
+log damaged-fill-item-reaching-past-the-end.mxf
+cp "$media/mpeg2-long.mxf" "$media/damaged-fill-item-reaching-past-the-end.mxf"
+written_over damaged-fill-item-reaching-past-the-end.mxf $((fill_item + 17)) "$(big_endian 1048576 3)"
+# damaged-missing-frame.mp4 with a data partition A numbered 4 in front of frame 5, in the same
+# sample: `42 E9` is nal_ref_idc 2, type 2, first macroblock 0, slice type 0, PPS 0 and the
+# 4-bit frame number 4. FFmpeg does not decode data partitions and skips the unit with a
+# warning, so frame 5 follows frame 3. A bare stream cannot hold it so: FFmpeg's parser makes
+# the partition a packet of its own and logs an error for it. The sample and the box of the
+# frame data grow by the six bytes of the unit and its length.
+# Prints the number in bytes of a file, the most significant byte first. Arguments: file,
+# offset, count.
+big_endian_at() {
+  od -An -tu1 -v -j"$2" -N"$3" "$1" | awk '{ for (i = 1; i <= NF; i++) n = n * 256 + $i } END { print n }'
+}
+# Writes a number over bytes of a file, the most significant byte first. Arguments: file,
+# offset, count, number.
+big_endian_written() {
+  printf '%b' "$(big_endian "$4" "$3")" | dd of="$1" bs=1 seek="$2" conv=notrunc status=none
+}
+# Prints where the type of the last box of a type stands in an MP4 file, at or before an offset.
+# Arguments: file, the type as hexadecimal pairs, offset.
+box_at() {
+  offsets_of "$1" "$2" | awk -v before="$3" '$1 <= before' | tail -n 1
+}
+original="$media/damaged-missing-frame.mp4"
+end=$(stat -c %s "$original")
+if [ "$(box_at "$original" "6d 64 61 74" "$end")" -gt "$(box_at "$original" "6d 6f 6f 76" "$end")" ] ||
+  [ "$(big_endian_at "$original" $(($(box_at "$original" "73 74 63 6f" "$end") + 8)) 4)" != 1 ]; then
+  log "damaged-missing-frame.mp4 does not hold its frames in one chunk before its index"
+  exit 1
+fi
+with_partition="$media/damaged-missing-frame-after-a-data-partition.mp4"
+log "${with_partition##*/}"
+packet "$original" 4
+{
+  head -c "$offset" "$original"
+  printf '\000\000\000\002\102\351'
+  tail -c "+$((offset + 1))" "$original"
+} >"$with_partition"
+frame_data=$(box_at "$original" "6d 64 61 74" "$end")
+big_endian_written "$with_partition" $((frame_data - 4)) 4 \
+  $(($(big_endian_at "$original" $((frame_data - 4)) 4) + 6))
+# The sizes follow the version, flags, a size for all and the count.
+size_at=$(($(box_at "$with_partition" "73 74 73 7a" "$(stat -c %s "$with_partition")") + 16 + 4 * 4))
+big_endian_written "$with_partition" "$size_at" 4 $(($(big_endian_at "$with_partition" "$size_at" 4) + 6))
 
 # --- Macroblock syntax the standards forbid ------------------------------------------------
 # Literal streams of 64 by 48 pixels at 25 fps, or 64 by 64 for the interlaced ones with dual

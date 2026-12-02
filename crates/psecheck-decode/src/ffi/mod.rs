@@ -19,8 +19,10 @@ mod log;
 
 use std::cell::{Cell, RefCell};
 use std::ffi::{CStr, CString, c_int};
+use std::fs::File;
+use std::io::{self, BufReader, Seek as _, SeekFrom};
 use std::mem::offset_of;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Once};
 use std::{ptr, slice};
 
@@ -45,7 +47,7 @@ use crate::png::ColourChunks;
 use crate::stated_length::{self, Opened, Reached, Statement};
 use crate::stated_rates::Unstated;
 use crate::stuffing::{HeldPackets, LeftOut};
-use crate::{av1, avi_indexes, hevc, mpeg4};
+use crate::{av1, avi_indexes, hevc, mpeg4, mxf};
 use log::Sink;
 
 // FFmpeg's libraries take random numbers from this Windows library, and the bindings crate does
@@ -116,6 +118,9 @@ const MPEG_ELEMENTARY_STREAM: &str = "mpegvideo";
 /// FFmpeg's name for the reader of AVI files, which store the order of the frames and no
 /// presentation times.
 const AVI: &str = "avi";
+
+/// FFmpeg's name for the reader of MXF files.
+const MXF: &str = "mxf";
 
 /// Decoder options that make every platform produce the same samples from the same file. Why:
 /// `docs/adr/0083-decoders-run-bit-exact-with-frame-threads.md`, as narrowed by
@@ -611,6 +616,83 @@ pub(crate) struct Source {
     /// Raw AVI timing and raster declarations, kept separate from FFmpeg's fallbacks.
     avi_presentation: Option<stated_length::AviPresentation>,
     mpeg_timestamps: Option<MpegTimestamps>,
+    /// Where the file contradicts the lengths and names its container gives, past what FFmpeg
+    /// read without an error.
+    tail: Tail,
+}
+
+/// Where a file contradicts the lengths and names its container gives, which FFmpeg reads past
+/// without an error. psecheck says so when the reading ends, and, where the file ends inside the
+/// chunk or item of a packet the container marks as corrupt, at that packet in place of the
+/// mark. Why: `docs/adr/0319-lengths-and-names-that-contradict-the-file-are-refused.md`.
+enum Tail {
+    /// An AVI file, and what its chunks show, read when the file opens.
+    Avi {
+        path: PathBuf,
+        found: Option<String>,
+    },
+    /// An MXF file, whose items are read from the furthest one FFmpeg read a packet from. `None`
+    /// until FFmpeg gives the position of a packet: the walk does not start at the header.
+    Mxf {
+        path: PathBuf,
+        furthest: Option<u64>,
+    },
+    /// Another container.
+    Unchecked,
+}
+
+impl Tail {
+    /// Takes in where FFmpeg read a packet of any stream.
+    fn read(&mut self, position: isize) {
+        if let (Self::Mxf { furthest, .. }, Ok(position)) = (self, u64::try_from(position)) {
+            *furthest = Some(furthest.map_or(position, |furthest| furthest.max(position)));
+        }
+    }
+
+    /// Where the file contradicts its container, in words, or `None`.
+    fn contradiction(&self) -> Option<String> {
+        match self {
+            Self::Avi { found, .. } => found.clone(),
+            Self::Mxf {
+                path,
+                furthest: Some(furthest),
+            } => or_unreadable(with_mxf(path, |file, length| {
+                mxf::contradiction(file, length, *furthest)
+            })),
+            Self::Mxf { furthest: None, .. } | Self::Unchecked => None,
+        }
+    }
+
+    /// That the file ends inside the chunk or item of the packet at `position`, which the
+    /// container marks as corrupt, in words, or `None`. A failure to read the file leaves the
+    /// mark as the reason.
+    fn ends_inside_the_packet_at(&self, position: isize) -> Option<String> {
+        let position = u64::try_from(position).ok()?;
+        match self {
+            Self::Avi { path, .. } => avi_indexes::ends_inside_the_chunk_of(path, position),
+            Self::Mxf { path, .. } => with_mxf(path, |file, length| {
+                mxf::ends_inside_the_item_at(file, length, position)
+            }),
+            Self::Unchecked => return None,
+        }
+        .ok()
+        .flatten()
+    }
+}
+
+/// What `read` finds in the MXF file at `path`, given the file and its length.
+fn with_mxf(
+    path: &Path,
+    read: impl FnOnce(&mut BufReader<File>, u64) -> io::Result<Option<String>>,
+) -> io::Result<Option<String>> {
+    let mut file = BufReader::new(File::open(path)?);
+    let length = file.seek(SeekFrom::End(0))?;
+    read(&mut file, length)
+}
+
+/// A finding, with a failure to read the file as one.
+fn or_unreadable(found: io::Result<Option<String>>) -> Option<String> {
+    found.unwrap_or_else(|error| Some(format!("reading the file failed: {error}")))
 }
 
 /// How the packets of one codec are read beyond FFmpeg's own checks.
@@ -663,9 +745,12 @@ impl Source {
         presentation: bool,
     ) -> Result<Self, OpenFault> {
         initialise();
-        let length = std::fs::metadata(path)
-            .map_err(|error| OpenFault::Unreadable(error.to_string()))?
-            .len();
+        let metadata =
+            std::fs::metadata(path).map_err(|error| OpenFault::Unreadable(error.to_string()))?;
+        let length = metadata.len();
+        // A regular file, unlike a pipe, psecheck can open again at a corrupt packet or when the
+        // reading ends without waiting for a writer.
+        let opens_again = metadata.is_file();
         let sink = Box::new(Sink::default());
         let strays = log::strays();
         let (mut input, decoder, facts, configured_by_the_container, indexed, stated) = {
@@ -728,6 +813,14 @@ impl Source {
         let mut source = Self {
             mpeg_timestamps,
             avi_presentation,
+            tail: if facts.container == MXF && opens_again {
+                Tail::Mxf {
+                    path: path.to_owned(),
+                    furthest: None,
+                }
+            } else {
+                Tail::Unchecked
+            },
             asf_frames: asf_frames_of(path, &input, facts.stream, codec),
             decoder,
             input,
@@ -763,7 +856,7 @@ impl Source {
         if mpeg_video && let Some(outside) = tag_decoded_another_way(tag) {
             return Err(OpenFault::Stopped(source.outside(outside)));
         }
-        source.check_avi_index(path, indexed)?;
+        source.check_avi_index(path, indexed, opens_again)?;
         // FFmpeg's reader of elementary streams states 25 frames per second for every stream
         // (`ff_raw_video_read_header` in `libavformat/rawdec.c`), and the first sequence header
         // states the stream's own rate. Why:
@@ -777,7 +870,12 @@ impl Source {
         Ok(source)
     }
 
-    fn check_avi_index(&mut self, path: &Path, indexed: Vec<Listed>) -> Result<(), OpenFault> {
+    fn check_avi_index(
+        &mut self,
+        path: &Path,
+        indexed: Vec<Listed>,
+        opens_again: bool,
+    ) -> Result<(), OpenFault> {
         if self.facts.container == AVI {
             // A reader that goes by an index of the file takes the chunks it lists for the
             // video, which can be other chunks than FFmpeg takes. Why:
@@ -790,6 +888,13 @@ impl Source {
                     OpenFault::Stopped(self.not_read(disagreement.to_string()))
                 })?;
             self.index = Index::of(indexed);
+            if opens_again {
+                self.tail = Tail::Avi {
+                    path: path.to_owned(),
+                    found: avi_indexes::contradiction(path)
+                        .map_err(|error| OpenFault::Unreadable(error.to_string()))?,
+                };
+            }
         }
         Ok(())
     }
@@ -1200,6 +1305,9 @@ impl Source {
             if let Some(short) = self.stated.falls_short(&self.reached) {
                 return Err(self.fault(short));
             }
+            if let Some(found) = self.tail.contradiction() {
+                return Err(self.fault(found));
+            }
             if let Some((held, read)) = self
                 .asf_frames
                 .as_ref()
@@ -1228,6 +1336,7 @@ impl Source {
             match packet.read(&mut self.input) {
                 Ok(()) => {
                     self.check()?;
+                    self.tail.read(packet.position());
                     if packet.stream() != self.stream {
                         // Packets FFmpeg read before the pick, packets of a demuxer that ignores
                         // the mark, and those of a stream the container adds after the pick, as
@@ -1241,9 +1350,13 @@ impl Source {
                         frames.packet(packet.data().unwrap_or_default());
                     }
                     if packet.is_corrupt() {
-                        return Err(
-                            self.fault("the container marks the packet as corrupt".to_owned())
-                        );
+                        let found = self
+                            .tail
+                            .ends_inside_the_packet_at(packet.position())
+                            .unwrap_or_else(|| {
+                                "the container marks the packet as corrupt".to_owned()
+                            });
+                        return Err(self.fault(found));
                     }
                     if packet.size() == 0 {
                         // Theora stores a frame that repeats the one before as a packet
@@ -2689,6 +2802,76 @@ mod tests {
         assert_eq!(
             followed(Some(1), &[Some(i64::MAX), Some(i64::MAX)]),
             vec![true, false]
+        );
+    }
+
+    #[test]
+    fn the_mxf_walk_starts_only_at_a_packet_ffmpeg_gave_the_position_of() {
+        // From the header on, the walk would reach the key the file ends inside, at byte 8192.
+        let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/fixtures/media/damaged-cut-inside-a-key.mxf");
+        let mut tail = Tail::Mxf {
+            path,
+            furthest: None,
+        };
+        tail.read(-1);
+        assert_eq!(tail.contradiction(), None);
+        tail.read(7168);
+        tail.read(6144);
+        assert!(
+            matches!(
+                tail,
+                Tail::Mxf {
+                    furthest: Some(7168),
+                    ..
+                }
+            ),
+            "the furthest packet is kept"
+        );
+        assert_eq!(
+            tail.contradiction().as_deref(),
+            Some(
+                "the file ends inside the header of the MXF item at byte 8192, after 7 bytes of \
+                 its key and length"
+            )
+        );
+    }
+
+    #[test]
+    fn a_corrupt_packet_keeps_its_mark_where_the_file_cannot_be_read_again() {
+        let media = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/media");
+        let missing = media.join("no-such-file");
+        let avi = Tail::Avi {
+            path: missing.clone(),
+            found: None,
+        };
+        let mxf = Tail::Mxf {
+            path: missing,
+            furthest: Some(0),
+        };
+        assert_eq!(avi.ends_inside_the_packet_at(1888), None);
+        assert_eq!(mxf.ends_inside_the_packet_at(8192), None);
+        // The same packets of the files that are there.
+        let avi = Tail::Avi {
+            path: media.join("damaged-cut-inside-a-packet.avi"),
+            found: None,
+        };
+        let mxf = Tail::Mxf {
+            path: media.join("damaged-cut-inside-a-packet.mxf"),
+            furthest: Some(0),
+        };
+        assert_eq!(
+            avi.ends_inside_the_packet_at(1888).as_deref(),
+            Some(
+                "the file ends inside the AVI chunk at byte 1880, which states 301 bytes and has \
+                 150"
+            )
+        );
+        assert_eq!(
+            mxf.ends_inside_the_packet_at(8192).as_deref(),
+            Some(
+                "the file ends inside the MXF item at byte 8192, which states 223 bytes and has 111"
+            )
         );
     }
 }

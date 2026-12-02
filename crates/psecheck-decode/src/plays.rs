@@ -327,7 +327,24 @@ pub(crate) fn gif_statement(
     _length: u64,
     _stream: usize,
 ) -> io::Result<Statement> {
-    Ok(match gif_end(file)? {
+    statement_of_gif(file)
+}
+
+/// What [`gif_statement`] gives for `file`. FFmpeg's GIF reader passes over any bytes before the
+/// first GIF signature in the file, such as an ID3 tag (`resync` in `libavformat/gifdec.c`), and
+/// Chromium 156 does not show such a file, so it is refused with the byte where the signature is.
+/// Why: `docs/adr/0320-a-gif-that-does-not-start-with-its-signature-is-refused.md`.
+fn statement_of_gif(mut file: impl Read) -> io::Result<Statement> {
+    let Some((at, signature)) = first_gif_signature(&mut file)? else {
+        return Ok(Statement::Unchecked);
+    };
+    if at != 0 {
+        return Ok(Statement::Short(format!(
+            "the GIF signature is at byte {at}, not at the start of the file, and Chromium does \
+             not show such a file"
+        )));
+    }
+    Ok(match gif_blocks(signature.as_slice().chain(file))?.1 {
         BlocksEnd::Trailer => Statement::Whole,
         BlocksEnd::FileEnd => {
             Statement::Short("the GIF ends without the trailer that ends every GIF".to_owned())
@@ -347,27 +364,20 @@ enum BlocksEnd {
     Other,
 }
 
-/// Where the blocks of the GIF that FFmpeg reads in `file` end. FFmpeg's GIF reader passes over
-/// any bytes before the first GIF signature in the file, such as an ID3 tag (`resync` in
-/// `libavformat/gifdec.c`), and reads the frames from there, so the blocks are read from there
-/// too. Why: `docs/adr/0312-a-gif-behind-other-bytes-is-checked-for-its-trailer-from-its-signature.md`.
-fn gif_end(mut file: impl Read) -> io::Result<BlocksEnd> {
-    let Some(signature) = first_gif_signature(&mut file)? else {
-        return Ok(BlocksEnd::Other);
-    };
-    Ok(gif_blocks(signature.as_slice().chain(file))?.1)
-}
-
-/// Reads `file` up to the end of the first GIF signature in it, and gives that signature, or
-/// `None` where the file holds none.
-fn first_gif_signature(file: &mut impl Read) -> io::Result<Option<[u8; GIF_SIGNATURE_LENGTH]>> {
+/// Reads `file` up to the end of the first GIF signature in it, as FFmpeg looks for it, and gives
+/// where that signature starts and the signature, or `None` where the file holds none.
+fn first_gif_signature(
+    file: &mut impl Read,
+) -> io::Result<Option<(u64, [u8; GIF_SIGNATURE_LENGTH])>> {
     // The last bytes read. Its first zeros match no signature.
     let mut window = [0; GIF_SIGNATURE_LENGTH];
+    let mut read: u64 = 0;
     while let Some(next) = byte(file)? {
+        read += 1;
         window.rotate_left(1);
         window[GIF_SIGNATURE_LENGTH - 1] = next;
         if GIF_SIGNATURES.contains(&&window) {
-            return Ok(Some(window));
+            return Ok(Some((read - GIF_SIGNATURE_LENGTH as u64, window)));
         }
     }
     Ok(None)
@@ -618,28 +628,37 @@ mod tests {
     }
 
     #[test]
-    fn the_blocks_of_a_gif_behind_other_bytes_are_read_from_its_first_signature() {
-        let end = |file: &[u8]| gif_end(file).expect("a slice reads");
+    fn a_gif_behind_other_bytes_is_refused_at_its_first_signature() {
+        let statement = |file: &[u8]| statement_of_gif(file).expect("a slice reads");
+        let behind = |at: usize| {
+            Statement::Short(format!(
+                "the GIF signature is at byte {at}, not at the start of the file, and Chromium \
+                 does not show such a file"
+            ))
+        };
         let mut whole = gif_with(&[GRAPHIC_CONTROL, IMAGE]);
         // The older signature, which FFmpeg looks for too.
         whole[..GIF_SIGNATURE_LENGTH].copy_from_slice(b"GIF87a");
-        let cut = &whole[..whole.len() - 1];
-        // An empty ID3v2.4 tag, and bytes that start like a signature.
-        for before in [&b"ID3\x04\0\0\0\0\0\0"[..], b"GGIF8GIF87GIF8"] {
-            let text = String::from_utf8_lossy(before);
+        assert_eq!(statement(&whole), Statement::Whole);
+        // An empty ID3v2.4 tag, bytes that start like a signature, and one byte.
+        for (before, at) in [
+            (&b"ID3\x04\0\0\0\0\0\0"[..], 10),
+            (b"GGIF8GIF87GIF8", 14),
+            (b"x", 1),
+        ] {
             assert_eq!(
-                end(&[before, &whole].concat()),
-                BlocksEnd::Trailer,
-                "{text}"
+                statement(&[before, &whole].concat()),
+                behind(at),
+                "{}",
+                String::from_utf8_lossy(before)
             );
-            assert_eq!(end(&[before, cut].concat()), BlocksEnd::FileEnd, "{text}");
         }
         // A signature inside the bytes before is the first one, as FFmpeg finds it.
         assert_eq!(
-            end(&[&b"GIF89a"[..], &[0; 7], &whole].concat()),
-            BlocksEnd::Other
+            statement(&[&b"x GIF89a"[..], &[0; 7], &whole].concat()),
+            behind(2)
         );
-        assert_eq!(end(b"no GIF here"), BlocksEnd::Other);
+        assert_eq!(statement(b"no GIF here"), Statement::Unchecked);
     }
 
     /// An image of 2 by 1 pixels with a local colour table of two entries.

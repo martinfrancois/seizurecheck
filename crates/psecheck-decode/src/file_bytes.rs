@@ -1,4 +1,5 @@
-//! Numbers and bytes read from a file by the readers of what a container states.
+//! Numbers and bytes read from a file by the readers of what a container states, and what they
+//! find contradicts the file.
 
 use std::io::{self, Read, Seek, SeekFrom};
 
