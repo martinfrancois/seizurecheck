@@ -40,6 +40,12 @@ machine without a C compiler", never as "here" or "this host".
   pull request that files or finds it. If you file it outside a pull request, add the row in a
   pull request of its own. The pull request that fixes the case removes the row; a case whose
   issue is closed as not planned keeps it.
+- A change that makes psecheck handle something differently from the tools before it adds or
+  updates its row in [What makes psecheck different](../what-makes-psecheck-different.md) in the
+  same pull request, with a source for psecheck's side and for the other tools', or "Not
+  compared" where the sources do not cover them. Keep the words modest: no "best" or "only", no
+  claim about a tool that the sources do not cover, and "publishes no method" where a tool's
+  method is not public. A decision still in an open pull request appears there only as planned.
 - Detailed agent guidance goes into the page under `docs/agents/` that owns the topic. `AGENTS.md`
   stays a short router with the rules every task needs.
 

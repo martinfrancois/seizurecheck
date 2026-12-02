@@ -9,6 +9,8 @@ means the video meets that standard's limits as psecheck measures them, and noth
 [What a pass does not cover](docs/what-a-pass-does-not-cover.md) lists every known case where
 psecheck can pass what a stricter reading of a standard would fail, or judges other pictures than a
 player shows.
+[What makes psecheck different](docs/what-makes-psecheck-different.md) compares its methods with
+those of the tools before it, with the sources.
 
 ## Status
 

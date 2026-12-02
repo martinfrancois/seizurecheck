@@ -12,6 +12,8 @@ the specifications are under [openspec/](../openspec/).
   digests](#standards-digests).
 - To know what a pass does not cover, read
   [what a pass does not cover](what-a-pass-does-not-cover.md).
+- To see where psecheck works differently from the tools before it, with the sources, read
+  [what makes psecheck different](what-makes-psecheck-different.md).
 - To learn how psecheck measures a flash and turns the measurement into a verdict, read the
   [analysis model](architecture/analysis-model.md).
 - To learn how psecheck finds a regular pattern and judges it, read the
