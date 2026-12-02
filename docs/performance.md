@@ -1054,7 +1054,7 @@ same ([ADR 0123](adr/0123-rule-sets-share-a-counting-stage-while-their-runs-are-
 | Windows of WCAG and the Trace proposal | three integral images, shared | 12 |
 | NHK/JBA's relaxed tier | strength of the newest runs (32 bits twice) and a flag | 9, twice with the count within 66 ms beside the turning points |
 | Pattern detector, each | the frame map of the frame and of the frame before, the first and last showing, stripe moves, the track, the stillness stage's held polarity and three planes of grey codes, the axes a plateau claims | 38, 79 before |
-| Pattern detectors, shared | chains of four directions, the staging plane, returned flags, new tracks | 39, 6 before |
+| Pattern detectors, shared | chains of one direction and what each pixel keeps of the others ([ADR 0326](adr/0326-the-frame-map-is-built-one-direction-at-a-time.md)), the staging plane, returned flags, new tracks | 25, 6 before, 39 between ADR 0302 and ADR 0326; 4 more for joined dot rows once a lattice matches |
 
 The measurements agree with the counts. Under WCAG alone the peak fell by 23.7 MiB at 1920 by
 1080 on stripes, 12 bytes per pixel. On the stripes at 1920 by 1080, a selection with one pattern
@@ -1165,4 +1165,142 @@ p /b/analysis_speed "all six" --content "SDR video" --picture pan --frames 60
 p /b/analysis_speed "all six" --content "PQ 10 bit" --picture "flashing red" --frames 60
 p /b/analysis_speed "all six" --content sRGB --picture flashing --size 2160p --frames 20 --repeat 2
 p /b/analysis_speed "all six" --content "SDR video" --picture pan --size 2160p --frames 20 --repeat 2
+```
+
+### The frame map one direction at a time
+
+[ADR 0326](adr/0326-the-frame-map-is-built-one-direction-at-a-time.md) builds the frame map of the
+pattern detectors one direction at a time: the chains of one direction, 6 bytes per pixel, and 4
+bytes per pixel of what each pixel keeps of the others, in place of the chains of four
+directions, 24 bytes per pixel. That is 14 bytes per pixel less, once for all detectors: 27.7 MiB
+at 1920 by 1080 and 110.7 MiB at 3840 by 2160. Release builds of `main` at 9ceed5bd and of the
+change, each run in the `seizurecheck-perf-profile` container behind `taskset -c 12-15`, on
+2026-12-02, with other work on the machine: the load average was between 11 and 36. The commits
+on `main` after 9ceed5bd up to 57733315 change the decoder and documents only.
+
+Two rounds of each build, one after the other per case. Instructions in user mode are the fewest
+of the rounds and the peak resident set of the process the highest. The JSON reports of the
+`seizurecheck` runs were the same bytes on both builds; `analysis_speed` writes none.
+
+| Run | Instructions, `main` | Change | Peak, `main` | Change |
+| --- | --- | --- | --- | --- |
+| `seizurecheck`, all six, 4 threads, red flashes, 1920 by 1080, 8-bit | 2,367.6 billion | -2.59% | 1,087.5 MiB | -26.2 MiB |
+| `seizurecheck`, all six, 4 threads, stripes with a period of 8 pixels, 1920 by 1080, 8-bit | 1,607.5 billion | -8.33% | 619.0 MiB | -26.3 MiB |
+| `seizurecheck`, all six, 4 threads, fast cuts clip, 1920 by 1080, 8-bit, 30 fps | 1,887.3 billion | -4.23% | 1,258.6 MiB | -26.2 MiB |
+| `seizurecheck`, all six, 4 threads, forest clip, first 2 s, 3840 by 2160, 8-bit, 60 fps | 4,044.9 billion | -3.29% | 5,016.8 MiB | -109.8 MiB |
+| `analysis_speed`, all six, 1 thread, sRGB, flashing, 60 frames | 424.8 billion | -4.14% | 792.7 MiB | -27.6 MiB |
+| `analysis_speed`, all six, 1 thread, PQ 10 bit, flashing red, 60 frames | 665.3 billion | -2.66% | 996.4 MiB | -27.5 MiB |
+| `analysis_speed`, all six, 1 thread, SDR video, pan, 60 frames | 642.8 billion | -3.46% | 1,011.4 MiB | -28.0 MiB |
+
+The processor time of these runs moved with the load by up to 30% between rounds of one build,
+so it shows nothing at 1%. The cycles in user mode move less with the load. These runs alternate
+the two builds, run after run, and give the fewest and the median cycles of each:
+
+| Run | Alternations | Cycles, `main`, fewest | Change | Median, `main` | Change |
+| --- | --- | --- | --- | --- | --- |
+| `pattern_speed`, 1 thread, binary noise per pixel, 30 frames | 6 | 44.79 billion | -0.6% | 45.48 billion | -1.0% |
+| `pattern_speed`, 1 thread, stripes with a period of 20 pixels, 30 frames | 6 | 24.35 billion | -2.1% | 25.31 billion | -2.9% |
+| `analysis_speed`, all six, 1 thread, sRGB, flashing, 30 frames | 10 | 41.37 billion | +0.1% | 42.28 billion | +0.3% |
+| `analysis_speed`, all six, 1 thread, sRGB, noise, 20 frames | 6 | 106.98 billion | -2.8% | 107.12 billion | -1.9% |
+| `analysis_speed`, all six, 1 thread, SDR video, pan, 20 frames | 6 | 56.55 billion | -0.1% | 57.18 billion | -0.7% |
+| `analysis_speed`, all six, 1 thread, sRGB, flashing, 3840 by 2160, 6 frames | 5 | 38.03 billion | -0.9% | 38.64 billion | -0.7% |
+| `pattern_speed`, 4 threads, binary noise per pixel, 30 frames | 6 | 48.22 billion | +0.3% | 48.61 billion | +0.5% |
+| `analysis_speed`, all six, 4 threads, sRGB, flashing, 30 frames | 6 | 50.06 billion | +1.1% | 50.48 billion | +0.8% |
+
+On four threads the map passes over the bands four times where it passed once, and the threads
+meet after each pass. Over the six alternations on flashing sRGB, at a load average of 20 to 25,
+the change took 1.3% more cycles in all and 0.5% more wall time, 32.33 s against 32.18 s. The
+wall time of the noise, at 15 to 20, was 3.6% more at the fewest and 1.1% less at the median;
+runs of 4 to 6 seconds move that much with the load. A first set of six alternations on flashing
+sRGB with one thread gave +1.9% at the fewest and +0.6% at the median, because one run of `main`
+was 4.4% below its other runs; the ten alternations above replace it.
+
+Against `main` at 45f1b4dd, which keeps the code values of 8-bit video in 8 bits, the change
+rebased onto it was measured again in the same way, the first three rows before the corrections
+of the review and the last four after them. In the fourth row `main`, the change before the
+corrections and the change after them ran in turn; the row compares the last with `main`. The
+wall time is that of the run in the container:
+
+| Run | Alternations | Load average | Cycles, fewest | Median | Wall time, fewest | Median |
+| --- | --- | --- | --- | --- | --- | --- |
+| `analysis_speed`, all six, 1 thread, sRGB, flashing, 30 frames | 8 | 27 to 34 | +0.2% | -0.5% | -1.3% | +0.9% |
+| `pattern_speed`, 1 thread, binary noise per pixel, 30 frames | 6 | 22 to 35 | 0.0% | +0.3% | -0.3% | +0.2% |
+| `analysis_speed`, all six, 4 threads, sRGB, flashing, 30 frames | 6 | 27 to 29 | +3.0% | +1.6% | +1.3% | +1.3% |
+| `analysis_speed`, all six, 4 threads, sRGB, flashing, 30 frames, both versions of the change in turn | 6 | 18 to 24 | +3.4% | +2.4% | -0.8% | +1.2% |
+| `analysis_speed`, all six, 4 threads, sRGB, flashing, 30 frames | 8 | 6 to 9 | +0.6% | 0.0% | -0.5% | +0.2% |
+| `seizurecheck`, all six, 4 threads, stripes with a period of 8 pixels | 4 | 12 to 14 | -5.3% | -5.7% | -3.3% | +7.6% |
+| `seizurecheck`, all six, 4 threads, fast cuts clip | 3 | 9 to 12 | +1.6% | +2.6% | +2.6% | +2.8% |
+
+On the stripes the change took less wall time than the run of `main` beside it in three of four
+pairs, 28.7 to 37.0 s against 30.4 to 37.6 s, and its third run took 43.1 s against 29.7 s. On
+the fast cuts every run of the change took longer than the run of `main` beside it, by 1.0% to
+2.8%: more than the 1% that
+[ADR 0323](adr/0323-the-code-values-of-8-bit-video-are-kept-in-8-bits.md) allows.
+On 2026-12-07 martinfrancois accepted that cost for this change alone
+([ADR 0359](adr/0359-the-frame-map-built-one-direction-at-a-time-may-take-2-6-percent-more-time.md)).
+A profile of the cycles of one run of each puts the loop that read the four planes at 6.6% of all cycles on
+`main` and the four loops of the change at 8.4%. Each pass reads the chains of its direction, 6
+bytes per pixel, and, at a pixel with a chain, the map pixel and what the pixel keeps, 10 bytes,
+where `main` read the four planes once. Why that costs more on the clip than on the generated
+pictures was not measured. The JSON reports of the stripes and the fast cuts were the same bytes,
+and the peaks 27.5 to 33.0 MiB lower.
+
+Measured again on 2026-12-08 after a rebase onto `main` at 54c43724, behind `taskset -c 16-23` with
+no other heavy work on the machine, four alternations of the fast cuts clip on four threads took
+2.3% more wall time at the fewest and 2.4% at the median, and 2.5% more cycles at the median.
+Beside other heavy work on the same processors the same runs came to 3.6% more cycles.
+[ADR 0359](adr/0359-the-frame-map-built-one-direction-at-a-time-may-take-2-6-percent-more-time.md)
+has these figures.
+
+The red flashes and the stripes were animated PNG files made for the measurement and kept outside
+the repository, 60 frames of 8-bit sRGB at 30 frames per second.
+
+Three versions before this one were dropped, each measured against the same `main`:
+
+* The first read every pixel in every direction and cleared and counted the map in passes of
+  their own: 11% more instructions on the red flashes, 10.6% more on the stripes and 24% more on
+  the fast cuts.
+* The second skipped the pixels without a chain in a direction, and in the last direction read
+  the period down and to the right of the pixels beside it from what they keep, in place of a
+  plane of its own. In eight alternations it took 7.8% more cycles on binary noise, 3.3% more on
+  stripes with a period of 20 pixels and 2.0% more on flashing sRGB, the fewest of each, with
+  3.15% more instructions on the noise.
+* The third cleared each pixel in the first direction and counted it in the last, two passes
+  fewer: 5.9% more cycles on the noise, 0.2% more on the stripes and the flashing, in six
+  alternations.
+
+The loop over the pixels called one function for every direction, which matched the direction
+at every pixel. Compiled once per direction, with the sample passed in, it took 2.5% fewer
+instructions and 0.6% fewer cycles than `main` on the noise, at the fewest. That is the version
+kept, in the tables above.
+
+The commands, from the repository's root, with `SEIZURECHECK_FOOTAGE` naming the folder of the real
+footage that `cargo xtask real-footage` fetches. The build copies the binaries out of the build
+volume. `p` runs a command through `perf stat` and prints the peak resident set in KiB; `c`
+counts the cycles of the alternated runs:
+
+```sh
+ci/run cargo build --locked --release -p seizurecheck-cli -p seizurecheck-core --example analysis_speed --example pattern_speed --bins
+ci/run sh -c 'mkdir -p /work/target/perfbin/out && cp /var/cache/seizurecheck/target/release/seizurecheck /var/cache/seizurecheck/target/release/examples/analysis_speed /var/cache/seizurecheck/target/release/examples/pattern_speed /work/target/perfbin/'
+p() { podman run --rm --security-opt seccomp=unconfined --security-opt label=disable \
+  -v "$PWD/target/perfbin:/b" -v "$SEIZURECHECK_FOOTAGE:/footage:ro" localhost/seizurecheck-perf-profile \
+  python3 -c 'import resource, subprocess, sys; subprocess.run(sys.argv[1:]); print(resource.getrusage(resource.RUSAGE_CHILDREN).ru_maxrss, "KiB")' \
+  taskset -c 12-15 perf stat -e cpu_atom/instructions/u,task-clock -- "$@"; }
+c() { podman run --rm --security-opt seccomp=unconfined --security-opt label=disable \
+  -v "$PWD/target/perfbin:/b" -v "$SEIZURECHECK_FOOTAGE:/footage:ro" localhost/seizurecheck-perf-profile \
+  taskset -c 12-15 perf stat -e cpu_atom/instructions/u,cpu_atom/cycles/u -- "$@"; }
+p /b/seizurecheck --threads 4 --no-html --json /b/out/fast-cuts.json /footage/big-buck-bunny-fast-cuts-1080p30.mp4
+p /b/seizurecheck --threads 4 --no-html --to 2 --json /b/out/forest.json /footage/big-buck-bunny-forest-2160p60.mp4
+p /b/analysis_speed "all six" --content sRGB --picture flashing --frames 60
+p /b/analysis_speed "all six" --content "PQ 10 bit" --picture "flashing red" --frames 60
+p /b/analysis_speed "all six" --content "SDR video" --picture pan --frames 60
+c /b/pattern_speed --picture "binary noise per pixel" --frames 30
+c /b/pattern_speed --picture "stripes, period 20 pixels" --frames 30
+c /b/analysis_speed "all six" --content sRGB --picture flashing --frames 30
+c /b/analysis_speed "all six" --content sRGB --picture noise --frames 20
+c /b/analysis_speed "all six" --content "SDR video" --picture pan --frames 20
+c /b/analysis_speed "all six" --content sRGB --picture flashing --size 2160p --frames 6
+c /b/pattern_speed --threads 4 --picture "binary noise per pixel" --frames 30
+c /b/analysis_speed "all six" --threads 4 --content sRGB --picture flashing --frames 30
+c /b/seizurecheck --threads 4 --no-html --json /b/out/fast-cuts.json /footage/big-buck-bunny-fast-cuts-1080p30.mp4
 ```

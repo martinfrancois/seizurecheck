@@ -2,7 +2,9 @@
 //!
 //! `docs/architecture/pattern-model.md`, section "Frame map", is the design. A pixel's values
 //! depend on its own samples, and a tile's tests on its own pixels and their neighbours across
-//! the stripes, so the map of a frame depends on that frame alone.
+//! the stripes, so the map of a frame depends on that frame alone. The directions come one after
+//! the other, and each pixel keeps of them what the tests need, see
+//! `docs/adr/0326-the-frame-map-is-built-one-direction-at-a-time.md`.
 
 use core::cmp::{Ordering, Reverse};
 use core::ops::Range;
@@ -281,14 +283,48 @@ fn across(direction: Direction) -> (isize, isize) {
     }
 }
 
+/// What a pixel keeps of the directions the frame map has read so far, beside its map pixel,
+/// which holds the most pairs of any direction and the chain of the primary direction so far.
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct Partial {
+    /// [`STRONG`], the three agreements of [`TileTests::agreeing`] for the primary direction so
+    /// far, which period [`Self::held`] holds, and the two results of the checkerboard test.
+    bits: u8,
+    /// The entry of [`NEIGHBOURS`] that the pixel's neighbour before it across the stripe lies
+    /// in, in the primary direction so far, plus one; 0 when there is none or it lies in the
+    /// pixel's own tile.
+    continued_from: u8,
+    /// The period of the pixel's own chain along rows until the columns come, with
+    /// [`HELD_ROWS`], then that of its own chain down and to the right until the other diagonal
+    /// comes, with [`HELD_DOWN_RIGHT`].
+    held: u16,
+}
+
+/// The pixel has a strong chain in a direction read so far.
+const STRONG: u8 = 1;
+/// The first of three bits, one per entry of [`TileTests::agreeing`].
+const AGREEING: u8 = 1 << 1;
+/// [`Partial::held`] holds the period of the pixel's chain along rows. Only the columns read it;
+/// the bit stays set after the period down and to the right takes its place.
+const HELD_ROWS: u8 = 1 << 4;
+/// [`Partial::held`] holds the period of the pixel's chain down and to the right.
+const HELD_DOWN_RIGHT: u8 = 1 << 7;
+/// The pixel has close chains along rows and columns.
+const ROWS_AND_COLUMNS: u8 = 1 << 5;
+/// The pixel has close chains along both diagonals.
+const DIAGONALS: u8 = 1 << 6;
+
 /// Builds the frame map of a frame from the chains of its four directions, writes the role of
-/// each tile to `roles`, and returns what the two tile tests dropped.
+/// each tile to `roles`, and returns what the two tile tests dropped. `scan` fills `chains` with
+/// the samples of the direction it is given. The directions come in the order of
+/// [`DIRECTIONS`], and each pixel keeps of each what the map and the tile tests need.
 ///
 /// The pixels go to the threads of `bands` band by band. Each band counts the tile tests of its
 /// own pixels, and the counts add up in the order of the bands, so the result is the same on any
 /// number of threads.
 pub(crate) fn build(
-    chains: &Chains,
+    chains: &mut Chains,
+    mut scan: impl FnMut(&mut Chains, Direction),
     tiles: Tiles,
     rule: MapRule,
     bands: &Bands,
@@ -297,26 +333,38 @@ pub(crate) fn build(
 ) -> Dropped {
     let width = bands.width();
     let height = out.len() / width;
-    let of_bands = bands.map(out, |first, of_band| {
-        let first_row = first / width;
-        let mut tests = BandTiles::new(tiles, first_row, of_band.len() / width);
-        for (row, of_row) in (first_row..).zip(of_band.chunks_exact_mut(width)) {
-            for (column, map) in of_row.iter_mut().enumerate() {
-                *map = map_pixel(
-                    chains,
-                    width,
-                    height,
-                    (column, row),
-                    tiles,
-                    rule,
-                    &mut tests,
-                );
-            }
-        }
-        tests
-    });
+    let mut partial = core::mem::take(&mut chains.partial);
+    partial.resize(out.len(), Partial::default());
+    let mut of_bands = Vec::new();
+    for (index, direction) in DIRECTIONS.into_iter().enumerate() {
+        scan(chains, direction);
+        let chains = &*chains;
+        let last = index == LAST;
+        of_bands = bands.map_two(out, &mut partial, |first, of_band, partial| {
+            let read = match index {
+                0 => read_direction::<0>,
+                1 => read_direction::<1>,
+                2 => read_direction::<2>,
+                _ => read_direction::<3>,
+            };
+            let first_row = first / width;
+            // Only the last direction counts the tile tests.
+            let mut tests = last.then(|| BandTiles::new(tiles, first_row, of_band.len() / width));
+            read(
+                chains,
+                height,
+                first_row,
+                tiles,
+                rule,
+                (of_band, partial),
+                tests.as_mut(),
+            );
+            tests
+        });
+    }
+    chains.partial = partial;
     let mut tests = vec![TileTests::default(); tiles.count()];
-    for of_band in &of_bands {
+    for of_band in of_bands.iter().flatten() {
         of_band.add_into(&mut tests, TileTests::add);
     }
     let kept: Vec<(bool, bool)> = tests
@@ -450,52 +498,139 @@ fn role(tile: usize, tests: &[TileTests], kept: &[(bool, bool)], tiles: Tiles) -
         })
 }
 
-/// The map pixel at `(column, row)` from the chains of its four directions, with its share of
-/// the tile tests added to `tests`.
-#[inline]
-fn map_pixel(
+/// The place of the last direction in [`DIRECTIONS`], which finishes each pixel.
+const LAST: usize = DIRECTIONS.len() - 1;
+
+/// Reads the samples of the direction that `chains` holds on the rows of one band, from row
+/// `first_row` on, into their map pixels `of_band` and what they keep, `partial`. The first
+/// direction starts every pixel afresh; the last one finishes each pixel and adds its share of
+/// the tile tests to `tests`, which only the last one is given. `DIRECTION` is the direction's
+/// place in [`DIRECTIONS`], so that each one gets a loop of its own.
+///
+/// A pixel without a chain in the direction changes nothing in the directions between, and in
+/// the last one only when it has a strong chain, whose checkerboard test that direction
+/// finishes. Under a rule that counts a chain of no pairs as strong, no pixel is skipped.
+fn read_direction<const DIRECTION: usize>(
     chains: &Chains,
-    width: usize,
+    height: usize,
+    first_row: usize,
+    tiles: Tiles,
+    rule: MapRule,
+    (of_band, partial): (&mut [MapPixel], &mut [Partial]),
+    mut tests: Option<&mut BandTiles<TileTests>>,
+) {
+    let direction = DIRECTIONS[DIRECTION];
+    let (first, last) = (DIRECTION == 0, DIRECTION == LAST);
+    // A chain with fewer pairs changes nothing: one with none, unless the rule asks for none.
+    let fewest = rule.strong_pairs.min(1);
+    debug_assert_eq!(
+        chains.direction(),
+        direction,
+        "the samples of this direction"
+    );
+    let width = chains.width();
+    let rows = of_band
+        .chunks_exact_mut(width)
+        .zip(partial.chunks_exact_mut(width));
+    for (row, (of_row, partial)) in (first_row..).zip(rows) {
+        let samples = &chains.samples()[row * width..][..width];
+        for (column, &chain) in samples.iter().enumerate() {
+            if first {
+                of_row[column] = MapPixel::default();
+                partial[column] = Partial::default();
+            }
+            if chain.pairs < fewest && !(last && partial[column].bits & STRONG != 0) {
+                if last {
+                    // The most pairs of a direction without a strong chain.
+                    of_row[column].pairs = 0;
+                }
+                continue;
+            }
+            let at = (column, row);
+            read_pixel(
+                chains,
+                (direction, chain),
+                height,
+                at,
+                tiles,
+                rule,
+                (&mut of_row[column], &mut partial[column]),
+            );
+            if !last {
+                continue;
+            }
+            if partial[column].bits & STRONG == 0 {
+                of_row[column].pairs = 0;
+                continue;
+            }
+            let own = diagonal_period(chains, width, at);
+            let down_right = own_then_beside(column, width)
+                .find_map(|column| held(partial[column], HELD_DOWN_RIGHT));
+            if crossing(down_right, own) {
+                partial[column].bits |= DIAGONALS;
+            }
+            if let Some(tests) = tests.as_deref_mut() {
+                count_pixel(
+                    &mut of_row[column],
+                    partial[column],
+                    tests.of(column, row),
+                    rule,
+                );
+            }
+        }
+    }
+}
+
+/// Reads `chain`, the sample of `direction`, which `chains` holds, at the pixel `(column, row)`,
+/// into the pixel's map pixel `map` and what it keeps, `partial`.
+///
+/// The primary direction is the one with the shortest period among those with a strong chain,
+/// the first on a tie, so a later direction takes its place only with a shorter period. The
+/// neighbours across the stripe lie in the plane of the primary direction, so they are read
+/// whenever a direction takes that place, and its agreements replace those of the one before.
+#[expect(
+    clippy::inline_always,
+    reason = "inlined into the loop of each direction, the steps of the other directions drop out: \
+              one loop for all four took 5.9% more cycles than four planes on binary noise, \
+              one per direction 0.6% fewer"
+)]
+#[inline(always)]
+fn read_pixel(
+    chains: &Chains,
+    (direction, chain): (Direction, ChainSample),
     height: usize,
     (column, row): (usize, usize),
     tiles: Tiles,
     rule: MapRule,
-    tests: &mut BandTiles<TileTests>,
-) -> MapPixel {
-    let samples = DIRECTIONS.map(|direction| chains.at(direction, column, row));
-    let strong = samples.map(|sample| sample.pairs >= rule.strong_pairs);
-    // The direction with the shortest period among the strong ones, the first on a tie.
-    let Some(primary) = DIRECTIONS
-        .into_iter()
-        .filter(|direction| strong[direction.index()])
-        .min_by_key(|direction| samples[direction.index()].period)
-    else {
-        return MapPixel::default();
-    };
-    let chain = samples[primary.index()];
-    let fine = (PERIOD_UNITS / u64::from(CHAIN_PERIOD_UNITS)) * (u64::from(chain.period) + 1)
-        > rule.finest;
-    let mut flags = u8::try_from(primary.index()).expect("four directions");
+    (map, partial): (&mut MapPixel, &mut Partial),
+) {
+    let width = chains.width();
+    map.pairs = map.pairs.max(chain.pairs);
+    match direction {
+        Direction::Rows => hold(partial, HELD_ROWS, weak_period(chain)),
+        Direction::Columns => {
+            if crossing(held(*partial, HELD_ROWS), weak_period(chain)) {
+                partial.bits |= ROWS_AND_COLUMNS;
+            }
+        }
+        Direction::DownRight => hold(partial, HELD_DOWN_RIGHT, weak_period(chain)),
+        Direction::DownLeft => {}
+    }
+    let first_strong = partial.bits & STRONG == 0;
+    if chain.pairs < rule.strong_pairs || !(first_strong || chain.period < map.period) {
+        return;
+    }
+    let mut flags = u8::try_from(direction.index()).expect("four directions");
     if chain.light() {
         flags |= LIGHT;
     }
     if chain.even() {
         flags |= EVEN;
     }
-    let map = MapPixel {
-        pairs: if fine {
-            samples.iter().map(|sample| sample.pairs).max().unwrap_or(0)
-        } else {
-            0
-        },
-        flags,
-        to_start: chain.to_start,
-        to_end: chain.to_end,
-        period: chain.period,
-    };
-    let tile = tests.of(column, row);
-    tile.strong += 1;
-    tile.fine += u64::from(fine);
+    map.flags = flags;
+    map.to_start = chain.to_start;
+    map.to_end = chain.to_end;
+    map.period = chain.period;
     // The pixel `(dx, dy)` away when it is in the frame and its chain agrees with this one.
     let agreeing = |(dx, dy): (isize, isize)| {
         column
@@ -503,13 +638,13 @@ fn map_pixel(
             .filter(|&column| column < width)
             .zip(row.checked_add_signed(dy).filter(|&row| row < height))
             .filter(|&(column, row)| {
-                let neighbour = chains.at(primary, column, row);
+                let neighbour = chains.at(column, row);
                 neighbour.pairs >= rule.strong_pairs && neighbour.light() == chain.light()
             })
     };
     // A scan-normal neighbour can lie across a gap in fine turned rows. Their verified
     // pitch offers another neighbour on the row. See docs/adr/0245-follow-the-verified-dot-row-for-coherence.md.
-    let (dx, dy) = across(primary);
+    let (dx, dy) = across(direction);
     let ordinary =
         agreeing((dx, dy)).is_some() || rule.dot_pitch.is_some_and(|step| agreeing(step).is_some());
     // A diagonal's perpendicular step skips a line. Count each one-line choice
@@ -521,28 +656,58 @@ fn map_pixel(
         } else {
             [ordinary; 2]
         };
-    for (count, agrees) in tile
-        .agreeing
-        .iter_mut()
-        .zip([ordinary, horizontal, vertical])
-    {
-        *count += u64::from(agrees);
+    let agreements = [ordinary, horizontal, vertical]
+        .into_iter()
+        .enumerate()
+        .fold(0, |bits, (index, agrees)| {
+            bits | (u8::from(agrees) * (AGREEING << index))
+        });
+    partial.bits = (partial.bits & !(0b111 * AGREEING)) | STRONG | agreements;
+    partial.continued_from = agreeing((-dx, -dy))
+        .and_then(|before| tiles.entry((column, row), before))
+        .map_or(0, |entry| {
+            u8::try_from(entry + 1).expect("eight neighbours")
+        });
+}
+
+/// Whether both periods exist and are close.
+fn crossing(one: Option<u16>, other: Option<u16>) -> bool {
+    one.zip(other).is_some_and(|(one, other)| close(one, other))
+}
+
+/// Keeps `period` in `partial` with the bit `which` until the direction that crosses its own
+/// comes.
+fn hold(partial: &mut Partial, which: u8, period: Option<u16>) {
+    if let Some(period) = period {
+        partial.bits |= which;
+        partial.held = period;
     }
-    if let Some(entry) = agreeing((-dx, -dy)).and_then(|before| tiles.entry((column, row), before))
-    {
+}
+
+/// The period that `partial` keeps with the bit `which`, if any.
+fn held(partial: Partial, which: u8) -> Option<u16> {
+    (partial.bits & which != 0).then_some(partial.held)
+}
+
+/// Finishes the map pixel `map` from what its pixel kept of the four directions, `partial`, and
+/// adds its share of the tile tests to `tile`.
+#[inline]
+fn count_pixel(map: &mut MapPixel, partial: Partial, tile: &mut TileTests, rule: MapRule) {
+    let fine =
+        (PERIOD_UNITS / u64::from(CHAIN_PERIOD_UNITS)) * (u64::from(map.period) + 1) > rule.finest;
+    if !fine {
+        map.pairs = 0;
+    }
+    tile.strong += 1;
+    tile.fine += u64::from(fine);
+    for (index, count) in tile.agreeing.iter_mut().enumerate() {
+        *count += u64::from(partial.bits & (AGREEING << index) != 0);
+    }
+    if let Some(entry) = usize::from(partial.continued_from).checked_sub(1) {
         tile.continued_from[entry] += 1;
     }
-    let crossing = |one: Option<u16>, other: Option<u16>| {
-        one.zip(other).is_some_and(|(one, other)| close(one, other))
-    };
-    let own = |direction: Direction| weak_period(samples[direction.index()]);
-    tile.rows_and_columns += u64::from(crossing(own(Direction::Rows), own(Direction::Columns)));
-    let diagonal = |direction| diagonal_period(chains, width, (column, row), direction);
-    tile.diagonals += u64::from(crossing(
-        diagonal(Direction::DownRight),
-        diagonal(Direction::DownLeft),
-    ));
-    map
+    tile.rows_and_columns += u64::from(partial.bits & ROWS_AND_COLUMNS != 0);
+    tile.diagonals += u64::from(partial.bits & DIAGONALS != 0);
 }
 
 /// The period of `sample`'s chain when it has [`LEAST_PAIRS`] or more.
@@ -550,8 +715,9 @@ fn weak_period(sample: ChainSample) -> Option<u16> {
     (usize::from(sample.pairs) >= LEAST_PAIRS).then_some(sample.period)
 }
 
-/// The period of a chain along the diagonal `direction` through the pixel at `(column, row)`,
-/// or else through the pixel to its left, or else to its right, for the checkerboard test.
+/// The period of a chain along the diagonal that `chains` holds, through the pixel at
+/// `(column, row)`, or else through the pixel to its left, or else to its right, for the
+/// checkerboard test.
 ///
 /// Along a diagonal the samples lie 1.41 pixels apart and the lines 0.71 pixels apart, so the
 /// lines through the pixels beside it pass nearer than a step along the line. A checkerboard of
@@ -559,12 +725,14 @@ fn weak_period(sample: ChainSample) -> Option<u16> {
 /// pixel along the other, so each pixel has a chain along one diagonal of its own and along the
 /// other through the pixel beside it, see
 /// `docs/adr/0209-a-pixel-takes-the-diagonal-chain-of-the-pixel-beside-it-in-the-checkerboard-test.md`.
-fn diagonal_period(
-    chains: &Chains,
-    width: usize,
-    (column, row): (usize, usize),
-    direction: Direction,
-) -> Option<u16> {
+fn diagonal_period(chains: &Chains, width: usize, (column, row): (usize, usize)) -> Option<u16> {
+    own_then_beside(column, width).find_map(|column| weak_period(chains.at(column, row)))
+}
+
+/// `column`, then the column to its left and the column to its right, those of them that lie in
+/// a frame `width` pixels wide: the order in which the checkerboard test takes a pixel's chain
+/// along a diagonal.
+fn own_then_beside(column: usize, width: usize) -> impl Iterator<Item = usize> {
     [
         Some(column),
         column.checked_sub(1),
@@ -572,18 +740,39 @@ fn diagonal_period(
     ]
     .into_iter()
     .flatten()
-    .find_map(|column| weak_period(chains.at(direction, column, row)))
 }
 
 #[cfg(test)]
 mod tests {
     use super::{
-        Dropped, MapPixel, MapRule, NEIGHBOURS, OPPOSITE, SIDES, TileRole, Tiles, build, close,
+        Dropped, MapPixel, MapRule, NEIGHBOURS, OPPOSITE, SIDES, TileRole, Tiles, close,
         diagonal_period,
     };
     use crate::bands::Bands;
     use crate::pattern::scan::Direction;
     use crate::pattern::scan::{ChainSample, Chains};
+
+    /// The frame map of the chains whose samples of each direction are `planes`, on frames
+    /// `width` pixels wide, from [`super::build`].
+    fn build(
+        width: usize,
+        planes: &[Vec<ChainSample>; 4],
+        tiles: Tiles,
+        rule: MapRule,
+        out: &mut [MapPixel],
+        roles: &mut Vec<TileRole>,
+    ) -> Dropped {
+        let mut chains = Chains::new(width, planes[0].len() / width);
+        super::build(
+            &mut chains,
+            |chains, direction| chains.hold(direction, &planes[direction.index()]),
+            tiles,
+            rule,
+            &Bands::new(width),
+            out,
+            roles,
+        )
+    }
 
     #[test]
     fn crossing_periods_are_close_within_a_pixel_or_a_quarter() {
@@ -604,7 +793,7 @@ mod tests {
         } else {
             vec![ChainSample::default(); 256]
         };
-        let chains = Chains::of(16, [rows.clone(), columns, rows.clone(), rows]);
+        let planes = [rows.clone(), columns, rows.clone(), rows];
         let mut out = vec![MapPixel::default(); 256];
         let rule = MapRule {
             strong_pairs: 6,
@@ -613,10 +802,10 @@ mod tests {
             dot_pitch: None,
         };
         let dropped = build(
-            &chains,
+            16,
+            &planes,
             Tiles::new(16, 16, 16),
             rule,
-            &Bands::new(16),
             &mut out,
             &mut Vec::new(),
         );
@@ -646,10 +835,72 @@ mod tests {
         assert_eq!(dropped.two_directional, 256);
     }
 
-    /// What one tile of 16 x 16 pixels drops when every pixel has chains of 6 pairs and a period
-    /// of 20 pixels along the rows and the columns, in stripes 4 rows wide, and along the
-    /// diagonal down and to the right where `down_right` holds for its column, and down and to
-    /// the left elsewhere.
+    /// One tile of 16 x 16 pixels whose rows hold the chains of [`rows_map`] in stripes 4 rows
+    /// wide, which continue across, and whose columns hold `columns`, under a rule that asks for
+    /// `strong_pairs` pairs.
+    fn rows_then(columns: &[ChainSample], strong_pairs: u8) -> (Vec<MapPixel>, Dropped) {
+        let rows: Vec<ChainSample> = (0..256_usize)
+            .map(|pixel| ChainSample::striped(6, 320, (pixel / 16 / 4).is_multiple_of(2)))
+            .collect();
+        let none = vec![ChainSample::default(); 256];
+        let planes = [rows, columns.to_vec(), none.clone(), none];
+        let mut out = vec![MapPixel::default(); 256];
+        let rule = MapRule {
+            strong_pairs,
+            finest: 835,
+            checkerboards_exempt: true,
+            dot_pitch: None,
+        };
+        let dropped = build(
+            16,
+            &planes,
+            Tiles::new(16, 16, 16),
+            rule,
+            &mut out,
+            &mut Vec::new(),
+        );
+        (out, dropped)
+    }
+
+    /// Chains of `pairs` pairs and a period of `period` 16ths of a pixel along the columns of a
+    /// tile of 16 x 16 pixels, with polarity alternating on every column, so that they do not
+    /// continue across.
+    fn alternating_columns(pairs: u8, period: u16) -> Vec<ChainSample> {
+        (0..256_usize)
+            .map(|pixel| ChainSample::striped(pairs, period, (pixel % 16).is_multiple_of(2)))
+            .collect()
+    }
+
+    #[test]
+    fn a_later_direction_takes_the_primary_place_only_with_a_shorter_period() {
+        // On a tie the rows stay primary, and their neighbours across agree. The map pixel
+        // keeps the most pairs of any direction, the 7 of the columns.
+        let (out, dropped) = rows_then(&alternating_columns(7, 320), 6);
+        assert_eq!(out[0].primary(), Direction::Rows.index());
+        assert_eq!(out[0].pairs, 7);
+        assert_eq!(dropped.either, 0);
+        // A shorter period along the columns takes the place, and the neighbours of the columns
+        // replace those of the rows: none agrees, so the tile is dropped.
+        let (out, dropped) = rows_then(&alternating_columns(6, 160), 6);
+        assert_eq!(out[0].primary(), Direction::Columns.index());
+        assert_eq!(dropped.incoherent, 256);
+    }
+
+    #[test]
+    fn a_rule_that_asks_for_no_pairs_counts_a_direction_without_chains() {
+        // A rule may ask for chains of no pairs. Then the columns, which hold none, are strong
+        // with a period of 0 and take the primary place from the rows. A period of 0 is not
+        // fine, so the pixel leaves the pattern.
+        let (out, dropped) = rows_then(&[ChainSample::default(); 256], 0);
+        assert_eq!(out[0].primary(), Direction::Columns.index());
+        assert_eq!(out[0].pairs, 0);
+        assert_eq!(dropped, Dropped::default());
+    }
+
+    /// What one tile of 16 x 16 pixels drops when every pixel has chains of 6 pairs, in stripes 4
+    /// rows wide, with a period of 20 pixels along the rows and the columns, and of 40 pixels
+    /// along the diagonal down and to the right where `down_right` holds for its column, and
+    /// down and to the left elsewhere.
     fn one_diagonal_per_pixel(down_right: impl Fn(usize) -> bool) -> Dropped {
         let chain = |pixel: usize| ChainSample::striped(6, 320, (pixel / 16 / 4).is_multiple_of(2));
         let rows: Vec<ChainSample> = (0..256).map(chain).collect();
@@ -657,14 +908,16 @@ mod tests {
             (0..256)
                 .map(|pixel| {
                     if down_right(pixel % 16) == wanted {
-                        chain(pixel)
+                        // A period of 40 pixels: the period along rows held before cannot
+                        // stand in for it.
+                        ChainSample::striped(6, 640, (pixel / 16 / 4).is_multiple_of(2))
                     } else {
                         ChainSample::default()
                     }
                 })
                 .collect()
         };
-        let chains = Chains::of(16, [rows.clone(), rows, diagonal(true), diagonal(false)]);
+        let planes = [rows.clone(), rows, diagonal(true), diagonal(false)];
         let rule = MapRule {
             strong_pairs: 6,
             finest: 835,
@@ -672,10 +925,10 @@ mod tests {
             dot_pitch: None,
         };
         build(
-            &chains,
+            16,
+            &planes,
             Tiles::new(16, 16, 16),
             rule,
-            &Bands::new(16),
             &mut vec![MapPixel::default(); 256],
             &mut Vec::new(),
         )
@@ -687,6 +940,19 @@ mod tests {
         // pixels: every pixel finds the other diagonal's chain beside it.
         assert_eq!(
             one_diagonal_per_pixel(|column| column.is_multiple_of(2)).two_directional,
+            256
+        );
+        // Down and to the right in every third column from the second: the pixels down and to
+        // the left find that chain beside them in all columns but the last.
+        assert_eq!(
+            one_diagonal_per_pixel(|column| column % 3 == 1).two_directional,
+            256
+        );
+        // Down and to the left in every third column from the second: the pixels down and to
+        // the right find that chain beside them in all columns but the last, and only 5 of 16
+        // columns have one of their own.
+        assert_eq!(
+            one_diagonal_per_pixel(|column| column % 3 != 1).two_directional,
             256
         );
         // In blocks of 4 columns only the pixels at the 3 borders between blocks find it, 6 of
@@ -706,8 +972,16 @@ mod tests {
         let none = ChainSample::default();
         let down_right = vec![chain(2, 320), none, chain(2, 480), chain(2, 640)];
         let down_left = vec![none, chain(2, 400), none, chain(1, 320)];
-        let chains = Chains::of(4, [vec![none; 4], vec![none; 4], down_right, down_left]);
-        let period = |column, direction| diagonal_period(&chains, 4, (column, 0), direction);
+        let period = |column, direction| {
+            let mut chains = Chains::new(4, 1);
+            let samples = if direction == Direction::DownRight {
+                &down_right
+            } else {
+                &down_left
+            };
+            chains.hold(direction, samples);
+            diagonal_period(&chains, 4, (column, 0))
+        };
         assert_eq!(period(0, Direction::DownRight), Some(320), "its own");
         assert_eq!(
             period(2, Direction::DownRight),
@@ -759,7 +1033,7 @@ mod tests {
             })
             .collect();
         let none = vec![ChainSample::default(); pixels];
-        let chains = Chains::of(width, [rows, none.clone(), none.clone(), none]);
+        let planes = [rows, none.clone(), none.clone(), none];
         let mut out = vec![MapPixel::default(); pixels];
         let mut roles = Vec::new();
         let rule = MapRule {
@@ -769,10 +1043,10 @@ mod tests {
             dot_pitch: None,
         };
         let dropped = build(
-            &chains,
+            width,
+            &planes,
             Tiles::new(16, width, height),
             rule,
-            &Bands::new(width),
             &mut out,
             &mut roles,
         );

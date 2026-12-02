@@ -17,6 +17,10 @@ the four rule sets with a pattern rule also count flash transitions between turn
 adds 81 bytes per pixel, and the two tests of this record now peak at 1.78 and 2.01 GB, above the
 1.8 GB limit of the test analyses for the second, which runs alone.
 
+Narrowed by [ADR 0326](0326-the-frame-map-is-built-one-direction-at-a-time.md): the frame map is
+built one direction at a time: the chains of one direction and what each pixel keeps of the
+others take 10 bytes per pixel in place of the 24 of four directions.
+
 ## Context and Problem Statement
 
 The pattern tests `uhd-period-6` and `uhd-period-8` analyse 16 still frames of 3840 by 2160 pixels,

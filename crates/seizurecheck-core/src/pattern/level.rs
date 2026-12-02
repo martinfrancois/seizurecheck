@@ -278,10 +278,19 @@ mod tests {
             })
             .collect();
         let mut chains = Chains::new(width, height);
-        chains.scan(&luminance, CRITICAL, &band, &bands, &mut Vec::new());
         let mut map = vec![MapPixel::default(); width * height];
         frame_map::build(
-            &chains,
+            &mut chains,
+            |chains: &mut Chains, direction| {
+                chains.scan(
+                    direction,
+                    &luminance,
+                    CRITICAL,
+                    &band,
+                    &bands,
+                    &mut Vec::new(),
+                );
+            },
             Tiles::new(band.tile, width, height),
             MapRule {
                 strong_pairs: 6,

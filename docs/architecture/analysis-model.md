@@ -1190,11 +1190,13 @@ What the code has of this today, and where it differs:
   frame before, each pixel's first and last showing, the stripe moves and the track of the motion
   window, the held polarity and three planes of grey codes of the stillness stage, and the axes a
   plateau claims. The
-  detectors scan one after the other and share 39 bytes per pixel more: the chains of the four
-  directions, the staging plane, the returned flags and the plane the motion window writes its
-  new tracks into. Under the four rule sets with a pattern rule, a still sRGB frame of 3840 by
-  2160 has two detectors, and the pattern test of such frames peaks at 179 bytes per pixel,
-  1.48 GB, of which about 12 are the test's own frames and pattern set
+  detectors scan one after the other and share 25 bytes per pixel more: the chains of one
+  direction and what each pixel keeps of the others
+  ([ADR 0326](../adr/0326-the-frame-map-is-built-one-direction-at-a-time.md)), the staging plane,
+  the returned flags and the plane the motion window writes its new tracks into.
+  Under the four rule sets with a pattern rule, a still sRGB frame of 3840 by 2160 has two
+  detectors, and when ADR 0302 was written the pattern test of such frames peaked at 179 bytes
+  per pixel, 1.48 GB, of which about 12 are the test's own frames and pattern set
   ([ADR 0302](../adr/0302-a-3840-by-2160-analysis-under-the-pattern-rule-sets-stays-above-1-gb.md)).
 - Shared in one pass: colour conversion once; photometry once per photometric model; detection
   and counting once per detector, where detectors that differ only in merge interval or admission
