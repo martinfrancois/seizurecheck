@@ -29,10 +29,12 @@
 #   licence            the licence, the page that states it and the day that page was read
 #   ranges             where in the file it flashes, in seconds from the start, from the research
 #                      that found it (frame-average brightness only) or the source's description
-#   time_ranges        the time ranges a run checks in place of the whole file, as psecheck --from
-#                      and --to take them; each holds a span that fails on the whole file or that
-#                      real-footage.md discusses, with at least 3 s before and after it. A file
-#                      without them is checked whole, and --whole-file checks every file whole
+#   time_ranges        spans of the file with a result of their own, as psecheck --from and --to
+#                      take them; each holds a span that fails on the whole file or that
+#                      real-footage.md discusses, with at least 3 s before and after it. Every
+#                      file is checked whole, and each range gets the verdicts the whole file's
+#                      failures give it. own_run = true also checks the range by a run of its
+#                      own, which must agree with the whole file
 #
 # [[finding]]: a difference between what a clip is expected to get and what psecheck gives it.
 # Every harmless clip is expected to get `expected` under every rule set, and every clip is
@@ -142,7 +144,7 @@ ranges = [
   { start = 491.6, end = 493.3, what = "rifle fire in the church: muzzle flashes light the whole frame" },
 ]
 time_ranges = [
-  { from = "0:08", to = "0:17", what = "a flash at 11.1 s that fails WCAG, and the Trace proposal from 12.4 s" },
+  { from = "0:08", to = "0:17", what = "a flash at 11.1 s that fails WCAG, and the Trace proposal from 12.4 s", own_run = true },
   { from = "0:44", to = "0:58", what = "flashes from 47.2 to 54.8 s; the one at 48.3 s fails every rule set" },
   { from = "1:23", to = "1:33", what = "flashes at 86.7 and 88.6 s that fail WCAG" },
   { from = "2:37", to = "2:47", what = "flashes at 160.2 and 162.2 s that fail WCAG, the second the Trace proposal too" },

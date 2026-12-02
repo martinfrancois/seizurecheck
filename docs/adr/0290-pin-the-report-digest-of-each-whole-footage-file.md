@@ -8,6 +8,10 @@ informed: [martinfrancois, Future maintainers and coding agents working on this 
 
 # Pin the report digest of each whole footage file and compare it on every platform
 
+Narrowed by [ADR 0324](0324-every-footage-file-is-checked-whole-and-its-ranges-read-from-that-report.md):
+every run of `cargo xtask real-footage` checks every file whole, so a record and the manual run
+of `ci.yml` do without the `--whole-file` option.
+
 ## Context and Problem Statement
 
 The fourth release gate asks for identical whole-reference-set verdicts and matching results on

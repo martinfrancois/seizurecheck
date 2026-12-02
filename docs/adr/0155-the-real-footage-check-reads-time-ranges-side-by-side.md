@@ -13,6 +13,10 @@ with the wider margin before a range, a range reports the flash failures the who
 the range's frames, and that record lists what can still differ, such as a failure cut at an edge
 of the range or a pattern near its end.
 
+Narrowed by [ADR 0324](0324-every-footage-file-is-checked-whole-and-its-ranges-read-from-that-report.md):
+every run checks every file whole, and a range takes its verdicts from the whole file's report
+unless it is marked `own_run`, which keeps a run of its own.
+
 ## Context and Problem Statement
 
 `cargo xtask real-footage`

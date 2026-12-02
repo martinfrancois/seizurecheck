@@ -10,6 +10,7 @@ mod results;
 mod smoke;
 mod test_memory;
 
+use std::collections::BTreeMap;
 use std::env;
 use std::fs;
 use std::num::NonZeroUsize;
@@ -71,14 +72,15 @@ fn main() -> ExitCode {
 }
 
 const REAL_FOOTAGE_USAGE: &str = "
-cargo xtask real-footage [--offline] [--record] [--whole-file] [--jobs N] [--program PATH]
+cargo xtask real-footage [--offline] [--record] [--jobs N] [--program PATH]
                          [harmless|flashing|CLIP...]
 
   The directory named by PSECHECK_FOOTAGE keeps the clips. Missing clips are downloaded and
   checked by digest; with --offline they are skipped. --record writes what psecheck said into
   the results file instead of comparing. Without a selection every clip is checked.
-  A clip with time ranges in the list is checked in those ranges; --whole-file checks every
-  clip whole instead, as before a release. --jobs N checks up to N files side by side (default
+  Every clip is checked whole. A time range in the list gets its verdicts from the report of
+  its whole file; a range marked own_run is also checked by a run of its own, which must agree
+  with the whole file. --jobs N checks up to N files side by side (default
   4, or one per processor when there are fewer), each on an equal share of the processors; a
   file with frames larger than 1080p is checked alone, on all of them. --program PATH checks
   that program, such as the one of a release archive, in place of building one.";
@@ -232,7 +234,6 @@ fn fetch_pinned_ffmpeg() -> Result<String, String> {
 struct FootageRun {
     offline: bool,
     record: bool,
-    whole_file: bool,
     /// The files side by side, when the run names a number.
     jobs: Option<NonZeroUsize>,
     /// A program built before, which the run checks in place of building its own.
@@ -244,7 +245,6 @@ fn footage_run(arguments: Vec<String>) -> Result<FootageRun, String> {
     let mut run = FootageRun {
         offline: false,
         record: false,
-        whole_file: false,
         jobs: None,
         program: None,
         selection: Vec::new(),
@@ -254,7 +254,6 @@ fn footage_run(arguments: Vec<String>) -> Result<FootageRun, String> {
         match argument.as_str() {
             "--offline" => run.offline = true,
             "--record" => run.record = true,
-            "--whole-file" => run.whole_file = true,
             "--jobs" => {
                 let count = arguments.next().unwrap_or_default();
                 run.jobs = Some(
@@ -335,13 +334,20 @@ fn checked_footage(run: &FootageRun) -> Result<bool, String> {
     for problem in &observed.problems {
         eprintln!("error    {problem}");
     }
-    if run.record {
+    if run.record && !matched {
+        // A derived range is only as current as its whole file: a partial record would pin
+        // ranges beside a whole file of another run.
+        eprintln!(
+            "recorded nothing in {}: a record keeps the results of a run without errors",
+            footage::RESULTS_FILE
+        );
+    } else if run.record {
         footage::write(
             &results_path,
             &pinned.recorded(&clips, &observed.results).to_text(),
         )?;
         println!(
-            "recorded {} clip(s) in {}",
+            "recorded {} result(s) in {}",
             observed.results.clips.len(),
             footage::RESULTS_FILE
         );
@@ -363,7 +369,7 @@ fn checked_footage(run: &FootageRun) -> Result<bool, String> {
         eprintln!("finding  {problem}");
     }
     println!(
-        "{} checked, {} skipped, {} error(s)",
+        "{} result(s), {} skipped, {} error(s)",
         observed.results.clips.len(),
         observed.skipped,
         observed.problems.len()
@@ -417,10 +423,11 @@ fn observe(
         .jobs
         .unwrap_or_else(|| footage::default_jobs(processors));
     let threads_beside_others = footage::threads_per_job(processors, jobs);
+    let mut whole_runs = BTreeMap::new();
     let parts: Vec<(footage::Part<'_>, &Path)> = present
         .iter()
         .flat_map(|(clip, path)| {
-            clip.parts(run.whole_file)
+            clip.parts()
                 .into_iter()
                 .map(move |part| (part, path.as_path()))
         })
@@ -443,14 +450,14 @@ fn observe(
             )
         },
         |(part, _), (outcome, took)| match outcome {
-            Ok((observation, report_digest)) => {
+            Ok(ran) => {
                 println!(
                     "checked  {} in {:.1} s: {}",
                     part.name(),
                     took.as_secs_f64(),
-                    footage::describe(&observation)
+                    footage::describe(&ran.observation)
                 );
-                observed.results.insert(part, observation, report_digest);
+                take_run(&mut observed, &mut whole_runs, part, ran);
             }
             Err(problem) => observed
                 .problems
@@ -458,6 +465,54 @@ fn observe(
         },
     );
     Ok(observed)
+}
+
+/// Adds what a run of `part` gave to `observed`. A whole file's run gives its time ranges
+/// without a run of their own their verdicts, and stays in `whole_runs` for the ranges that have
+/// one, whose run must agree with it. The runs of a clip come whole file first.
+fn take_run(
+    observed: &mut Observed,
+    whole_runs: &mut BTreeMap<String, footage::Ran>,
+    part: &footage::Part<'_>,
+    ran: footage::Ran,
+) {
+    if part.range.is_none() {
+        for (range, derived) in footage::derived_ranges(part.clip, &ran) {
+            match derived {
+                Ok(range_observation) => {
+                    println!(
+                        "derived  {}: {}",
+                        range.name(),
+                        footage::describe(&range_observation)
+                    );
+                    observed.results.insert(&range, range_observation, None);
+                }
+                Err(problem) => observed
+                    .problems
+                    .push(format!("{}: {problem}", range.name())),
+            }
+        }
+        observed
+            .results
+            .insert(part, ran.observation.clone(), ran.report_digest.clone());
+        whole_runs.insert(part.clip.name.clone(), ran);
+        return;
+    }
+    match whole_runs.get(&part.clip.name) {
+        Some(whole) => match footage::range_run_difference(whole, part, &ran) {
+            Ok(line) => observed.problems.extend(line),
+            Err(problem) => observed
+                .problems
+                .push(format!("{}: {problem}", part.name())),
+        },
+        None => observed.problems.push(format!(
+            "{}: no run of the whole file to compare the range with",
+            part.name()
+        )),
+    }
+    observed
+        .results
+        .insert(part, ran.observation, ran.report_digest);
 }
 
 #[cfg(test)]
@@ -468,7 +523,7 @@ mod tests {
     use regex::Regex;
     use yaml_rust2::{Yaml, YamlLoader};
 
-    use super::{footage_run, repository};
+    use super::{BTreeMap, Observed, footage, footage_run, repository, take_run};
 
     /// The Rust files under `directory`, at any depth.
     fn rust_files_under(directory: &Path) -> Vec<PathBuf> {
@@ -496,19 +551,128 @@ mod tests {
             })
     }
 
+    /// What a run of psecheck gives when its report lists, under WCAG, failures from and to
+    /// these seconds.
+    fn ran_with_wcag_failures(failures: &[(u64, u64)]) -> footage::Ran {
+        let failures: Vec<String> = failures
+            .iter()
+            .map(|(start, end)| {
+                format!(
+                    r#"{{"start": {{"numerator": {start}, "denominator": 1}}, "end": {{"numerator": {end}, "denominator": 1}}}}"#
+                )
+            })
+            .collect();
+        let verdict = if failures.is_empty() { "pass" } else { "fail" };
+        let text = format!(
+            r#"{{"tool_version": "0.1.0", "video": {{"duration": {{"numerator": 60, "denominator": 1}}}}, "rule_sets": [{{"id": "wcag-2-3-1", "verdict": "{verdict}", "analysis_version": 16, "failures": [{}], "warnings": []}}]}}"#,
+            failures.join(", ")
+        );
+        let code = Some(i32::from(!failures.is_empty()));
+        footage::Ran {
+            observation: footage::observation(code, &text, "", "/c/storm.webm", "storm.webm")
+                .expect("a valid report"),
+            report_digest: footage::report_digest(code, &text).expect("a valid report"),
+            report: footage::report(code, &text).expect("a valid report"),
+        }
+    }
+
+    #[test]
+    fn a_whole_file_gives_its_ranges_their_verdicts_and_a_range_run_must_agree_with_it() {
+        let range = |from: &str, to: &str, own_run| footage::TimeRange {
+            from: from.to_owned(),
+            to: to.to_owned(),
+            what: String::new(),
+            own_run,
+        };
+        let storm = footage::Clip {
+            name: "storm.webm".to_owned(),
+            kind: footage::Kind::Flashing,
+            url: String::new(),
+            sha3_256: String::new(),
+            pixels: Some(1280 * 720),
+            frames: None,
+            time_ranges: vec![range("1", "3", true), range("40", "45", false)],
+        };
+        let parts = storm.parts();
+        let mut observed = Observed {
+            results: footage::Results::default(),
+            skipped: 0,
+            problems: Vec::new(),
+        };
+        let mut whole_runs = BTreeMap::new();
+        take_run(
+            &mut observed,
+            &mut whole_runs,
+            &parts[0],
+            ran_with_wcag_failures(&[(2, 3), (42, 43)]),
+        );
+        take_run(
+            &mut observed,
+            &mut whole_runs,
+            &parts[1],
+            ran_with_wcag_failures(&[]),
+        );
+        let described: Vec<String> = [
+            "storm.webm",
+            "storm.webm from 1 to 3",
+            "storm.webm from 40 to 45",
+        ]
+        .iter()
+        .map(|name| {
+            observed
+                .results
+                .clips
+                .get(*name)
+                .map_or_else(|| format!("{name}: nothing"), footage::describe)
+        })
+        .collect();
+        assert_eq!(
+            described,
+            [
+                "wcag-2-3-1 fail (16)",
+                "wcag-2-3-1 pass (16)",
+                "wcag-2-3-1 fail (16)"
+            ]
+        );
+        assert_eq!(
+            observed.problems,
+            [
+                "storm.webm from 1 to 3: the run gives wcag-2-3-1 pass (16) and the whole file wcag-2-3-1 fail (16)"
+            ]
+        );
+        // The range's run alone, as when the run of its whole file failed.
+        let mut alone = Observed {
+            results: footage::Results::default(),
+            skipped: 0,
+            problems: Vec::new(),
+        };
+        take_run(
+            &mut alone,
+            &mut BTreeMap::new(),
+            &parts[1],
+            ran_with_wcag_failures(&[]),
+        );
+        assert_eq!(
+            alone.problems,
+            ["storm.webm from 1 to 3: no run of the whole file to compare the range with"]
+        );
+    }
+
     #[test]
     fn the_footage_task_checks_a_program_it_is_given_in_place_of_its_own() {
         let words = |text: &str| text.split_whitespace().map(str::to_owned).collect();
-        let run = footage_run(words("--whole-file --program /tmp/psecheck harmless"))
-            .expect("valid options");
+        let run = footage_run(words("--program /tmp/psecheck harmless")).expect("valid options");
         assert_eq!(run.program, Some(PathBuf::from("/tmp/psecheck")));
-        assert!(run.whole_file);
         assert_eq!(run.selection, ["harmless"]);
         assert_eq!(
             footage_run(words("--program")).map(|run| run.program),
             Err("--program: give the path of a psecheck program".to_owned())
         );
         assert_eq!(footage_run(words("")).map(|run| run.program), Ok(None));
+        assert_eq!(
+            footage_run(words("--whole-file")).map(|run| run.program),
+            Err("unknown option --whole-file".to_owned())
+        );
     }
 
     #[test]
@@ -531,11 +695,18 @@ mod tests {
         let footage: Vec<(&str, &str)> = steps
             .iter()
             .filter_map(|step| Some((step["if"].as_str()?, step["run"].as_str()?)))
-            .filter(|(_, run)| run.contains("cargo xtask real-footage --whole-file"))
+            .filter(|(_, run)| run.contains("cargo xtask real-footage"))
             .collect();
         // One step in the CI container on Linux, one with the runner's Rust elsewhere, both only
         // when a run by hand asks for footage.
         assert_eq!(footage.len(), 2, "{footage:?}");
+        for (_, run) in &footage {
+            assert!(
+                run.trim_end()
+                    .ends_with(r#"cargo xtask real-footage ${SELECTION:+"$SELECTION"}"#),
+                "{run}"
+            );
+        }
         for (condition, _) in &footage {
             assert!(
                 condition.contains("github.event_name == 'workflow_dispatch'")

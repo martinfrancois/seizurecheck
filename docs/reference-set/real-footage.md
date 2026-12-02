@@ -22,7 +22,6 @@ ci/run cargo xtask real-footage harmless            # the harmless clips, downlo
 ci/run cargo xtask real-footage flashing            # the footage that flashes
 ci/run cargo xtask real-footage sea-waves-pier.webm # one clip by name
 ci/run cargo xtask real-footage --offline           # only what the directory holds
-ci/run cargo xtask real-footage --whole-file        # every file whole, before a release
 ci/run cargo xtask real-footage --jobs 2            # two files side by side instead of four
 ci/run cargo xtask real-footage --program PATH      # a program built before, in place of building one
 ```
@@ -47,56 +46,62 @@ counts are not compared across groups. An unreadable or overflowing range estima
 to unknown work without changing CLI validation. Equal estimates retain list order. This is a
 scheduling estimate; a three-range timing comparison and its limits are recorded in
 [ADR 0271](../adr/0271-order-footage-ranges-by-estimated-prefix-work.md). The output
-and the results come in the order of the lists whatever the number and the start order. Each line
-of its output says `checked` with the time and the verdicts, `skipped` with the reason, `changed`
-for a verdict, an analysis version or a report digest that differs from the results file, or
-`finding` for a difference from the expectation that no finding explains. It ends with a count of checked,
-skipped and failed clips, and fails when anything changed or is unexplained.
+and the results come in the order of the lists whatever the number and the start order, except
+that the ranges a file's report gives their verdicts follow that file's `checked` line, before a
+range with a run of its own. Each line of its output says `checked` with the time and the
+verdicts, `derived` with the verdicts a time range takes from its whole file, `skipped` with the
+reason, `changed` for a verdict, an analysis version or a report digest that differs from the
+results file, `error` for a run that failed, a range the task cannot give verdicts, or a range run
+that differs from its whole file, or `finding` for a difference from the expectation that no
+finding explains. It ends with a count of the results, the skipped clips and the errors, and
+fails when anything changed, failed or is unexplained.
 
 `ci/run` with `PSECHECK_FOOTAGE` set adds `cargo xtask real-footage --offline harmless` to the
 checks. It downloads nothing. With the pattern check it took 31 minutes on a 24-core machine
-shared with other work, at a load average of 15 to 20, one clip at a time. A run of every clip
-with the pattern check, four files side by side and the long files in their time ranges, took
-24 min 22 s on the same machine at a load average of 6 to 9.
+shared with other work, at a load average of 15 to 20, one clip at a time. Checking all 29 files
+whole and the one range with a run of its own took 4,225 s of analysis, one run at a time on 4
+processors of that machine
+([ADR 0324](../adr/0324-every-footage-file-is-checked-whole-and-its-ranges-read-from-that-report.md)).
 
 ### Time ranges
 
-A long file that flashes names in `real-footage.toml` the time ranges to check, as `time_ranges`
-with times as `psecheck --from` and `--to` take them. The task then runs psecheck once per range
-instead of once on the whole file, and pins each result under the file's name followed by the
-range, such as `tears_of_steel_720p.mov from 5:03 to 5:14`. A result under the file's name alone
-comes from the whole file. The ranges were selected from the measured whole-file failures and
-the spans this page discusses, with at least 3 s on both sides, plus some passing spans. A new
-whole-file analysis can find failures outside those ranges.
+A long file that flashes names in `real-footage.toml` the spans that get a result of their own,
+as `time_ranges` with times as `psecheck --from` and `--to` take them. The results pin each
+under the file's name followed by the range, such as `tears_of_steel_720p.mov from 5:05 to 5:13`,
+beside the result of the whole file under the file's name alone. The ranges were selected from
+the measured whole-file failures and the spans this page discusses, with at least 3 s on both
+sides, plus some passing spans. When a whole-file run shows a new failing span in a long file,
+give it a range.
 
-A range's result is the result of a video holding only the frames psecheck read for it, from its
+Every run checks every file whole. A range takes its verdicts from the whole file's report.
+Under each rule set it fails when one of the whole file's failures reaches into it, and passes
+otherwise, at the rule set's analysis version. A failure's start and end are the times of its
+first and last frame, and a range reports the frames shown from `--from` to `--to`, both
+included, so a failure reaches in when it starts by the end of the range and ends at or after its
+start. The JSON report lists at least one failure for a fail and none for a pass. This costs no
+analysis. A range that psecheck would refuse for the file, because it is empty or reversed, or
+starts or ends after the file, is an error and gets no verdicts.
+[ADR 0324](../adr/0324-every-footage-file-is-checked-whole-and-its-ranges-read-from-that-report.md)
+records why, with the measurement behind it.
+
+One range, Tears of Steel from 0:08 to 0:17, has `own_run = true`. The task also checks it with
+`psecheck --from 0:08 --to 0:17`, so the command's time-range option keeps a check on real
+footage. That run must give the verdicts, or the lack of one, that the whole file gives the
+range, and it is compared with its pinned verdicts like every other result. A difference from the
+whole file is an error of the run. Its failures and warnings are not compared with the whole
+file's: a range run can cut one that crosses an edge of the range, with other times, area and
+counts, and give a warning at an edge that the whole file lacks, as the core's time-range tests
+allow. Those tests check the details on generated video. When a range run differs from the whole
+file, find out why. Don't widen the range to make it agree. The historical flash comparison is in [Results in time ranges](#results-in-time-ranges).
+
+A range run is the result of a video holding only the frames psecheck read for it, from its
 margin before to its margin after
-([ADR 0157](../adr/0157-a-pixels-last-direction-expires-after-the-counting-window.md)). The margin
-before includes the flash counting history and the pattern exposure plus retained-turn history.
-These finite margins do not establish pattern equivalence with the whole file: an earlier
-opposing motion observation can precede the margin, as
-[ADR 0269](../adr/0269-retain-observed-turns-only-while-their-support-corresponds.md) explains.
-The pins show which measured verdicts change. A passing range does not establish that the whole
-file passes. When a range differs from the whole file in a flash failure, find out why. Don't
-widen the range to make it agree. The historical flash comparison is in
-[Results in time ranges](#results-in-time-ranges).
-
-The footage task selects all six rule sets, including WCAG. Its luminance analysis retains
-turning points without an age cutoff, so these runs read from the start of the file even for a
-late time range. Shortening the reported range does not remove that preceding work. This
-overrides the finite starting margin described above; the pattern-history limitation concerns
-rule-set selections that use a finite margin. See
-[ADR 0235](../adr/0235-wcag-luminance-transitions-follow-adjacent-extrema.md).
-
-`--whole-file` checks every file whole and compares with the results of the whole files, which
-stay pinned. Run it before a release, and when a change could move a failure into a part of a long
-file that no range covers. When a whole-file run shows a new failing span, give it a range.
-[ADR 0155](../adr/0155-the-real-footage-check-reads-time-ranges-side-by-side.md) records why.
-
-A file with time ranges is checked whole only by a run with `--whole-file`, so its whole-file
-result is recorded on demand and can lag behind its ranges. A change that raises an analysis
-version and records the ranges leaves that result at the older version, and a run without
-`--whole-file` does not report it.
+([ADR 0157](../adr/0157-a-pixels-last-direction-expires-after-the-counting-window.md)). The
+footage task selects all six rule sets, including WCAG. Its luminance analysis retains turning
+points without an age cutoff, so a range run reads from the start of the file
+([ADR 0235](../adr/0235-wcag-luminance-transitions-follow-adjacent-extrema.md)), and a range that
+ends late costs about as much as its whole file. That is why only one short range early in a file
+has a run of its own.
 
 ### When the results change
 
@@ -107,8 +112,11 @@ the pull request which clips changed and why:
 
 ```sh
 ci/run cargo xtask real-footage --record
-ci/run cargo xtask real-footage --record --whole-file   # the whole-file results, before a release
 ```
+
+A record that gives an error, such as a failed run or a range a whole file cannot give verdicts,
+writes nothing, so that every range keeps the verdicts of the whole file next to it. A record of a
+selection writes the clips it checked and keeps the others.
 
 A change that alters a verdict also raises that rule set's analysis version
 ([ADR 0032](../adr/0032-tool-version-and-analysis-version-per-standard.md)), so the recorded
@@ -118,11 +126,9 @@ For each whole file, the results also pin the report digest: the SHA3-256 digest
 report without `tool_version`, as the smoke test computes it. Any changed time, area, count or
 word of the report changes it, and so does a new field. A whole file whose digest is not pinned
 also counts as a change. After a change to the report or to any result, record again and say
-which digests changed and why. `--record` writes the digest of each file it checks whole: the
-harmless clips and the two short files that flash. The three long files are checked whole only
-with `--whole-file`, so their digests, like their whole-file verdicts, can lag until such a run.
-The time ranges pin no digest: their reports repeat parts of the whole files, and recording them
-takes hours ([ADR 0290](../adr/0290-pin-the-report-digest-of-each-whole-footage-file.md)).
+which digests changed and why. `--record` writes the digest of every file. The time ranges pin
+no digest: the digest of the whole file covers every failure in them
+([ADR 0290](../adr/0290-pin-the-report-digest-of-each-whole-footage-file.md)).
 
 ### Moving to a new commit of the media repository
 
@@ -345,10 +351,11 @@ the stills can't settle.
 
 ### Results in time ranges
 
-The results above come from whole files. A run without `--whole-file` checks the three long files
-that flash in their time ranges instead, 26 ranges in all, and `Lightningblackout1.webm` and
-`Arm-Stroboscope_RaumZeitPiraten.mp4` whole: the first is 15 s long, and the second fails almost
-throughout its 47 s, so its ranges would cover the whole file.
+The results above come from whole files. The three long files that flash also have time ranges,
+26 in all, whose verdicts come from their whole files as [Time ranges](#time-ranges) says.
+`Lightningblackout1.webm` and `Arm-Stroboscope_RaumZeitPiraten.mp4` have none: the first is 15 s
+long, and the second fails almost throughout its 47 s, so its ranges would cover the whole file.
+The comparisons below ran each range on its own.
 
 After the flash analysis began expiring a pixel's last direction after the counting window
 ([ADR 0157](../adr/0157-a-pixels-last-direction-expires-after-the-counting-window.md)), the

@@ -12,24 +12,31 @@
 //! `docs/adr/0130-real-footage-is-downloaded-by-digest-and-its-verdicts-are-pinned.md` and
 //! `docs/adr/0290-pin-the-report-digest-of-each-whole-footage-file.md`.
 //!
-//! A long file that flashes names the time ranges to check in it, and a run checks those in place
-//! of the whole file unless it is asked for the whole files. Several files are checked side by
-//! side, and a file with frames larger than 1080p alone, so that memory stays under about 6 GB.
-//! Why: `docs/adr/0155-the-real-footage-check-reads-time-ranges-side-by-side.md`. The files checked
+//! Every file is checked whole. A long file that flashes names time ranges with results of their
+//! own, and each range takes its verdicts from the whole file's report; a range marked `own_run`
+//! is also checked by a run of its own, which must agree with the whole file. Why:
+//! `docs/adr/0324-every-footage-file-is-checked-whole-and-its-ranges-read-from-that-report.md`.
+//! Several files are checked side by side, and a file with frames larger than 1080p alone, so
+//! that memory stays under about 6 GB. Why:
+//! `docs/adr/0155-the-real-footage-check-reads-time-ranges-side-by-side.md`. The files checked
 //! alone start first, then the longest runs:
 //! `docs/adr/0229-the-real-footage-check-starts-the-longest-runs-first.md`.
+
+// The time ranges' verdicts are derived here from exact times.
+#![deny(clippy::float_arithmetic)]
 
 use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 use std::fs;
-use std::num::NonZeroUsize;
+use std::num::{NonZeroU64, NonZeroUsize};
 use std::panic::{self, AssertUnwindSafe};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::mpsc;
 use std::thread;
 
+use psecheck_core::time_range::Seconds;
 use serde::{Deserialize, Serialize};
 
 use crate::ffmpeg::{self, cannot, is_digest, is_name, sha3_256_of};
@@ -151,7 +158,7 @@ struct Flashing {
     /// The parts of the file that flash, in seconds from its start.
     #[expect(dead_code, reason = "read by people, not by the task")]
     ranges: Vec<Range>,
-    /// The time ranges a run checks in place of the whole file. None: the whole file.
+    /// The time ranges with results of their own.
     #[serde(default)]
     time_ranges: Vec<TimeRange>,
 }
@@ -165,6 +172,10 @@ pub struct TimeRange {
     /// What the range holds, for readers.
     #[serde(default)]
     pub what: String,
+    /// Whether a run of its own, `psecheck --from --to`, checks the range. Every other range
+    /// takes its verdicts from the report of its whole file.
+    #[serde(default)]
+    pub own_run: bool,
 }
 
 #[derive(Debug, Deserialize)]
@@ -290,7 +301,7 @@ pub struct Clip {
     pub pixels: Option<u64>,
     /// The frames of the whole file, when the manifest says.
     pub frames: Option<u64>,
-    /// The time ranges a run checks in place of the whole file.
+    /// The time ranges with results of their own.
     pub time_ranges: Vec<TimeRange>,
 }
 
@@ -344,7 +355,7 @@ impl Part<'_> {
                 .clip
                 .pixels
                 .filter(|&pixels| pixels > 0)
-                .and_then(|pixels| time_hint(&range.to)?.checked_mul(u128::from(pixels)));
+                .and_then(|pixels| nanoseconds(&range.to)?.checked_mul(u128::from(pixels)));
             return prefix.map_or((0, Reverse(0)), |cost| (1, Reverse(cost)));
         }
         self.pixels_to_analyse()
@@ -352,9 +363,11 @@ impl Part<'_> {
     }
 }
 
-/// A scheduling hint in nanoseconds for the CLI's decimal and clock time forms. The CLI
-/// remains responsible for accepting the input; an unreadable or overflowing hint is unknown.
-fn time_hint(text: &str) -> Option<u128> {
+/// A time in nanoseconds, from the decimal and clock forms the CLI takes, with up to nine
+/// decimal places; `None` for any other form or a time that overflows. The CLI still decides
+/// whether a range it runs is valid; the scheduler reads the time as a hint, and a range
+/// whose verdicts come from the whole file needs it exactly.
+fn nanoseconds(text: &str) -> Option<u128> {
     let digits = |field: &str| -> Option<u64> {
         (!field.is_empty() && field.bytes().all(|byte| byte.is_ascii_digit()))
             .then(|| field.parse().ok())
@@ -384,37 +397,30 @@ fn time_hint(text: &str) -> Option<u128> {
     } else {
         (whole, 1)
     };
-    Some(u128::from(ticks) * (1_000_000_000 / u128::from(scale)))
+    Some(u128::from(ticks) * (u128::from(NANOSECONDS_PER_SECOND.get()) / u128::from(scale)))
 }
 
 impl Clip {
-    /// What a run checks of this clip: its time ranges, or the whole clip when it has none or
-    /// `whole_file` asks for it.
+    /// What a run checks of this clip with psecheck: the whole clip, then each time range that
+    /// has a run of its own. The other ranges take their verdicts from the whole clip's report:
+    /// `docs/adr/0324-every-footage-file-is-checked-whole-and-its-ranges-read-from-that-report.md`.
     #[must_use]
-    pub fn parts(&self, whole_file: bool) -> Vec<Part<'_>> {
-        if whole_file || self.time_ranges.is_empty() {
-            return vec![Part {
-                clip: self,
-                range: None,
-            }];
-        }
-        self.time_ranges
-            .iter()
-            .map(|range| Part {
-                clip: self,
-                range: Some(range),
-            })
+    pub fn parts(&self) -> Vec<Part<'_>> {
+        self.every_part()
+            .filter(|part| part.range.is_none_or(|range| range.own_run))
             .collect()
     }
 
-    /// Every part a run may check, the whole clip and each of its time ranges.
+    /// Every part the results know of this clip: the whole clip and each of its time ranges.
     fn every_part(&self) -> impl Iterator<Item = Part<'_>> {
-        self.parts(true)
-            .into_iter()
-            .chain(self.time_ranges.iter().map(|range| Part {
-                clip: self,
-                range: Some(range),
-            }))
+        std::iter::once(Part {
+            clip: self,
+            range: None,
+        })
+        .chain(self.time_ranges.iter().map(|range| Part {
+            clip: self,
+            range: Some(range),
+        }))
     }
 }
 
@@ -667,8 +673,7 @@ impl Results {
     }
 
     /// These results with the observed parts replaced, and every part that is no longer in the
-    /// list left out. A clip with time ranges keeps the result of its whole file and of each
-    /// range, whichever the run checked.
+    /// list left out. A clip that the run did not check keeps its results.
     #[must_use]
     pub fn recorded(&self, clips: &[Clip], observed: &Self) -> Self {
         let names = every_part_name(clips);
@@ -793,16 +798,249 @@ fn quoted(text: &str) -> String {
 }
 
 /// The part of psecheck's JSON report this task reads.
-#[derive(Deserialize)]
-struct Report {
+#[derive(Clone, Debug, Deserialize)]
+pub struct Report {
+    video: ReportedVideo,
     rule_sets: Vec<ReportedRuleSet>,
 }
 
-#[derive(Deserialize)]
+#[derive(Clone, Debug, Deserialize)]
+struct ReportedVideo {
+    /// Where the file ends, when psecheck could tell.
+    duration: Option<ReportedTime>,
+}
+
+#[derive(Clone, Debug, Deserialize)]
 struct ReportedRuleSet {
     id: String,
     verdict: Verdict,
     analysis_version: u32,
+    /// The report fails a rule set exactly when it lists a failure: `RuleSetResult::check` in
+    /// `crates/psecheck-report/src/model.rs` refuses any other report.
+    failures: Vec<ReportedFailure>,
+}
+
+/// A time of the report, from the first frame.
+#[derive(Clone, Copy, Debug, Deserialize)]
+struct ReportedTime {
+    numerator: u64,
+    denominator: NonZeroU64,
+}
+
+impl ReportedTime {
+    fn seconds(self) -> Seconds {
+        Seconds::new(self.numerator, self.denominator)
+    }
+}
+
+/// The times of a failure.
+#[derive(Clone, Debug, Deserialize)]
+struct ReportedFailure {
+    /// The time of its first frame.
+    start: ReportedTime,
+    /// The time of its last frame.
+    end: ReportedTime,
+}
+
+/// A time of the report as exact seconds.
+fn in_words(time: Seconds) -> String {
+    format!("{}/{} s", time.numerator(), time.denominator())
+}
+
+/// Reads psecheck's JSON report from its exit code and its output, when it gave verdicts.
+pub fn report(code: Option<i32>, stdout: &str) -> Result<Option<Report>, String> {
+    match code {
+        Some(EXIT_PASS | EXIT_FAIL) => parse_report(stdout).map(Some),
+        _ => Ok(None),
+    }
+}
+
+fn parse_report(stdout: &str) -> Result<Report, String> {
+    serde_json::from_str(stdout)
+        .map_err(|error| format!("cannot read psecheck's JSON report: {error}"))
+}
+
+impl Report {
+    /// The verdict and analysis version of each rule set.
+    fn observation(&self) -> Observation {
+        Observation::Verdicts(
+            self.rule_sets
+                .iter()
+                .map(|rule_set| {
+                    (
+                        rule_set.id.clone(),
+                        RuleSetResult {
+                            verdict: rule_set.verdict,
+                            analysis_version: rule_set.analysis_version,
+                        },
+                    )
+                })
+                .collect(),
+        )
+    }
+
+    /// What this report of a whole file gives `range`: under each rule set a fail when one of
+    /// its failures reaches into the range, and a pass otherwise, at the rule set's analysis
+    /// version. Why: `docs/adr/0324-every-footage-file-is-checked-whole-and-its-ranges-read-from-that-report.md`.
+    ///
+    /// # Errors
+    ///
+    /// When the range is one that psecheck refuses for this file, as [`Span::of`] says.
+    pub fn range_observation(&self, range: &TimeRange) -> Result<Observation, String> {
+        let span = Span::of(range, self.end())?;
+        Ok(Observation::Verdicts(
+            self.rule_sets
+                .iter()
+                .map(|rule_set| {
+                    let verdict = if rule_set
+                        .failures
+                        .iter()
+                        .any(|failure| span.reaches(failure))
+                    {
+                        Verdict::Fail
+                    } else {
+                        Verdict::Pass
+                    };
+                    (
+                        rule_set.id.clone(),
+                        RuleSetResult {
+                            verdict,
+                            analysis_version: rule_set.analysis_version,
+                        },
+                    )
+                })
+                .collect(),
+        ))
+    }
+
+    /// Where the file ends, when the report says.
+    fn end(&self) -> Option<Seconds> {
+        self.video.duration.map(ReportedTime::seconds)
+    }
+}
+
+/// The seconds of one billionth.
+const NANOSECONDS_PER_SECOND: NonZeroU64 = NonZeroU64::new(1_000_000_000).expect("not zero");
+
+/// A time range of the list, in the times of the report.
+struct Span {
+    from: Seconds,
+    to: Seconds,
+}
+
+impl Span {
+    /// The range, when psecheck would analyse it in a file that ends at `end`.
+    ///
+    /// # Errors
+    ///
+    /// When a time is not one [`nanoseconds`] reads, when the range is empty or reversed, and
+    /// when it starts or ends after `end`. The task does not know the frame times, so it cannot
+    /// refuse a range that holds no frame, as psecheck does; every range of the list is seconds
+    /// long.
+    fn of(range: &TimeRange, end: Option<Seconds>) -> Result<Self, String> {
+        let seconds = |text: &str| {
+            nanoseconds(text)
+                .and_then(|nanoseconds| u64::try_from(nanoseconds).ok())
+                .map(|nanoseconds| Seconds::new(nanoseconds, NANOSECONDS_PER_SECOND))
+        };
+        let named = || format!("the time range from {} to {}", range.from, range.to);
+        let (from, to) = seconds(&range.from)
+            .zip(seconds(&range.to))
+            .ok_or_else(|| format!("cannot read {}", named()))?;
+        psecheck_core::time_range::TimeRange::new(from, Some(to))
+            .map_err(|error| format!("{}: {error}", named()))?;
+        if let Some(end) = end
+            && (from >= end || to > end)
+        {
+            return Err(format!(
+                "{} does not lie in the file, which ends at {}",
+                named(),
+                in_words(end)
+            ));
+        }
+        Ok(Self { from, to })
+    }
+
+    /// Whether `failure` reaches into the span. Its start and end are the times of its first
+    /// and last frame, and the span holds the frames shown from `from` to `to`, both included, as
+    /// `TimeRange::holds` in `crates/psecheck-core/src/time_range.rs` says. In a span that holds a
+    /// frame, the two overlap exactly when one of the failure's frames is shown inside it; a span
+    /// between two frames, which psecheck refuses, overlaps without holding one.
+    fn reaches(&self, failure: &ReportedFailure) -> bool {
+        failure.start.seconds() <= self.to && failure.end.seconds() >= self.from
+    }
+}
+
+impl Ran {
+    /// What this run of a whole file gives `range`: its lack of a verdict when it has none, else
+    /// what [`Report::range_observation`] gives.
+    ///
+    /// # Errors
+    ///
+    /// When [`Report::range_observation`] refuses the range, when the run gave no verdict and
+    /// [`Span::of`] refuses the range in any file, or when the run gave verdicts without a
+    /// report.
+    pub fn range_observation(&self, range: &TimeRange) -> Result<Observation, String> {
+        match (&self.observation, &self.report) {
+            (Observation::NoVerdict { .. }, _) => {
+                Span::of(range, None)?;
+                Ok(self.observation.clone())
+            }
+            (Observation::Verdicts(_), Some(report)) => report.range_observation(range),
+            (Observation::Verdicts(_), None) => {
+                Err("the whole file gave verdicts but no report to read them from".to_owned())
+            }
+        }
+    }
+}
+
+/// What `whole`, the run of `clip` whole, gives each of its time ranges that have no run of
+/// their own.
+#[must_use]
+pub fn derived_ranges<'a>(
+    clip: &'a Clip,
+    whole: &Ran,
+) -> Vec<(Part<'a>, Result<Observation, String>)> {
+    clip.every_part()
+        .filter_map(|part| {
+            let range = part.range.filter(|range| !range.own_run)?;
+            Some((part, whole.range_observation(range)))
+        })
+        .collect()
+}
+
+/// How `ran`, the run of `part`, a time range with a run of its own, differs from what
+/// `whole`, the run of its whole file, gives that range: its verdicts, or its lack of one, must
+/// be those [`Ran::range_observation`] gives. Two runs without a verdict agree whatever their
+/// reasons; each reason is compared with its own pinned result. Its failures and warnings are not compared: a run
+/// of a range can cut those that cross an edge, with other times, area and counts, and give a
+/// warning at an edge that the whole file lacks, as `crates/psecheck-core/tests/flash/time_range.rs`
+/// allows.
+///
+/// # Errors
+///
+/// When the whole file gives the range no observation, see [`Ran::range_observation`].
+pub fn range_run_difference(
+    whole: &Ran,
+    part: &Part<'_>,
+    ran: &Ran,
+) -> Result<Option<String>, String> {
+    let Some(range) = part.range else {
+        return Ok(None);
+    };
+    let expected = whole.range_observation(range)?;
+    let agree = match (&ran.observation, &expected) {
+        (Observation::NoVerdict { .. }, Observation::NoVerdict { .. }) => true,
+        (seen, expected) => seen == expected,
+    };
+    Ok((!agree).then(|| {
+        format!(
+            "{}: the run gives {} and the whole file {}",
+            part.name(),
+            describe(&ran.observation),
+            describe(&expected)
+        )
+    }))
 }
 
 /// What a run of `psecheck --json - <file>` says, from its exit code and its output. `path`
@@ -816,25 +1054,7 @@ pub fn observation(
     name: &str,
 ) -> Result<Observation, String> {
     match code {
-        Some(EXIT_PASS | EXIT_FAIL) => {
-            let report: Report = serde_json::from_str(stdout)
-                .map_err(|error| format!("cannot read psecheck's JSON report: {error}"))?;
-            Ok(Observation::Verdicts(
-                report
-                    .rule_sets
-                    .into_iter()
-                    .map(|rule_set| {
-                        (
-                            rule_set.id,
-                            RuleSetResult {
-                                verdict: rule_set.verdict,
-                                analysis_version: rule_set.analysis_version,
-                            },
-                        )
-                    })
-                    .collect(),
-            ))
-        }
+        Some(EXIT_PASS | EXIT_FAIL) => Ok(parse_report(stdout)?.observation()),
         Some(EXIT_NO_VERDICT) => Ok(Observation::NoVerdict {
             no_verdict: stderr.trim().replace(path, name),
         }),
@@ -924,14 +1144,24 @@ impl Clip {
     }
 }
 
+/// What one run of psecheck gave.
+#[derive(Clone, Debug)]
+pub struct Ran {
+    pub observation: Observation,
+    /// The digest of the report, when psecheck gave verdicts.
+    pub report_digest: Option<String>,
+    /// The report, when psecheck gave verdicts.
+    pub report: Option<Report>,
+}
+
 /// Runs `psecheck --threads <threads> --json - <path>`, with `--from` and `--to` for a time
-/// range, and reads what it says and the digest of its report.
+/// range, and reads what it says, its report and the report's digest.
 pub fn run_psecheck(
     psecheck: &Path,
     path: &Path,
     part: &Part<'_>,
     threads: NonZeroUsize,
-) -> Result<(Observation, Option<String>), String> {
+) -> Result<Ran, String> {
     let mut command = Command::new(psecheck);
     command.args(["--threads", &threads.to_string()]);
     if let Some(range) = part.range {
@@ -943,14 +1173,23 @@ pub fn run_psecheck(
         .output()
         .map_err(|error| format!("cannot start {}: {error}", psecheck.display()))?;
     let stdout = String::from_utf8_lossy(&output.stdout);
-    let seen = observation(
-        output.status.code(),
-        &stdout,
-        &String::from_utf8_lossy(&output.stderr),
-        &path.display().to_string(),
-        &part.clip.name,
-    )?;
-    Ok((seen, report_digest(output.status.code(), &stdout)?))
+    let code = output.status.code();
+    let report = report(code, &stdout)?;
+    let observation = match &report {
+        Some(report) => report.observation(),
+        None => observation(
+            code,
+            &stdout,
+            &String::from_utf8_lossy(&output.stderr),
+            &path.display().to_string(),
+            &part.clip.name,
+        )?,
+    };
+    Ok(Ran {
+        observation,
+        report_digest: report_digest(code, &stdout)?,
+        report,
+    })
 }
 
 /// Runs `work` on every task, up to `jobs` at a time, and a task that is `alone` with no other
@@ -1108,7 +1347,7 @@ height = 720
 licence = {{ name = "CC BY 4.0", url = "https://creativecommons.org/licenses/by/4.0/", statement_url = "https://example.org/storm", read_on = "2026-11-14" }}
 ranges = [{{ start = 0.5, end = 1.5, what = "lightning" }}]
 time_ranges = [
-  {{ from = "0:01", to = "0:03", what = "lightning" }},
+  {{ from = "0:01", to = "0:03", what = "lightning", own_run = true }},
   {{ from = "40", to = "45.5", what = "nothing" }},
 ]
 {findings}"#
@@ -1158,6 +1397,74 @@ time_ranges = [
                 .map(|(name, digest)| ((*name).to_owned(), (*digest).to_owned()))
                 .collect(),
         }
+    }
+
+    /// A failure or warning of a JSON report, from `start` to `end` seconds, each a numerator
+    /// and a denominator, over `pixels`.
+    fn event(start: (u64, u64), end: (u64, u64), pixels: u64) -> String {
+        let time = |(numerator, denominator): (u64, u64)| {
+            format!(r#"{{"numerator": {numerator}, "denominator": {denominator}}}"#)
+        };
+        format!(
+            r#"{{"kind": "luminance_flash", "start": {}, "end": {}, "area": {{"pixels": {pixels}}}}}"#,
+            time(start),
+            time(end)
+        )
+    }
+
+    /// One rule set of a JSON report: its identifier, verdict, analysis version, failures and
+    /// warnings.
+    type ReportedRules<'a> = (&'a str, &'a str, u32, Vec<String>, Vec<String>);
+
+    /// The JSON report psecheck writes with these rule sets, as it reads back.
+    fn report_with(rule_sets: &[ReportedRules<'_>]) -> Report {
+        let rule_sets: Vec<String> = rule_sets
+            .iter()
+            .map(|(id, verdict, version, failures, warnings)| {
+                format!(
+                    r#"{{"id": "{id}", "verdict": "{verdict}", "analysis_version": {version}, "failures": [{}], "warnings": [{}]}}"#,
+                    failures.join(", "),
+                    warnings.join(", ")
+                )
+            })
+            .collect();
+        let text = format!(
+            r#"{{"tool_version": "0.1.0", "video": {{"duration": {{"numerator": 60, "denominator": 1}}}}, "rule_sets": [{}]}}"#,
+            rule_sets.join(", ")
+        );
+        report(Some(1), &text)
+            .expect("the sample report is valid")
+            .expect("a report with verdicts")
+    }
+
+    /// The run that gave `report`.
+    fn ran(report: Report) -> Ran {
+        Ran {
+            observation: report.observation(),
+            report_digest: None,
+            report: Some(report),
+        }
+    }
+
+    /// The part of `clip` that a run checks whole.
+    fn whole_part(clip: &Clip) -> Part<'_> {
+        Part { clip, range: None }
+    }
+
+    /// The part of `clip` that its time range at `index` makes.
+    fn range_part(clip: &Clip, index: usize) -> Part<'_> {
+        Part {
+            clip,
+            range: Some(&clip.time_ranges[index]),
+        }
+    }
+
+    /// The sample clip that flashes, with a range of its own run and a range without.
+    fn storm(clips: &[Clip]) -> &Clip {
+        clips
+            .iter()
+            .find(|clip| clip.name == "storm.webm")
+            .expect("the sample lists storm.webm")
     }
 
     /// A directory of its own for one test, removed when the value is dropped.
@@ -1216,11 +1523,13 @@ time_ranges = [
                             from: "0:01".to_owned(),
                             to: "0:03".to_owned(),
                             what: "lightning".to_owned(),
+                            own_run: true,
                         },
                         TimeRange {
                             from: "40".to_owned(),
                             to: "45.5".to_owned(),
                             what: "nothing".to_owned(),
+                            own_run: false,
                         },
                     ],
                 },
@@ -1522,19 +1831,16 @@ time_ranges = [
     #[test]
     fn a_run_keeps_the_report_digest_of_a_whole_file_and_not_of_a_time_range() {
         let clips = clips();
-        let storm = clips
-            .iter()
-            .find(|clip| clip.name == "storm.webm")
-            .expect("the sample lists storm.webm");
         let mut seen = Results::default();
-        for part in storm.parts(false).iter().chain(&storm.parts(true)) {
+        for part in &storm(&clips).parts() {
             seen.insert(part, verdicts(&[]), Some(DIGEST_A.to_owned()));
         }
         assert_eq!(
             seen.report_digests,
             BTreeMap::from([("storm.webm".to_owned(), DIGEST_A.to_owned())])
         );
-        assert_eq!(seen.clips.len(), 3);
+        let names: Vec<&String> = seen.clips.keys().collect();
+        assert_eq!(names, ["storm.webm", "storm.webm from 0:01 to 0:03"]);
     }
 
     #[test]
@@ -1566,9 +1872,12 @@ time_ranges = [
 
     #[test]
     fn reads_the_verdicts_of_a_json_report() {
-        let report = r#"{"schema_version": "2.0", "rule_sets": [
-            {"id": "itu-r-bt1702-3", "verdict": "pass", "analysis_version": 3, "failures": []},
-            {"id": "wcag-2-3-1", "verdict": "fail", "analysis_version": 2, "failures": [{}]}
+        let report = r#"{"schema_version": "2.0", "video": {"duration": null}, "rule_sets": [
+            {"id": "itu-r-bt1702-3", "verdict": "pass", "analysis_version": 3, "failures": [],
+             "warnings": []},
+            {"id": "wcag-2-3-1", "verdict": "fail", "analysis_version": 2, "failures": [
+                {"start": {"numerator": 1, "denominator": 2}, "end": {"numerator": 1, "denominator": 1}}
+            ], "warnings": []}
         ]}"#;
         assert_eq!(
             observation(Some(1), report, "", "/cache/meadow.mp4", "meadow.mp4"),
@@ -1576,6 +1885,23 @@ time_ranges = [
                 ("itu-r-bt1702-3", Verdict::Pass, 3),
                 ("wcag-2-3-1", Verdict::Fail, 2),
             ]))
+        );
+        // psecheck always writes both lists, so a report without them is not one of its own.
+        let without_lists = r#"{"video": {"duration": null}, "rule_sets": [
+            {"id": "wcag-2-3-1", "verdict": "pass", "analysis_version": 2}
+        ]}"#;
+        assert_eq!(
+            observation(
+                Some(0),
+                without_lists,
+                "",
+                "/cache/meadow.mp4",
+                "meadow.mp4"
+            ),
+            Err(
+                "cannot read psecheck's JSON report: missing field `failures` at line 2 column 74"
+                    .to_owned()
+            )
         );
     }
 
@@ -1711,34 +2037,273 @@ time_ranges = [
     }
 
     #[test]
-    fn a_clip_with_time_ranges_is_checked_in_them_unless_the_run_asks_for_whole_files() {
+    fn every_clip_is_checked_whole_and_a_range_only_when_it_has_a_run_of_its_own() {
         let clips = clips();
-        let names = |whole_file: bool| {
-            clips
-                .iter()
-                .flat_map(|clip| clip.parts(whole_file))
-                .map(|part| part.name())
-                .collect::<Vec<_>>()
-        };
+        let names: Vec<String> = clips
+            .iter()
+            .flat_map(Clip::parts)
+            .map(|part| part.name())
+            .collect();
         assert_eq!(
-            names(false),
+            names,
             [
                 "meadow.mp4",
                 "clock.webp",
-                "storm.webm from 0:01 to 0:03",
-                "storm.webm from 40 to 45.5"
+                "storm.webm",
+                "storm.webm from 0:01 to 0:03"
             ]
         );
-        assert_eq!(names(true), ["meadow.mp4", "clock.webp", "storm.webm"]);
+    }
+
+    #[test]
+    fn a_range_fails_a_rule_set_exactly_when_a_whole_file_failure_reaches_into_it() {
+        let clips = clips();
+        // From 40 to 45.5 s.
+        let range = &storm(&clips).time_ranges[1];
+        let verdict = |start, end| {
+            let whole =
+                report_with(&[("wcag-2-3-1", "fail", 16, vec![event(start, end, 9)], vec![])]);
+            match whole.range_observation(range) {
+                Ok(Observation::Verdicts(results)) => results["wcag-2-3-1"].verdict,
+                other => panic!("no verdict: {other:?}"),
+            }
+        };
+        let cases = [
+            (
+                "ends at the first frame of the range",
+                (39, 1),
+                (40, 1),
+                Verdict::Fail,
+            ),
+            (
+                "starts at the last frame of the range",
+                (91, 2),
+                (46, 1),
+                Verdict::Fail,
+            ),
+            ("crosses the start", (38, 1), (41, 1), Verdict::Fail),
+            ("crosses the end", (45, 1), (47, 1), Verdict::Fail),
+            ("crosses both edges", (30, 1), (50, 1), Verdict::Fail),
+            ("lies inside", (42, 1), (43, 1), Verdict::Fail),
+            ("one instant at the start", (40, 1), (40, 1), Verdict::Fail),
+            ("one instant at the end", (91, 2), (91, 2), Verdict::Fail),
+            ("ends just before", (39, 1), (3_999, 100), Verdict::Pass),
+            ("starts just after", (4_551, 100), (46, 1), Verdict::Pass),
+            ("lies in another range", (2, 1), (5, 2), Verdict::Pass),
+        ];
+        let wrong: Vec<&str> = cases
+            .iter()
+            .filter(|(_, start, end, expected)| verdict(*start, *end) != *expected)
+            .map(|(what, ..)| *what)
+            .collect();
+        assert_eq!(wrong, Vec::<&str>::new());
+        // A warning fails nothing, and every rule set keeps its analysis version.
+        let whole = report_with(&[
+            (
+                "trace-2024",
+                "pass",
+                12,
+                vec![],
+                vec![event((41, 1), (42, 1), 9)],
+            ),
+            (
+                "nhk-jba-2020",
+                "fail",
+                33,
+                vec![event((2, 1), (3, 1), 9)],
+                vec![],
+            ),
+        ]);
+        assert_eq!(
+            whole.range_observation(range),
+            Ok(verdicts(&[
+                ("trace-2024", Verdict::Pass, 12),
+                ("nhk-jba-2020", Verdict::Pass, 33),
+            ]))
+        );
+    }
+
+    #[test]
+    fn a_derived_range_verdict_that_differs_from_the_pinned_one_fails_the_check() {
+        let clips = clips();
+        let storm = storm(&clips);
+        let whole = ran(report_with(&[(
+            "wcag-2-3-1",
+            "fail",
+            16,
+            vec![event((42, 1), (43, 1), 9)],
+            vec![],
+        )]));
+        let failing = verdicts(&[("wcag-2-3-1", Verdict::Fail, 16)]);
+        let mut now = Results::default();
+        now.insert(
+            &storm.parts()[0],
+            failing.clone(),
+            Some(DIGEST_A.to_owned()),
+        );
+        for (part, derived) in derived_ranges(storm, &whole) {
+            now.insert(&part, derived.expect("the range is readable"), None);
+        }
+        let pinned = results(
+            observed(&[
+                ("storm.webm", failing),
+                (
+                    "storm.webm from 40 to 45.5",
+                    verdicts(&[("wcag-2-3-1", Verdict::Pass, 16)]),
+                ),
+            ]),
+            &[("storm.webm", DIGEST_A)],
+        );
+        assert_eq!(
+            pinned.differences(&clips, &now),
+            ["storm.webm from 40 to 45.5: pinned wcag-2-3-1 pass (16), now wcag-2-3-1 fail (16)"]
+        );
+    }
+
+    #[test]
+    fn a_whole_file_without_a_verdict_gives_none_to_the_ranges_without_a_run() {
+        let clips = clips();
+        let refused = Observation::NoVerdict {
+            no_verdict: "error: no decoder".to_owned(),
+        };
+        let whole = Ran {
+            observation: refused.clone(),
+            report_digest: None,
+            report: None,
+        };
+        let derived: Vec<(String, Result<Observation, String>)> =
+            derived_ranges(storm(&clips), &whole)
+                .into_iter()
+                .map(|(part, observation)| (part.name(), observation))
+                .collect();
+        assert_eq!(
+            derived,
+            [("storm.webm from 40 to 45.5".to_owned(), Ok(refused))]
+        );
+        let reversed = TimeRange {
+            from: "4".to_owned(),
+            to: "3".to_owned(),
+            what: String::new(),
+            own_run: false,
+        };
+        assert_eq!(
+            whole.range_observation(&reversed),
+            Err("the time range from 4 to 3: the time range ends before it starts".to_owned())
+        );
+    }
+
+    #[test]
+    fn a_range_psecheck_would_refuse_gets_no_derived_verdict() {
+        // The file ends at 60 s.
+        let whole = report_with(&[("wcag-2-3-1", "pass", 16, vec![], vec![])]);
+        let refusal = |from: &str, to: &str| {
+            whole
+                .range_observation(&TimeRange {
+                    from: from.to_owned(),
+                    to: to.to_owned(),
+                    what: String::new(),
+                    own_run: false,
+                })
+                .expect_err("a refused range")
+        };
+        assert_eq!(
+            [
+                refusal("1:2", "0:03"),
+                refusal("0:03", "1:2"),
+                refusal("3", "3"),
+                refusal("4", "3"),
+                refusal("59", "61"),
+                refusal("60", "61"),
+            ],
+            [
+                "cannot read the time range from 1:2 to 0:03",
+                "cannot read the time range from 0:03 to 1:2",
+                "the time range from 3 to 3: the time range ends where it starts, so it holds no time",
+                "the time range from 4 to 3: the time range ends before it starts",
+                "the time range from 59 to 61 does not lie in the file, which ends at 60/1 s",
+                "the time range from 60 to 61 does not lie in the file, which ends at 60/1 s",
+            ]
+        );
+        assert_eq!(
+            whole.range_observation(&TimeRange {
+                from: "59".to_owned(),
+                to: "60".to_owned(),
+                what: String::new(),
+                own_run: false,
+            }),
+            Ok(verdicts(&[("wcag-2-3-1", Verdict::Pass, 16)]))
+        );
+    }
+
+    #[test]
+    fn a_range_run_must_give_the_verdicts_or_the_lack_of_one_the_whole_file_gives_its_range() {
+        let clips = clips();
+        // From 0:01 to 0:03.
+        let part = storm(&clips).parts()[1];
+        let whole = ran(report_with(&[
+            (
+                "wcag-2-3-1",
+                "fail",
+                16,
+                vec![event((5, 2), (4, 1), 12)],
+                vec![],
+            ),
+            // Fails the whole file only outside the range.
+            (
+                "trace-2024",
+                "fail",
+                12,
+                vec![event((41, 1), (42, 1), 9)],
+                vec![event((11, 5), (12, 5), 4)],
+            ),
+        ]));
+        let refused_because = |reason: &str| Ran {
+            observation: Observation::NoVerdict {
+                no_verdict: reason.to_owned(),
+            },
+            report_digest: None,
+            report: None,
+        };
+        let refused = || refused_because("error: no decoder");
+        let run = |wcag: &str, failures: Vec<String>| {
+            ran(report_with(&[
+                ("wcag-2-3-1", wcag, 16, failures, vec![]),
+                ("trace-2024", "pass", 12, vec![], vec![]),
+            ]))
+        };
+        let differences = [
+            // The failure cut at the end of the range, with a smaller area, and no warning.
+            range_run_difference(&whole, &part, &run("fail", vec![event((5, 2), (3, 1), 8)])),
+            range_run_difference(&whole, &part, &run("pass", vec![])),
+            range_run_difference(&whole, &part, &refused()),
+            range_run_difference(&refused(), &part, &refused()),
+            range_run_difference(&refused(), &part, &refused_because("error: cannot seek")),
+            range_run_difference(&refused(), &part, &run("pass", vec![])),
+        ];
+        let label = "storm.webm from 0:01 to 0:03";
+        assert_eq!(
+            differences,
+            [
+                Ok(None),
+                Ok(Some(format!(
+                    "{label}: the run gives trace-2024 pass (12), wcag-2-3-1 pass (16) and the whole file trace-2024 pass (12), wcag-2-3-1 fail (16)"
+                ))),
+                Ok(Some(format!(
+                    "{label}: the run gives no verdict: error: no decoder and the whole file trace-2024 pass (12), wcag-2-3-1 fail (16)"
+                ))),
+                Ok(None),
+                Ok(None),
+                Ok(Some(format!(
+                    "{label}: the run gives trace-2024 pass (12), wcag-2-3-1 pass (16) and the whole file no verdict: error: no decoder"
+                ))),
+            ]
+        );
     }
 
     #[test]
     fn a_file_larger_than_1080p_or_of_unknown_size_is_checked_alone() {
         let clips = clips();
-        let alone: Vec<bool> = clips
-            .iter()
-            .map(|clip| clip.parts(true)[0].alone())
-            .collect();
+        let alone: Vec<bool> = clips.iter().map(|clip| clip.parts()[0].alone()).collect();
         assert_eq!(alone, [true, true, false]);
     }
 
@@ -1774,7 +2339,7 @@ time_ranges = [
     }
 
     #[test]
-    fn recording_ranges_keeps_the_result_of_the_whole_file_and_the_other_way_round() {
+    fn a_time_range_no_longer_in_the_list_is_dropped_by_a_record_and_reported_by_a_check() {
         let whole = verdicts(&[("wcag-2-3-1", Verdict::Fail, 2)]);
         let range = verdicts(&[("wcag-2-3-1", Verdict::Fail, 3)]);
         let pinned = results(
@@ -1909,17 +2474,18 @@ time_ranges = [
                 from: "1".to_owned(),
                 to: "2".to_owned(),
                 what: String::new(),
+                own_run: true,
             }],
             ..meadow.clone()
         };
-        let whole = |clip: &Clip| clip.parts(true)[0].start_order();
+        let whole = |clip: &Clip| whole_part(clip).start_order();
         assert_eq!(
-            meadow.parts(true)[0].pixels_to_analyse(),
+            whole_part(&meadow).pixels_to_analyse(),
             Some(1920 * 1080 * 482)
         );
-        assert_eq!(storm.parts(false)[0].pixels_to_analyse(), None);
+        assert_eq!(range_part(&storm, 0).pixels_to_analyse(), None);
         assert!(whole(&meadow) < whole(&fence));
-        assert!(storm.parts(false)[0].start_order() < whole(&meadow));
+        assert!(range_part(&storm, 0).start_order() < whole(&meadow));
     }
 
     #[test]
@@ -1949,10 +2515,13 @@ time_ranges = [
                     from: from.to_owned(),
                     to: to.to_owned(),
                     what: String::new(),
+                    own_run: true,
                 })
                 .collect(),
         };
-        let parts = clip.parts(false);
+        let parts: Vec<Part<'_>> = (0..clip.time_ranges.len())
+            .map(|index| range_part(&clip, index))
+            .collect();
         let started = Mutex::new(Vec::new());
         let mut reported = Vec::new();
         side_by_side(
@@ -1979,7 +2548,7 @@ time_ranges = [
     }
 
     #[test]
-    fn prefix_time_hints_cover_cli_clock_and_decimal_forms_without_rejecting_inputs() {
+    fn range_times_are_read_in_the_cli_clock_and_decimal_forms_without_rejecting_inputs() {
         for (text, nanos) in [
             ("60", 60_000_000_000),
             ("60.5", 60_500_000_000),
@@ -1988,7 +2557,7 @@ time_ranges = [
             ("1:02:03.04", 3_723_040_000_000),
             ("000", 0),
         ] {
-            assert_eq!(time_hint(text), Some(nanos), "{text}");
+            assert_eq!(nanoseconds(text), Some(nanos), "{text}");
         }
         for text in [
             "",
@@ -2004,9 +2573,10 @@ time_ranges = [
             "18446744073709551616",
             "18446744073709551615.1",
         ] {
-            assert_eq!(time_hint(text), None, "{text}");
+            assert_eq!(nanoseconds(text), None, "{text}");
         }
-        // The list still accepts this spelling for the CLI to judge; the hint is not validation.
+        // The list still accepts this spelling: the CLI judges a range it runs, and a range the
+        // task derives from the whole file reports the time it cannot read.
         let text = list_text("").replace("\"45.5\"", "\"1:60\"");
         assert!(List::parse(&text).is_ok());
     }
@@ -2017,6 +2587,7 @@ time_ranges = [
             from: "0".into(),
             to: "60".into(),
             what: String::new(),
+            own_run: true,
         };
         let clip = Clip {
             name: "prefix.mp4".into(),
@@ -2035,7 +2606,7 @@ time_ranges = [
             }],
             ..clip.clone()
         };
-        assert!(clip.parts(false)[0].start_order() < later.parts(false)[0].start_order());
+        assert!(range_part(&clip, 0).start_order() < range_part(&later, 0).start_order());
         for unknown in [
             Clip {
                 pixels: None,
@@ -2061,13 +2632,13 @@ time_ranges = [
                 ..clip.clone()
             },
         ] {
-            assert_eq!(unknown.parts(false)[0].start_order(), (0, Reverse(0)));
+            assert_eq!(range_part(&unknown, 0).start_order(), (0, Reverse(0)));
         }
         let unknown_whole = Clip {
             frames: None,
             ..clip.clone()
         };
-        assert!(unknown_whole.parts(true)[0].start_order() < clip.parts(false)[0].start_order());
-        assert!(clip.parts(false)[0].start_order() < clip.parts(true)[0].start_order());
+        assert!(whole_part(&unknown_whole).start_order() < range_part(&clip, 0).start_order());
+        assert!(range_part(&clip, 0).start_order() < whole_part(&clip).start_order());
     }
 }

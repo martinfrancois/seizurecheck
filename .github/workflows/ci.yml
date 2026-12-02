@@ -93,7 +93,7 @@ jobs:
           SELECTION: ${{ inputs.footage == 'harmless' && 'harmless' || '' }}
         run: |
           mkdir -p "$PSECHECK_FOOTAGE"
-          ci/run cargo xtask real-footage --whole-file ${SELECTION:+"$SELECTION"}
+          ci/run cargo xtask real-footage ${SELECTION:+"$SELECTION"}
 
       - name: Check the real footage
         if: runner.os != 'Linux' && github.event_name == 'workflow_dispatch' && inputs.footage != 'none'
@@ -101,4 +101,4 @@ jobs:
         env:
           PSECHECK_FOOTAGE: ${{ runner.temp }}/footage
           SELECTION: ${{ inputs.footage == 'harmless' && 'harmless' || '' }}
-        run: cargo xtask real-footage --whole-file ${SELECTION:+"$SELECTION"}
+        run: cargo xtask real-footage ${SELECTION:+"$SELECTION"}

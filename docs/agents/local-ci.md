@@ -159,9 +159,9 @@ gh workflow run ci.yml --ref <branch> -f footage=all       # every file whole, f
 gh workflow run ci.yml --ref <branch> -f footage=harmless  # the 24 harmless clips only
 ```
 
-After the other checks, each job runs `cargo xtask real-footage --whole-file`, in the CI container
-on Linux. It downloads each file by its digest and compares the verdicts, the analysis versions
-and the report digests with `docs/reference-set/real-footage-results.toml`, which a Linux x86-64
+After the other checks, each job runs `cargo xtask real-footage`, in the CI container on Linux.
+It downloads each file by its digest and compares the verdicts, the analysis versions and the
+report digests with `docs/reference-set/real-footage-results.toml`, which a Linux x86-64
 run recorded. A job fails on any difference and names the file. When the Linux job fails in the
 same way as the other two, the pins are stale: record them again as
 [Real footage](../reference-set/real-footage.md#when-the-results-change) says. The owner's copies
