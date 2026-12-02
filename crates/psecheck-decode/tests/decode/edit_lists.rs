@@ -1,0 +1,130 @@
+//! MP4 edit lists, which psecheck applies to the frames of the video track itself. Why:
+//! `docs/adr/0308-psecheck-applies-the-edit-list-of-an-mp4-video-track-itself.md`.
+//!
+//! The fixtures hold 18 frames at 25 frames per second with B-frames. The even frames before
+//! frame 8 are white and all others are black, and frame n is shown from 40 * (n + 1) ms of the
+//! media.
+
+use psecheck_core::frame::{Pixels, Timestamp};
+use psecheck_decode::{DecodeError, VideoFile};
+
+use crate::{ending, fixture, not_read, once};
+
+/// A time in microseconds, which every time of the fixtures is a whole number of.
+fn microseconds(timestamp: Timestamp) -> i64 {
+    let ticks = i128::from(timestamp.pts) * i128::from(timestamp.time_base.numerator()) * 1_000_000;
+    let denominator = i128::from(timestamp.time_base.denominator());
+    assert_eq!(ticks % denominator, 0, "{timestamp:?}");
+    i64::try_from(ticks / denominator).expect("a time that fits")
+}
+
+/// Whether a frame is white: the mean of its luma samples, which the encoder keeps near 235 or
+/// 16, is above the middle.
+fn white(pixels: &Pixels) -> bool {
+    let Pixels::PlanarYCbCr { y, .. } = pixels else {
+        panic!("a Y'CbCr frame");
+    };
+    let sum: u64 = y.iter().map(|&sample| u64::from(sample)).sum();
+    sum / y.len() as u64 > 125
+}
+
+/// The start of every frame in microseconds, whether it is white, and the end of the last
+/// frame.
+fn shown(name: &str) -> (Vec<(i64, bool)>, i64) {
+    let mut video = VideoFile::open_with(fixture(name), &once())
+        .unwrap_or_else(|error| panic!("{name} does not open: {error}"));
+    let frames = video
+        .by_ref()
+        .map(|frame| {
+            let frame = frame.unwrap_or_else(|error| panic!("{name} does not decode: {error}"));
+            (microseconds(frame.timestamp()), white(frame.pixels()))
+        })
+        .collect();
+    let end = video.end().expect("an end");
+    (frames, microseconds(end))
+}
+
+/// The frames that the fixtures' edit from halfway through frame 0 shows, by their start in
+/// microseconds and whether they are white: frame 0 for 20 ms, and then each frame 40 ms after
+/// the one before.
+const FROM_HALFWAY_THROUGH_FRAME_0: [(i64, bool); 18] = [
+    (0, true),
+    (20_000, false),
+    (60_000, true),
+    (100_000, false),
+    (140_000, true),
+    (180_000, false),
+    (220_000, true),
+    (260_000, false),
+    (300_000, false),
+    (340_000, false),
+    (380_000, false),
+    (420_000, false),
+    (460_000, false),
+    (500_000, false),
+    (540_000, false),
+    (580_000, false),
+    (620_000, false),
+    (660_000, false),
+];
+
+#[test]
+fn a_frame_an_edit_starts_inside_is_shown_for_the_rest_of_its_time() {
+    // FFmpeg's reader leaves out frame 0 and starts with frame 1, a black one, at 0. The edit
+    // lasts 690 ms, so frame 17 is shown for 30 of its 40 ms.
+    let (frames, end) = shown("edit-list-starting-and-ending-inside-a-frame.mp4");
+    assert_eq!(frames, FROM_HALFWAY_THROUGH_FRAME_0);
+    assert_eq!(end, 690_000);
+}
+
+#[test]
+fn a_fragmented_file_follows_its_edit_list_too() {
+    // FFmpeg applies no edit list to a fragmented file. This one's edit has no length and runs
+    // to the end of the media.
+    let (frames, end) = shown("edit-list-in-a-fragmented-file.mp4");
+    assert_eq!(frames, FROM_HALFWAY_THROUGH_FRAME_0);
+    assert_eq!(end, 700_000);
+}
+
+#[test]
+fn a_second_edit_that_starts_inside_a_frame_gets_no_verdict() {
+    // The first edit shows frames 0 and 1. The second starts halfway through frame 5, which
+    // players show for 20 ms or leave out.
+    let name = "edit-list-with-a-second-edit-starting-inside-a-frame.mp4";
+    let (frames, error) = ending(name, &once());
+    assert_eq!(frames, 2);
+    assert!(
+        matches!(error, Some(DecodeError::NotRead { .. })),
+        "{error:?}"
+    );
+    assert_eq!(
+        not_read(name),
+        "an edit of the video track's edit list after the first starts inside the time a frame \
+         is shown for, and players show such an edit in different ways"
+    );
+}
+
+#[test]
+fn an_edit_that_holds_a_frame_still_gets_no_verdict() {
+    let name = "edit-list-holding-a-frame-still.mp4";
+    assert_eq!(ending(name, &once()).0, 0);
+    assert_eq!(
+        not_read(name),
+        "an edit of the video track holds one picture still for its time (a dwell), and players \
+         play the media on instead"
+    );
+}
+
+#[test]
+fn a_fragmented_file_with_negative_composition_offsets_gets_no_verdict() {
+    // FFmpeg's reader moves the times of such fragments by the largest negative offset it has
+    // read so far, so the edit list cannot be laid over them.
+    let name = "edit-list-in-a-fragmented-file-with-negative-composition-offsets.mp4";
+    assert_eq!(ending(name, &once()).0, 0);
+    assert_eq!(
+        not_read(name),
+        "the fragments of the video track give a sample a negative composition offset, so FFmpeg \
+         moves the times of the frames by an amount psecheck does not know and psecheck cannot \
+         apply the track's edit list"
+    );
+}

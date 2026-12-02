@@ -28,6 +28,7 @@ mod avi_indexes;
 mod colour;
 mod colour_descriptions;
 mod display_order;
+mod edit_list;
 mod error;
 mod ffi;
 mod file_bytes;

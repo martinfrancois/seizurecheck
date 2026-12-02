@@ -19,6 +19,7 @@ mod constant_luminance;
 mod contradictions;
 mod cut_recordings;
 mod digests;
+mod edit_lists;
 mod end_codes;
 mod every_run;
 mod facts;

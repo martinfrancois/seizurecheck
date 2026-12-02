@@ -8,6 +8,11 @@ informed: [martinfrancois, Future maintainers and coding agents working on this 
 
 # The closed mark of an MPEG group is checked through FFmpeg's motion vectors
 
+Narrowed by [ADR 0308](0308-psecheck-applies-the-edit-list-of-an-mp4-video-track-itself.md): FFmpeg's
+MP4 reader now ignores the edit list, starts at the first picture and marks no packet as discarded
+for an edit. The decoder checks the B pictures before the start of an edit as they come, without
+clearing a mark, and the edit list psecheck applies leaves them out.
+
 ## Context and Problem Statement
 
 An MPEG-1 or MPEG-2 stream can start with an I picture and then B pictures that are shown before

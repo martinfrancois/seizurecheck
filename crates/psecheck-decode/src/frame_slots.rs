@@ -72,6 +72,14 @@ impl FrameSlots {
         }
     }
 
+    /// Leaves out the step to the next frame. The frame starts an edit of an MP4 edit list or
+    /// follows a frame that an edit shows in part, so the step need not span whole frame
+    /// durations. Why:
+    /// `docs/adr/0308-psecheck-applies-the-edit-list-of-an-mp4-video-track-itself.md`.
+    pub(crate) fn restart(&mut self) {
+        self.previous = None;
+    }
+
     /// Takes the time of the next frame, later than the one before, in ticks of the clock.
     pub(crate) fn frame(&mut self, time: i64) {
         let Some(previous) = self.previous.replace(time) else {
@@ -197,6 +205,24 @@ mod tests {
         assert_eq!(
             slots(rate(25, 1), (1, 90_000), 1, &times),
             Some(empty(1, 36_000, 36_000))
+        );
+    }
+
+    #[test]
+    fn a_frame_after_an_edit_boundary_starts_the_grid_again() {
+        // A first frame shown for half a frame duration, then frames on the grid from there,
+        // without the frame at 1,800 + 5 * 3,600.
+        let time_base = TimeBase::new(1, 90_000).expect("a time base");
+        let mut slots = FrameSlots::new(rate(25, 1), time_base, 1);
+        slots.frame(0);
+        slots.restart();
+        for frame in (0..10).filter(|&frame| frame != 5) {
+            slots.frame(1800 + frame * 3600);
+        }
+        let found = slots.empty().expect("an empty slot");
+        assert_eq!(
+            (found.count, found.first.pts, found.last.pts),
+            (1, 19_800, 19_800)
         );
     }
 

@@ -12,6 +12,10 @@ Narrowed by [ADR 0208](0208-an-elementary-stream-has-the-frame-rate-its-headers-
 H.264, HEVC or MPEG-4 Part 2 elementary stream whose headers state a frame rate, the grid is that
 rate instead of `r_frame_rate`.
 
+Narrowed by [ADR 0308](0308-psecheck-applies-the-edit-list-of-an-mp4-video-track-itself.md): the
+first frame of each edit of an MP4 edit list, and the frame after one that an edit shows in part,
+start the grid again, so the step to it is no empty slot.
+
 ## Context and Problem Statement
 
 A stream that lost a frame no other frame depends on decodes without an error, and psecheck

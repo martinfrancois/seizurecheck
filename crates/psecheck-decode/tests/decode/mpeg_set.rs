@@ -242,8 +242,8 @@ fn a_b_picture_without_motion_vectors_first_in_a_closed_group_is_not_read() {
 
 #[test]
 fn pictures_before_the_start_of_an_edit_list_may_be_predicted_from() {
-    // The file stores I0 P3 B1 B2 and its edit list starts at B1. FFmpeg decodes I0 and does not
-    // return it, so B1 is the first frame and rightly predicts from I0.
+    // The file stores I0 P3 B1 B2 and its edit list starts at B1. FFmpeg decodes and returns I0,
+    // the edit list leaves it out, so B1 is the first frame and rightly predicts from I0.
     assert_eq!(
         frames_and_b_pictures_left_out(
             "mpeg2-edit-list-starting-at-a-b-picture-after-its-i-picture.mp4"
@@ -252,7 +252,7 @@ fn pictures_before_the_start_of_an_edit_list_may_be_predicted_from() {
     );
     // The second group of the MPEG-2 stream with a true mark above, I6 B4 B5, in an MP4 file
     // whose edit list starts at I6. FFmpeg decodes B4 and B5, which predict from I6 alone, and
-    // does not return them.
+    // the edit list leaves them out.
     assert_eq!(
         frames_and_b_pictures_left_out(
             "mpeg2-edit-list-hiding-b-pictures-predicting-backward-in-a-closed-group.mp4"
@@ -297,9 +297,8 @@ fn a_b_picture_that_predicts_from_before_a_group_marked_closed_is_damage() {
             1247,
         ),
         // The second group of the MPEG-2 stream above, I6 B4 B5, in an MP4 file whose edit list
-        // starts at I6. FFmpeg decodes B4 and B5 and does not return them, but an edit list
-        // may start inside the time a picture is shown for, so the decoder checks them too and
-        // stops at B4.
+        // starts at I6. The edit list leaves B4 and B5 out, but it could start inside the time a
+        // picture is shown for, so the decoder checks them too and stops at B4.
         (
             "damaged-edit-list-hiding-b-pictures-predicting-forward-in-a-closed-group.mp4",
             0,

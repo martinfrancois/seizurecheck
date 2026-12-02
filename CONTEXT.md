@@ -262,6 +262,13 @@ A failure rests on an interpretation when its lenient reading alone removes the 
 psecheck would not report the failure.
 _Avoid_: Depends on, caused by
 
+**Edit list**:
+The part of an MP4 or MOV track that says which stretches of its media are shown, from when and
+at which rate. psecheck applies the edit list of the video track itself: a frame that an edit
+shows in part is analysed for the time it is shown, and a form that players show in different
+ways, such as a later edit that starts inside a frame, gets no verdict.
+_Avoid_: Trim list, edit box
+
 **Placed frame**:
 A frame whose stored time is not after the time of the frame before and that the decoder places
 one frame after the frame before instead, by the decoding times the file gives. A verdict lists

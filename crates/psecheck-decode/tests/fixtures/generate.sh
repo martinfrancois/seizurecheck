@@ -969,6 +969,103 @@ ff "${twice[@]}" -frames:v 18 -an -threads 1 -map_metadata -1 -fflags +bitexact 
 ff -i "$scratch/near-flash-source.mp4" -c copy \
   -bsf:v "setts=pts='if(eq(N\\,1)\\,DTS\\,if(eq(N\\,7)\\,PTS-3600\\,PTS))':dts='if(eq(N\\,9)\\,DTS-3600\\,DTS)'" \
   -map_metadata -1 -fflags +bitexact "$media/times-flash-before-a-near-repeat.mp4"
+# --- Edit lists that start or end inside a frame ---------------------------------------------
+# The cases of docs/adr/0308-psecheck-applies-the-edit-list-of-an-mp4-video-track-itself.md. The
+# source runs 18 frames at 25 frames per second with B-frames, in an MP4 time base of
+# 1/90,000 s. FFmpeg's geq filter makes the even frames before frame 8 white and every other
+# frame black. Frame n is shown from 3,600 * (n + 1) ticks, and the edit list FFmpeg writes
+# starts there.
+edit_source="$scratch/edit-list-source.mp4"
+log "${edit_source##*/}"
+ff "${twice[@]}" -frames:v 18 -an -threads 1 -map_metadata -1 -fflags +bitexact \
+  -flags:v +bitexact -vf "geq=lum='if(lt(N\\,8)*not(mod(N\\,2))\\,235\\,16)':cb=128:cr=128" \
+  "${with_b_frames[@]}" -f mp4 -video_track_timescale 90000 "$edit_source"
+# Prints a number as the four bytes of a big-endian 32-bit integer, written as hexadecimal pairs
+# with spaces between them.
+bytes_of_number() {
+  printf '%08x' "$1" | sed 's/../& /g'
+}
+# Prints the big-endian 32-bit integer at an offset of a file. Arguments: file, offset.
+big_endian_number_at() {
+  local high_byte second third low_byte
+  read -r high_byte second third low_byte < <(od -An -tu1 -j"$2" -N4 "$1")
+  echo $(((high_byte << 24) | (second << 16) | (third << 8) | low_byte))
+}
+# Prints bytes given as hexadecimal pairs with spaces between them.
+bytes_of_hex_pairs() {
+  local escaped
+  # shellcheck disable=SC2086 # one argument per byte
+  escaped=$(printf '\\x%s' $1)
+  printf '%b' "$escaped"
+}
+# Copies an MP4 file with one edit list and writes its entries, which keep their number and
+# version 0: per entry the duration in ticks of the movie (1/1,000 s), the media time in ticks
+# of the media and the rate, as hexadecimal pairs. Arguments: source, name of the copy, bytes.
+edited() {
+  log "$2"
+  cp "$1" "$media/$2"
+  local list
+  list=$(offsets_of "$1" "65 6c 73 74")
+  # The entries follow the box type, the version, the flags and the number of entries.
+  bytes_of_hex_pairs "$3" | dd of="$media/$2" bs=1 seek=$((list + 12)) conv=notrunc status=none
+}
+# One edit from 5,400 ticks, halfway through frame 0, for 690 ms, which ends three quarters into
+# the last frame. Players show frame 0, a white one, for 20 ms; FFmpeg's reader leaves it out.
+edited "$edit_source" edit-list-starting-and-ending-inside-a-frame.mp4 \
+  "00 00 02 b2 00 00 15 18 00 01 00 00"
+# The whole media at the rate 0, a dwell, which players play at the rate 1.
+edited "$edit_source" edit-list-holding-a-frame-still.mp4 "00 00 02 d0 00 00 0e 10 00 00 00 00"
+# Two edits: frames 0 and 1 for 80 ms, then 200 ms from 23,400 ticks, halfway through frame 5.
+# A start delay makes FFmpeg write two entries, an empty edit and one for the media.
+ff -i "$edit_source" -c copy -output_ts_offset 0.08 -map_metadata -1 -fflags +bitexact \
+  "$scratch/edit-list-two-entries.mp4"
+edited "$scratch/edit-list-two-entries.mp4" \
+  edit-list-with-a-second-edit-starting-inside-a-frame.mp4 \
+  "00 00 00 50 00 00 0e 10 00 01 00 00 00 00 00 c8 00 00 5b 68 00 01 00 00"
+# Copies a fragmented MP4 file, for which FFmpeg writes no edit list, and puts an edit list box
+# after the track header: one edit of no length, which runs to the end of the media, from 1,800
+# ticks after the start of frame 0. The fragments address their data from their own moof box, so
+# only the sizes of moov and trak grow, by the 36 bytes of edts. The random access index at the
+# end stores the offsets of the fragments in the file and is left out. Arguments: the fragmented
+# file, name of the copy.
+with_an_edit_list() {
+  log "$2"
+  local movie track track_header after_header index first_shown movie_size track_size edit_start
+  movie=$(($(offsets_of "$1" "6d 6f 6f 76" | sed -n 1p) - 4))
+  track=$(($(offsets_of "$1" "74 72 61 6b" | sed -n 1p) - 4))
+  track_header=$(($(offsets_of "$1" "74 6b 68 64" | sed -n 1p) - 4))
+  after_header=$((track_header + $(big_endian_number_at "$1" "$track_header")))
+  index=$(($(offsets_of "$1" "6d 66 72 61" | tail -n 1) - 4))
+  read -r first_shown < <(
+    ffprobe -v error -ignore_editlist 1 -select_streams v:0 -show_entries packet=pts \
+      -of csv=p=0 "$1" | sort -n | sed -n 1p
+  )
+  movie_size=$(($(big_endian_number_at "$1" "$movie") + 36))
+  track_size=$(($(big_endian_number_at "$1" "$track") + 36))
+  edit_start=$((first_shown + 1800))
+  {
+    bytes_of "$1" 0 "$movie"
+    bytes_of_hex_pairs "$(bytes_of_number "$movie_size")"
+    bytes_of "$1" $((movie + 4)) $((track - movie - 4))
+    bytes_of_hex_pairs "$(bytes_of_number "$track_size")"
+    bytes_of "$1" $((track + 4)) $((after_header - track - 4))
+    bytes_of_hex_pairs "00 00 00 24 65 64 74 73 00 00 00 1c 65 6c 73 74 00 00 00 00 00 00 00 01"
+    bytes_of_hex_pairs "00 00 00 00 $(bytes_of_number "$edit_start") 00 01 00 00"
+    bytes_of "$1" "$after_header" $((index - after_header))
+  } >"$media/$2"
+}
+fragments="$scratch/edit-list-fragments.mp4"
+ff -i "$edit_source" -c copy -movflags +frag_keyframe+empty_moov+default_base_moof \
+  -map_metadata -1 -fflags +bitexact "$fragments"
+with_an_edit_list "$fragments" edit-list-in-a-fragmented-file.mp4
+# The same with negative composition offsets, by which FFmpeg's reader moves the frame times of
+# the fragments.
+negative_fragments="$scratch/edit-list-fragments-with-negative-offsets.mp4"
+ff -i "$edit_source" -c copy \
+  -movflags +frag_keyframe+empty_moov+default_base_moof+negative_cts_offsets \
+  -map_metadata -1 -fflags +bitexact "$negative_fragments"
+with_an_edit_list "$negative_fragments" \
+  edit-list-in-a-fragmented-file-with-negative-composition-offsets.mp4
 # Two frames that nothing depends on swap their times, so the decoder shows them out of the
 # order their times give.
 retimed times-out-of-order.mp4 \

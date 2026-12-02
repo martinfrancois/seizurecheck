@@ -166,14 +166,16 @@ fn only_iso_9241_391_is_provisional() {
 /// in place, and returned pixels where they show the stripes unchanged. Every rule set raised it
 /// once more when an animated PNG whose chunks before its first frame FFmpeg's probe does not
 /// reach began to be read as an animation.
+/// They raised it once more when a frame that an MP4 edit list shows in part began to be analysed
+/// for the time it is shown.
 #[test]
 fn the_rule_sets_pin_their_analysis_versions() {
     for rule_set in BROADCAST {
-        assert_eq!(rule_set.analysis_version, 35, "{}", rule_set.standard);
+        assert_eq!(rule_set.analysis_version, 36, "{}", rule_set.standard);
     }
-    assert_eq!(WCAG_2_3_1.analysis_version, 17);
-    assert_eq!(TRACE_2024.analysis_version, 13);
-    assert_eq!(NHK_JBA_2020.analysis_version, 34);
+    assert_eq!(WCAG_2_3_1.analysis_version, 18);
+    assert_eq!(TRACE_2024.analysis_version, 14);
+    assert_eq!(NHK_JBA_2020.analysis_version, 35);
 }
 
 #[test]

@@ -137,6 +137,17 @@ It works in three steps:
    `times-flash-before-a-repeat.mp4` and `times-flash-before-a-near-repeat.mp4` have the faults of
    `times-repeat-at-a-key-frame.mp4` and `times-near-repeat-before-a-key-frame.mp4` in pictures
    that FFmpeg's `geq` filter turns black or white by frame number.
+   The five files whose names start with `edit-list-` come from one MP4 file of 18 frames with
+   B-frames, whose even frames before frame 8 are white and all others black, with edit list
+   entries written over the ones FFmpeg wrote. `edit-list-starting-and-ending-inside-a-frame.mp4`
+   has one edit from halfway through the first frame to three quarters through the last.
+   `edit-list-holding-a-frame-still.mp4` plays the whole media at the rate 0.
+   `edit-list-with-a-second-edit-starting-inside-a-frame.mp4` shows the first two frames and then
+   200 ms from halfway through the sixth. `edit-list-in-a-fragmented-file.mp4` is the file in
+   fragments with an edit list box put in after its track header, one edit of no length from
+   halfway through the first frame, and without its random access index.
+   `edit-list-in-a-fragmented-file-with-negative-composition-offsets.mp4` is made the same way
+   from fragments that FFmpeg's writer gives negative composition offsets.
    The four `mpeg1-zero-stuffing-` files are undamaged: they are `mpeg1.m1v` with 324 zero bytes
    after its first group of pictures, after a picture in the middle of its second, before the
    last packet of its last group or at its end, which MPEG-1 allows, and all five pin one

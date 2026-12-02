@@ -549,6 +549,27 @@ fn a_flash_on_the_frame_before_a_near_repeat_is_counted() {
     );
 }
 
+#[test]
+fn a_flash_in_a_frame_an_edit_list_shows_in_part_is_counted() {
+    // The edit list starts halfway through frame 0, a white frame before seven frames that are
+    // black and white in turn. Players show frame 0 for 20 ms, which gives 7 transitions in one
+    // second, more than the 6 of ITU-R BT.1702-3. FFmpeg's reader leaves frame 0 out, and the
+    // second then holds 6.
+    let output = psecheck([
+        "--json".as_ref(),
+        "-".as_ref(),
+        fixture("edit-list-starting-and-ending-inside-a-frame.mp4").as_os_str(),
+    ]);
+
+    assert_eq!(output.status.code(), Some(1), "{}", stderr(&output));
+    let report = json(&output);
+    let itu = rule_set(&report, "itu-r-bt1702-3");
+    assert_eq!(itu["verdict"], "fail");
+    let failure = &itu["failures"][0];
+    assert_eq!(failure["kind"], "luminance_flash");
+    assert_eq!(failure["measurements"][0]["measured"], 7);
+}
+
 /// The five rule sets whose flash limit is six transitions in any one second. Under NHK/JBA
 /// the same changes are scene changes, which have a limit of their own.
 const FLASH_LIMIT_OF_SIX: [&str; 5] = [

@@ -18,6 +18,7 @@ pub(crate) mod h264_oracle;
 mod log;
 
 use std::cell::{Cell, RefCell};
+use std::collections::VecDeque;
 use std::ffi::{CStr, CString, c_int};
 use std::fs::File;
 use std::io::{self, BufReader, Seek as _, SeekFrom};
@@ -37,6 +38,7 @@ use psecheck_core::presentation::{ChromaFieldLayout, IntervalOrigin};
 
 use crate::asf;
 use crate::colour::{Tag, Tags};
+use crate::edit_list::{EditedFrames, Edits, Shown, Time};
 use crate::flv_metadata;
 use crate::h264::FrameNumbers;
 use crate::info::{Crop, Rational, ZeroStuffing};
@@ -47,7 +49,8 @@ use crate::png::ColourChunks;
 use crate::stated_length::{self, Opened, Reached, Statement};
 use crate::stated_rates::Unstated;
 use crate::stuffing::{HeldPackets, LeftOut};
-use crate::{av1, avi_indexes, hevc, mpeg4, mxf};
+use crate::video_file::AVIF_SEQUENCE_BRAND;
+use crate::{av1, avi_indexes, hevc, mp4, mpeg4, mxf};
 use log::Sink;
 
 // FFmpeg's libraries take random numbers from this Windows library, and the bindings crate does
@@ -619,6 +622,12 @@ pub(crate) struct Source {
     /// Where the file contradicts the lengths and names its container gives, past what FFmpeg
     /// read without an error.
     tail: Tail,
+    /// The edit list of an MP4 video track, which psecheck applies to the frames FFmpeg returns.
+    edited: Option<EditedFrames<Picture>>,
+    /// Frames the edit list shows that wait to be handed out.
+    shown: VecDeque<Picture>,
+    /// A fault that waits until the frames the edit list held when it came are handed out.
+    fault: Option<Fault>,
 }
 
 /// Where a file contradicts the lengths and names its container gives, which FFmpeg reads past
@@ -753,7 +762,7 @@ impl Source {
         let opens_again = metadata.is_file();
         let sink = Box::new(Sink::default());
         let strays = log::strays();
-        let (mut input, decoder, facts, configured_by_the_container, indexed, stated) = {
+        let (mut input, decoder, facts, configured_by_the_container, indexed, stated, edits) = {
             let _entered = sink.enter();
             let (input, mut header) = open_input(path, &sink, presentation)?;
             let stream = pick_stream(&input, wanted)?;
@@ -775,11 +784,12 @@ impl Source {
                 .unwrap_or_default();
             let stated = stated(path, &input, &stream, !indexed.is_empty());
             facts.length_unstated |= stated.unstated();
+            let edits = edits_of(path, length, &stream, &facts, &stated)?;
             // SAFETY: the sink is in a box that `Source` keeps, and `Source` drops the decoder
             // before the sink, so the sink outlives the decoder and never moves.
             let decoder = unsafe { open_decoder(&stream, &sink) }?;
             let configured = header.configured.contains(&stream.index());
-            (input, decoder, facts, configured, indexed, stated)
+            (input, decoder, facts, configured, indexed, stated, edits)
         };
         // Why: `docs/adr/0191-an-error-about-a-stream-psecheck-does-not-analyse-does-not-end-the-decoding.md`.
         discard_all_but(&mut input, facts.stream);
@@ -812,6 +822,9 @@ impl Source {
             .then(MpegTimestamps::default);
         let mut source = Self {
             mpeg_timestamps,
+            edited: edits.map(EditedFrames::new),
+            shown: VecDeque::new(),
+            fault: None,
             avi_presentation,
             tail: if facts.container == MXF && opens_again {
                 Tail::Mxf {
@@ -1051,12 +1064,14 @@ impl Source {
     /// one that FFmpeg decodes with a grey frame in place of the picture before its group.
     /// FFmpeg returns a B picture as soon as it has decoded it, so a packet sent before that
     /// frame came is not read. A picture before the start of an MP4 edit list is checked too:
-    /// an edit may start inside the time it is shown for, and FFmpeg still leaves it out. Why:
-    /// `docs/adr/0299-the-closed-mark-of-an-mpeg-group-is-checked-through-ffmpegs-motion-vectors.md`.
+    /// FFmpeg returns every frame of the track, and the edit list leaves it out later, in
+    /// `next_picture`. Why:
+    /// `docs/adr/0299-the-closed-mark-of-an-mpeg-group-is-checked-through-ffmpegs-motion-vectors.md`
+    /// and `docs/adr/0308-psecheck-applies-the-edit-list-of-an-mp4-video-track-itself.md`.
     fn grey_b_to_await(
         &self,
         grey_forward_reference: bool,
-        packet: &mut Packet,
+        packet: &Packet,
     ) -> Result<Option<GreyB>, Fault> {
         if self.awaited_grey_b.is_some() {
             return Err(self.not_read(GREY_B_NOT_RETURNED.to_owned()));
@@ -1064,19 +1079,7 @@ impl Source {
         if !grey_forward_reference {
             return Ok(None);
         }
-        let hidden = is_discarded(packet);
-        if hidden {
-            // FFmpeg then returns the frame for the check, and the decoder leaves it out as
-            // FFmpeg would have.
-            // SAFETY: the packet is valid, and `flags` is a plain integer.
-            unsafe {
-                (*packet.as_mut_ptr()).flags &= !(sys::AV_PKT_FLAG_DISCARD as c_int);
-            }
-        }
-        Ok(Some(GreyB {
-            pts: packet.pts(),
-            hidden,
-        }))
+        Ok(Some(GreyB { pts: packet.pts() }))
     }
 
     /// Checks the frame FFmpeg returned after the packet of a B picture that it decoded with a
@@ -1085,7 +1088,7 @@ impl Source {
         if frame.kind() != picture::Type::B || frame.pts() != grey_b.pts {
             return Err(self.not_read(GREY_B_NOT_RETURNED.to_owned()));
         }
-        // The vectors of a damaged frame show nothing, and a hidden one never reaches `picture`.
+        // The vectors of a damaged frame show nothing.
         if marked_damaged(frame) {
             return Err(self.fault(MARKED_DAMAGED.to_owned()));
         }
@@ -1177,6 +1180,56 @@ impl Source {
     /// Decodes the next picture in presentation order. `None` is the end of the file.
     pub(crate) fn next_picture(&mut self) -> Result<Option<Picture>, Fault> {
         loop {
+            if let Some(picture) = self.shown.pop_front() {
+                return Ok(Some(picture));
+            }
+            if let Some(fault) = self.fault.take() {
+                return Err(fault);
+            }
+            let decoded = match self.decoded_picture() {
+                Ok(decoded) => decoded,
+                Err(fault) => {
+                    // The frames decoded before the fault come first, so that the fault names the
+                    // frame it comes at. The file gets no verdict, so how long the last of them
+                    // is shown does not matter.
+                    if let Some(edited) = self.edited.as_mut() {
+                        let held = edited.before_a_fault();
+                        self.shown.extend(held.into_iter().map(Picture::edited));
+                    }
+                    self.fault = Some(fault);
+                    continue;
+                }
+            };
+            let Some(edited) = self.edited.as_mut() else {
+                return Ok(decoded);
+            };
+            let Some(picture) = decoded else {
+                let last = edited.end().map_err(|message| self.not_read(message))?;
+                self.shown.extend(last.into_iter().map(Picture::edited));
+                return Ok(self.shown.pop_front());
+            };
+            let Some(pts) = picture.facts.pts else {
+                return Err(self.not_read(
+                    "a frame of the video track has no time, so psecheck cannot apply the \
+                     track's edit list"
+                        .to_owned(),
+                ));
+            };
+            let time = Time {
+                pts,
+                best_effort: picture.facts.best_effort,
+                duration: picture.facts.duration,
+            };
+            let shown = edited
+                .frame(picture, time)
+                .map_err(|message| self.not_read(message))?;
+            self.shown.extend(shown.into_iter().map(Picture::edited));
+        }
+    }
+
+    /// The next frame FFmpeg returns, before an edit list is applied.
+    fn decoded_picture(&mut self) -> Result<Option<Picture>, Fault> {
+        loop {
             let mut frame = Video::empty();
             let received = {
                 let _entered = self.sink.enter();
@@ -1187,9 +1240,6 @@ impl Source {
                     self.check()?;
                     if let Some(grey_b) = self.awaited_grey_b.take() {
                         self.check_grey_b(&frame, grey_b)?;
-                        if grey_b.hidden {
-                            continue;
-                        }
                     }
                     return self.picture(frame).map(Some);
                 }
@@ -1273,7 +1323,7 @@ impl Source {
                     timestamps.sent(held.packet.pts(), self.held.released_presentation());
                 }
                 self.awaited_grey_b =
-                    self.grey_b_to_await(sending.grey_forward_reference, &mut held.packet)?;
+                    self.grey_b_to_await(sending.grey_forward_reference, &held.packet)?;
                 let sent = self.decoder.send_packet(&held.packet);
                 return sent
                     .map_err(|error| self.failed(error))
@@ -1616,6 +1666,10 @@ fn open_input(
     // it lengthens only a delay of 0, and `shown_delays` lengthens and counts the others, as for
     // every animated image. FFmpeg's GIF reader has the option too and does not use it.
     options.set("min_delay", "0");
+    // FFmpeg's MP4 reader leaves out a frame that an edit list enters partway. psecheck applies
+    // the edit list of the video track itself (`edits_of`). Why:
+    // `docs/adr/0308-psecheck-applies-the-edit-list-of-an-mp4-video-track-itself.md`.
+    options.set("ignore_editlist", "1");
     // The `file:` prefix makes FFmpeg take the rest as a file name, whatever it looks like.
     // Without it, a name such as `concat:a|b` selects another input protocol.
     let url = CString::new(format!("file:{path}"))
@@ -1895,6 +1949,76 @@ fn asf_frames_of(
     Some(asf::Frames::new(held, picture_codec))
 }
 
+/// The edits of the video track `stream` of an MP4 or MOV file that psecheck applies,
+/// `None` for another container or a track without an edit list. A list psecheck does not apply
+/// stops the opening. A box that does not fit is damage, which `stated` reports once every frame
+/// is read when it found it too. Why:
+/// `docs/adr/0308-psecheck-applies-the-edit-list-of-an-mp4-video-track-itself.md`.
+fn edits_of(
+    path: &Path,
+    length: u64,
+    stream: &format::stream::Stream,
+    facts: &StreamFacts,
+    stated: &Statement,
+) -> Result<Option<Edits>, OpenFault> {
+    if facts.container.split(',').next() != Some("mov") {
+        return Ok(None);
+    }
+    let not_read = |message: String| {
+        OpenFault::Stopped(Fault {
+            message,
+            byte: None,
+            not_read: true,
+        })
+    };
+    // FFmpeg numbers the stream of a track with the number its `tkhd` box states.
+    let track = u32::try_from(stream.id())
+        .map_err(|_| not_read("FFmpeg gives the video track no number".to_owned()))?;
+    let file =
+        std::fs::File::open(path).map_err(|error| OpenFault::Unreadable(error.to_string()))?;
+    let mut file = BufReader::new(file);
+    let Some(Some(stored)) = read_for_the_edits(mp4::edit_list(&mut file, length, track), stated)?
+    else {
+        return Ok(None);
+    };
+    let avif = facts.major_brand.as_deref() == Some(AVIF_SEQUENCE_BRAND);
+    let edits = Edits::of(&stored, facts.time_base, avif).map_err(not_read)?;
+    if edits.is_some()
+        && read_for_the_edits(
+            mp4::negative_composition_offset(&mut file, length, track),
+            stated,
+        )? == Some(true)
+    {
+        return Err(not_read(
+            "the fragments of the video track give a sample a negative composition offset, so \
+             FFmpeg moves the times of the frames by an amount psecheck does not know and \
+             psecheck cannot apply the track's edit list"
+                .to_owned(),
+        ));
+    }
+    Ok(edits)
+}
+
+/// What psecheck's reading of the MP4 boxes for the edit list gave. A file whose container
+/// states it is cut gives nothing and keeps the fault FFmpeg finds while decoding.
+fn read_for_the_edits<T>(
+    result: std::io::Result<T>,
+    stated: &Statement,
+) -> Result<Option<T>, OpenFault> {
+    match result {
+        Ok(value) => Ok(Some(value)),
+        Err(_) if matches!(stated, Statement::Short(_)) => Ok(None),
+        Err(error) if error.kind() == std::io::ErrorKind::InvalidData => {
+            Err(OpenFault::Stopped(Fault {
+                message: error.to_string(),
+                byte: None,
+                not_read: true,
+            }))
+        }
+        Err(error) => Err(OpenFault::Unreadable(error.to_string())),
+    }
+}
+
 /// What the container of the file at `path` states about the length of `stream`.
 /// `index_found` is whether FFmpeg found the index of an AVI file.
 fn stated(
@@ -1989,9 +2113,6 @@ unsafe fn open_decoder(
 struct GreyB {
     /// The presentation time of its packet, which FFmpeg gives the frame.
     pts: Option<i64>,
-    /// Whether the container marks the packet as discarded, so that FFmpeg would not return the
-    /// frame.
-    hidden: bool,
 }
 
 /// What the motion vectors FFmpeg exported for a B picture at the start of an MPEG-1 or MPEG-2
@@ -2067,15 +2188,6 @@ fn marked_damaged(frame: &Video) -> bool {
     // SAFETY: the frame is valid, and `decode_error_flags` is a plain integer.
     let error_flags = unsafe { (*frame.as_ptr()).decode_error_flags };
     frame.is_corrupt() || error_flags != 0
-}
-
-/// Whether the container marks the packet as discarded, so that FFmpeg decodes it and returns no
-/// frame for it (`decode_simple_internal` in `libavcodec/decode.c`). FFmpeg's MP4 demuxer does so
-/// for a sample outside the edit list and for the samples of fragments that overlap in time.
-fn is_discarded(packet: &Packet) -> bool {
-    // SAFETY: the packet is valid, and `flags` is a plain integer.
-    let flags = unsafe { (*packet.as_ptr()).flags };
-    flags & sys::AV_PKT_FLAG_DISCARD as c_int != 0
 }
 
 /// Whether the codec is MPEG-1 or MPEG-2 video. FFmpeg decodes both with one decoder, which
@@ -2354,6 +2466,9 @@ pub(crate) struct Picture {
     row_bytes: [usize; PLANES],
     /// The rows per plane.
     rows: [usize; PLANES],
+    /// Whether the frame starts an edit of an MP4 edit list or follows a frame that such an edit
+    /// shows in part, so that the step to it is no step of the frame rate.
+    after_an_edit_boundary: bool,
 }
 
 impl Picture {
@@ -2417,12 +2532,33 @@ impl Picture {
             layout,
             row_bytes,
             rows,
+            after_an_edit_boundary: false,
         })
     }
 
     /// What FFmpeg says about the frame.
     pub(crate) fn facts(&self) -> &FrameFacts {
         &self.facts
+    }
+
+    /// The frame at the time the edit list shows it.
+    fn edited(shown: Shown<Self>) -> Self {
+        let Shown {
+            frame: mut picture,
+            time,
+            after_an_edit_boundary,
+        } = shown;
+        picture.facts.pts = Some(time.pts);
+        picture.facts.best_effort = time.best_effort;
+        picture.facts.duration = time.duration;
+        picture.after_an_edit_boundary = after_an_edit_boundary;
+        picture
+    }
+
+    /// Whether the frame starts an edit of an MP4 edit list or follows a frame that such an edit
+    /// shows in part.
+    pub(crate) fn after_an_edit_boundary(&self) -> bool {
+        self.after_an_edit_boundary
     }
 
     /// The description of the frame's pixel format.

@@ -39,7 +39,7 @@ const ANIMATED_WEBP: &str = "webp_anim";
 const ANIMATED_IMAGE_CONTAINERS: [&str; 3] = [GIF, APNG, ANIMATED_WEBP];
 
 /// The brand of an AVIF image sequence, which is stored like an MP4 file.
-const AVIF_SEQUENCE_BRAND: &str = "avis";
+pub(crate) const AVIF_SEQUENCE_BRAND: &str = "avis";
 
 /// How a file is read.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -530,6 +530,9 @@ impl VideoFile {
         self.clock = clock;
         self.shown = shown;
         if let Some(slots) = self.slots.as_mut() {
+            if picture.after_an_edit_boundary() {
+                slots.restart();
+            }
             slots.frame(pts);
         }
         let read = self.fixed.plan.read(picture, self.fixed.reading)?;

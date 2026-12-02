@@ -383,7 +383,7 @@ Platform, language and decoding:
 - [ADR 0299](adr/0299-the-closed-mark-of-an-mpeg-group-is-checked-through-ffmpegs-motion-vectors.md):
   the `closed_gop` mark of an MPEG group is checked through the motion vectors FFmpeg exports for
   the B pictures it decodes before the stream's second I or P picture, and a stream whose mark is
-  false for one of them gets no verdict
+  false for one of them gets no verdict; narrowed by ADR 0308
 - [ADR 0307](adr/0307-a-frame-coded-as-two-field-pictures-is-read-when-one-packet-holds-both.md):
   an MPEG-2 frame coded as two field pictures is read when one packet holds both and the second
   is the other field of the same frame; the linked FFmpeg follows the macroblocks of each field
@@ -437,7 +437,11 @@ Platform, language and decoding:
   named in the report, and the image is still analysed as a loop
 - [ADR 0206](adr/0206-frame-slots-that-hold-no-frame-are-named-in-the-report.md): where the frames
   sit on the grid of the frame rate FFmpeg gives the stream, the report names the slots of that
-  grid that hold no frame, and the verdicts stay as they are; narrowed by ADR 0208
+  grid that hold no frame, and the verdicts stay as they are; narrowed by ADR 0208 and ADR 0308
+- [ADR 0308](adr/0308-psecheck-applies-the-edit-list-of-an-mp4-video-track-itself.md): psecheck
+  applies the edit list of an MP4 or MOV video track itself, so a frame that the first edit
+  enters partway is analysed for the rest of its time, and forms that players show in different
+  ways, such as a later edit that starts inside a frame or a dwell, get no verdict
 - [ADR 0208](adr/0208-an-elementary-stream-has-the-frame-rate-its-headers-state.md): an H.264,
   HEVC or MPEG-4 Part 2 elementary stream has the frame rate its headers state instead of
   FFmpeg's 25, and an H.264 or HEVC elementary stream that states none gets no verdict; narrowed

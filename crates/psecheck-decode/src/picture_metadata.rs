@@ -58,7 +58,10 @@ impl PictureFlags {
     }
 }
 
-/// Decoder-supplied timing values and the clock's treatment of one picture.
+/// Decoder-supplied timing values and the clock's treatment of one picture. For the video track
+/// of an MP4 or MOV file, the three decoder values are those of the edit list psecheck applies,
+/// which takes the place of FFmpeg's own reading of the list. Why:
+/// `docs/adr/0308-psecheck-applies-the-edit-list-of-an-mp4-video-track-itself.md`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct PictureTiming {
     /// Decoder PTS, in `decoder_time_base` ticks. It is not labelled as file-stored evidence.
