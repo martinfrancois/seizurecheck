@@ -186,6 +186,7 @@ hazards](pattern-hazards.md).
 | [rakeeb-hossain/PEAT_V2](https://github.com/rakeeb-hossain/PEAT_V2) (7★) | Unofficial C++ reimplementation of PEAT; WCAG 2.0 red formula |
 | [tokoroten/iris-pse-detection](https://github.com/tokoroten/iris-pse-detection) | Python port of IRIS; `red_ratio >= 0.8` and the WCAG 2.0 formula |
 | [gbaloch/pulse](https://github.com/gbaloch/pulse) | Scanline pattern heuristic, self-described "experimental", 25% even for stationary patterns |
+| [rajathtirumangalam/flashlint](https://github.com/rajathtirumangalam/flashlint) (0★, GPL-3.0, created 2026-11-04, read on 2026-12-02) | One HTML file that runs in the browser and calls itself an unofficial screening aid. WCAG 2.3.1 and 2.3.2 flash rules and a Harding-style stripe check, on a copy 128, 160 or 256 px wide that the browser decodes and scales. Its 10 degree field is a third of the frame's width and height, its 2.3.2 setting counts a flash on 1% of that field, and its red value is (R - G - B) / 255 x 320 on the 8-bit values once R is at least 80% of R + G + B |
 
 ## The Trace Center project
 
