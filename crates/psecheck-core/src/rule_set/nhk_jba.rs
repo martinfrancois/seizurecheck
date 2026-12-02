@@ -29,12 +29,12 @@ use super::interpretation::{
     PATTERNS_ARE_ONE_WHEN_TILES_TOUCH, PERCENTAGES_ARE_SHARES_OF_THE_SDR_PEAK,
     PERIODS_MAY_DIFFER_BY_3_8, PQ_AT_ITS_ABSOLUTE_LUMINANCE, RED_AGAINST_BLACK_COUNTS,
     RED_DISTANCE_HAS_THIN_EVIDENCE, RED_FLASH_BY_THE_ISO_DEFINITION, RED_HAS_NO_RELAXED_TIER,
-    RED_ON_LINEAR_LIGHT_COUNTED_APART, RELAXED_DURATION_FROM_THE_START_OF_THE_SECOND,
-    RELAXED_TIER_ABOVE_THREE_FLASHES, RUNS_IN_A_HALF_OPEN_SECOND,
-    SCENE_CHANGE_ON_MOST_OF_THE_FRAME, SDR_VIDEO_ON_A_BT1886_DISPLAY,
-    SRGB_CONTENT_ON_A_200_CD_M2_SCREEN, STRIPES_CONTINUE_ON_THE_NEXT_LINE,
-    STRIPES_DIFFER_BY_THE_FLASH_CRITICAL_DIFFERENCE, THE_WHOLE_FRAME_IS_ANALYSED,
-    TRANSITION_WITHIN_66_MS,
+    RED_ON_LINEAR_LIGHT_COUNTED_APART, RED_TRANSITIONS_RUN_BETWEEN_TURNING_POINTS,
+    RELAXED_DURATION_FROM_THE_START_OF_THE_SECOND, RELAXED_TIER_ABOVE_THREE_FLASHES,
+    RUNS_IN_A_HALF_OPEN_SECOND, SCENE_CHANGE_ON_MOST_OF_THE_FRAME, SCENE_CHANGE_WITHIN_66_MS,
+    SDR_VIDEO_ON_A_BT1886_DISPLAY, SRGB_CONTENT_ON_A_200_CD_M2_SCREEN,
+    STRIPES_CONTINUE_ON_THE_NEXT_LINE, STRIPES_DIFFER_BY_THE_FLASH_CRITICAL_DIFFERENCE,
+    THE_WHOLE_FRAME_IS_ANALYSED, TRANSITIONS_WITHIN_66_MS_OR_BETWEEN_TURNING_POINTS,
 };
 use super::{
     Admission, AreaLimit, ChromaticityDistance, Comparison, CriticalDifference, FlashRule,
@@ -146,7 +146,7 @@ pub const NHK_JBA_2020: RuleSet = RuleSet {
     standard: "NHK/JBA guideline",
     edition: "revision of 1 April 2020",
     provisional: false,
-    analysis_version: 35,
+    analysis_version: 36,
     // Note 1 sets the nominal peaks of ITU-R BT.1702, whose Annex 2 gives
     // SDR screen luminance through BT.1886.
     sdr_video_display: SdrVideoDisplay::Bt1886,
@@ -172,7 +172,9 @@ pub const NHK_JBA_2020: RuleSet = RuleSet {
             bright_state_contrast: Some(HDR_BRIGHT_STATE_CONTRAST),
         },
         lookback: TRANSITION_LOOKBACK,
-        luminance_transition: super::LuminanceTransition::WithinLookback,
+        // The text names no time for a transition, see
+        // docs/adr/0325-the-broadcast-rule-sets-also-count-flash-transitions-between-turning-points.md.
+        luminance_transition: super::LuminanceTransition::Either,
         flash_limit: FLASH_LIMIT,
         // The text has no upper limit on the flash rate.
         merge_interval: None,
@@ -180,8 +182,10 @@ pub const NHK_JBA_2020: RuleSet = RuleSet {
         area: AREA_LIMIT,
     },
     red_flash: RedFlashRule {
-        single_channel_extrema: false,
-        red_share_extrema: false,
+        // Nor for a red transition: gradual red changes count as WCAG counts
+        // them, but per pixel, see ADR 0325.
+        single_channel_extrema: true,
+        red_share_extrema: true,
         clause: "rule 1 (1)",
         chromaticity_distance: RED_CHROMATICITY_DISTANCE,
         distance_evidence: RED_DISTANCE_HAS_THIN_EVIDENCE,
@@ -219,6 +223,10 @@ pub const NHK_JBA_2020: RuleSet = RuleSet {
         },
         area: SCENE_CHANGE_AREA,
         run_limit: SCENE_CHANGE_LIMIT,
+        // A scene change is a cut, and the flash rule's turning points are
+        // a reading of what a flash is, so its changes keep the 66 ms, see
+        // docs/adr/0325-the-broadcast-rule-sets-also-count-flash-transitions-between-turning-points.md.
+        luminance_transition: super::LuminanceTransition::WithinLookback,
     }),
     // Rule 3 asks that regular patterns not take up most of the screen and
     // gives no numbers. Every number is ITU-R's, by step 1a.
@@ -279,7 +287,9 @@ pub const NHK_JBA_2020: RuleSet = RuleSet {
         HLG_ON_A_1000_CD_M2_DISPLAY,
         PERCENTAGES_ARE_SHARES_OF_THE_SDR_PEAK,
         HDR_READING_FOR_PQ_AND_HLG_CONTENT,
-        TRANSITION_WITHIN_66_MS,
+        TRANSITIONS_WITHIN_66_MS_OR_BETWEEN_TURNING_POINTS,
+        RED_TRANSITIONS_RUN_BETWEEN_TURNING_POINTS,
+        SCENE_CHANGE_WITHIN_66_MS,
         RUNS_IN_A_HALF_OPEN_SECOND,
         FLASH_AREA_IS_COUNTED_PER_PIXEL,
         MOTION_COUNTS_AS_FLASHING,

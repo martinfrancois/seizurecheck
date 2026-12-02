@@ -39,17 +39,30 @@ impl Counts {
         }
     }
 
-    pub(super) fn finish(mut self, end: Option<i64>, range_end: Option<i64>) -> Vec<CountStretch> {
+    /// The stretches, and the kind of count when the final stretch holds
+    /// the moment it ends at: it was still open, or the end of a range cut
+    /// it short. A closed stretch ends at the frame whose count fell to zero.
+    pub(super) fn finish(
+        mut self,
+        end: Option<i64>,
+        range_end: Option<i64>,
+    ) -> (Vec<CountStretch>, Option<CountKind>) {
         if let (Some(open), Some(end)) = (&mut self.open, end) {
             open.end.pts = end;
         }
+        let open = self.open.is_some();
         self.closed.extend(self.open);
+        let held = self
+            .closed
+            .last()
+            .filter(|last| open || range_end.is_some_and(|range_end| last.end.pts > range_end))
+            .map(|last| last.kind);
         if let Some(end) = range_end {
             for stretch in &mut self.closed {
                 stretch.end.pts = stretch.end.pts.min(end);
             }
         }
-        self.closed
+        (self.closed, held)
     }
 }
 
@@ -268,5 +281,45 @@ impl OverTheLimit {
         };
         best.bounds = self.bounds.union(other.bounds);
         best
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Counts;
+    use crate::analysis::result::CountKind;
+    use crate::frame::{TimeBase, Timestamp};
+
+    /// The counts of luminance transitions at frames 0 to 10, at 30 frames per
+    /// second: seven up to frame `seven_until`, then none.
+    fn seven_until(seven_until: i64) -> Counts {
+        let mut counts = Counts::default();
+        for frame in 0..=10 {
+            let at = Timestamp {
+                pts: frame,
+                time_base: TimeBase::new(1, 30).expect("a time base above 0"),
+            };
+            let count = if frame < seven_until { 7 } else { 0 };
+            counts.track(CountKind::Luminance, at, count, 11);
+        }
+        counts
+    }
+
+    #[test]
+    fn a_final_stretch_holds_its_end_while_open_or_cut_by_a_range() {
+        let held = |counts: Counts, range_end| counts.finish(None, range_end).1;
+        // Seven through the last frame, 10.
+        assert_eq!(held(seven_until(11), None), Some(CountKind::Luminance));
+        // Seven up to frame 10, where the count fell to zero.
+        assert_eq!(held(seven_until(10), None), None);
+        // Seven through frame 10, with a stated end after it.
+        assert_eq!(
+            seven_until(11).finish(Some(11), None).1,
+            Some(CountKind::Luminance)
+        );
+        // Seven up to frame 9, in a range that ends at frame 8.
+        assert_eq!(held(seven_until(9), Some(8)), Some(CountKind::Luminance));
+        // Seven up to frame 8, in a range that ends there.
+        assert_eq!(held(seven_until(8), Some(8)), None);
     }
 }

@@ -250,6 +250,35 @@ impl Failure {
             .into_iter()
     }
 
+    /// Takes in `other`, a failure of the same limit under another reading
+    /// of the same flashes, whose frames begin no earlier and overlap or
+    /// follow the span's: the span then holds the frames of both. Its
+    /// balanced transitions are left to the caller, which knows the failures
+    /// joined before.
+    pub(super) fn join(&mut self, other: Self) {
+        let later =
+            |one: FrameTime, other: FrameTime| if other.frame > one.frame { other } else { one };
+        let earlier =
+            |one: FrameTime, other: FrameTime| if other.frame < one.frame { other } else { one };
+        let limit = match (self.limit, other.limit) {
+            (
+                Limit::RelaxedDuration { since, until },
+                Limit::RelaxedDuration {
+                    since: other_since,
+                    until: other_until,
+                },
+            ) => Limit::RelaxedDuration {
+                since: earlier(since, other_since),
+                until: later(until, other_until),
+            },
+            (limit, _) => limit,
+        };
+        let end = later(self.end, other.end);
+        self.extend_by(other);
+        self.end = end;
+        self.limit = limit;
+    }
+
     /// Makes the span one frame longer, by what `newest` holds for that
     /// frame.
     pub(super) fn extend_by(&mut self, newest: Self) {

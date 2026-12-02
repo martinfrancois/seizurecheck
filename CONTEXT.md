@@ -62,10 +62,12 @@ _Avoid_: Best-effort result, approximate verdict
 
 **Transition**:
 A change in luminance, or to or from saturated red, in one direction at one pixel, that reaches a
-rule set's critical difference. WCAG follows adjacent luminance extrema. Its red test also counts
-synchronized excursions along one linear-light RGB axis, and synchronized changes between
-turning points of the red share. Sampled comparisons require the
-difference within 66 ms of the first changed frame.
+rule set's critical difference. Every rule set but the Trace Center 2024 proposal follows
+adjacent luminance extrema. Their red tests also count synchronized excursions along one
+linear-light RGB axis, and synchronized changes between turning points of the red share.
+Sampled comparisons, the proposal's luminance transitions and NHK/JBA scene changes require the
+difference within 66 ms of the first changed frame. ITU-R, Ofcom, ISO and NHK/JBA count luminance
+transitions within 66 ms as well, apart, and a frame fails when either count breaks the limit.
 _Avoid_: Flash (for a single change), flicker
 
 **Critical difference**:

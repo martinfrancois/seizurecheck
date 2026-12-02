@@ -103,7 +103,7 @@ ranges = [
 ]
 time_ranges = [
   { from = "1:00", to = "1:10", what = "a stretch where no rule set fails on the whole file" },
-  { from = "2:21", to = "2:36", what = "the muzzle flash at 145 s, and the three at 151.3 to 151.7 s that fail WCAG and the Trace proposal" },
+  { from = "2:21", to = "2:36", what = "the muzzle flash at 145 s, and the three at 151.3 to 151.7 s that fail every rule set" },
   { from = "3:04", to = "3:11", what = "flashes at 187.1 s that fail the Trace proposal" },
   { from = "3:29", to = "3:36", what = "two lights in the night-vision picture that flicker at 212.1 s and fail WCAG and the Trace proposal" },
 ]
@@ -160,7 +160,7 @@ time_ranges = [
   { from = "8:38", to = "8:51", what = "flashes from 521.6 to 526.4 s that fail WCAG and the Trace proposal; a blurred object passes close to the camera, and 521.8 s fails every rule set" },
   { from = "8:58", to = "9:07", what = "flashes from 541.1 to 543.9 s that fail WCAG, the last the Trace proposal too" },
   { from = "9:27", to = "9:37", what = "flashes from 570.2 to 573.1 s that fail WCAG or the Trace proposal" },
-  { from = "9:51", to = "10:24", what = "flashes from 594.4 to 610.8 s that fail WCAG and the Trace proposal; the animated credits at 618.9 and 619.9 s fail WCAG" },
+  { from = "9:51", to = "10:24", what = "flashes from 594.4 to 610.8 s that fail WCAG and the Trace proposal, Ofcom and ISO at 602.0 s; the animated credits at 618.9 and 619.9 s fail WCAG" },
   { from = "10:39", to = "11:41", what = "the credits: 642.5 to 647.5 s fails WCAG, and flashes from 652.2 to 697.3 s fail every rule set but the Trace proposal" },
   { from = "11:49", to = "12:01", what = "a flash at 713.3 s that fails WCAG, while the camera moves over a heap of robot parts; Ofcom and ISO warn of extended flashing from 710.2 to 717.3 s" },
 ]

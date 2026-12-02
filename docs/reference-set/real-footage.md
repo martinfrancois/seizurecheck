@@ -304,9 +304,9 @@ Every fail comes from motion, not from a flash (finding 1).
 | --- | --- | --- | --- | --- | --- | --- |
 | `Lightningblackout1.webm` | fail | fail | fail | fail | fail | 1.12 to 1.68 s, 74% to 78% of the frame |
 | `Arm-Stroboscope_RaumZeitPiraten.mp4` | fail | fail | fail | fail | fail | 6.43 to 12.37 s, 78% to 81% of the frame; WCAG and Trace also later |
-| `DOD_100849516-720x406-800k.mp4` | pass | pass | pass | fail | fail | 151.68 to 152.25 s, WCAG and Trace only |
+| `DOD_100849516-720x406-800k.mp4` | fail | fail | fail | fail | fail | 151.68 to 152.32 s; ITU-R, Ofcom and ISO within 151.78 to 152.25 s, 27% to 32% of the frame |
 | `Lightningstorm01.webm` | fail | fail | fail | fail | fail | 65.47 to 65.82 s and 194.32 to 194.81 s, 52% to 90% of the frame |
-| `tears_of_steel_720p.mov` | fail | fail | fail | fail | fail | 16 spans under ITU-R and 15 under Ofcom and ISO, among them 308.4 to 309.0 s and 491.9 to 494.1 s |
+| `tears_of_steel_720p.mov` | fail | fail | fail | fail | fail | 17 spans under ITU-R and 16 under Ofcom and ISO, among them 308.4 to 309.0 s and 491.8 to 494.2 s |
 
 What is on screen, from the stills and contact sheets:
 
@@ -323,31 +323,36 @@ What is on screen, from the stills and contact sheets:
   little of the frame for the broadcast rule sets.
 - `DOD_100849516-720x406-800k.mp4`: a night-vision shot of a soldier firing. Between 151.3 and 151.7
   s three muzzle flashes light the whole frame green. That is three flashes, six transitions, which
-  the broadcast rule sets allow; the next transition falls in a small part of the frame only, enough
-  for the WCAG window and the Trace proposal at 151.7 s. This matches the frames. At 212.1 s two
-  lights flicker in the night-vision picture, which fails WCAG and the Trace proposal, the second
-  on 0.9% of the frame.
+  the broadcast rule sets allow; the next transition falls in a smaller part of the frame, enough
+  for the WCAG window and the Trace proposal at 151.7 s. Counted between turning points as well,
+  the slower pixels at the edge of the lit area take it to 27.5% of the frame under ITU-R, which
+  fails from 151.85 s, and to 32.1% under Ofcom and ISO, which fail from 151.78 s
+  ([ADR 0325](../adr/0325-the-broadcast-rule-sets-also-count-flash-transitions-between-turning-points.md)).
+  This matches the frames. At 212.1 s two lights flicker in the night-vision picture, which fails
+  WCAG and the Trace proposal, the second on 0.9% of the frame.
 - `Lightningstorm01.webm`: lightning lights the whole sky several times in under a second at 65.5 s
   and at 194.3 s, with the bands of a rolling shutter. The fails match.
-- `tears_of_steel_720p.mov`, the whole 734 s film: ITU-R fails in 16 spans, Ofcom and ISO in 15.
+- `tears_of_steel_720p.mov`, the whole 734 s film: ITU-R fails in 17 spans, Ofcom and ISO in 16.
   Two are the ranges the research found. At 308.4 to 309.0 s a robot's blue hologram flickers every
-  two frames over 41% to 44% of the frame; at 491.9 to 494.1 s rifle fire lights the church, over
-  79% to 82% of the frame. Both match the frames. At 48.3 s, over 32% to 37% of the frame, the
+  two frames over 42% to 45% of the frame; at 491.8 to 494.2 s rifle fire lights the church, over
+  81% to 85% of the frame. Both match the frames. At 48.3 s, over 35% to 40% of the frame, the
   camera moves past glowing holographic panels; the contact sheet does not settle whether the
   panels flicker or only move. Four spans are motion (finding 1): a grid of laser beams crosses the
-  frame at 210.4 to 211.3 s, the two between 271.8 and 284.5 s are the street pan that the harmless
+  frame at 210.3 to 211.4 s, the two between 271.7 and 284.7 s are the street pan that the harmless
   clip `tears-of-steel-street-pan.mov` was cut from, and 655.9 to 695.0 s is the end credits crawl.
   Two last a few frames: a hologram that turns into a robot at 417.0 s and a blurred object close
   to the camera at 521.8 s, see [Changes over two frames](#changes-over-two-frames). The remaining
-  spans, seven under ITU-R and six under Ofcom and ISO, between 465.5 and 473.6 s and between 494.9
-  and 503.5 s, are fast fight scenes with robots, debris and gunfire; the contact sheets show fast
+  spans, eight under ITU-R and six under Ofcom and ISO, between 465.5 and 473.6 s and between 494.5
+  and 503.7 s, are fast fight scenes with robots, debris and gunfire; the contact sheets show fast
   motion over most of the frame and don't tell how much of the fail is flashing and how much is
-  motion. A motion interpretation (issue #37) is what would separate the two. WCAG fails in 74 spans
-  and the Trace proposal in 41, many of them in the same scenes.
+  motion. A motion interpretation (issue #37) is what would separate the two. Ofcom and ISO also
+  fail one frame at 602.0 s, over 25.3% of the frame, among the flashes from 594.4 to 610.8 s that
+  WCAG and the Trace proposal fail. WCAG fails in 74 spans and the Trace proposal in 41, many of
+  them in the same scenes.
 
 In every file, psecheck reports flashing where the frames show it, at the time they show it. Where
-it reports more, the cause is motion (finding 1), or, for six spans of Tears of Steel, something
-the stills can't settle.
+it reports more, the cause is motion (finding 1), or, for six to eight spans of Tears of Steel,
+something the stills can't settle.
 
 ### Results in time ranges
 

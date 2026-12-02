@@ -1496,6 +1496,11 @@ mod tests {
             "area",
             "the area limit of a scene change",
         ),
+        (
+            "SceneChangeRule",
+            "luminance_transition",
+            "left out: an interpretation names the transition model",
+        ),
         ("SceneChangeRule", "run_limit", "the count limit"),
         (
             "PatternRule",

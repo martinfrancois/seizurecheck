@@ -546,6 +546,11 @@ pub enum LuminanceTransition {
     WithinLookback,
     /// A change from the preceding qualifying peak or valley, without a duration cutoff.
     AdjacentExtrema,
+    /// A transition counts when either `WithinLookback` or `AdjacentExtrema`
+    /// finds it: the rule set's limits hold the count under each, and a
+    /// frame fails when either count breaks them, see
+    /// `docs/adr/0325-the-broadcast-rule-sets-also-count-flash-transitions-between-turning-points.md`.
+    Either,
 }
 
 /// The limits of one kind of flash under one rule set.
@@ -708,6 +713,12 @@ pub struct SceneChangeRule {
     /// A frame is a scene change when the pixels that take part break this
     /// limit.
     pub area: AreaLimit,
+    /// How the transitions a scene change counts choose their earlier
+    /// state. It can differ from the flash rule's, see
+    /// `docs/adr/0325-the-broadcast-rule-sets-also-count-flash-transitions-between-turning-points.md`.
+    /// Scene changes are counted under one reading, so it is not
+    /// [`LuminanceTransition::Either`].
+    pub luminance_transition: LuminanceTransition,
     /// More runs of scene changes than this within [`COUNTING_WINDOW`] break
     /// the rule.
     pub run_limit: u32,
@@ -731,13 +742,15 @@ impl SceneChangeRule {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct RedFlashRule {
-    /// Whether fine-pattern admission also tests synchronized coarse areas for
-    /// monotone changes of one RGB channel across the full leg, independently
-    /// of the transition lookback.
+    /// Whether the rule also counts synchronized areas whose pixels change
+    /// monotonically along one RGB channel across a full leg, independently
+    /// of the transition lookback. Under fine-pattern admission the areas
+    /// are made of coarse blocks, under [`Admission::All`] of single pixels.
+    /// A synchrony gate reads no gradual red change.
     pub single_channel_extrema: bool,
-    /// Whether fine-pattern admission also counts synchronized coarse areas
-    /// whose pixels move between turning points of their red share,
-    /// independently of the transition lookback.
+    /// Whether the rule also counts synchronized areas whose pixels move
+    /// between turning points of their red share, independently of the
+    /// transition lookback, admitted as for `single_channel_extrema`.
     pub red_share_extrema: bool,
     /// The clause a failure of this rule breaks.
     pub clause: &'static str,

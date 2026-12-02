@@ -25,7 +25,7 @@ use core::num::NonZeroU64;
 use psecheck_core::analysis::{Analyzer, Offered};
 use psecheck_core::frame::Frame;
 use psecheck_core::photometry::PhotometricModel;
-use psecheck_core::rule_set::{ITU_R_BT1702_3, NHK_JBA_2020, RULE_SETS, RuleSet};
+use psecheck_core::rule_set::{ITU_R_BT1702_3, NHK_JBA_2020, Numbers, RULE_SETS, RuleSet};
 use psecheck_core::time_range::{Margins, Seconds, TimeRange};
 use psecheck_core::viewing_condition::ViewingCondition;
 use psecheck_testgen::{ColourEncoding, Layer, VideoDefinition};
@@ -385,43 +385,65 @@ fn hlg_a_change_to_just_above_200_cd_m2_gets_the_reading_for_hdr_content() {
 }
 
 #[test]
-fn a_pixel_above_200_cd_m2_only_before_a_time_range_and_its_margin_keeps_the_numbers_for_sdr_content()
- {
-    // At 25 frames per second the flashing starts at frame 200, 8 s in. The
-    // margin before a range from 8 s is 5.066 s, so the analysis starts at
-    // frame 73, and the bright pixel shows in the first 25 frames only.
+fn a_pixel_above_200_cd_m2_long_before_a_time_range_brings_the_reading_for_hdr_content() {
+    // At 25 frames per second the flashing starts at frame 200, 8 s in, and
+    // the bright pixel shows in the first 25 frames only, before the margin
+    // of 5.066 s before a range from 8 s. A turning point can lie any time
+    // before the range (ADR 0325), so the analysis reads from the first
+    // frame and sees the pixel, and the range gets what the whole video
+    // gets: the numbers for HDR content, under which the band's changes are
+    // no transitions, where a pixel of exactly 200 cd/m2 leaves the numbers
+    // for SDR content and the relaxed tier.
     let changes: Vec<usize> = SEVEN.iter().map(|change| change + 200).collect();
     let band = Video {
         colours: toggling(grey(561), grey(571), &changes, 260),
         ..video(PQ, 50, (grey(561), grey(571)), &[])
     };
-    let mut definition = with_a_pixel_of(&band, grey(PEAK));
-    for colour in &mut definition.layers[1].colours[25..] {
-        *colour = None;
-    }
-    assert_eq!(found(&definition), Found::Nothing);
-    let frames: Vec<Frame> = rendered(&definition, colour_of(PQ)).collect();
-    let mut analyzer = Analyzer::new(
-        &[NHK_JBA_2020],
-        ViewingCondition::Default,
-        *frames[0].format(),
-    )
-    .expect("content the rule set can measure");
-    let from = Seconds::new(8, NonZeroU64::MIN);
-    analyzer
-        .limit_to(
-            TimeRange::new(from, None).expect("a range without an end"),
-            Margins::for_rule_sets(&[NHK_JBA_2020]),
-        )
-        .expect("no frame given yet");
-    for (index, frame) in frames.iter().enumerate() {
-        let next = frames.get(index + 1).map(Frame::timestamp);
-        if analyzer.offer(frame, next).expect("frames in order") == Offered::Ended {
-            break;
+    let in_the_range = |pixel: [u16; 3]| {
+        let mut definition = with_a_pixel_of(&band, pixel);
+        for colour in &mut definition.layers[1].colours[25..] {
+            *colour = None;
         }
-    }
-    let analysis = analyzer.finish().expect("frames analysed");
-    assert_eq!(found_in(&analysis.results[0]), Found::RelaxedTier);
+        let whole = found(&definition);
+        let frames: Vec<Frame> = rendered(&definition, colour_of(PQ)).collect();
+        let mut analyzer = Analyzer::new(
+            &[NHK_JBA_2020],
+            ViewingCondition::Default,
+            *frames[0].format(),
+        )
+        .expect("content the rule set can measure");
+        let from = Seconds::new(8, NonZeroU64::MIN);
+        analyzer
+            .limit_to(
+                TimeRange::new(from, None).expect("a range without an end"),
+                Margins::for_rule_sets(&[NHK_JBA_2020]),
+            )
+            .expect("no frame given yet");
+        for (index, frame) in frames.iter().enumerate() {
+            let next = frames.get(index + 1).map(Frame::timestamp);
+            if analyzer.offer(frame, next).expect("frames in order") == Offered::Ended {
+                break;
+            }
+        }
+        let analysis = analyzer.finish().expect("frames analysed");
+        let [result] = analysis.results.as_slice() else {
+            panic!("one result for the one rule set: {:?}", analysis.results);
+        };
+        (whole, found_in(result), result.numbers)
+    };
+    // (594, 569, 324) is exactly 200 cd/m2, (679, 381, 617) one unit more.
+    assert_eq!(
+        in_the_range([594, 569, 324]),
+        (Found::RelaxedTier, Found::RelaxedTier, Numbers::Sdr)
+    );
+    assert_eq!(
+        in_the_range(grey(PEAK)),
+        (Found::Nothing, Found::Nothing, Numbers::Hdr)
+    );
+    assert_eq!(
+        in_the_range([679, 381, 617]),
+        (Found::Nothing, Found::Nothing, Numbers::Hdr)
+    );
 }
 
 #[test]
@@ -469,9 +491,11 @@ fn on_hdr_content_the_rule_set_detects_and_counts_transitions_together_with_itu_
     // rings of eleven places of NHK/JBA hold the seven of ITU-R in their
     // first seven places, so one set of rings serves both, in either order
     // of selection.
-    // Until a pixel goes above 200 cd/m2, NHK/JBA also measures with its
-    // numbers for SDR content, which adds a detection and its count. Once
-    // one does, they go.
+    // The same holds within 66 ms, where NHK/JBA also detects its scene
+    // changes. Red takes the three detection stages and three counts of
+    // ITU-R. Until a pixel goes above 200 cd/m2, NHK/JBA also measures with
+    // its numbers for SDR content, which adds a detection and a count under
+    // each reading. Once one does, they go.
     for encoding in [PQ, HLG] {
         let still = video(encoding, 100, (grey(64), grey(64)), &[]);
         let lit = bright(&still);
@@ -480,14 +504,14 @@ fn on_hdr_content_the_rule_set_detects_and_counts_transitions_together_with_itu_
             [NHK_JBA_2020, ITU_R_BT1702_3],
         ] {
             let stages = super::results::stage_counts(&rule_sets, &still);
-            assert_eq!(stages, [1, 2, 2, 1, 1]);
+            assert_eq!(stages, [1, 4, 4, 3, 3]);
             let stages = super::results::stage_counts_after(&rule_sets, &lit, 1);
-            assert_eq!(stages, [1, 1, 1, 1, 1]);
+            assert_eq!(stages, [1, 2, 2, 3, 3]);
             let stages = super::results::stage_counts_after(&rule_sets, &still.definition(), 2);
-            assert_eq!(stages, [1, 2, 2, 1, 1]);
+            assert_eq!(stages, [1, 4, 4, 3, 3]);
         }
         let stages = super::results::stage_counts_after(&RULE_SETS, &lit, 1);
-        assert_eq!(stages, [1, 4, 4, 4, 5]);
+        assert_eq!(stages, [1, 6, 6, 4, 9]);
     }
 }
 
@@ -519,7 +543,9 @@ fn a_verdict_on_hdr_content_lists_the_reading_for_hdr_content() {
         [
             "pq-at-its-absolute-luminance",
             "hdr-reading-for-pq-and-hlg-content",
-            "transition-within-66-ms",
+            "transitions-within-66-ms-or-between-turning-points",
+            "red-transitions-run-between-turning-points",
+            "scene-change-within-66-ms",
             "runs-in-a-half-open-second",
             "flash-area-is-counted-per-pixel",
             "the-whole-frame-is-analysed",

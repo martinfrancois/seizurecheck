@@ -208,8 +208,9 @@ pub struct Margins {
 impl Margins {
     /// The margins `rule_sets` need, so that every window a frame of the
     /// range looks back over, and every frame its decision waits for, is
-    /// read. WCAG luminance needs turning points of unlimited age, so its
-    /// margins set `from_start` and override the finite span below.
+    /// read. Transitions between turning points need turning points of
+    /// unlimited age, so a rule set that counts them, luminance or red, sets
+    /// `from_start`, which overrides the finite span below.
     ///
     /// Before the range, what a counted frame looks back over: the counting
     /// window, plus one more counting window, over which a transition at the
@@ -273,10 +274,12 @@ impl Margins {
         }
         Self {
             from_start: rule_sets.iter().any(|rule_set| {
-                rule_set.luminance_flash.luminance_transition
-                    == LuminanceTransition::AdjacentExtrema
+                rule_set.luminance_flash.luminance_transition != LuminanceTransition::WithinLookback
                     || rule_set.red_flash.single_channel_extrema
                     || rule_set.red_flash.red_share_extrema
+                    || rule_set.scene_change.is_some_and(|scene| {
+                        scene.luminance_transition != LuminanceTransition::WithinLookback
+                    })
             }),
             before,
             after,

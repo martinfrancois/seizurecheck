@@ -8,6 +8,11 @@ informed: [martinfrancois, Future maintainers]
 
 # The eight broadcast Trace videos keep their measured failures
 
+Narrowed by [ADR 0325](0325-the-broadcast-rule-sets-also-count-flash-transitions-between-turning-points.md): the three rule sets count
+transitions between turning points, so the controls change what the turning points see. A
+luminance control flattens the peak of the disputed excursion, and a red control gives every
+saturated red the colour (139, 50, 50). The dispositions stand.
+
 ## Context and Problem Statement
 
 [Issue 181](https://github.com/martinfrancois/psecheck/issues/181) and

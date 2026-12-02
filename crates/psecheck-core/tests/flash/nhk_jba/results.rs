@@ -223,7 +223,9 @@ fn a_verdict_lists_the_interpretations_it_relied_on() {
         [
             "srgb-content-on-a-200-cd-m2-screen",
             "percentages-are-shares-of-the-sdr-peak",
-            "transition-within-66-ms",
+            "transitions-within-66-ms-or-between-turning-points",
+            "red-transitions-run-between-turning-points",
+            "scene-change-within-66-ms",
             "runs-in-a-half-open-second",
             "flash-area-is-counted-per-pixel",
             "the-whole-frame-is-analysed",
@@ -356,24 +358,28 @@ fn one_frame(encoding: ColourEncoding) -> Video {
 fn the_rule_set_shares_photometry_and_the_red_stages_with_itu_r() {
     // On SDR content its critical difference has no condition on the darker
     // state, and its rings hold eleven runs, so it detects and counts
-    // luminance transitions on its own. Its red rule is the one of ITU-R
-    // BT.1702-3, on the same display.
+    // luminance transitions on its own: between turning points for its flash
+    // rule, and within 66 ms for its flash rule and its scene changes, which
+    // share that detection. Its red rule is the one of
+    // ITU-R BT.1702-3, on the same display: three detection stages, and the
+    // sampled count and the two counts of gradual red changes, whose area
+    // limit of 1/4 is ITU-R's 25/100.
     let srgb = one_frame(ColourEncoding::Srgb);
     let video = one_frame(ColourEncoding::Bt709Video);
     for content in [&srgb, &video] {
-        assert_eq!(stage_counts(&[NHK_JBA_2020], content), [1, 1, 1, 1, 1]);
+        assert_eq!(stage_counts(&[NHK_JBA_2020], content), [1, 2, 2, 3, 3]);
         assert_eq!(
             stage_counts(&[ITU_R_BT1702_3, NHK_JBA_2020], content),
-            [1, 2, 2, 1, 1]
+            [1, 4, 4, 3, 3]
         );
     }
-    // So it adds one detection stage and one counting stage for luminance
+    // So it adds two detection stages and two counting stages for luminance
     // transitions to those of the five other rule sets, and no stage for
     // red transitions.
-    assert_eq!(stage_counts(&WITHOUT_A_TIER, &srgb), [1, 3, 3, 4, 5]);
-    assert_eq!(stage_counts(&RULE_SETS, &srgb), [1, 4, 4, 4, 5]);
-    assert_eq!(stage_counts(&WITHOUT_A_TIER, &video), [2, 4, 4, 5, 6]);
-    assert_eq!(stage_counts(&RULE_SETS, &video), [2, 5, 5, 5, 6]);
+    assert_eq!(stage_counts(&WITHOUT_A_TIER, &srgb), [1, 3, 4, 4, 9]);
+    assert_eq!(stage_counts(&RULE_SETS, &srgb), [1, 5, 6, 4, 9]);
+    assert_eq!(stage_counts(&WITHOUT_A_TIER, &video), [2, 5, 6, 7, 12]);
+    assert_eq!(stage_counts(&RULE_SETS, &video), [2, 7, 8, 7, 12]);
 }
 
 /// The error of setting up an analysis of sRGB content against `rule_set`.

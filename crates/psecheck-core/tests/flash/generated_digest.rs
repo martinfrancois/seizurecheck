@@ -22,13 +22,18 @@ use psecheck_core::colour::{ColourDescription, Matrix, Primaries, Range, Transfe
 use psecheck_core::frame::{
     BitDepth, ChromaSubsampling, FieldOrder, Frame, FrameFormat, Pixels, TimeBase, Timestamp,
 };
-use psecheck_core::rule_set::{ISO_9241_391, RULE_SETS, ReliedOn, TRACE_2024};
+use psecheck_core::rule_set::{
+    ISO_9241_391, ITU_R_BT1702_3, NHK_JBA_2020, OFCOM_ANNEX_1, RULE_SETS, ReliedOn, TRACE_2024,
+};
 use psecheck_core::viewing_condition::ViewingCondition;
 use psecheck_testgen::workload::{Encoding, Palette, Picture, Workload, planes_420};
 use sha3::{Digest, Sha3_256};
 
 use crate::result_digest::{flash_text, hex, result_text};
-use crate::support::{analyse_frames_on_threads, analyse_frames_with_patterns};
+use crate::support::{
+    analyse_frames_on_threads, analyse_frames_with_patterns,
+    assert_keeps_every_failure_within_the_lookback, within_the_lookback_alone,
+};
 
 /// The frame size: odd in both directions, so that the last column and row of 4:2:0 content
 /// have a chroma sample of their own. Under the default viewing condition the windows of WCAG
@@ -153,7 +158,7 @@ const PINNED: [(Case, &str); 7] = [
             frames: 45,
             fast_flashes_merge: false,
         },
-        "540750e941e48feedb737f62f21918ea3745f451e87d0c362a6277bf0f60c355",
+        "137e40ab6c0e1a497c0aa9d5dd3dae32aafaa173db46447418c62af692426dd5",
     ),
     (
         Case {
@@ -170,7 +175,7 @@ const PINNED: [(Case, &str); 7] = [
             frames: 160,
             fast_flashes_merge: true,
         },
-        "f0e70798879a14c8bbc2e8d5f6ec5e6aef71e7ff76723dcce4041e9102c91e03",
+        "8d7d59e53f8a8d762fe0ee2512757e4387fe648384fd15583f28c32b6d3c6ace",
     ),
     (
         Case {
@@ -187,7 +192,7 @@ const PINNED: [(Case, &str); 7] = [
             frames: 45,
             fast_flashes_merge: true,
         },
-        "759314b9ad86c155f315eed710241ed4eccea3698d71ae1bc636c87045af1232",
+        "5a13cc99c14a6e3858c2221f979b70917bebd7828a588e34e93f7e543b51ae54",
     ),
     (
         Case {
@@ -204,7 +209,7 @@ const PINNED: [(Case, &str); 7] = [
             frames: 45,
             fast_flashes_merge: false,
         },
-        "1cec4b5bc1e069b376ce2d77cbaee77f0e33ad2ed3062c78e65d039b3f0d0ad1",
+        "13591cbb5d1a99d82e54142a07c34c73015b7c703753da24fce788ad0dd9f4f3",
     ),
     (
         Case {
@@ -221,7 +226,7 @@ const PINNED: [(Case, &str); 7] = [
             frames: 40,
             fast_flashes_merge: false,
         },
-        "60926d8a26f522ea837c6be4a0c32126f854c8f45a6e96070972a8ad04354f3c",
+        "2b05f2e99de3a6e976dfcb3a2959c176d50b0ed64ea446610eeb73da4e095316",
     ),
     (
         Case {
@@ -238,7 +243,7 @@ const PINNED: [(Case, &str); 7] = [
             frames: 80,
             fast_flashes_merge: false,
         },
-        "5b33047110dbe0ff3cd910ccd0569f9e466772035b5f7052fe7a4ea443f01417",
+        "935cc580456cf8b434640a596fab804672002595e7895f7db14fd8509d9538af",
     ),
     (
         Case {
@@ -255,20 +260,20 @@ const PINNED: [(Case, &str); 7] = [
             frames: 70,
             fast_flashes_merge: false,
         },
-        "cc5d7078fa5e2df5763d878342c1a67be85ad833e0a2dc7df52a841d5025e97e",
+        "2cd951f2391178a85be906d9279f20d54894c6b2f37b5dd8eb4dcec7b386247e",
     ),
 ];
 
 /// The SHA3-256 digest of the flash results alone on each video of [`PINNED`], in its order.
 /// They show that the pattern check changed no flash result here either.
 const FLASH_PART: [&str; 7] = [
-    "9373f80292a7e7b7922cfc32f20b644185ae1bd94c91870154e3707a5aa52bde",
-    "cfd1c4c7600e02f701a9bfc1464ad3bd240e786ba2c0b8ec8a0d97693e06064a",
-    "36adb9ef3eb7d5a6ae2a443a650910aa4d638eb5c35de3d575e4a0b996342684",
-    "f115136083d9a3e1fc3eac3450ca16bb91c02bf16d5598588fe2dbfc2efc7098",
-    "20b7fec821b00ef0af07c6b4b345f88b6528a708750bfe7d29a113d66b4fd1d5",
-    "78e5641591cef7e0911cbe6f6f45a312c98b64acb56602d7b3d8f8f8fc4f4adc",
-    "9add0990b3625d208c5cc99fd867dfea6c62c3a9e6450ff97d8263e5a2a9c08c",
+    "6da19cd3d19091c0297133e07ce716f60c320c05b8534166aac99044ad02a063",
+    "c4584886f94a3757e3c264a965747e64f48f3c2d1b7581e7900740a7f531473c",
+    "593d91bbf1c0c8f5515bd8c80dbaab608162c6fc2707fd560eb2b8b5e64017ed",
+    "bc90b0cde368fe4461d1018ba2fde3e0d45f85955a6b286569293235236fdb13",
+    "e54878e8380595ac2a2be7953c9f848c45af54e6a8ef4864637d22b75db22e33",
+    "cc8b0c1f8a2c7e71b168da5b8e5a3b2426cd7254784cbb3c828f09fb54bb283c",
+    "255727ce6fc130e5eb957e8f59e2a8f8c3255929358d50b2a6879d7d577800e6",
 ];
 
 /// The SHA3-256 digest of everything the results of an analysis hold, and of their flash
@@ -354,6 +359,23 @@ fn every_rule_set_finds_alone_what_it_finds_with_the_others() {
                 case.name
             );
         }
+    }
+}
+
+/// The broadcast rule sets count luminance transitions under either reading, so every frame
+/// that fails within the lookback alone, as they counted before, fails on every pinned video.
+#[test]
+fn every_failure_within_the_lookback_alone_remains() {
+    let broadcast = [ITU_R_BT1702_3, OFCOM_ANNEX_1, ISO_9241_391, NHK_JBA_2020];
+    for (case, _) in &PINNED {
+        let found =
+            analyse_frames_with_patterns(ViewingCondition::Default, case.frames(), &broadcast);
+        let alone = analyse_frames_with_patterns(
+            ViewingCondition::Default,
+            case.frames(),
+            &broadcast.map(within_the_lookback_alone),
+        );
+        assert_keeps_every_failure_within_the_lookback(&found, &alone, case.name);
     }
 }
 

@@ -53,6 +53,8 @@ impl KindState {
 #[derive(Debug)]
 pub(super) struct SceneState {
     pub(super) rule: SceneChangeRule,
+    /// The index of the detection stage of the transitions it counts.
+    pub(super) detection: usize,
     pub(super) changes: SceneChanges,
     pub(super) spans: Spans,
     pub(super) counts: Counts,
@@ -90,6 +92,11 @@ impl SceneState {
 #[derive(Debug)]
 pub(super) struct RuleState {
     pub(super) rule_set: RuleSet,
+    /// Whether its findings join those of the state before it in the
+    /// analysis's list: it counts the rule set's flashes under a second
+    /// reading of luminance transitions, see
+    /// [`crate::rule_set::LuminanceTransition::Either`].
+    pub(super) joins_the_state_before: bool,
     /// The place of the rule set in the selection, which orders the results.
     pub(super) selection: usize,
     /// The photometric model its verdict is measured with.
@@ -135,18 +142,26 @@ pub(super) struct DecidingLevel {
 }
 
 impl RuleState {
-    /// Collects each kind's timeline in kind order, closing its final frame.
+    /// Collects each kind's timeline in kind order, closing its final frame,
+    /// and the kinds whose final stretch holds the moment it ends at.
     pub(super) fn finish_counts(
         &mut self,
         end: Option<i64>,
         range_end: Option<i64>,
-    ) -> Vec<CountStretch> {
-        self.kinds
+    ) -> (Vec<CountStretch>, Vec<CountKind>) {
+        let mut stretches = Vec::new();
+        let mut held = Vec::new();
+        let counts = self
+            .kinds
             .iter_mut()
             .map(|state| &mut state.counts)
-            .chain(self.scene.iter_mut().map(|scene| &mut scene.counts))
-            .flat_map(|counts| core::mem::take(counts).finish(end, range_end))
-            .collect()
+            .chain(self.scene.iter_mut().map(|scene| &mut scene.counts));
+        for counts in counts {
+            let (finished, holds) = core::mem::take(counts).finish(end, range_end);
+            stretches.extend(finished);
+            held.extend(holds);
+        }
+        (stretches, held)
     }
 
     /// Whether the rule set's result comes from this state once the video
@@ -578,7 +593,7 @@ impl Analyzer {
             let Some(scene) = &mut rule.scene else {
                 continue;
             };
-            let detection = &self.detections[rule.detection];
+            let detection = &self.detections[scene.detection];
             let luminance = self.photometries[detection.photometry].luminance.now();
             // A frame without a transition is no scene change.
             let taking_part = detection.any_transition.then(|| {

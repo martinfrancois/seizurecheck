@@ -35,13 +35,13 @@ use crate::trace::results;
 const PINNED: [(RuleSetId, u32, &str); 6] = [
     (
         RuleSetId::ItuRBt1702,
-        36,
-        "acd21ed5d7ca894a254be2ed5fe71dd1c166e32e0039c4d47b55395aad5837fd",
+        37,
+        "0252dcbeb419ef78148da1e24b672db1738b0003454056b9745d29a5841c7bdd",
     ),
     (
         RuleSetId::OfcomAnnex1,
-        36,
-        "0442322f03d4bfdd07cc1ddb74cb67522778d245938d2050a95a96285a3b958d",
+        37,
+        "288f61759d9d67131012ba09b354f1d94dea81844baf2ca8775891a60050261c",
     ),
     (
         RuleSetId::Wcag2_3_1,
@@ -50,8 +50,8 @@ const PINNED: [(RuleSetId, u32, &str); 6] = [
     ),
     (
         RuleSetId::Iso9241_391,
-        36,
-        "baea5299935e53e303a9d127c87ec1ec701cc3662de83fa24d18f581cf482ccf",
+        37,
+        "50f079bab02b1412d6527fcd8a6d43df7d004ac1585d1c4c5171d80f0c76cb73",
     ),
     (
         RuleSetId::Trace2024,
@@ -60,8 +60,8 @@ const PINNED: [(RuleSetId, u32, &str); 6] = [
     ),
     (
         RuleSetId::NhkJba,
-        35,
-        "09f6754a2f6625adbb2d8e21fbe71f7846fa6c5089b6fa2e072cc6abb478b399",
+        36,
+        "479793770fef23443bdc4ca3dd72f49f9b89964f9176bb232e1c36e82ca68340",
     ),
 ];
 
@@ -89,11 +89,11 @@ fn limit_text(limit: Limit) -> String {
 const FLASH_PART: [(RuleSetId, &str); 6] = [
     (
         RuleSetId::ItuRBt1702,
-        "c7774fb2895f64a8894ff24be12dabb0ff9ba7cc85bd2638b5a3efd106b80270",
+        "10950287d5ffc1d8715ab10d162703ff960ad4981c7689be1d18c31e16539b4b",
     ),
     (
         RuleSetId::OfcomAnnex1,
-        "cc5237b97cab02f4f324e25d82d1264aa6ed990d87a0515ae36666bd7c49714a",
+        "23d1a3de9f8630c2e84934cebca24da5629a6fa11a243304292cc35c4ec16b5d",
     ),
     (
         RuleSetId::Wcag2_3_1,
@@ -101,7 +101,7 @@ const FLASH_PART: [(RuleSetId, &str); 6] = [
     ),
     (
         RuleSetId::Iso9241_391,
-        "57b84cb1a100abe7cca65073146b0fed808c26d1e24a4058fa5d894cba9b1f4c",
+        "007e03645ebcacd22c419674e560075017ccb10da99e3a2a3966dd69ad8cb2bc",
     ),
     (
         RuleSetId::Trace2024,
@@ -109,7 +109,7 @@ const FLASH_PART: [(RuleSetId, &str); 6] = [
     ),
     (
         RuleSetId::NhkJba,
-        "8af7ec31419f4219b0547741796ca86d391295d13415650466d12d41421d385c",
+        "21d63876ad04a42d75af6e5af5dc1c0450619841a75e2eff845f7293cabeb003",
     ),
 ];
 

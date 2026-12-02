@@ -391,6 +391,40 @@ pub(super) const RED_TRANSITION_WITHIN_66_MS: Interpretation = Interpretation {
     ..TRANSITION_WITHIN_66_MS
 };
 
+/// The four broadcast texts name no time for a transition, see ADR 0325.
+pub(super) const TRANSITIONS_WITHIN_66_MS_OR_BETWEEN_TURNING_POINTS: Interpretation =
+    Interpretation {
+        id: "transitions-within-66-ms-or-between-turning-points",
+        summary: "The text names no time for a transition. Luminance transitions are counted in two ways, apart: a new high or low that reaches the critical difference at most 66 ms after the first frame that shows the change, and a change that reaches the critical difference from the pixel's last turning point, however long it takes, where a reversal smaller than the critical difference keeps the turning point. A frame fails when either count breaks the limit. The two counts are not added.",
+        applied_reading: "transitions within 66 ms and transitions between turning points counted apart, the count that breaks the limit deciding",
+        record: "docs/adr/0325-the-broadcast-rule-sets-also-count-flash-transitions-between-turning-points.md",
+        relied_on: ReliedOn::Always,
+        lenient: Lenient::NeedsASecondStage(Stage::TransitionDetection),
+        applies_to: Findings::LUMINANCE_FLASHES,
+    };
+
+/// Red under the four broadcast texts, see ADR 0325.
+pub(super) const RED_TRANSITIONS_RUN_BETWEEN_TURNING_POINTS: Interpretation = Interpretation {
+    id: "red-transitions-run-between-turning-points",
+    summary: "The text names no time for a red transition. Three readings count apart: sampled colour changes within 66 ms of the first frame that shows the change, excursions along one linear-light RGB component, and excursions between turning points of the red share R/(R+G+B). The last two have no limit of time, and a pixel counts in them only together with the pixels whose last seven transitions have the same origins and dates. All three require exactly one saturated-red endpoint and use entering or leaving saturated red as direction.",
+    applied_reading: "independent counts from sampled colour changes, synchronized single-channel excursions and synchronized excursions between turning points of the red share",
+    record: "docs/adr/0325-the-broadcast-rule-sets-also-count-flash-transitions-between-turning-points.md",
+    relied_on: ReliedOn::Always,
+    lenient: Lenient::NeedsASecondStage(Stage::TransitionDetection),
+    applies_to: Findings::RED_FLASHES,
+};
+
+/// The NHK/JBA guideline's scene changes keep the 66 ms, see ADR 0325.
+pub(super) const SCENE_CHANGE_WITHIN_66_MS: Interpretation = Interpretation {
+    id: "scene-change-within-66-ms",
+    summary: "A pixel takes part in a scene change with a change that reaches the strength at most 66 ms after the first frame that shows it. A change made in steps further apart is no scene change, even where the flash rule counts it as one transition between turning points.",
+    applied_reading: "a change that reaches the strength within 66 ms of the first frame that shows it",
+    record: "docs/adr/0325-the-broadcast-rule-sets-also-count-flash-transitions-between-turning-points.md",
+    relied_on: ReliedOn::Always,
+    lenient: Lenient::NeedsASecondStage(Stage::TransitionDetection),
+    applies_to: Findings::SCENE_CHANGES,
+};
+
 // Disclose the stricter reading without claiming a comparison we did not run.
 // See docs/adr/0263-disclose-first-member-run-dating.md.
 pub(super) const RUNS_IN_A_HALF_OPEN_SECOND: Interpretation = Interpretation {

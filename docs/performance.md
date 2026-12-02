@@ -741,6 +741,17 @@ SDR video has two photometric models where sRGB content has one, so it keeps 16 
 more against 11, which is the 31 MiB against 22. The figures of the sections above come from
 builds before this change.
 
+### Turning points for the broadcast rule sets
+
+[ADR 0325](adr/0325-the-broadcast-rule-sets-also-count-flash-transitions-between-turning-points.md)
+gives ITU-R, Ofcom, ISO and NHK/JBA the turning-point stages of WCAG, luminance and red, next
+to the detection and count within 66 ms they had, with a second set of run rings per rule set and
+per-pixel counts of gradual red changes. The record's sections on cost and memory have the
+figures. Against `main` at c6ae589c, the `psecheck` command on two clips at 1920 by 1080 and 1280
+by 534 took 10.8% and 14.1% more instructions, 11.6% and 12.8% more time and up to 412 MiB more
+memory, and `analysis_speed "all six"` took 2.1% to 32.2% more instructions per frame. The whole
+forest clip at 3840 by 2160 peaked at 6,887 MiB in place of 5,242 MiB.
+
 ### The motion stage reads the edges of each tile's neighbourhood
 
 [ADR 0167](adr/0167-a-tile-is-changing-when-the-edges-of-its-neighbourhood-turn.md) gives every
@@ -1034,14 +1045,14 @@ same ([ADR 0123](adr/0123-rule-sets-share-a-counting-stage-while-their-runs-are-
 | Code values | R'G'B' of 3 frames, 16 bits per component, 8 bits for 8-bit video ([ADR 0323](adr/0323-the-code-values-of-8-bit-video-are-kept-in-8-bits.md)) | 18, 9 for 8-bit video |
 | Photometry, per photometric model | luminance of 3 frames (32 bits) and saturated-red flags of 3 frames (8 bits) | 15 |
 | Detection, per stage | transitions | 1, and 4 more for the luminance of NHK/JBA's transitions |
-| WCAG's adjacent extrema | the lowest and highest luminance since a turn, and the direction | 12, 20 before |
-| WCAG's gradual red, single channel | a leg: origin (16 bits), two frames (32 bits each), the channel and one byte of flags | 12, 16 before |
-| WCAG's gradual red, red share | two colours (3 times 16 bits each), three frames (32 bits each) and the phase | 28 |
-| WCAG's gradual red, per reading, once it records a transition | seven origins with their frames, 8 bytes each | 56 |
+| Adjacent extrema of WCAG and of the four broadcast rule sets | the lowest and highest luminance since a turn, and the direction | 12, 20 before |
+| Gradual red of WCAG and the four broadcast rule sets, single channel | a leg: origin (16 bits), two frames (32 bits each), the channel and one byte of flags | 12, 16 before |
+| Gradual red, red share | two colours (3 times 16 bits each), three frames (32 bits each) and the phase | 28 |
+| Gradual red, per reading, once it records a transition | seven origins with their frames, 8 bytes each | 56 |
 | Counting, per stage, once it has seen a transition | 7 ring places and the last transition, 32 bits each, 11 places for NHK/JBA | 32, or 48, 8 more for Ofcom's leading edges |
 | Admission, per counting stage | admitted transitions | 1 |
 | Windows of WCAG and the Trace proposal | three integral images, shared | 12 |
-| NHK/JBA's relaxed tier | strength of the newest runs (32 bits twice) and a flag | 9 |
+| NHK/JBA's relaxed tier | strength of the newest runs (32 bits twice) and a flag | 9, twice with the count within 66 ms beside the turning points |
 | Pattern detector, each | the frame map of the frame and of the frame before, the first and last showing, stripe moves, the track, the stillness stage's held polarity and three planes of grey codes, the axes a plateau claims | 38, 79 before |
 | Pattern detectors, shared | chains of four directions, the staging plane, returned flags, new tracks | 39, 6 before |
 
@@ -1062,6 +1073,18 @@ holds 7 bytes per pixel and detector, and the record measured 79 MB more on its 
 bytes per pixel, about 58 MB at 1920 by 1080. Its phase in the free top bits of its frame numbers
 would take it to 24 bytes, but the phase needs 3 bits and a frame number leaves 2, so it would be
 split over two of them. That was not tried.
+
+Since
+[ADR 0325](adr/0325-the-broadcast-rule-sets-also-count-flash-transitions-between-turning-points.md)
+the four broadcast rule sets hold the adjacent extrema and both gradual red readings too, and count
+within 66 ms beside the turning points. On a still picture that is 81 bytes per pixel more under
+the four: 24 for two stages of extrema, 12 and 28 for the gradual red, 8 for more transitions and
+origins, and 9 for NHK/JBA's second relaxed tier. The pattern tests of 3840 by 2160 now peak at
+1,733,944 and 1,959,928 kB, and the whole forest clip at 3840 by 2160 at 6,887 MiB in place of
+5,242 MiB. Where pixels flash, the run rings of both readings add more: red flashes of SDR video
+at 3840 by 2160 under all six peaked at 7,112 MiB in place of 4,597 MiB in `analysis_speed`.
+[Issue 395](https://github.com/martinfrancois/psecheck/issues/395) collects what could take it
+back.
 
 ### The code values of 8-bit video in 8 bits
 

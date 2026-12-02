@@ -1,0 +1,484 @@
+//! Joining the findings of the two states of a rule set that counts luminance transitions under
+//! either reading: a frame fails when it fails under either, so the failures, warnings and counts
+//! of both become one result, see
+//! `docs/adr/0325-the-broadcast-rule-sets-also-count-flash-transitions-between-turning-points.md`.
+
+use crate::flash::balance::BalancedTransitions;
+use crate::rule_set::FlashKind;
+
+use super::result::{CountKind, CountStretch, Failure, Limit, Warning, WarningKind};
+
+/// The place of a failure's limit in a result: luminance flashes, the
+/// limits of a relaxed tier, red flashes, then scene changes. Where two
+/// failures begin at the same frame, they come in this order.
+fn rank(failure: &Failure) -> u8 {
+    match (failure.limit, failure.kind) {
+        (Limit::Flashes, FlashKind::Luminance) => 0,
+        (Limit::RelaxedFlashes, _) => 1,
+        (Limit::RelaxedStrength, _) => 2,
+        (Limit::RelaxedDuration { .. }, _) => 3,
+        (Limit::Flashes, FlashKind::Red) => 4,
+        (Limit::SceneChanges, _) => 5,
+    }
+}
+
+/// The failures of both states in the order they begin: two failures of
+/// the same limit whose frames overlap or follow each other are one span.
+/// Its balanced transitions are those of the failures it joins that share
+/// no frame, chosen to give the most transitions, then the most balanced
+/// ones: two that only follow each other add up, and of two that overlap the
+/// one with more counts.
+pub(super) fn failures(mut failures: Vec<Failure>, other: Vec<Failure>) -> Vec<Failure> {
+    failures.extend(other);
+    failures.sort_by_key(|failure| (rank(failure), failure.start.frame));
+    let mut joined: Vec<Failure> = Vec::with_capacity(failures.len());
+    // The frames and balanced transitions of the failures each joined one took in.
+    let mut members: Vec<Vec<Member>> = Vec::with_capacity(failures.len());
+    for failure in failures {
+        let member = Member {
+            start: failure.start.frame,
+            end: failure.end.frame,
+            balanced: failure.balanced_transitions,
+        };
+        match (joined.last_mut(), members.last_mut()) {
+            (Some(last), Some(taken))
+                if rank(last) == rank(&failure)
+                    && failure.start.frame <= last.end.frame.saturating_add(1) =>
+            {
+                last.join(failure);
+                taken.push(member);
+            }
+            _ => {
+                joined.push(failure);
+                members.push(vec![member]);
+            }
+        }
+    }
+    for (failure, taken) in joined.iter_mut().zip(&mut members) {
+        failure.balanced_transitions = most_balanced_without_a_shared_frame(taken);
+    }
+    // The sort keeps the order of the limits where two failures begin at the
+    // same frame.
+    joined.sort_by_key(|failure| failure.start.frame);
+    joined
+}
+
+/// The frames and balanced transitions of one failure a joined one took in.
+struct Member {
+    start: u64,
+    end: u64,
+    balanced: Option<BalancedTransitions>,
+}
+
+/// The sum of the balanced transitions of the `members` no two of which
+/// share a frame, chosen to give the most transitions, then the most
+/// balanced ones.
+fn most_balanced_without_a_shared_frame(members: &mut [Member]) -> Option<BalancedTransitions> {
+    members.sort_by_key(|member| member.end);
+    // Of two sums with as many transitions, the one with more balanced.
+    let weight = |sum: Option<BalancedTransitions>| {
+        sum.map_or((0, 0), |sum| (sum.transitions, sum.balanced))
+    };
+    // The best sum among the first `index` members, by end.
+    let mut best: Vec<Option<BalancedTransitions>> = vec![None];
+    for (index, member) in members.iter().enumerate() {
+        let before = members[..index].partition_point(|earlier| earlier.end < member.start);
+        let with = BalancedTransitions::sum(best[before], member.balanced);
+        let without = best[index];
+        best.push(if weight(with) > weight(without) {
+            with
+        } else {
+            without
+        });
+    }
+    best.last().copied().flatten()
+}
+
+/// The warnings of both states in the order they begin, given the uses of
+/// the relaxed tier that broke one of its limits under either reading,
+/// `broken_uses`: two warnings of the same kind whose frames overlap or
+/// follow each other are one span, and a warning of the tier whose frames
+/// overlap a broken use goes, since under that reading the use broke a limit.
+pub(super) fn warnings(
+    mut warnings: Vec<Warning>,
+    other: Vec<Warning>,
+    broken_uses: &[Warning],
+) -> Vec<Warning> {
+    warnings.extend(other);
+    let of_the_tier = |warning: &Warning| warning.kind == WarningKind::RelaxedTier;
+    warnings.sort_by_key(|warning| (!of_the_tier(warning), warning.start.frame));
+    let mut joined: Vec<Warning> = Vec::with_capacity(warnings.len());
+    for warning in warnings {
+        match joined.last_mut() {
+            Some(last)
+                if last.kind == warning.kind
+                    && warning.start.frame <= last.end.frame.saturating_add(1) =>
+            {
+                if warning.end.frame > last.end.frame {
+                    last.end = warning.end;
+                }
+                last.area_pixels = last.area_pixels.max(warning.area_pixels);
+                last.bounds = last.bounds.union(warning.bounds);
+            }
+            _ => joined.push(warning),
+        }
+    }
+    joined.retain(|warning| {
+        !of_the_tier(warning)
+            || !broken_uses.iter().any(|broken| {
+                broken.start.frame <= warning.end.frame && warning.start.frame <= broken.end.frame
+            })
+    });
+    // Where two warnings begin at the same frame, the warning of the tier
+    // comes first.
+    joined.sort_by_key(|warning| warning.start.frame);
+    joined
+}
+
+/// The count timelines of one state.
+#[derive(Clone, Copy)]
+pub(super) struct Timelines<'a> {
+    /// Its stretches, kind by kind, each kind in time order.
+    pub(super) stretches: &'a [CountStretch],
+    /// The kinds whose final stretch holds the moment it ends at, the last
+    /// frame or the end of a range. Without them, a final stretch ended at a
+    /// frame whose count fell to zero.
+    pub(super) held_at_the_last_frame: &'a [CountKind],
+}
+
+/// The count timelines of both states, kind by kind in the order of
+/// `counts`: at every moment the larger count of the two.
+pub(super) fn counts(counts: Timelines<'_>, other: Timelines<'_>) -> Vec<CountStretch> {
+    let mut kinds = Vec::new();
+    for stretch in counts.stretches.iter().chain(other.stretches) {
+        if !kinds.contains(&stretch.kind) {
+            kinds.push(stretch.kind);
+        }
+    }
+    let of_kind = |timelines: &Timelines<'_>, kind| -> (Vec<CountStretch>, bool) {
+        let stretches = timelines
+            .stretches
+            .iter()
+            .filter(|stretch| stretch.kind == kind)
+            .cloned()
+            .collect();
+        (stretches, timelines.held_at_the_last_frame.contains(&kind))
+    };
+    kinds
+        .into_iter()
+        .flat_map(|kind| {
+            let (one, one_held) = of_kind(&counts, kind);
+            let (two, two_held) = of_kind(&other, kind);
+            larger_count([(&one, one_held), (&two, two_held)])
+        })
+        .collect()
+}
+
+/// The larger count of two timelines of one kind at every moment. Each
+/// timeline holds its stretches in time order, with whether its final
+/// stretch holds the moment it ends at. A stretch counts from its start up to its
+/// end, and at the last moment the final stretch of a timeline counts when
+/// it holds the last frame or begins there.
+fn larger_count(timelines: [(&[CountStretch], bool); 2]) -> Vec<CountStretch> {
+    let mut moments: Vec<_> = timelines
+        .iter()
+        .flat_map(|(timeline, _)| timeline.iter())
+        .flat_map(|stretch| [stretch.start, stretch.end])
+        .collect();
+    moments.sort_by_key(|moment| moment.pts);
+    moments.dedup_by_key(|moment| moment.pts);
+    // The first stretch of each timeline that may still cover a moment.
+    let mut next_of = [0; 2];
+    let mut joined: Vec<CountStretch> = Vec::new();
+    for (index, &at) in moments.iter().enumerate() {
+        // Up to the next moment, or at the last moment alone.
+        let next = moments.get(index + 1).copied();
+        let covering =
+            timelines
+                .iter()
+                .zip(&mut next_of)
+                .filter_map(|(&(timeline, held), first)| {
+                    covering_stretch(timeline, held, first, at.pts, next.is_none())
+                });
+        let Some(largest) = covering.max_by_key(|stretch| (stretch.count, stretch.lower_bound))
+        else {
+            continue;
+        };
+        let end = next.unwrap_or(at);
+        match joined.last_mut() {
+            Some(last)
+                if last.end == at
+                    && last.count == largest.count
+                    && last.lower_bound == largest.lower_bound =>
+            {
+                last.end = end;
+            }
+            _ => joined.push(CountStretch {
+                kind: largest.kind,
+                start: at,
+                end,
+                count: largest.count,
+                lower_bound: largest.lower_bound,
+            }),
+        }
+    }
+    joined
+}
+
+/// The stretch of `timeline` that covers the moment `at`, looking from the
+/// stretch `first` on and moving `first` past the stretches that ended. At
+/// the `last` moment, the timeline's final stretch covers it when it ends
+/// there and either `held` the last frame or begins there.
+fn covering_stretch<'a>(
+    timeline: &'a [CountStretch],
+    held: bool,
+    first: &mut usize,
+    at: i64,
+    last: bool,
+) -> Option<&'a CountStretch> {
+    if last {
+        return timeline
+            .last()
+            .filter(|stretch| stretch.end.pts == at && (held || stretch.start.pts == at));
+    }
+    while timeline
+        .get(*first)
+        .is_some_and(|stretch| stretch.end.pts <= at)
+    {
+        *first += 1;
+    }
+    timeline
+        .get(*first)
+        .filter(|stretch| stretch.start.pts <= at)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{failures, larger_count, warnings};
+    use crate::analysis::result::{
+        CountKind, CountStretch, Failure, FrameTime, LenientOutcome, Limit, Warning, WarningKind,
+    };
+    use crate::flash::balance::BalancedTransitions;
+    use crate::flash::counting::Bounds;
+    use crate::frame::{TimeBase, Timestamp};
+    use crate::rule_set::FlashKind;
+
+    /// The time of frame `frame` at 30 frames per second.
+    fn at(frame: i64) -> Timestamp {
+        Timestamp {
+            pts: frame,
+            time_base: TimeBase::new(1, 30).expect("a time base above 0"),
+        }
+    }
+
+    /// Frame `frame` at 30 frames per second.
+    fn frame_time(frame: u64) -> FrameTime {
+        FrameTime {
+            frame,
+            timestamp: at(i64::try_from(frame).expect("a small frame number")),
+        }
+    }
+
+    /// A luminance flash failure over frames `start` to `end` whose flash
+    /// area has `transitions` transitions, `balanced` of them balanced.
+    fn flashes(start: u64, end: u64, transitions: u64, balanced: u64) -> Failure {
+        let bounds = Bounds {
+            left: 0,
+            top: 0,
+            right: 2,
+            bottom: 2,
+        };
+        Failure {
+            synchronized_red: false,
+            kind: FlashKind::Luminance,
+            clause: "2.1",
+            limit: Limit::Flashes,
+            start: frame_time(start),
+            end: frame_time(end),
+            transitions: 4,
+            area_pixels: 4,
+            region_pixels: 4,
+            bounds,
+            window: None,
+            focus: None,
+            balanced_transitions: Some(BalancedTransitions {
+                transitions,
+                balanced,
+            }),
+            lenient: LenientOutcome::REMAINS,
+        }
+    }
+
+    #[test]
+    fn overlapping_failures_keep_the_balanced_transitions_of_the_one_with_more() {
+        let joined = failures(vec![flashes(5, 9, 300, 100)], vec![flashes(7, 12, 500, 50)]);
+        assert_eq!(
+            joined,
+            [Failure {
+                end: frame_time(12),
+                ..flashes(5, 9, 500, 50)
+            }]
+        );
+        let joined = failures(vec![flashes(7, 12, 500, 50)], vec![flashes(5, 9, 300, 100)]);
+        assert_eq!(
+            joined,
+            [Failure {
+                end: frame_time(12),
+                ..flashes(5, 9, 500, 50)
+            }]
+        );
+        // Failures that only follow each other add theirs up.
+        let joined = failures(
+            vec![flashes(5, 9, 300, 100)],
+            vec![flashes(10, 12, 500, 50)],
+        );
+        assert_eq!(
+            joined,
+            [Failure {
+                end: frame_time(12),
+                ..flashes(5, 9, 800, 150)
+            }]
+        );
+        // Of two on the same frames with as many transitions, the one with
+        // more balanced counts, in either order.
+        for (one, other) in [((800, 0), (800, 100)), ((800, 100), (800, 0))] {
+            let joined = failures(
+                vec![flashes(5, 9, one.0, one.1)],
+                vec![flashes(5, 9, other.0, other.1)],
+            );
+            assert_eq!(joined, [flashes(5, 9, 800, 100)]);
+        }
+        // A failure that overlaps two others that share no frame counts
+        // less than the two.
+        let joined = failures(
+            vec![flashes(1, 3, 500, 250), flashes(7, 10, 800, 0)],
+            vec![flashes(3, 7, 300, 30)],
+        );
+        assert_eq!(
+            joined,
+            [Failure {
+                end: frame_time(10),
+                ..flashes(1, 3, 1300, 250)
+            }]
+        );
+        // Of three, the first, which only the second follows, keeps its own.
+        let joined = failures(
+            vec![flashes(1, 2, 300, 30), flashes(7, 10, 800, 80)],
+            vec![flashes(3, 8, 400, 40)],
+        );
+        assert_eq!(
+            joined,
+            [Failure {
+                end: frame_time(10),
+                ..flashes(1, 2, 1100, 110)
+            }]
+        );
+    }
+
+    /// A warning of `kind` over frames `start` to `end`.
+    fn warning(kind: WarningKind, start: u64, end: u64) -> Warning {
+        Warning {
+            kind,
+            clause: "rule 1 (3)",
+            start: frame_time(start),
+            end: frame_time(end),
+            area_pixels: 4,
+            region_pixels: 4,
+            bounds: Bounds {
+                left: 0,
+                top: 0,
+                right: 2,
+                bottom: 2,
+            },
+        }
+    }
+
+    #[test]
+    fn a_use_of_the_tier_that_broke_a_limit_under_one_reading_draws_no_warning_under_the_other() {
+        // Under one reading the tier was used on frames 10 to 30 and broke a
+        // limit at frame 10; under the other it was used on frames 20 to 30
+        // and broke none, and on frames 40 to 50 under both.
+        let tier = WarningKind::RelaxedTier;
+        let joined = warnings(
+            vec![warning(tier, 40, 50)],
+            vec![warning(tier, 20, 30), warning(tier, 40, 50)],
+            &[warning(tier, 10, 30)],
+        );
+        assert_eq!(joined, [warning(tier, 40, 50)]);
+        // A warning of another kind on the same frames stays.
+        let extended = WarningKind::ExtendedFlashing;
+        let joined = warnings(
+            vec![warning(extended, 20, 30)],
+            vec![],
+            &[warning(tier, 10, 30)],
+        );
+        assert_eq!(joined, [warning(extended, 20, 30)]);
+    }
+
+    /// A stretch of luminance counts from frame `start` to frame `end` at
+    /// 30 frames per second.
+    fn stretch(start: i64, end: i64, count: u32) -> CountStretch {
+        CountStretch {
+            kind: CountKind::Luminance,
+            start: at(start),
+            end: at(end),
+            count,
+            lower_bound: false,
+        }
+    }
+
+    #[test]
+    fn the_larger_count_holds_at_every_moment_between_frames() {
+        let one = [stretch(0, 5, 2), stretch(5, 10, 4)];
+        let other = [stretch(0, 8, 3), stretch(8, 10, 1)];
+        assert_eq!(
+            larger_count([(&one, true), (&other, true)]),
+            [stretch(0, 5, 3), stretch(5, 10, 4)]
+        );
+    }
+
+    #[test]
+    fn a_final_stretch_holds_the_last_frame_only_where_its_count_held_there() {
+        // Frame 10 is the last. Five at frame 10 alone under one reading.
+        let five_at_the_end = [stretch(0, 10, 3), stretch(10, 10, 5)];
+        // Seven up to and with frame 10 under the other: seven at frame 10.
+        let seven_to_the_end = [stretch(0, 10, 7)];
+        assert_eq!(
+            larger_count([(&seven_to_the_end, true), (&five_at_the_end, true)]),
+            [stretch(0, 10, 7)]
+        );
+        assert_eq!(
+            larger_count([(&five_at_the_end, true), (&seven_to_the_end, true)]),
+            [stretch(0, 10, 7)]
+        );
+        // Seven up to frame 10, where the count fell to zero: five there.
+        assert_eq!(
+            larger_count([(&seven_to_the_end, false), (&five_at_the_end, true)]),
+            [stretch(0, 10, 7), stretch(10, 10, 5)]
+        );
+        // Seven before frame 10 and three at it, against five to the end:
+        // five at frame 10.
+        let three_at_the_end = [stretch(0, 10, 7), stretch(10, 10, 3)];
+        let five_to_the_end = [stretch(0, 10, 5)];
+        assert_eq!(
+            larger_count([(&three_at_the_end, true), (&five_to_the_end, true)]),
+            [stretch(0, 10, 7), stretch(10, 10, 5)]
+        );
+        // Both fell to zero at frame 10: nothing there.
+        assert_eq!(
+            larger_count([(&seven_to_the_end, false), (&five_to_the_end, false)]),
+            [stretch(0, 10, 7)]
+        );
+    }
+
+    #[test]
+    fn a_timeline_without_stretches_leaves_the_other_as_it_is() {
+        let other = [stretch(0, 4, 1), stretch(4, 9, 2), stretch(9, 9, 3)];
+        assert_eq!(larger_count([(&[], false), (&other, true)]), other);
+        assert_eq!(larger_count([(&other, true), (&[], false)]), other);
+        assert_eq!(
+            larger_count([(&[], false), (&[], false)]),
+            Vec::<CountStretch>::new()
+        );
+    }
+}

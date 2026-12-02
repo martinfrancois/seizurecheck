@@ -8,6 +8,10 @@ informed: [Future maintainers and coding agents working on this repository]
 
 # NHK/JBA holds PQ and HLG content up to 200 cd/m2 to the SDR numbers
 
+Narrowed by [ADR 0325](0325-the-broadcast-rule-sets-also-count-flash-transitions-between-turning-points.md): a time range under NHK/JBA is
+analysed from the start of the file, so a pixel above 200 cd/m2 anywhere before the range brings
+the reading for HDR content.
+
 ## Context and Problem Statement
 
 The NHK/JBA guideline gives a reading for HDR video "containing bright regions above 200 cd/m2"

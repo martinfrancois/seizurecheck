@@ -318,7 +318,8 @@ fn a_verdict_lists_the_interpretations_it_relied_on() {
         [
             "srgb-content-on-a-200-cd-m2-screen",
             "guideline-1-decides-the-bright-image-boundary",
-            "transition-within-66-ms",
+            "transitions-within-66-ms-or-between-turning-points",
+            "red-transitions-run-between-turning-points",
             "runs-in-a-half-open-second",
             "pacing-follows-from-the-count",
             "flash-area-is-counted-per-pixel",
@@ -332,7 +333,8 @@ fn a_verdict_lists_the_interpretations_it_relied_on() {
         interpretation_ids(&video, &OFCOM_ANNEX_1),
         [
             "srgb-content-on-a-200-cd-m2-screen",
-            "transition-within-66-ms",
+            "transitions-within-66-ms-or-between-turning-points",
+            "red-transitions-run-between-turning-points",
             "runs-in-a-half-open-second",
             "pacing-follows-from-the-count",
             "nine-frames-are-360-ms",
@@ -348,7 +350,8 @@ fn a_verdict_lists_the_interpretations_it_relied_on() {
         interpretation_ids(&video, &ISO_9241_391),
         [
             "srgb-content-on-a-200-cd-m2-screen",
-            "transition-within-66-ms",
+            "transitions-within-66-ms-or-between-turning-points",
+            "red-transitions-run-between-turning-points",
             "runs-in-a-half-open-second",
             "flash-area-is-counted-per-pixel",
             "the-whole-frame-is-analysed",
@@ -426,7 +429,7 @@ fn hdr_content_lists_its_display_and_the_hdr_rule_of_each_rule_set() {
             [
                 display,
                 "guideline-1-decides-the-bright-image-boundary",
-                "transition-within-66-ms"
+                "transitions-within-66-ms-or-between-turning-points"
             ]
         );
         assert_eq!(ids(TRACE_2024)[..2], [display, "transition-within-66-ms"]);
@@ -436,7 +439,7 @@ fn hdr_content_lists_its_display_and_the_hdr_rule_of_each_rule_set() {
                 [
                     display,
                     "no-hdr-rule-so-the-sdr-limits-apply",
-                    "transition-within-66-ms"
+                    "transitions-within-66-ms-or-between-turning-points"
                 ]
             );
         }
@@ -536,11 +539,12 @@ fn frames_further_apart_than_66_ms_rest_on_no_reading_of_their_own() {
     let usual = Video::full_frame((30, 1), vec![BLACK; 3]);
     for rule_set in RULE_SETS {
         let ids = interpretation_ids(&slow, &rule_set);
-        if rule_set.id == RuleSetId::Wcag2_3_1 {
-            assert!(ids.contains(&"red-transition-within-66-ms"));
-        } else {
-            assert!(ids.contains(&"transition-within-66-ms"));
-        }
+        let reading = match rule_set.id {
+            RuleSetId::Wcag2_3_1 => "red-transition-within-66-ms",
+            RuleSetId::Trace2024 => "transition-within-66-ms",
+            _ => "red-transitions-run-between-turning-points",
+        };
+        assert!(ids.contains(&reading), "{}", rule_set.standard);
         assert_eq!(ids, interpretation_ids(&usual, &rule_set));
     }
 }
@@ -636,25 +640,27 @@ fn red_stage_counts(rule_sets: &[RuleSet], format: FrameFormat) -> (usize, usize
 #[test]
 fn rule_sets_with_equal_limits_share_their_stages() {
     // sRGB content has one photometric model. ITU-R, Ofcom, ISO and WCAG
-    // share a critical difference; WCAG tracks extrema separately. The Trace Center 2024
-    // proposal adds a contrast rule for bright states. ITU-R and Ofcom count
-    // together, and ISO with them until frames come closer together than
-    // its merge interval. The proposal merges fast flashes at its own
-    // interval and has its gate, and WCAG drops fine patterns.
-    assert_eq!(stage_counts(&WITHOUT_A_TIER, srgb_format(2, 2)), (1, 3, 3));
-    assert_eq!(stage_counts(&BROADCAST, srgb_format(2, 2)), (1, 1, 1));
+    // share a critical difference and track turning points, so they detect
+    // together. ITU-R, Ofcom and ISO also detect within 66 ms, together.
+    // The Trace Center 2024 proposal adds a contrast rule for bright states
+    // and keeps its 66 ms. ITU-R and Ofcom count together under each
+    // reading, and ISO with them until frames come closer together than its
+    // merge interval. The proposal merges fast flashes at its own interval
+    // and has its gate, and WCAG drops fine patterns.
+    assert_eq!(stage_counts(&WITHOUT_A_TIER, srgb_format(2, 2)), (1, 3, 4));
+    assert_eq!(stage_counts(&BROADCAST, srgb_format(2, 2)), (1, 2, 2));
     assert_eq!(
         stage_counts(&[ITU_R_BT1702_3, WCAG_2_3_1], srgb_format(2, 2)),
-        (1, 2, 2)
+        (1, 2, 3)
     );
     assert_eq!(
         stage_counts(&[ITU_R_BT1702_3, OFCOM_ANNEX_1], srgb_format(2, 2)),
-        (1, 1, 1)
+        (1, 2, 2)
     );
-    assert_eq!(stage_counts(&[ISO_9241_391], srgb_format(2, 2)), (1, 1, 1));
+    assert_eq!(stage_counts(&[ISO_9241_391], srgb_format(2, 2)), (1, 2, 2));
     assert_eq!(
         stage_counts(&[OFCOM_ANNEX_1, OFCOM_ANNEX_1], srgb_format(2, 2)),
-        (1, 1, 1)
+        (1, 2, 2)
     );
 }
 
@@ -662,13 +668,15 @@ fn rule_sets_with_equal_limits_share_their_stages() {
 fn sdr_video_is_measured_once_per_assumed_display() {
     // ITU-R, WCAG and the Trace Center 2024 proposal assume a BT.1886
     // display, Ofcom and ISO the Ofcom table. Ofcom and ISO share photometry,
-    // detection and, until fast flashes can merge, counting. ITU-R and WCAG
-    // share photometry but detect and count apart.
-    assert_eq!(stage_counts(&WITHOUT_A_TIER, sdr_video_format()), (2, 4, 4));
-    assert_eq!(stage_counts(&BROADCAST, sdr_video_format()), (2, 2, 2));
+    // detection and, until fast flashes can merge, counting, under each of
+    // their two readings. ITU-R and WCAG share photometry and the detection
+    // between turning points but count apart, ITU-R also detects within
+    // 66 ms, and the proposal detects on its own.
+    assert_eq!(stage_counts(&WITHOUT_A_TIER, sdr_video_format()), (2, 5, 6));
+    assert_eq!(stage_counts(&BROADCAST, sdr_video_format()), (2, 4, 4));
     assert_eq!(
         stage_counts(&[OFCOM_ANNEX_1, ISO_9241_391], sdr_video_format()),
-        (1, 1, 1)
+        (1, 2, 2)
     );
 }
 
@@ -690,21 +698,22 @@ fn hdr_content_is_measured_once_and_detected_per_contrast_rule() {
     // Every rule set measures PQ and HLG with the same model. ITU-R needs
     // more than 1/17 between bright states, WCAG and the Trace proposal 1/17
     // or more, Ofcom and ISO have no rule there. WCAG adds a separate extrema stage.
-    // Counting splits as for SDR video. Red detection does not depend on the
-    // critical difference.
+    // ITU-R, Ofcom and ISO detect within 66 ms as well, each contrast rule
+    // once. Counting splits as for SDR video. Red detection does not depend
+    // on the critical difference.
     for transfer in [Transfer::Pq, Transfer::Hlg] {
         assert_eq!(
             stage_counts(&WITHOUT_A_TIER, hdr_format(transfer)),
-            (1, 4, 4)
+            (1, 6, 6)
         );
-        assert_eq!(stage_counts(&BROADCAST, hdr_format(transfer)), (1, 2, 2));
+        assert_eq!(stage_counts(&BROADCAST, hdr_format(transfer)), (1, 4, 4));
         assert_eq!(
             stage_counts(&[WCAG_2_3_1, TRACE_2024], hdr_format(transfer)),
             (1, 2, 2)
         );
         assert_eq!(
             red_stage_counts(&WITHOUT_A_TIER, hdr_format(transfer)),
-            (4, 5)
+            (4, 9)
         );
     }
 }
@@ -714,29 +723,31 @@ fn red_transitions_share_their_stages_like_luminance_transitions() {
     // ITU-R, Ofcom, ISO and WCAG have one chromaticity distance, more than
     // 0.2. The Trace Center 2024 proposal counts 0.2 itself. Red transitions
     // are counted under the merge and admission rules of luminance
-    // transitions, so the counting stages split the same way. WCAG adds a
-    // detection stage and a count for each of its two readings of gradual
-    // red changes.
-    assert_eq!(red_stage_counts(&WITHOUT_A_TIER, srgb_format(2, 2)), (4, 5));
-    assert_eq!(red_stage_counts(&BROADCAST, srgb_format(2, 2)), (1, 1));
+    // transitions, so the counting stages split the same way. The four
+    // share a detection stage for each of the two readings of gradual red
+    // changes. Each reading counts once per admission rule, area limit and
+    // merge interval: once for WCAG, once for ITU-R and Ofcom together, and
+    // once for ISO.
+    assert_eq!(red_stage_counts(&WITHOUT_A_TIER, srgb_format(2, 2)), (4, 9));
+    assert_eq!(red_stage_counts(&BROADCAST, srgb_format(2, 2)), (3, 5));
     assert_eq!(
         red_stage_counts(&[ITU_R_BT1702_3, WCAG_2_3_1], srgb_format(2, 2)),
-        (3, 4)
+        (3, 6)
     );
     assert_eq!(
         red_stage_counts(&[ITU_R_BT1702_3, OFCOM_ANNEX_1], srgb_format(2, 2)),
-        (1, 1)
+        (3, 3)
     );
-    assert_eq!(red_stage_counts(&[ISO_9241_391], srgb_format(2, 2)), (1, 1));
+    assert_eq!(red_stage_counts(&[ISO_9241_391], srgb_format(2, 2)), (3, 3));
     // The red share and the chromaticity depend on the assumed display.
     assert_eq!(
         red_stage_counts(&WITHOUT_A_TIER, sdr_video_format()),
-        (5, 6)
+        (7, 12)
     );
-    assert_eq!(red_stage_counts(&BROADCAST, sdr_video_format()), (2, 2));
+    assert_eq!(red_stage_counts(&BROADCAST, sdr_video_format()), (6, 8));
     assert_eq!(
         red_stage_counts(&[OFCOM_ANNEX_1, ISO_9241_391], sdr_video_format()),
-        (1, 1)
+        (3, 5)
     );
 }
 
@@ -760,12 +771,15 @@ fn iso_counts_apart_from_the_first_frame_that_comes_within_its_merge_interval() 
     // ISO merges fast flashes within 1/65 s, 15.4 ms. A run can only merge
     // into one at least that recent, so while frames are further apart than
     // that, ISO's runs are those of ITU-R and Ofcom, and the three count
-    // together.
-    assert_eq!(counting_stages_after_frames_at(&[0, 16, 32, 48]), (1, 1));
+    // together, once between turning points and once within 66 ms. The two
+    // counts of gradual red changes of each rule set are ITU-R's and Ofcom's
+    // together and ISO's apart, from the first frame.
+    assert_eq!(counting_stages_after_frames_at(&[0, 16, 32, 48]), (2, 5));
     // From the first frame within 15.4 ms of the one before, ISO counts on
-    // its own, starting from the runs counted together so far.
-    assert_eq!(counting_stages_after_frames_at(&[0, 16, 31]), (2, 2));
-    assert_eq!(counting_stages_after_frames_at(&[0, 15]), (2, 2));
+    // its own under each reading, starting from the runs counted together so
+    // far.
+    assert_eq!(counting_stages_after_frames_at(&[0, 16, 31]), (4, 6));
+    assert_eq!(counting_stages_after_frames_at(&[0, 15]), (4, 6));
 }
 
 #[test]
@@ -853,11 +867,12 @@ fn a_rise_that_takes_exactly_66_ms_from_its_first_frame_is_a_transition() {
 }
 
 #[test]
-fn a_rise_that_takes_67_ms_from_its_first_frame_is_no_transition() {
-    // Only the falls are left, and falls alone are one run.
+fn under_the_proposal_a_rise_that_takes_67_ms_from_its_first_frame_is_no_transition() {
+    // Only the falls are left, and falls alone are one run. The other rule
+    // sets count the rise between turning points.
     assert_eq!(
         verdicts_of_frames_at(&rises_over_two_frames(33, 67)),
-        [Pass, Pass, Fail, Pass, Pass]
+        [Fail, Fail, Fail, Fail, Pass]
     );
 }
 

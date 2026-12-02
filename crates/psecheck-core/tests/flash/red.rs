@@ -11,8 +11,8 @@ use psecheck_core::analysis::{Bounds, Failure, FrameTime, Verdict};
 use psecheck_core::frame::{TimeBase, Timestamp};
 use psecheck_core::rule_set::FlashKind::{Luminance, Red};
 use psecheck_core::rule_set::{
-    FlashKind, ISO_9241_391, ITU_R_BT1702_3, OFCOM_ANNEX_1, RULE_SETS, RuleSet, TRACE_2024,
-    WCAG_2_3_1,
+    FlashKind, ISO_9241_391, ITU_R_BT1702_3, NHK_JBA_2020, OFCOM_ANNEX_1, RULE_SETS, RuleSet,
+    TRACE_2024, WCAG_2_3_1,
 };
 use psecheck_testgen::{ColourEncoding, FRAME_RATES, FrameRate, PAL};
 
@@ -24,6 +24,19 @@ use crate::support::{
 };
 
 const THIRTY: (u32, u32) = (30, 1);
+
+/// The five verdicts when only the Trace Center's proposal, with its 66 ms, passes.
+const ONLY_THE_PROPOSAL_PASSES: [Verdict; 5] = [Fail, Fail, Fail, Fail, Pass];
+
+/// The rule sets that read gradual red changes beside the sampled one: WCAG through its
+/// fine-pattern test, the others per pixel.
+const GRADUAL_RED: [RuleSet; 5] = [
+    WCAG_2_3_1,
+    ITU_R_BT1702_3,
+    OFCOM_ANNEX_1,
+    ISO_9241_391,
+    NHK_JBA_2020,
+];
 
 /// (25, 134, 134) is 37.96 cd/m2 and 0.3165 from the red primary.
 pub const CYAN: [u16; 3] = [25, 134, 134];
@@ -285,15 +298,16 @@ fn transitions_into_red_that_are_never_left_by_a_transition_are_one_run() {
     // into the red is a transition. The red is left through a colour 0.1115
     // away, which is none, and the cyan comes 66.7 ms after the first frame
     // of nearly red, too late to count as a change away from the red. So the
-    // twelve transitions have one direction and count once.
+    // twelve transitions have one direction and count once under the
+    // proposal.
     //
-    // WCAG has no such 66 ms between the turning points of the red share:
-    // the red is a peak, the cyan the next valley, and the change between
-    // them counts, 15 red transitions a second.
+    // The other rule sets have no such 66 ms between the turning points of
+    // the red share: the red is a peak, the cyan the next valley, and the
+    // change between them counts, 15 red transitions a second.
     let colours = repeated(&[CYAN, RED, NEARLY_RED, NEARLY_RED], 12);
     assert_eq!(
         Video::full_frame(THIRTY, colours).verdicts(),
-        [Pass, Pass, Fail, Pass, Pass]
+        ONLY_THE_PROPOSAL_PASSES
     );
 }
 
@@ -444,7 +458,8 @@ fn red_over_nearly_red_to_cyan(frame_rate: (u32, u32), between: usize) -> Video 
 }
 
 #[test]
-fn a_red_transition_counts_up_to_66_ms_after_its_first_frame_and_one_frame_later_does_not() {
+fn under_the_proposal_a_red_transition_counts_up_to_66_ms_after_its_first_frame_and_one_frame_later_does_not()
+ {
     for frame_rate in FRAME_RATES {
         // The cyan is the last frame of the change away from red: it comes
         // 33.3 ms after the first frame of nearly red at 30 frames per
@@ -455,18 +470,20 @@ fn a_red_transition_counts_up_to_66_ms_after_its_first_frame_and_one_frame_later
         assert_eq!(video.verdicts(), ALL_FAIL, "{frame_rate:?}");
         assert_eq!(video.kinds(), all_fail_for(&[Red]), "{frame_rate:?}");
         // One frame more of nearly red: 66.7 ms at 30, 60 and 120, 83.3 ms
-        // at 24. WCAG still counts the change from the red to the cyan,
-        // which are turning points of the red share however far apart.
+        // at 24. The other rule sets still count the change from the red to
+        // the cyan, which are turning points of the red share however far
+        // apart.
         assert_eq!(
             red_over_nearly_red_to_cyan(frame_rate.pair(), between + 1).verdicts(),
-            [Pass, Pass, Fail, Pass, Pass],
+            ONLY_THE_PROPOSAL_PASSES,
             "{frame_rate:?}"
         );
     }
 }
 
 #[test]
-fn at_variable_frame_times_a_red_transition_counts_66_ms_after_its_first_frame_and_not_67() {
+fn under_the_proposal_at_variable_frame_times_a_red_transition_counts_66_ms_after_its_first_frame_and_not_67()
+ {
     // Red, then eight times over, 250 ms apart: nearly red, the cyan 66 or
     // 67 ms after it, nearly red 33 ms later and the red 66 or 67 ms after
     // that. Each change away from a colour takes 66 or 67 ms from its first
@@ -493,12 +510,12 @@ fn at_variable_frame_times_a_red_transition_counts_66_ms_after_its_first_frame_a
         kinds_at_milliseconds(&failing, &times),
         all_fail_for(&[Red])
     );
-    // With 67 ms only WCAG fails, which counts each change between the red
-    // and the cyan whatever time it takes.
+    // With 67 ms only the proposal passes. The others count each change
+    // between the red and the cyan whatever time it takes.
     let (slower, times) = each_change_takes(67);
     assert_eq!(
         verdicts_at_milliseconds(&slower, &times),
-        [Pass, Pass, Fail, Pass, Pass]
+        ONLY_THE_PROPOSAL_PASSES
     );
 }
 
@@ -804,27 +821,36 @@ fn flash_along(leg: &[[u16; 2]; 17], frames: usize, legs: usize) -> Vec<[u16; 3]
         .collect()
 }
 
-/// The kinds of flash WCAG fails for on a full frame, each kind once.
-fn wcag_kinds(frame_rate: (u32, u32), colours: Vec<[u16; 3]>) -> Vec<FlashKind> {
-    let mut kinds = kinds_under(
-        &Video::full_frame(frame_rate, colours).definition(),
-        &WCAG_2_3_1,
-    );
+/// The kinds of flash WCAG fails for on a full frame, each kind once. Each
+/// other rule set of [`GRADUAL_RED`] must fail for red exactly when WCAG
+/// does: on a full frame its per-pixel reading and WCAG's fine-pattern test
+/// keep the same pixels.
+fn gradual_kinds(frame_rate: (u32, u32), colours: Vec<[u16; 3]>) -> Vec<FlashKind> {
+    let definition = Video::full_frame(frame_rate, colours).definition();
+    let mut kinds = kinds_under(&definition, &WCAG_2_3_1);
     kinds.dedup();
+    for rule_set in &GRADUAL_RED[1..] {
+        assert_eq!(
+            kinds_under(&definition, rule_set).contains(&Red),
+            kinds.contains(&Red),
+            "{}",
+            rule_set.standard
+        );
+    }
     kinds
 }
 
 #[test]
-fn wcag_counts_a_gradual_red_flash_along_a_curved_path() {
+fn a_gradual_red_flash_along_a_curved_path_counts_without_the_66_ms() {
     // Legs of 16 frames at 120 frames per second are 3.75 flashes a second.
     // Green and blue move together, so no leg lies on one RGB axis, and no
     // comparison within 66 ms reaches 0.2.
     let gradual = flash_along(&CURVED_LEG, 16, 16);
-    assert_eq!(wcag_kinds((120, 1), gradual.clone()), [Red]);
-    // The other rule sets keep their 66 ms and pass.
+    assert_eq!(gradual_kinds((120, 1), gradual.clone()), [Red]);
+    // The proposal keeps its 66 ms and passes.
     assert_eq!(
         Video::full_frame((120, 1), gradual).verdicts(),
-        [Pass, Pass, Fail, Pass, Pass]
+        ONLY_THE_PROPOSAL_PASSES
     );
     // The same two colours in turn, one frame each, fail all five for red.
     let [green, blue] = CURVED_LEG[16];
@@ -843,7 +869,7 @@ fn a_gradual_red_flash_counts_when_seven_legs_fit_a_second_at_every_frame_rate()
         let fits = (frame_rate.one_second - 1) / 7;
         for (frames, expected) in [(fits, vec![Red]), (fits + 1, vec![])] {
             assert_eq!(
-                wcag_kinds(frame_rate.pair(), flash_along(&CURVED_LEG, frames, 16)),
+                gradual_kinds(frame_rate.pair(), flash_along(&CURVED_LEG, frames, 16)),
                 expected,
                 "legs of {frames} frames at {frame_rate:?}"
             );
@@ -864,8 +890,14 @@ fn a_gradual_red_flash_counts_when_seven_legs_fit_a_second_at_variable_frame_tim
             .into_iter()
             .chain((1..=56).map(|step| 1100 - 14 * (56 - step)))
             .collect();
-        let analysis = analyse_at_milliseconds(&video, &times, &[WCAG_2_3_1]);
-        assert_eq!(analysis.results[0].verdict, expected, "origin {origin} ms");
+        let analysis = analyse_at_milliseconds(&video, &times, &GRADUAL_RED);
+        for result in &analysis.results {
+            assert_eq!(
+                result.verdict, expected,
+                "origin {origin} ms under {}",
+                result.rule_set.standard
+            );
+        }
     }
 }
 
@@ -877,7 +909,7 @@ fn a_gradual_red_excursion_must_end_more_than_0_2_from_its_turning_point() {
     let ending_at = |blue: u16| {
         let mut leg = CURVED_LEG;
         leg[16] = [60, blue];
-        wcag_kinds((120, 1), flash_along(&leg, 16, 16))
+        gradual_kinds((120, 1), flash_along(&leg, 16, 16))
     };
     assert_eq!(ending_at(218), []);
     assert_eq!(ending_at(219), [Red]);
@@ -891,16 +923,19 @@ fn one_gradual_red_fade_and_six_gradual_red_changes_pass() {
         colours.resize(colours.len() + 240, last);
         colours
     };
-    assert_eq!(wcag_kinds((120, 1), held(1)), []);
-    assert_eq!(wcag_kinds((120, 1), held(6)), []);
-    assert_eq!(wcag_kinds((120, 1), held(7)), [Red]);
+    assert_eq!(gradual_kinds((120, 1), held(1)), []);
+    assert_eq!(gradual_kinds((120, 1), held(6)), []);
+    assert_eq!(gradual_kinds((120, 1), held(7)), [Red]);
 }
 
 #[test]
 fn gradual_red_changes_that_take_a_second_each_pass() {
     // Eight drifts along the curved leg, each a second long, are eight red
     // transitions with no two inside one second.
-    assert_eq!(wcag_kinds((120, 1), flash_along(&CURVED_LEG, 120, 8)), []);
+    assert_eq!(
+        gradual_kinds((120, 1), flash_along(&CURVED_LEG, 120, 8)),
+        []
+    );
 }
 
 #[test]
@@ -919,7 +954,7 @@ fn a_small_reversal_inside_a_gradual_red_leg_does_not_hide_the_leg() {
         .chain(rise[1..].iter().rev())
         .map(|&index| colour(index))
         .collect();
-    assert_eq!(wcag_kinds((120, 1), repeated(&cycle, 8)), [Red]);
+    assert_eq!(gradual_kinds((120, 1), repeated(&cycle, 8)), [Red]);
 }
 
 #[test]
@@ -1017,10 +1052,10 @@ fn a_gradual_red_flash_whose_share_turns_four_times_a_cycle_passes() {
     let gradual: Vec<_> = core::iter::repeat_n(FIRST_RED, 10)
         .chain(repeated(&cycle, 14))
         .collect();
-    assert_eq!(wcag_kinds((120, 1), gradual), []);
+    assert_eq!(gradual_kinds((120, 1), gradual), []);
     // The first red and the yellow in turn, one frame each, fail for red.
     let abrupt = toggling(YELLOW, FIRST_RED, &[2, 3, 4, 5, 6, 7, 8], 40);
-    assert_eq!(wcag_kinds(THIRTY, abrupt), [Red]);
+    assert_eq!(gradual_kinds(THIRTY, abrupt), [Red]);
 }
 
 /// A red with a red share of 0.900, above the reds the two flashes below
@@ -1055,9 +1090,9 @@ fn a_flash_along_one_component_counts_after_a_red_of_higher_share() {
         });
         after_a_purer_red(core::iter::repeat_n([96, 0, 33], 19).chain(legs))
     };
-    assert_eq!(wcag_kinds((120, 1), flash(16)), [Red]);
+    assert_eq!(gradual_kinds((120, 1), flash(16)), [Red]);
     // Seven legs of 18 frames do not fit in a second.
-    assert_eq!(wcag_kinds((120, 1), flash(18)), []);
+    assert_eq!(gradual_kinds((120, 1), flash(18)), []);
 }
 
 #[test]
@@ -1094,6 +1129,6 @@ fn a_gradual_red_flash_counts_after_a_red_of_higher_share() {
                 .map(|[_, green, blue]| [96, green, blue]),
         )
     };
-    assert_eq!(wcag_kinds((120, 1), flash(8)), [Red]);
-    assert_eq!(wcag_kinds((120, 1), flash(7)), []);
+    assert_eq!(gradual_kinds((120, 1), flash(8)), [Red]);
+    assert_eq!(gradual_kinds((120, 1), flash(7)), []);
 }

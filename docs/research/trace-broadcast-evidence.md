@@ -170,16 +170,19 @@ rows, made apart from psecheck.
 | `broadcast_30fps_01/f005y036` | luminance | pass | 5: 11, 13, 21, 33, 40 | 7: 11, 13, 21, 23, 31, 33, 40 | 40 |
 | `broadcast_30fps_01/f006l034` | luminance | pass | 3: 13, 21, 42 | 7: 12, 13, 21, 23, 32, 34, 41 | 41 |
 | `broadcast_30fps_inf01/f003y038_f005cs035` | luminance | pass | 5: 11, 13, 21, 34, 40 | 7: 11, 13, 21, 23, 31, 34, 40 | 40 |
-| `broadcast_30fps_combo01/f001_001p` | red | pass | 5: 11, 12, 21, 22, 40 | 7: 11, 12, 16, 18, 21, 22, 40 | 40 |
-| `broadcast_30fps_combo01/f007_001p` | red | pass | 5: 11, 12, 21, 22, 40 | 7: 11, 12, 16, 18, 21, 22, 40 | 40 |
-| `broadcast_30fps_combo01/f006_001fl` | red | luminance only | 6: 16, 17, 26, 27, 36, 37 | 8: 16, 17, 26, 27, 36, 37, 40, 42 | 40 |
+| `broadcast_30fps_combo01/f001_001p` | red | pass | 5: 11, 12, 21, 22, 40 | 7: 11, 12, 16, 18, 21, 22, 40 | 36 |
+| `broadcast_30fps_combo01/f007_001p` | red | pass | 5: 11, 12, 21, 22, 40 | 7: 11, 12, 16, 18, 21, 22, 40 | 36 |
+| `broadcast_30fps_combo01/f006_001fl` | red | luminance only | 6: 16, 17, 26, 27, 36, 37 | 8: 16, 17, 26, 27, 36, 37, 40, 42 | 34 |
 | `broadcast_30fps_combo01/f008_002fl` | red | luminance only | 5: 11, 12, 31, 32, 40 | 7: 11, 12, 21, 23, 31, 32, 40 | 40 |
 
 Each target mask holds 522,240 pixels, above the 518,400 that are a quarter of the frame. In the
 `y038` video, frame 33 shows 166.2 cd/m2 after 187.7, a darker image above 160 cd/m2, so the fall
 counts one frame later. The luminance flashes of the two `fl` videos reach seven run starts under
 both readings, as their lists say. A failure reports seven transitions as soon as the limit of six
-is passed, so the measured count of `f006_001fl` is 7 where the witness holds 8.
+is passed, so the measured count of `f006_001fl` is 7 where the witness holds 8. Since
+[ADR 0325](../adr/0325-the-broadcast-rule-sets-also-count-flash-transitions-between-turning-points.md)
+the red failures of `f001_001p`, `f007_001p` and `f006_001fl` start at frames 36, 36 and 34,
+where the red share turns; the applied reading of this table is the sampled one.
 
 ## What a report says
 
@@ -228,26 +231,28 @@ its kind, first frame and seven transitions under the three rule sets, the inter
 failure rests on, and the reading it names. It finds no failure of another kind in the four
 luminance videos.
 `the_eight_broadcast_trace_dispositions_agree_with_their_lists_without_one_two_frame_change`
-changes one source row per video in memory:
+changes the source rows of each video in memory. Since
+[ADR 0325](../adr/0325-the-broadcast-rule-sets-also-count-flash-transitions-between-turning-points.md)
+the three rule sets count transitions between turning points, so a control has to change what
+the turning points see:
 
-| Video | Row, one-based | Original colour | Control colour | Effect |
-| --- | ---: | --- | --- | --- |
-| `f001y033` | 14 | (136, 136, 136) | (158, 158, 158) | the fall of rows 12..14 takes 67 ms |
-| `f005y036` | 14 | (194, 194, 194) | (209, 209, 209) | the same |
-| `f006l034` | 14 | (158, 158, 158) | (177, 177, 177) | the same |
-| `f003y038_f005cs035`, `y038` layer | 14 | (222, 222, 222) | (234, 234, 234) | the same |
-| `f001_001p`, `f007_001p` | 5 | (149, 34, 68) | (139, 50, 50) | row 7 is 0.195 from both reds before it |
-| `f006_001fl` | 29 | (158, 5, 81) | (149, 34, 68) | row 31 is 0.194 from both reds before it |
-| `f008_002fl` | 10 | (158, 5, 81) | (139, 50, 50) | row 12 is 0.195 from both reds before it |
+| Video | Rows, one-based | Original colour | Control colour | Effect |
+| --- | --- | --- | --- | --- |
+| `f001y033` | 12 | (177, 177, 177) | (158, 158, 158) | the peak of the disputed excursion takes the level of the frame after it |
+| `f005y036` | 12 | (222, 222, 222) | (209, 209, 209) | the same |
+| `f006l034` | 12 | (194, 194, 194) | (177, 177, 177) | the same |
+| `f003y038_f005cs035`, `y038` layer | 12 | (246, 246, 246) | (234, 234, 234) | the same |
+| `f001_001p`, `f007_001p`, `f006_001fl`, `f008_002fl` | every saturated red | (158, 5, 81) and (149, 34, 68) | (139, 50, 50) | each other colour stays more than 0.2 from the reds on both sides of it, or less than 0.2 from both |
 
-No control creates a change of the critical difference between neighbouring frames, and each
-leaves every other transition in place. With the control, the test finds no flash failure in the
-six videos under the three rule sets, and in the two `fl` videos the luminance flash failure at
-frame 40 alone, as listed. For seven of the eight videos the control leaves the same run starts
-under both readings. `f006l034` keeps three other changes over two frames, so it has six run
-starts under the applied reading and three between neighbouring frames. Six is the limit, and
-both pass.
+No control creates a change of the critical difference between neighbouring frames. The red
+controls go further than one row because the turning point of the red share lies on the red of
+highest share, and the three reds differ in share by 0.001 at most: a single changed row leaves
+an earlier red of the same colour as the turning point. With the control, the test finds no flash
+failure in the six videos under the three rule sets, and in the two `fl` videos the luminance
+flash failure at frame 40 alone, as listed. Until ADR 0325 each control changed one row: a
+luminance control held the first step of the fall at row 14 for one more frame, and a red control
+gave one red the colour of the next.
 
-The luminance controls rest on the 66 ms of the applied reading, because they slow a fall to
-67 ms. If issue 181 ends with slower changes counting under these rule sets, the controls change
-and the dispositions stay. The original definitions and CSVs are not changed.
+The earlier luminance controls rested on the 66 ms alone, because they slowed a fall to 67 ms,
+which a count between turning points still finds. So the controls changed with ADR 0325 and the
+dispositions stayed. The original definitions and CSVs are not changed.

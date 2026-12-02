@@ -177,10 +177,9 @@ nine frames are frames of 50 Hz television: the first edition of the ITU-R text 
 ITU-R and Ofcom define neither the saturated red nor a distance, and psecheck takes both from ISO,
 whose provisional text leaves the sampling open. The owner's priority decides the twelve red
 comparisons. The [broadcast evidence](../research/trace-broadcast-evidence.md) has the sources, the
-numbers and the event traces. The decision rejects the reading of neighbouring frames. Whether a
-change slower than 66 ms counts under these rule sets stays in
-[issue 181](https://github.com/martinfrancois/psecheck/issues/181). ADR0235's WCAG luminance
-change does not touch these non-WCAG expectations.
+numbers and the event traces. The decision rejects the reading of neighbouring frames. Since
+[ADR 0325](../adr/0325-the-broadcast-rule-sets-also-count-flash-transitions-between-turning-points.md) these rule sets count a change between
+turning points however long it takes, and the measured failures and their dispositions stay.
 
 These additional videos agree on an overall fail but disagree on the red kind:
 

@@ -263,16 +263,20 @@ shows it. "New high" means no sample between the two is brighter than the curren
 means the pixel changes at frame `k`: a level that was reached at an earlier frame and only holds
 has no transition
 ([ADR 0071](../adr/0071-a-transition-is-dated-at-the-frames-in-which-the-pixel-changes.md)). The
-rule applies outside WCAG luminance. The critical difference depends on the rule set.
+rule applies to the luminance of the Trace proposal and to NHK/JBA scene changes. The critical
+difference depends on the rule set.
 
-WCAG luminance instead tracks the preceding turning point of each pixel, without an age
-cutoff. Plateaus preserve it. Reversals change direction only after reaching the critical
+The luminance flashes of ITU-R, Ofcom, WCAG, ISO and NHK/JBA instead track the preceding turning
+point of each pixel, without an age cutoff
+([ADR 0325](../adr/0325-the-broadcast-rule-sets-also-count-flash-transitions-between-turning-points.md)). Plateaus preserve it. Reversals change direction only after reaching the critical
 difference from the current extreme, so smaller dips do not hide a larger rise. A changing
 sample at a new extreme counts when its difference from the opposite extreme reaches the
-critical difference. Its time
+critical difference. ITU-R, Ofcom, ISO and NHK/JBA also count luminance transitions under the
+algorithm below, apart, and a frame fails a limit when either count breaks it. Their time
 ranges analyse from the first input frame to retain older turning points. See
 [ADR 0235](../adr/0235-wcag-luminance-transitions-follow-adjacent-extrema.md).
-The following bounded-history algorithm applies to the other luminance rules.
+The following bounded-history algorithm applies to the luminance of the Trace proposal, to the
+second luminance count of ITU-R, Ofcom, ISO and NHK/JBA, and to NHK/JBA scene changes.
 
 ```text
 lookback = 66 ms
@@ -308,9 +312,14 @@ Why this form, and what decided it:
 
 - A transition is found per pixel between a low and a high (WCAG 2.2 note on general flash and
   red flash thresholds; Harding FPA's published description).
-- The 66 ms limit applies to sampled red comparisons and to luminance outside WCAG (step 1a). Only the Trace proposal states a
-  time limit: a change that takes more than 66 ms to reach the critical difference is not a
-  transition. No other standard says how slow a change may be.
+- The 66 ms limit applies to sampled red comparisons, to the luminance transitions of the Trace
+  proposal, to one of the two luminance counts of ITU-R, Ofcom, ISO and NHK/JBA, and to NHK/JBA
+  scene changes (step 1a). Only the Trace proposal states a time limit: a change that takes more
+  than 66 ms to reach the critical difference is not a transition. No other standard says how
+  slow a change may be, so the luminance flashes of the other five follow adjacent extrema,
+  without a limit of time
+  ([ADR 0235](../adr/0235-wcag-luminance-transitions-follow-adjacent-extrema.md),
+  [ADR 0325](../adr/0325-the-broadcast-rule-sets-also-count-flash-transitions-between-turning-points.md)).
 - The 66 ms run from the first frame that shows the change. The proposal takes the number from
   section 6.4.1 and Figure 8 of
   [Jordan and Vanderheiden 2024](https://pmc.ncbi.nlm.nih.gov/articles/PMC11872230/), where a

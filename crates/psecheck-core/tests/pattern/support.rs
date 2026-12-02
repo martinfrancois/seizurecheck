@@ -39,12 +39,13 @@ pub type Warnings = [Vec<PatternWarningKind>; WITH_A_PATTERN_RULE.len()];
 mod memory_limit;
 
 /// The most pixels per frame, counted once per rule set, that the analyses running at once in
-/// this test binary may hold together under the default memory limit of 1.8 GB: two 1920 x 1080
-/// frames under the four rule sets with a pattern rule. Such an analysis holds up to about
-/// 620 MB on sRGB content and 840 MB on SDR video, so two at once stay under 1.8 GB. A larger
-/// one runs alone: one of 3840 x 2160 under four rule sets holds 1.5 GB. See
-/// `docs/adr/0302-a-3840-by-2160-analysis-under-the-pattern-rule-sets-stays-above-1-gb.md`.
-const PIXELS_AT_THE_DEFAULT_LIMIT: u64 = 2 * 1920 * 1080 * 4;
+/// this test binary may hold together under the default memory limit of 1.8 GB: one 1920 x 1080
+/// frame under the four rule sets with a pattern rule. Since they also count transitions between
+/// turning points, such an analysis holds up to about 960 MB on sRGB content and 1.6 GB on SDR
+/// video, so two no longer fit. A larger one runs alone, above the limit: one of 3840 x 2160
+/// under the four rule sets holds 2.0 GB. See
+/// `docs/adr/0325-the-broadcast-rule-sets-also-count-flash-transitions-between-turning-points.md`.
+const PIXELS_AT_THE_DEFAULT_LIMIT: u64 = 1920 * 1080 * 4;
 
 /// [`PIXELS_AT_THE_DEFAULT_LIMIT`] in proportion to the memory limit that the environment sets,
 /// and exactly it when the environment sets none.
@@ -77,8 +78,8 @@ impl Slot {
 impl Slot {
     /// The same share of the processors as of [`pixels_at_once`], at least one thread, so that
     /// the analyses that hold slots at once start no more threads than there are processors. On
-    /// one thread each, the two analyses of 1920 x 1080 frames that fit would leave most
-    /// processors idle. The result is the same on any number of threads, as
+    /// one thread, the analysis of 1920 x 1080 frames that fits would leave most processors
+    /// idle. The result is the same on any number of threads, as
     /// `every_number_of_threads_gives_the_same_analysis_of_patterns` checks. See
     /// `docs/adr/0129-a-test-analysis-takes-its-memory-s-share-of-the-processors.md`.
     fn threads(&self) -> NonZeroUsize {

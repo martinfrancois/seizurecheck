@@ -10,6 +10,12 @@ informed: [martinfrancois, Future maintainers and coding agents working on this 
 
 Narrowed by [ADR 0235](0235-wcag-luminance-transitions-follow-adjacent-extrema.md) for WCAG luminance transitions.
 
+Narrowed by [ADR 0325](0325-the-broadcast-rule-sets-also-count-flash-transitions-between-turning-points.md): ITU-R BT.1702-3, Ofcom Annex 1,
+ISO 9241-391 and the NHK/JBA guideline also count luminance and red flash transitions between
+turning points without a limit of time, apart from the count within 66 ms, and a frame fails when
+either count breaks the limit. The 66 ms alone stay for the Trace Center 2024 proposal and for
+NHK/JBA scene changes.
+
 ## Context and Problem Statement
 
 [ADR 0043](0043-a-transition-reaches-the-critical-difference-within-66-ms.md) finds a transition

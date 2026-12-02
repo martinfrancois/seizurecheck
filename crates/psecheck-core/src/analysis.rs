@@ -31,6 +31,7 @@ use crate::viewing_condition::ViewingCondition;
 
 mod counting;
 mod finish;
+mod join;
 mod red_cohorts;
 mod result;
 mod rule_state;

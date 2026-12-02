@@ -6,9 +6,10 @@ use super::interpretation::{
     FLASH_AREA_IS_COUNTED_PER_PIXEL, HLG_ON_A_1000_CD_M2_DISPLAY, MOTION_COUNTS_AS_FLASHING,
     NINE_FRAMES_ARE_360_MS, NO_HDR_RULE_SO_THE_SDR_LIMITS_APPLY, PACING_FOLLOWS_FROM_THE_COUNT,
     PQ_AT_ITS_ABSOLUTE_LUMINANCE, RED_AGAINST_BLACK_COUNTS, RED_DISTANCE_HAS_THIN_EVIDENCE,
-    RED_FLASH_BY_THE_ISO_DEFINITION, RED_ON_LINEAR_LIGHT_COUNTED_APART, RUNS_IN_A_HALF_OPEN_SECOND,
+    RED_FLASH_BY_THE_ISO_DEFINITION, RED_ON_LINEAR_LIGHT_COUNTED_APART,
+    RED_TRANSITIONS_RUN_BETWEEN_TURNING_POINTS, RUNS_IN_A_HALF_OPEN_SECOND,
     SDR_VIDEO_ON_THE_OFCOM_TABLE, SRGB_CONTENT_ON_A_200_CD_M2_SCREEN, THE_WHOLE_FRAME_IS_ANALYSED,
-    TRANSITION_WITHIN_66_MS,
+    TRANSITIONS_WITHIN_66_MS_OR_BETWEEN_TURNING_POINTS,
 };
 use super::{
     Admission, AreaLimit, ChromaticityDistance, Comparison, CriticalDifference, ExtendedFlashing,
@@ -85,7 +86,7 @@ pub const OFCOM_ANNEX_1: RuleSet = RuleSet {
     standard: "Ofcom Guidance Notes, Section 2, Annex 1",
     edition: "issue of 18 July 2017",
     provisional: false,
-    analysis_version: 36,
+    analysis_version: 37,
     // Footnotes 1 and 2 and the voltage table of the annex.
     sdr_video_display: SdrVideoDisplay::OfcomTable,
     // The text sets no level of light for its numbers for HDR content.
@@ -99,7 +100,9 @@ pub const OFCOM_ANNEX_1: RuleSet = RuleSet {
         // `docs/adr/0042-photometric-model-per-standard-and-content-type.md`.
         hdr_critical_difference: CRITICAL_DIFFERENCE,
         lookback: TRANSITION_LOOKBACK,
-        luminance_transition: super::LuminanceTransition::WithinLookback,
+        // The text names no time for a transition, see
+        // docs/adr/0325-the-broadcast-rule-sets-also-count-flash-transitions-between-turning-points.md.
+        luminance_transition: super::LuminanceTransition::Either,
         flash_limit: FLASH_LIMIT,
         // The text has no upper limit on the flash rate.
         merge_interval: None,
@@ -107,8 +110,10 @@ pub const OFCOM_ANNEX_1: RuleSet = RuleSet {
         area: AREA_LIMIT,
     },
     red_flash: RedFlashRule {
-        single_channel_extrema: false,
-        red_share_extrema: false,
+        // Nor for a red transition: gradual red changes count as WCAG counts
+        // them, but per pixel, see ADR 0325.
+        single_channel_extrema: true,
+        red_share_extrema: true,
         clause: "Annex 1, paragraph 3",
         chromaticity_distance: RED_CHROMATICITY_DISTANCE,
         distance_evidence: RED_DISTANCE_HAS_THIN_EVIDENCE,
@@ -141,7 +146,8 @@ pub const OFCOM_ANNEX_1: RuleSet = RuleSet {
         PQ_AT_ITS_ABSOLUTE_LUMINANCE,
         HLG_ON_A_1000_CD_M2_DISPLAY,
         NO_HDR_RULE_SO_THE_SDR_LIMITS_APPLY,
-        TRANSITION_WITHIN_66_MS,
+        TRANSITIONS_WITHIN_66_MS_OR_BETWEEN_TURNING_POINTS,
+        RED_TRANSITIONS_RUN_BETWEEN_TURNING_POINTS,
         RUNS_IN_A_HALF_OPEN_SECOND,
         PACING_FOLLOWS_FROM_THE_COUNT,
         NINE_FRAMES_ARE_360_MS,

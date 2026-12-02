@@ -3,6 +3,11 @@
 //! frame times. Both are measured on exact frame times, so the same rule
 //! gives another number of frames at each rate, and at 24,000/1,001 and 25
 //! frames per second a second ends between two frames.
+//!
+//! Of the five rule sets these tests read, only the Trace Center's proposal
+//! limits a luminance transition to 66 ms. The others count a change between
+//! turning points however long it takes, see
+//! `docs/adr/0325-the-broadcast-rule-sets-also-count-flash-transitions-between-turning-points.md`.
 
 use psecheck_testgen::{FRAME_RATES, FrameRate};
 
@@ -10,6 +15,9 @@ use crate::support::{
     ALL_FAIL, ALL_PASS, AT_MILLISECONDS, BLACK, CONTENTS, Content, Fail, Pass, Verdicts, Video,
     WHITE, changing_at_milliseconds, grey, repeated, toggling, verdicts_at_milliseconds,
 };
+
+/// The five verdicts when only the Trace Center's proposal, with its 66 ms, passes.
+const ONLY_THE_PROPOSAL_PASSES: Verdicts = [Fail, Fail, Fail, Fail, Pass];
 
 /// Transitions of `content` between black and its bright level at the
 /// frames of `changes`, over the whole frame, and then still frames for
@@ -137,7 +145,8 @@ const RISES: [&[u16]; 9] = [
 // has its own tests of the critical difference.
 
 #[test]
-fn a_rise_counts_up_to_66_ms_after_its_first_frame_and_one_frame_later_does_not() {
+fn under_the_proposal_a_rise_counts_up_to_66_ms_after_its_first_frame_and_one_frame_later_does_not()
+{
     // The 66 ms start at the first frame of the rise, so a rise can take one
     // frame more than there are frames within 66 ms: two frames at 24 to 30
     // frames per second, where the second comes 33.3 to 41.7 ms after the
@@ -160,9 +169,10 @@ fn a_rise_counts_up_to_66_ms_after_its_first_frame_and_one_frame_later_does_not(
                 "{steps} steps at {frame_rate:?}"
             );
         }
+        // The other rule sets count the slower rise too.
         assert_eq!(
             sawtooth(frame_rate.pair(), RISES[most]),
-            [Pass, Pass, Fail, Pass, Pass],
+            ONLY_THE_PROPOSAL_PASSES,
             "{frame_rate:?}"
         );
     }
@@ -187,7 +197,8 @@ fn rises_at_milliseconds(rise: &[u16], after: &[i64]) -> Verdicts {
 }
 
 #[test]
-fn at_variable_frame_times_a_rise_counts_66_ms_after_its_first_frame_and_not_67() {
+fn under_the_proposal_at_variable_frame_times_a_rise_counts_66_ms_after_its_first_frame_and_not_67()
+{
     // The first step of the rise is shown 33 ms after the start, and the
     // second 66 or 67 ms after the first step.
     assert_eq!(
@@ -196,12 +207,13 @@ fn at_variable_frame_times_a_rise_counts_66_ms_after_its_first_frame_and_not_67(
     );
     assert_eq!(
         rises_at_milliseconds(&RISE_IN_TWO_STEPS, &[0, 33, 100]),
-        [Pass, Pass, Fail, Pass, Pass]
+        ONLY_THE_PROPOSAL_PASSES
     );
 }
 
 #[test]
-fn the_66_ms_start_at_the_first_frame_of_the_rise_however_long_the_frame_before_was_shown() {
+fn the_proposals_66_ms_start_at_the_first_frame_of_the_rise_however_long_the_frame_before_was_shown()
+ {
     // The grey before the rise stays on screen for 100 ms. The rise takes
     // 66 ms from its first frame, so it counts, and with 67 ms it does not.
     assert_eq!(
@@ -210,7 +222,7 @@ fn the_66_ms_start_at_the_first_frame_of_the_rise_however_long_the_frame_before_
     );
     assert_eq!(
         rises_at_milliseconds(&RISE_IN_TWO_STEPS, &[0, 100, 167]),
-        [Pass, Pass, Fail, Pass, Pass]
+        ONLY_THE_PROPOSAL_PASSES
     );
     // It is a time and no number of frames: three steps within the 66 ms
     // count too.
@@ -220,7 +232,7 @@ fn the_66_ms_start_at_the_first_frame_of_the_rise_however_long_the_frame_before_
     );
     assert_eq!(
         rises_at_milliseconds(&RISE_IN_THREE_STEPS, &[0, 100, 133, 167]),
-        [Pass, Pass, Fail, Pass, Pass]
+        ONLY_THE_PROPOSAL_PASSES
     );
 }
 
@@ -238,11 +250,11 @@ fn below_15_frames_per_second_a_change_between_two_frames_still_counts() {
 }
 
 #[test]
-fn below_15_frames_per_second_a_rise_over_two_frames_does_not_count() {
+fn below_15_frames_per_second_a_rise_over_two_frames_does_not_count_under_the_proposal() {
     // The second frame of the rise comes 100 ms after the first.
     assert_eq!(
         sawtooth((10, 1), &RISE_IN_TWO_STEPS),
-        [Pass, Pass, Fail, Pass, Pass]
+        ONLY_THE_PROPOSAL_PASSES
     );
     assert_eq!(sawtooth((10, 1), &RISE_IN_ONE_STEP), ALL_FAIL);
 }

@@ -104,6 +104,9 @@ pub(super) struct TierState {
     strength: Spans,
     duration: Spans,
     warnings: Vec<Warning>,
+    /// The frames of each use of the tier that broke one of its limits, as
+    /// its warning would have named them.
+    broken_uses: Vec<Warning>,
     /// The use of the tier that includes the newest frame under each
     /// combination of [`TierReadings::LENIENT`], in its order.
     lenient: [Option<LenientTierUse>; TierReadings::LENIENT.len()],
@@ -128,6 +131,7 @@ impl TierState {
             strength: Spans::default(),
             duration: Spans::default(),
             warnings: Vec::new(),
+            broken_uses: Vec::new(),
             lenient: [None; TierReadings::LENIENT.len()],
             evaluated,
         }
@@ -136,9 +140,14 @@ impl TierState {
     /// Ends the use of the tier that the frame before was in. It draws a
     /// warning when it stayed within every limit.
     pub(super) fn close(&mut self) {
-        let passed = self.open.take().filter(|tier_use| !tier_use.broke_a_limit);
-        self.warnings
-            .extend(passed.and_then(|tier_use| tier_use.warning));
+        let Some(tier_use) = self.open.take() else {
+            return;
+        };
+        if tier_use.broke_a_limit {
+            self.broken_uses.extend(tier_use.warning);
+        } else {
+            self.warnings.extend(tier_use.warning);
+        }
     }
 
     /// Takes `frame` into the tier. The stage of the luminance transitions
@@ -313,8 +322,9 @@ impl TierState {
         self.duration.track(gate.pass(too_long));
     }
 
-    /// The spans of the tier's failures, in the order of its limits, and its
-    /// warnings, once every frame is tracked.
+    /// The spans of the tier's failures, in the order of its limits, its
+    /// warnings and the frames of its uses that broke a limit, once every
+    /// frame is tracked.
     ///
     /// When no use of the tier was dated from a full ring, the verdict does
     /// not rely on `relaxed-duration-from-the-start-of-the-second`, so the
@@ -322,7 +332,7 @@ impl TierState {
     /// it would change a use under the lenient reading of the direction.
     /// Without it, the direction is the only reading that changes the tier,
     /// and a failure is gone together exactly when that one alone removes it.
-    pub(super) fn into_spans(self) -> (Vec<Spans>, Vec<Warning>) {
+    pub(super) fn into_spans(self) -> (Vec<Spans>, Vec<Warning>, Vec<Warning>) {
         const _: () = assert!(
             TierReadings::LENIENT.len() == 3,
             "two readings change the tier: a third needs its own place here"
@@ -339,7 +349,7 @@ impl TierState {
                     .contains(LenientReading::DirectionNeverExpires);
             }
         }
-        (spans, self.warnings)
+        (spans, self.warnings, self.broken_uses)
     }
 
     /// Takes the newest frame, whose flash area is over the area limit, into

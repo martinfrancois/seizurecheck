@@ -1,12 +1,15 @@
-//! WCAG red excursions with common observed origins and crossing dates.
-//! Each area measurement expires with its own oldest leg. Changes elsewhere
-//! in the picture leave that measurement and its pixels' histories alone.
+//! Red excursions with common observed origins and crossing dates, under
+//! WCAG and the four broadcast rule sets. Each area measurement expires with
+//! its own oldest leg. Changes elsewhere in the picture leave that
+//! measurement and its pixels' histories alone.
 //! See docs/adr/0280-count-synchronized-single-channel-red-excursions.md
 //! for the count and its legs along one component, and
 //! docs/adr/0291-wcag-red-transitions-run-between-turning-points-of-the-red-share.md
-//! for the legs between turning points of the red share.
+//! for the legs between turning points of the red share, and
+//! docs/adr/0325-the-broadcast-rule-sets-also-count-flash-transitions-between-turning-points.md
+//! for the count per pixel.
 
-use super::counting::Arrival;
+use super::counting::{AdmissionRule, Arrival};
 use super::spans::OverTheLimit;
 use super::stages::{GradualRed, RedDetectionStage};
 use crate::bands::Bands;
@@ -33,10 +36,55 @@ struct Certificate {
     area: OverTheLimit,
 }
 
+/// Which pixels with a gradual red transition a count reads.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(super) enum CohortAdmission {
+    /// Every one, for a rule set that counts the flash area per pixel.
+    EveryPixel,
+    /// Those in a solid block of their direction, for WCAG's fine-pattern
+    /// test.
+    CoarseBlocks(FinePatternFilter),
+}
+
+impl CohortAdmission {
+    /// The admission of the gradual red counts under a rule set's admission
+    /// rule, or `None` where the rule set counts no gradual red change.
+    pub(super) const fn of(rule: AdmissionRule) -> Option<Self> {
+        match rule {
+            AdmissionRule::All => Some(Self::EveryPixel),
+            AdmissionRule::FinePattern(filter) => Some(Self::CoarseBlocks(filter)),
+            // A synchrony gate reads no gradual red change.
+            AdmissionRule::SynchronyGate { .. } => None,
+        }
+    }
+
+    /// Copies the transitions it reads to `admitted` and returns whether any
+    /// is left.
+    fn admit(
+        self,
+        transitions: &[Option<Direction>],
+        frame: FrameSize,
+        scratch: &mut Scratch,
+        admitted: &mut Vec<Option<Direction>>,
+        bands: &Bands,
+    ) -> bool {
+        match self {
+            Self::EveryPixel => {
+                admitted.clear();
+                admitted.extend_from_slice(transitions);
+                transitions.iter().any(Option::is_some)
+            }
+            Self::CoarseBlocks(filter) => {
+                filter.coarse_events(transitions, frame, scratch, admitted, bands)
+            }
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(super) struct Settings {
     pub(super) detection: usize,
-    pub(super) filter: FinePatternFilter,
+    pub(super) admission: CohortAdmission,
     pub(super) limit: AreaLimit,
     pub(super) window: Window,
     pub(super) cap: usize,
@@ -85,7 +133,7 @@ impl Cohorts {
         let from = arrival.window_from;
         self.live.retain(|record| record.origin >= from);
         if stage.any_transition {
-            let coarse = self.settings.filter.coarse_events(
+            let coarse = self.settings.admission.admit(
                 &stage.transitions,
                 frame,
                 scratch,
@@ -238,6 +286,22 @@ impl Cohorts {
 }
 
 impl Settings {
+    /// Whether a count with these settings counts what one with `other`
+    /// counts. Area limits that state the same share in other numbers, such
+    /// as ITU-R's 25/100 and Ofcom's 1/4, count alike, so those rule sets
+    /// share one count and its history of 7 events per pixel.
+    pub(super) fn counts_like(&self, other: &Self) -> bool {
+        let (mine, theirs) = (self.limit, other.limit);
+        Self {
+            limit: theirs,
+            ..*self
+        } == *other
+            && mine.region == theirs.region
+            && mine.comparison == theirs.comparison
+            && u64::from(mine.numerator) * u64::from(theirs.denominator)
+                == u64::from(theirs.numerator) * u64::from(mine.denominator)
+    }
+
     fn exceeds(self, pixels: usize) -> bool {
         self.limit.is_exceeded(pixels as u64, self.window.pixels())
     }

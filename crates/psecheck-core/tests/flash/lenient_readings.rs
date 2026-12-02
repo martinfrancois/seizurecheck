@@ -564,7 +564,7 @@ fn a_failure_under_both_readings_lists_the_readings_not_evaluated() {
         ids(result.not_evaluated_for(kind)),
         [
             "srgb-content-on-a-200-cd-m2-screen",
-            "transition-within-66-ms",
+            "transitions-within-66-ms-or-between-turning-points",
             "flash-area-is-counted-per-pixel",
         ]
     );

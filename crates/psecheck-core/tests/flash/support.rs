@@ -6,13 +6,13 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Condvar, Mutex, PoisonError};
 use std::thread;
 
-use psecheck_core::analysis::{Analysis, Analyzer, RuleSetResult, Verdict};
+use psecheck_core::analysis::{Analysis, Analyzer, Limit, RuleSetResult, Verdict};
 use psecheck_core::colour::{ColourDescription, Matrix, Primaries, Range, Transfer};
 use psecheck_core::frame::{BitDepth, FieldOrder, Frame, FrameFormat, Pixels, TimeBase, Timestamp};
 use psecheck_core::photometry::PhotometricModel;
 use psecheck_core::rule_set::{
-    FlashKind, ISO_9241_391, ITU_R_BT1702_3, Numbers, OFCOM_ANNEX_1, RULE_SETS, RuleSet,
-    TRACE_2024, WCAG_2_3_1,
+    FlashKind, ISO_9241_391, ITU_R_BT1702_3, LuminanceTransition, Numbers, OFCOM_ANNEX_1,
+    RULE_SETS, RuleSet, TRACE_2024, WCAG_2_3_1,
 };
 use psecheck_core::viewing_condition::ViewingCondition;
 use psecheck_testgen::{
@@ -392,10 +392,10 @@ pub fn rendered(
 /// the environment sets another. The test harness runs one test per core at
 /// once, and an analysis of a 1920 by 1080 frame holds hundreds of
 /// megabytes, so without a limit the memory of the binary grows with the
-/// number of cores. Under 1.8 GB, two analyses of a 1920 by 1080 sRGB frame
-/// against the three broadcast rule sets and NHK/JBA with their pattern
-/// rules fit, as the Trace tests run them, at 896 MB each. An analysis that
-/// is larger than the limit runs alone. A test that analyses a large frame
+/// number of cores. An analysis of a 1920 by 1080 sRGB frame against the
+/// three broadcast rule sets and NHK/JBA with their pattern rules, as the
+/// Trace tests run them, is estimated at 1,875 MB, so under 1.8 GB it runs
+/// alone: an analysis that is larger than the limit runs alone. A test that analyses a large frame
 /// must go through `analyse_frames`, `analyse_frames_with_patterns` or
 /// `analyse_frames_on_threads`. See
 /// `docs/adr/0118-the-flash-tests-analyse-without-the-pattern-check-within-a-1-8-gb-limit.md`.
@@ -431,6 +431,14 @@ impl AnalysisMemory {
     /// rule peaked at 622 MB on a flashing pattern, below the 896 MB of
     /// this estimate. See
     /// `docs/adr/0302-a-3840-by-2160-analysis-under-the-pattern-rule-sets-stays-above-1-gb.md`.
+    ///
+    /// A rule set that counts luminance transitions under either reading adds
+    /// 70: its turning points, a second state with its relaxed tier, and the
+    /// run rings of both readings. The four broadcast rule sets on SDR video
+    /// with red flashes peaked at 1,598 MB with their pattern rules and at
+    /// 1,292 MB without, 789 and 638 bytes per pixel, under the 904 and 794
+    /// of this estimate. See
+    /// `docs/adr/0325-the-broadcast-rule-sets-also-count-flash-transitions-between-turning-points.md`.
     fn of(format: &FrameFormat, rule_sets: &[RuleSet]) -> Self {
         let pixels = u64::from(format.width) * u64::from(format.height);
         let count = |items: usize| u64::try_from(items).expect("a count fits in u64");
@@ -448,11 +456,16 @@ impl AnalysisMemory {
                 .iter()
                 .any(|rule| rule.red_flash.red_share_extrema),
         );
+        let either = rule_sets
+            .iter()
+            .filter(|rule| rule.luminance_flash.luminance_transition == LuminanceTransition::Either)
+            .count();
         let bytes = pixels
             * (70
                 + 63 * count(rule_sets.len())
                 + 90 * single_channel
                 + 102 * share_extrema
+                + 70 * count(either)
                 + 55 * count(pattern_detectors(format, rule_sets)));
         let mut held = ANALYSIS_BYTES_HELD
             .lock()
@@ -538,8 +551,8 @@ const WORKERS_AT_THE_DEFAULT_LIMIT: u64 = 4;
 
 /// [`WORKERS_AT_THE_DEFAULT_LIMIT`] in proportion to `limit`, and exactly it
 /// under the default limit, at least one. A fixed number would leave a larger
-/// limit unused: under 5.4 GB on 24 processors, four analyses of Trace's
-/// broadcast videos, 896 MB each, take 3 threads each, and four of its
+/// limit unused: under 5.4 GB on 24 processors, two analyses of Trace's
+/// broadcast videos, 1,875 MB each, take 8 threads each, and four of its
 /// videos for one rule set, 276 MB each, take one thread each. See
 /// `docs/adr/0190-the-trace-tests-start-workers-in-proportion-to-the-test-memory-limit.md`.
 fn workers_under(limit: u64) -> usize {
@@ -648,6 +661,49 @@ fn analyse_on(
         analyzer.push(&frame).expect("frames in order");
     }
     analyzer.finish().expect("at least one frame")
+}
+
+/// `rule_set` as it counted flashes before it read transitions between
+/// turning points: luminance transitions that reach the critical difference
+/// within its lookback, and red transitions only by sampled comparisons. A
+/// time range then reads a finite margin before it rather than from the
+/// first frame.
+pub fn within_the_lookback_alone(mut rule_set: RuleSet) -> RuleSet {
+    rule_set.luminance_flash.luminance_transition = LuminanceTransition::WithinLookback;
+    rule_set.red_flash.single_channel_extrema = false;
+    rule_set.red_flash.red_share_extrema = false;
+    rule_set
+}
+
+/// Asserts that every failure in `alone`, an analysis with
+/// [`within_the_lookback_alone`] of the broadcast rule sets in `found`, lies
+/// inside a failure of the same rule set, kind and limit in `found`: a
+/// frame that fails within the lookback alone still fails. `what` names
+/// the video.
+pub fn assert_keeps_every_failure_within_the_lookback(
+    found: &Analysis,
+    alone: &Analysis,
+    what: &str,
+) {
+    let same_limit =
+        |one: Limit, other: Limit| std::mem::discriminant(&one) == std::mem::discriminant(&other);
+    for before in &alone.results {
+        let id = before.rule_set.id;
+        let now = found.result(id).expect("the same rule sets");
+        for failure in &before.failures {
+            let kept = now.failures.iter().any(|joined| {
+                joined.kind == failure.kind
+                    && same_limit(joined.limit, failure.limit)
+                    && joined.start.frame <= failure.start.frame
+                    && failure.end.frame <= joined.end.frame
+            });
+            assert!(
+                kept,
+                "{} no longer fails frames {} to {} for {:?} on {what}",
+                before.rule_set.standard, failure.start.frame, failure.end.frame, failure.kind
+            );
+        }
+    }
 }
 
 /// The verdict of the flash check alone: fail when the result has a flash

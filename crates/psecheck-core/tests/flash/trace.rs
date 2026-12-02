@@ -391,36 +391,56 @@ struct BroadcastDisposition {
     /// ISO 9241-391, in that order. A listed luminance flash failure beside it rests on
     /// `LUMINANCE_RESTS_ON`.
     rests_on: [&'static [&'static str]; 3],
-    /// The layer of the control's row, counted from 0, and the row, counted from 1 as in the CSV.
+    /// The layer the control changes, counted from 0.
     layer: usize,
-    row: usize,
-    /// The row next to it whose colour the control gives it.
-    neighbour: usize,
-    colour: [u16; 3],
+    control: Control,
 }
+
+/// What a control changes in the source rows of a layer.
+#[derive(Clone, Copy)]
+enum Control {
+    /// The row, counted from 1 as in the CSV, takes the colour of the row next to it.
+    Row {
+        row: usize,
+        neighbour: usize,
+        colour: [u16; 3],
+    },
+    /// Every saturated red of the sequence takes the colour of one of them.
+    OneRed,
+}
+
+/// The saturated reds of the combined sequences: red shares of 0.8032, 0.8029 and 0.8019 in
+/// linear light, at most 0.07 apart in chromaticity. The last is the one a red control keeps.
+const SATURATED_REDS: [[u16; 3]; 3] = [[158, 5, 81], [149, 34, 68], [139, 50, 50]];
 
 const NINE_FRAMES: &str = "nine-frames-are-360-ms";
 const ISO_RED: &str = "red-flash-by-the-iso-definition";
 const LUMINANCE_RESTS_ON: [&[&str]; 3] = [&[], &[NINE_FRAMES], &[]];
 const RED_RESTS_ON: [&[&str]; 3] = [&[ISO_RED], &[ISO_RED], &[]];
 
-/// Each control row is one end of a single change that takes two frames. A luminance control
-/// holds the first step of a fall for one more frame, so the fall takes 67 ms. A red control
-/// gives the older of two saturated reds the colour of the newer, so the colour that follows
-/// them is less than 0.2 from both. Neither creates a change of the critical size between
-/// neighbouring frames, and every other transition stays where it is. The controls rest on the
-/// 66 ms of the applied reading: a decision of issue 181 that counts slower changes under these
-/// rule sets changes the controls and leaves the dispositions.
+/// A luminance control changes one row, an end of a single change that takes two frames: it
+/// gives the peak of the disputed excursion the colour of the frame after it, halfway back, so
+/// the excursion stays below the critical difference however long it takes. A red control gives
+/// every saturated red the colour (139, 50, 50). Each other colour of the sequence is more than
+/// 0.2 from the reds on both sides of it, or less than 0.2 from both, before and after, so the
+/// red transitions between neighbouring frames stay where they are. What goes are the changes
+/// that end more than 0.2 from one red and less than 0.2 from the next: a colour 0.195 from
+/// (139, 50, 50) reached from (149, 34, 68) over two frames, or measured from (149, 34, 68) where
+/// its red share turns, which is 0.001 above that of (139, 50, 50). No control creates a change
+/// of the critical size between neighbouring frames. Until
+/// `docs/adr/0325-the-broadcast-rule-sets-also-count-flash-transitions-between-turning-points.md`
+/// the luminance controls held the first step of the fall for one more frame, and each red
+/// control changed one row, which no longer removes a transition between turning points.
 #[rustfmt::skip]
 const BROADCAST_DISPOSITIONS: [BroadcastDisposition; 8] = [
-    BroadcastDisposition { set: "broadcast_30fps_01", test: "f001y033", listed_luminance: TraceVerdict::Pass, listed_kinds: None, kind: FlashKind::Luminance, first_frame: 40, rests_on: LUMINANCE_RESTS_ON, layer: 0, row: 14, neighbour: 13, colour: [158, 158, 158] },
-    BroadcastDisposition { set: "broadcast_30fps_01", test: "f005y036", listed_luminance: TraceVerdict::Pass, listed_kinds: None, kind: FlashKind::Luminance, first_frame: 40, rests_on: LUMINANCE_RESTS_ON, layer: 0, row: 14, neighbour: 13, colour: [209, 209, 209] },
-    BroadcastDisposition { set: "broadcast_30fps_01", test: "f006l034", listed_luminance: TraceVerdict::Pass, listed_kinds: None, kind: FlashKind::Luminance, first_frame: 41, rests_on: LUMINANCE_RESTS_ON, layer: 0, row: 14, neighbour: 13, colour: [177, 177, 177] },
-    BroadcastDisposition { set: "broadcast_30fps_inf01", test: "f003y038_f005cs035", listed_luminance: TraceVerdict::Pass, listed_kinds: None, kind: FlashKind::Luminance, first_frame: 40, rests_on: LUMINANCE_RESTS_ON, layer: 1, row: 14, neighbour: 13, colour: [234, 234, 234] },
-    BroadcastDisposition { set: "broadcast_30fps_combo01", test: "f001_001p", listed_luminance: TraceVerdict::Pass, listed_kinds: Some((TraceVerdict::Pass, TraceVerdict::Pass)), kind: FlashKind::Red, first_frame: 40, rests_on: RED_RESTS_ON, layer: 0, row: 5, neighbour: 6, colour: [139, 50, 50] },
-    BroadcastDisposition { set: "broadcast_30fps_combo01", test: "f007_001p", listed_luminance: TraceVerdict::Pass, listed_kinds: Some((TraceVerdict::Pass, TraceVerdict::Pass)), kind: FlashKind::Red, first_frame: 40, rests_on: RED_RESTS_ON, layer: 0, row: 5, neighbour: 6, colour: [139, 50, 50] },
-    BroadcastDisposition { set: "broadcast_30fps_combo01", test: "f006_001fl", listed_luminance: TraceVerdict::Fail, listed_kinds: Some((TraceVerdict::Fail, TraceVerdict::Pass)), kind: FlashKind::Red, first_frame: 40, rests_on: RED_RESTS_ON, layer: 0, row: 29, neighbour: 30, colour: [149, 34, 68] },
-    BroadcastDisposition { set: "broadcast_30fps_combo01", test: "f008_002fl", listed_luminance: TraceVerdict::Fail, listed_kinds: Some((TraceVerdict::Fail, TraceVerdict::Pass)), kind: FlashKind::Red, first_frame: 40, rests_on: [&[ISO_RED], &[NINE_FRAMES, ISO_RED], &[]], layer: 0, row: 10, neighbour: 11, colour: [139, 50, 50] },
+    BroadcastDisposition { set: "broadcast_30fps_01", test: "f001y033", listed_luminance: TraceVerdict::Pass, listed_kinds: None, kind: FlashKind::Luminance, first_frame: 40, rests_on: LUMINANCE_RESTS_ON, layer: 0, control: Control::Row { row: 12, neighbour: 13, colour: [158, 158, 158] } },
+    BroadcastDisposition { set: "broadcast_30fps_01", test: "f005y036", listed_luminance: TraceVerdict::Pass, listed_kinds: None, kind: FlashKind::Luminance, first_frame: 40, rests_on: LUMINANCE_RESTS_ON, layer: 0, control: Control::Row { row: 12, neighbour: 13, colour: [209, 209, 209] } },
+    BroadcastDisposition { set: "broadcast_30fps_01", test: "f006l034", listed_luminance: TraceVerdict::Pass, listed_kinds: None, kind: FlashKind::Luminance, first_frame: 41, rests_on: LUMINANCE_RESTS_ON, layer: 0, control: Control::Row { row: 12, neighbour: 13, colour: [177, 177, 177] } },
+    BroadcastDisposition { set: "broadcast_30fps_inf01", test: "f003y038_f005cs035", listed_luminance: TraceVerdict::Pass, listed_kinds: None, kind: FlashKind::Luminance, first_frame: 40, rests_on: LUMINANCE_RESTS_ON, layer: 1, control: Control::Row { row: 12, neighbour: 13, colour: [234, 234, 234] } },
+    BroadcastDisposition { set: "broadcast_30fps_combo01", test: "f001_001p", listed_luminance: TraceVerdict::Pass, listed_kinds: Some((TraceVerdict::Pass, TraceVerdict::Pass)), kind: FlashKind::Red, first_frame: 36, rests_on: RED_RESTS_ON, layer: 0, control: Control::OneRed },
+    BroadcastDisposition { set: "broadcast_30fps_combo01", test: "f007_001p", listed_luminance: TraceVerdict::Pass, listed_kinds: Some((TraceVerdict::Pass, TraceVerdict::Pass)), kind: FlashKind::Red, first_frame: 36, rests_on: RED_RESTS_ON, layer: 0, control: Control::OneRed },
+    BroadcastDisposition { set: "broadcast_30fps_combo01", test: "f006_001fl", listed_luminance: TraceVerdict::Fail, listed_kinds: Some((TraceVerdict::Fail, TraceVerdict::Pass)), kind: FlashKind::Red, first_frame: 34, rests_on: RED_RESTS_ON, layer: 0, control: Control::OneRed },
+    BroadcastDisposition { set: "broadcast_30fps_combo01", test: "f008_002fl", listed_luminance: TraceVerdict::Fail, listed_kinds: Some((TraceVerdict::Fail, TraceVerdict::Pass)), kind: FlashKind::Red, first_frame: 40, rests_on: [&[ISO_RED], &[NINE_FRAMES, ISO_RED], &[]], layer: 0, control: Control::OneRed },
 ];
 
 impl BroadcastDisposition {
@@ -511,11 +531,15 @@ fn the_eight_broadcast_trace_dispositions_keep_the_listed_results_beside_the_mea
                     .map(|reading| reading.id)
                     .collect();
                 assert_eq!(found, expected, "{set}/{name}, {standard}");
+                let reading = match failure.kind {
+                    FlashKind::Luminance => "transitions-within-66-ms-or-between-turning-points",
+                    FlashKind::Red => "red-transitions-run-between-turning-points",
+                };
                 assert!(
                     measured
                         .not_evaluated_for_flash(failure)
-                        .any(|reading| reading.id == "transition-within-66-ms"),
-                    "{set}/{name}, {standard}: the failure does not name the 66 ms reading"
+                        .any(|interpretation| interpretation.id == reading),
+                    "{set}/{name}, {standard}: the failure does not name {reading}"
                 );
             }
         }
@@ -535,13 +559,28 @@ fn the_eight_broadcast_trace_dispositions_agree_with_their_lists_without_one_two
             .definition(case.original(&media))
             .expect("a readable definition");
         let colours = &mut control.layers[case.layer].colours;
-        assert_eq!(
-            colours[case.neighbour - 1],
-            Some(case.colour),
-            "{set}/{name}"
-        );
-        assert_ne!(colours[case.row - 1], Some(case.colour), "{set}/{name}");
-        colours[case.row - 1] = Some(case.colour);
+        match case.control {
+            Control::Row {
+                row,
+                neighbour,
+                colour,
+            } => {
+                assert_eq!(colours[neighbour - 1], Some(colour), "{set}/{name}");
+                assert_ne!(colours[row - 1], Some(colour), "{set}/{name}");
+                colours[row - 1] = Some(colour);
+            }
+            Control::OneRed => {
+                let [.., kept] = SATURATED_REDS;
+                let mut changed = 0;
+                for colour in colours.iter_mut().flatten() {
+                    if SATURATED_REDS.contains(colour) && *colour != kept {
+                        *colour = kept;
+                        changed += 1;
+                    }
+                }
+                assert!(changed > 0, "{set}/{name}");
+            }
+        }
         let controlled = analyse_with_patterns(&control, &BROADCAST);
         assert_eq!(controlled.results.len(), 3, "{set}/{name}");
         for result in &controlled.results {

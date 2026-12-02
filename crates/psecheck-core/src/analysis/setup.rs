@@ -4,7 +4,7 @@
 use super::stages::CodeValueHistory;
 use crate::bands::Bands;
 use crate::colour::{Primaries, Transfer};
-use crate::flash::admission::{FinePatternFilter, FrameSize, Scratch};
+use crate::flash::admission::{FrameSize, Scratch};
 use crate::flash::balance::Boxes;
 use crate::flash::clock::Clock;
 use crate::flash::concurrent::SmallBursts;
@@ -14,15 +14,15 @@ use crate::frame::{FrameError, FrameFormat};
 use crate::pattern::{Band, DetectorKey, GreyCodes, PatternDetector, PatternRuleState, Staging};
 use crate::photometry::{LUMINANCE_UNITS_PER_CD_M2, PhotometricModel};
 use crate::rule_set::{
-    Admission, COUNTING_WINDOW, CriticalDifference, FlashKind, Interval, LenientReading, Numbers,
-    PatternRule, Region, RuleSet,
+    Admission, COUNTING_WINDOW, CriticalDifference, FlashKind, Interval, LenientReading,
+    LuminanceTransition, Numbers, PatternRule, Region, RuleSet, SceneChangeRule,
 };
 use crate::viewing_condition::{ViewingCondition, Window};
 use core::num::NonZeroUsize;
 
 use super::Analyzer;
 use super::counting::{AdmissionRule, window_of};
-use super::red_cohorts;
+use super::red_cohorts::{self, CohortAdmission};
 use super::result::{AnalysisError, Stages};
 use super::rule_state::{
     DecidingLevel, KindState, RuleState, SceneState, frame_pixels, luminance_limits_asked,
@@ -31,6 +31,14 @@ use super::rule_state::{
 use super::spans::{Counts, Gate, Spans};
 use super::stages::{Detection, GradualRed};
 use super::tier::TierState;
+
+/// The reading of luminance transitions one state of a rule set counts, and
+/// whether its findings join those of the state before it.
+#[derive(Clone, Copy, Debug)]
+struct Reading {
+    reading: LuminanceTransition,
+    joins: bool,
+}
 
 /// How many rule states and stages of each kind an analysis has.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -153,9 +161,45 @@ impl Analyzer {
     /// units of 1/65,536 cd/m2, decides between this state and the one with
     /// the other numbers, when the rule set has one for the content. `band`
     /// serves every pattern detector.
+    ///
+    /// A rule set that counts transitions under either reading gets a state
+    /// per reading: the one between turning points, then the one within the
+    /// lookback, which joins its findings to the state before it, see
+    /// `docs/adr/0325-the-broadcast-rule-sets-also-count-flash-transitions-between-turning-points.md`.
     fn add_rule_set(
         &mut self,
         rule_set: &RuleSet,
+        selection: usize,
+        numbers: Numbers,
+        level: Option<u32>,
+        band: Band,
+        pixels: usize,
+    ) {
+        let state = |reading, joins| Reading { reading, joins };
+        let readings = match rule_set.luminance_flash.luminance_transition {
+            LuminanceTransition::Either => vec![
+                state(LuminanceTransition::AdjacentExtrema, false),
+                state(LuminanceTransition::WithinLookback, true),
+            ],
+            reading => vec![state(reading, false)],
+        };
+        for reading in readings {
+            self.add_rule_state(rule_set, reading, selection, numbers, level, band, pixels);
+        }
+    }
+
+    /// Adds the state of `rule_set` that counts luminance transitions under
+    /// `reading`, with the arguments of [`Self::add_rule_set`]. A state that
+    /// joins the one before it counts flashes alone: the state before it
+    /// reads the gradual red changes, the scene changes and the patterns.
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "the arguments of add_rule_set and the reading it chose; a struct would be built for this call alone"
+    )]
+    fn add_rule_state(
+        &mut self,
+        rule_set: &RuleSet,
+        reading: Reading,
         selection: usize,
         numbers: Numbers,
         level: Option<u32>,
@@ -182,12 +226,10 @@ impl Analyzer {
             photometry,
             critical_difference,
             rule.lookback,
-            rule.luminance_transition,
+            reading.reading,
         );
-        // A relaxed tier and scene changes ask how strong a transition
-        // is.
-        self.detections[detection].measures_origins |=
-            rule_set.relaxed_tier.is_some() || rule_set.scene_change.is_some();
+        // A relaxed tier asks how strong a transition is.
+        self.detections[detection].measures_origins |= rule_set.relaxed_tier.is_some();
         let red_detection = self.red_detection_stage(
             photometry,
             red_rule.chromaticity_distance,
@@ -221,12 +263,24 @@ impl Analyzer {
             );
             KindState::new(kind, clause, counting)
         });
-        if let AdmissionRule::FinePattern(filter) = admission {
-            kinds[1].cohorts = self.gradual_red_cohorts(photometry, rule_set, filter);
+        if let Some(cohort_admission) = CohortAdmission::of(admission).filter(|_| !reading.joins) {
+            kinds[1].cohorts = self.gradual_red_cohorts(photometry, rule_set, cohort_admission);
         }
+        let scene = rule_set
+            .scene_change
+            .filter(|_| !reading.joins)
+            .map(|scene_rule| {
+                self.scene_state(
+                    scene_rule,
+                    photometry,
+                    critical_difference,
+                    rule.lookback,
+                    numbers,
+                )
+            });
         let evaluated: Vec<LenientReading> =
             rule_set.evaluated().map(|(_, reading)| reading).collect();
-        let pattern = rule_set.pattern.map(|pattern| {
+        let pattern = rule_set.pattern.filter(|_| !reading.joins).map(|pattern| {
             let detector =
                 self.pattern_detector_for(pattern, photometry, critical_difference, band, pixels);
             PatternRuleState::new(pattern, detector, evaluated.clone())
@@ -235,6 +289,7 @@ impl Analyzer {
         let region = window.map_or(frame_pixels(self.frame), Window::pixels);
         self.rules.push(RuleState {
             rule_set: *rule_set,
+            joins_the_state_before: reading.joins,
             small_bursts: SmallBursts::for_rule(rule, region),
             selection,
             photometric_model: model,
@@ -248,13 +303,7 @@ impl Analyzer {
                 let strength = tier.strength_for(numbers);
                 TierState::new(tier, strength, pixels, evaluated.clone())
             }),
-            scene: rule_set.scene_change.map(|rule| SceneState {
-                rule,
-                changes: SceneChanges::new(rule, rule.strength_for(numbers)),
-                spans: Spans::default(),
-                counts: Counts::default(),
-                largest: 0,
-            }),
+            scene,
             pattern,
             extended: rule_set
                 .extended_flashing
@@ -334,13 +383,45 @@ impl Analyzer {
         self.patterns.len() - 1
     }
 
+    /// The state of `scene_rule` measured with `numbers`. Scene changes ask how strong a
+    /// transition is, and read transitions of their own, which can choose their earlier state
+    /// apart from the flash rule's.
+    fn scene_state(
+        &mut self,
+        scene_rule: SceneChangeRule,
+        photometry: usize,
+        critical_difference: CriticalDifference,
+        lookback: Interval,
+        numbers: Numbers,
+    ) -> SceneState {
+        assert!(
+            scene_rule.luminance_transition != LuminanceTransition::Either,
+            "scene changes are counted under one reading"
+        );
+        let detection = self.detection_stage(
+            photometry,
+            critical_difference,
+            lookback,
+            scene_rule.luminance_transition,
+        );
+        self.detections[detection].measures_origins = true;
+        SceneState {
+            rule: scene_rule,
+            detection,
+            changes: SceneChanges::new(scene_rule, scene_rule.strength_for(numbers)),
+            spans: Spans::default(),
+            counts: Counts::default(),
+            largest: 0,
+        }
+    }
+
     /// The counts of the readings of gradual red changes that `rule_set`
     /// selects, each with a detection stage of its own.
     fn gradual_red_cohorts(
         &mut self,
         photometry: usize,
         rule_set: &RuleSet,
-        filter: FinePatternFilter,
+        admission: CohortAdmission,
     ) -> Vec<usize> {
         let region = rule_set.luminance_flash.area.region;
         let window = window_of(region, self.viewing_condition, &self.format).unwrap_or(Window {
@@ -361,7 +442,7 @@ impl Analyzer {
         readings
             .into_iter()
             .flatten()
-            .map(|gradual| self.red_cohort(photometry, rule_set, filter, window, gradual))
+            .map(|gradual| self.red_cohort(photometry, rule_set, admission, window, gradual))
             .collect()
     }
 
@@ -369,7 +450,7 @@ impl Analyzer {
         &mut self,
         photometry: usize,
         rule_set: &RuleSet,
-        filter: FinePatternFilter,
+        admission: CohortAdmission,
         window: Window,
         gradual: GradualRed,
     ) -> usize {
@@ -382,13 +463,17 @@ impl Analyzer {
         );
         let settings = red_cohorts::Settings {
             detection,
-            filter,
+            admission,
             limit: rule.area,
             window,
             cap: runs_over(rule.transition_limit()),
             merge_interval: rule.merge_interval,
         };
-        if let Some(index) = self.red_cohorts.iter().position(|c| c.settings == settings) {
+        if let Some(index) = self
+            .red_cohorts
+            .iter()
+            .position(|cohort| cohort.settings.counts_like(&settings))
+        {
             return index;
         }
         self.red_cohorts.push(red_cohorts::Cohorts::new(settings));

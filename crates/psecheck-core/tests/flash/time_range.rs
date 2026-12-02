@@ -41,7 +41,7 @@ use crate::motion_acceptance::in_lit_group;
 use crate::nhk_jba::{GENTLE_BRIGHT, GENTLE_DARK};
 use crate::support::{
     BLACK, GREY, RED, Video, WHITE, analyse_frames_on_threads, colour_of, core_frame_as, grey,
-    layered, mask, small_toggling, toggling,
+    layered, mask, small_toggling, toggling, within_the_lookback_alone,
 };
 
 /// The frame rates every range is checked at. At 120 frames per second
@@ -663,10 +663,24 @@ fn the_whole_video_fails_where_the_ranges_look() {
 
 #[test]
 fn a_range_skips_the_frames_before_its_margin_and_ends_after_it() {
-    // At 30 frames per second, 8 s to 9 s under ITU-R BT.1702-3 reads from
-    // the frame on screen 7.066 s before 8 s, frame 28 at 0.933 s, to the
-    // frame at 9 s, frame 270, and stops at the frame after it.
+    // At 30 frames per second, 8 s to 9 s under ITU-R BT.1702-3 with
+    // transitions within 66 ms reads from the frame on screen 7.066 s
+    // before 8 s, frame 28 at 0.933 s, to the frame at 9 s, frame 270, and
+    // stops at the frame after it.
     let frames = frames(&bursts((30, 1)));
+    let finite = within_the_lookback_alone(ITU_R_BT1702_3);
+    let (analysis, offers) = analyse_range(
+        &frames,
+        &[finite],
+        range(8_000, Some(9_000)),
+        Margins::for_rule_sets(&[finite]),
+    );
+    assert!(analysis.is_ok());
+    assert_eq!(offers.skipped, 28);
+    assert_eq!(offers.analysed, 243);
+    assert!(offers.ended);
+    // A turning point can lie any time before the range, so ITU-R BT.1702-3
+    // itself reads from the first frame.
     let (analysis, offers) = analyse_range(
         &frames,
         &[ITU_R_BT1702_3],
@@ -674,8 +688,8 @@ fn a_range_skips_the_frames_before_its_margin_and_ends_after_it() {
         Margins::for_rule_sets(&[ITU_R_BT1702_3]),
     );
     assert!(analysis.is_ok());
-    assert_eq!(offers.skipped, 28);
-    assert_eq!(offers.analysed, 243);
+    assert_eq!(offers.skipped, 0);
+    assert_eq!(offers.analysed, 271);
     assert!(offers.ended);
 }
 
@@ -711,12 +725,14 @@ fn the_margins_come_from_the_rule_sets() {
             after: span(0, 1),
         }
     );
-    // And the 5 s span of the warning for extended flashing.
+    // And the 5 s span of the warning for extended flashing. These rule sets
+    // count transitions between turning points too, so they read from the
+    // start as well.
     for rule_set in [ITU_R_BT1702_3, OFCOM_ANNEX_1] {
         assert_eq!(
             Margins::for_rule_sets(&[rule_set]),
             Margins {
-                from_start: false,
+                from_start: true,
                 before: span(7_066, 1_000),
                 after: span(0, 1),
             },
@@ -894,13 +910,17 @@ fn stripes((numerator, denominator): (u32, u32)) -> Vec<Frame> {
 /// Checks the ranges of the stripes at `frame_rate` under ITU-R BT.1702-3,
 /// which warns about a short pattern, and ISO 9241-391, which states the
 /// time on screen. Without their warning for extended flashing, whose 5 s
-/// span would read most of this video, both read about a second before a
-/// range, so the ranges from 1.5 s on skip frames. The NHK/JBA guideline
+/// span would read most of this video, and with transitions within 66 ms,
+/// which need no turning point from the start, both read about a second
+/// before a range, so the ranges from 1.5 s on skip frames. The NHK/JBA guideline
 /// reads 4 s before, and Ofcom's pattern rule reads the stripes as ITU-R
 /// does.
 fn check_the_stripes(frame_rate: (u32, u32)) {
     let frames = stripes(frame_rate);
-    for rule_set in [ITU_R_BT1702_3, ISO_9241_391].map(without_extended_flashing) {
+    for rule_set in [ITU_R_BT1702_3, ISO_9241_391]
+        .map(without_extended_flashing)
+        .map(within_the_lookback_alone)
+    {
         let whole = analyse_whole(&frames, &[rule_set]);
         let pattern = whole.results[0].pattern.as_ref().expect("a pattern rule");
         // The stripes count from the frame that ends 0.5 s after they appear
@@ -1021,17 +1041,27 @@ fn a_rise_long_after_the_last_rise_starts_a_run_in_the_whole_video_as_in_a_range
         ),
         (288, 7, 16)
     );
-    // A range from 8.5 s starts reading at 1.434 s, after the rise at 1 s,
-    // and reports the same failure.
-    let Checked { limited, .. } = check_against_the_frames_read(
-        "a rise long after the last rise",
-        &frames,
-        &[ITU_R_BT1702_3],
-        range(8_500, Some(10_000)),
-        Margins::for_rule_sets(&[ITU_R_BT1702_3]),
-    );
-    let limited = limited.expect("frames in the range");
-    assert_eq!(&limited.results[0].failures, failures);
+    // A range from 8.5 s reads from the first frame, since a turning point
+    // can lie any time before it, and reports the same failure. With
+    // transitions within 66 ms, it starts reading at 1.434 s, after the rise
+    // at 1 s, and reports the same failure too.
+    for rule_set in [ITU_R_BT1702_3, within_the_lookback_alone(ITU_R_BT1702_3)] {
+        let whole = analyse_whole(&frames, &[rule_set]);
+        assert_eq!(&whole.results[0].failures, failures);
+        let Checked {
+            limited, offers, ..
+        } = check_against_the_frames_read(
+            "a rise long after the last rise",
+            &frames,
+            &[rule_set],
+            range(8_500, Some(10_000)),
+            Margins::for_rule_sets(&[rule_set]),
+        );
+        let limited = limited.expect("frames in the range");
+        assert_eq!(&limited.results[0].failures, failures);
+        let first_read = if rule_set == ITU_R_BT1702_3 { 0 } else { 43 };
+        assert_eq!(offers.skipped, first_read);
+    }
 }
 
 #[test]
@@ -1234,7 +1264,7 @@ fn wcag_range_counts_a_rise_from_a_turning_point_ten_seconds_earlier() {
 
 #[test]
 fn pattern_context_includes_observed_turn_retention() {
-    let mut rule = ITU_R_BT1702_3;
+    let mut rule = within_the_lookback_alone(ITU_R_BT1702_3);
     rule.extended_flashing = None;
     rule.pattern.as_mut().unwrap().time_on_screen = Interval::milliseconds(2_500);
     assert_eq!(
@@ -1312,7 +1342,7 @@ fn check_retained_turn_range(times: &[i64]) {
         .iter()
         .position(|&time| time == 3_150)
         .expect("range end");
-    let finite = without_extended_flashing(ITU_R_BT1702_3);
+    let finite = within_the_lookback_alone(without_extended_flashing(ITU_R_BT1702_3));
     let mut from_start = WCAG_2_3_1;
     from_start.pattern = finite.pattern;
     for rule in [finite, from_start] {
@@ -1405,7 +1435,7 @@ fn retained_turn_range_expires_from_observation_across_a_pts_gap() {
     let mut times: Vec<i64> = (0..=46).map(|frame| frame * 50).collect();
     times.extend([3150, 3200, 3299, 3300, 3500, 4000, 4500]);
     let frames = retained_turn_frames(&times);
-    let rule = without_extended_flashing(ITU_R_BT1702_3);
+    let rule = within_the_lookback_alone(without_extended_flashing(ITU_R_BT1702_3));
     let margins = Margins::for_rule_sets(&[rule]);
     assert!(!margins.from_start);
     let requested = range(3150, Some(3500));

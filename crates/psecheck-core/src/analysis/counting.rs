@@ -322,6 +322,10 @@ pub(super) struct CountedFrame<'a> {
     pub(super) red_cohorts: &'a [red_cohorts::Cohorts],
     scratch: &'a mut Scratch,
     pub(super) bands: &'a Bands,
+    /// The areas [`Self::area_with`] measured, by number of runs. The stage's
+    /// rings stay as they are while the frame lives, so every rule set that
+    /// reads the stage finds the same area for the same runs.
+    areas: Vec<(usize, FlashArea)>,
 }
 
 impl CountedFrame<'_> {
@@ -337,10 +341,17 @@ impl CountedFrame<'_> {
 
     /// The pixels with at least `runs` runs within the counting window that
     /// ends at the frame, under the readings psecheck applies.
-    pub(super) fn area_with(&self, runs: usize) -> FlashArea {
-        self.stage
-            .counter
-            .flash_area_as_applied(runs, self.counted.arrival.window_from, self.bands)
+    pub(super) fn area_with(&mut self, runs: usize) -> FlashArea {
+        if let Some(&(_, area)) = self.areas.iter().find(|&&(measured, _)| measured == runs) {
+            return area;
+        }
+        let area = self.stage.counter.flash_area_as_applied(
+            runs,
+            self.counted.arrival.window_from,
+            self.bands,
+        );
+        self.areas.push((runs, area));
+        area
     }
 
     /// The most pixels with at least `runs` runs under `readings` that one
@@ -652,6 +663,7 @@ impl Analyzer {
                     red_cohorts: &self.red_cohorts,
                     scratch: &mut self.scratch,
                     bands: &self.bands,
+                    areas: Vec::new(),
                 };
                 for rule in &mut self.rules {
                     rule.take_counted(&mut frame, |state| counting_for[state.counting] == index);

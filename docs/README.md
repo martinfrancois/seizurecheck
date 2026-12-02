@@ -84,7 +84,7 @@ How flashes are measured, summed up in the [analysis model](architecture/analysi
 - [ADR 0043](adr/0043-a-transition-reaches-the-critical-difference-within-66-ms.md): a transition reaches the critical difference within 66 ms, superseded by ADR 0194
 - [ADR 0194](adr/0194-the-66-ms-of-a-transition-start-at-the-first-frame-that-shows-the-change.md): the 66 ms of a
   transition start at the first frame that shows the change, for luminance and red, with the
-  measurements on Trace's lists, on real footage and of the cost, narrowed by ADR 0235
+  measurements on Trace's lists, on real footage and of the cost, narrowed by ADR 0235 and ADR 0325
 - [ADR 0235](adr/0235-wcag-luminance-transitions-follow-adjacent-extrema.md): WCAG luminance
   transitions follow qualifying extrema without a duration cutoff
 - [ADR 0252](adr/0252-report-the-retained-wcag-red-trajectory-limits.md): report the retained
@@ -94,6 +94,10 @@ How flashes are measured, summed up in the [analysis model](architecture/analysi
   transitions also run between turning points of the red share R/(R + G + B), without a limit of
   time and whichever components change, beside the single-channel reading; a colour passed on
   the way to a turning point is still not compared
+- [ADR 0325](adr/0325-the-broadcast-rule-sets-also-count-flash-transitions-between-turning-points.md): ITU-R, Ofcom, ISO and
+  NHK/JBA also count luminance and red flash transitions between turning points without a limit
+  of time, red per pixel, next to the 66 ms, and a frame fails when either count breaks the
+  limit; NHK/JBA scene changes keep the 66 ms alone
 - [ADR 0071](adr/0071-a-transition-is-dated-at-the-frames-in-which-the-pixel-changes.md): a
   transition is dated at the frames in which the pixel changes
 - [ADR 0044](adr/0044-count-runs-of-transitions-in-a-half-open-second.md): runs of transitions counted in a half-open second, superseded by ADR 0157
@@ -115,7 +119,7 @@ How flashes are measured, summed up in the [analysis model](architecture/analysi
 - [ADR 0049](adr/0049-flash-area-windows-scale-with-the-frame.md): flash area windows scale with the frame
 - [ADR 0050](adr/0050-nhk-jba-limits-in-candela-with-a-relaxed-tier-and-scene-changes.md): the NHK/JBA limits in cd/m2, the relaxed tier and scene changes, narrowed by ADR 0211
 - [ADR 0211](adr/0211-nhk-jba-holds-pq-and-hlg-content-up-to-200-cd-m2-to-the-sdr-numbers.md): NHK/JBA
-  holds PQ and HLG content that stays at or below 200 cd/m2 to the numbers for SDR content
+  holds PQ and HLG content that stays at or below 200 cd/m2 to the numbers for SDR content, narrowed by ADR 0325
 - [ADR 0051](adr/0051-extended-flashing-warning-at-four-runs-for-80-percent-of-five-seconds.md): the level and span of the extended-flashing warning
 - [ADR 0149](adr/0149-extended-flashing-is-timed-on-whole-frames.md): how the extended-flashing warning is timed, and what a time range reads for it, narrowed by ADR 0157 and ADR 0214
 - [ADR 0150](adr/0150-a-warning-is-a-risk-the-text-names-without-a-limit-or-a-finding-the-check-cannot-judge.md): which conditions give a warning, and why near misses and a low frame rate don't
@@ -157,7 +161,7 @@ How flashes are measured, summed up in the [analysis model](architecture/analysi
 - [ADR 0089](adr/0089-the-flash-tests-analyse-within-a-memory-limit.md): the flash tests analyse within a memory limit, superseded by ADR 0118
 - [ADR 0118](adr/0118-the-flash-tests-analyse-without-the-pattern-check-within-a-1-8-gb-limit.md): the flash tests analyse without the pattern check within a 1.8 GB limit, narrowed by ADR 0187, ADR 0126 and ADR 0157
 - [ADR 0187](adr/0187-the-memory-limit-of-the-test-analyses-can-be-raised-from-the-environment.md): the memory limit of the test analyses can be raised from the environment, narrowed by ADR 0190 and ADR 0305
-- [ADR 0302](adr/0302-a-3840-by-2160-analysis-under-the-pattern-rule-sets-stays-above-1-gb.md): a 3840 by 2160 analysis under the pattern rule sets stays above 1 GB, with what it holds per pixel, narrowed by ADR 0323
+- [ADR 0302](adr/0302-a-3840-by-2160-analysis-under-the-pattern-rule-sets-stays-above-1-gb.md): a 3840 by 2160 analysis under the pattern rule sets stays above 1 GB, with what it holds per pixel, narrowed by ADR 0323 and ADR 0325
 - [ADR 0323](adr/0323-the-code-values-of-8-bit-video-are-kept-in-8-bits.md): the code values of 8-bit video are kept in 8 bits, and a change for memory may make the analysis up to about 1% slower
 - [ADR 0190](adr/0190-the-trace-tests-start-workers-in-proportion-to-the-test-memory-limit.md): the Trace tests start workers in proportion to the test memory limit
 - [ADR 0305](adr/0305-the-complete-check-takes-the-test-memory-limit-from-the-machine.md): the complete check takes the test memory limit from the machine
@@ -523,7 +527,7 @@ Evidence and publication:
 - [ADR 0256](adr/0256-evidence-backed-reference-acceptance.md): evidence-backed reference acceptance within four release gates, narrowed by ADR 0266, ADR 0268, ADR 0286 and ADR 0287
 - [ADR 0266](adr/0266-resolve-six-trace-timing-disagreements-from-source-evidence.md): source-backed dispositions for six Trace timing disagreements, narrowed by ADR 0287
 - [ADR 0268](adr/0268-resolve-two-trace-kind-disagreements-with-endpoint-controls.md): two Trace kind dispositions protected by endpoint controls, narrowed by ADR 0287
-- [ADR 0287](adr/0287-the-eight-broadcast-trace-videos-keep-their-measured-failures.md): the eight broadcast Trace videos keep their measured failures, because the broadcast texts do not compare neighbouring frames only
+- [ADR 0287](adr/0287-the-eight-broadcast-trace-videos-keep-their-measured-failures.md): the eight broadcast Trace videos keep their measured failures, because the broadcast texts do not compare neighbouring frames only, narrowed by ADR 0325
 - [ADR 0031](adr/0031-reference-set-storage.md): where each part of the reference set lives, narrowed by ADR 0286
 - [ADR 0103](adr/0103-rebuilds-of-documented-broadcasts-take-the-weakest-stimulus-the-finding-allows.md):
   rebuilds of documented broadcasts take the weakest stimulus the finding allows

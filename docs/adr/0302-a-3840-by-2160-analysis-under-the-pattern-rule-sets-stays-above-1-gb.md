@@ -12,6 +12,11 @@ Narrowed by [ADR 0323](0323-the-code-values-of-8-bit-video-are-kept-in-8-bits.md
 memory may make the analysis up to about 1% slower, by the owner's decision of 2026-12-01, and the
 code values of 8-bit video are kept in 8 bits, 3 bytes per pixel less for each frame kept.
 
+Narrowed by [ADR 0325](0325-the-broadcast-rule-sets-also-count-flash-transitions-between-turning-points.md):
+the four rule sets with a pattern rule also count flash transitions between turning points, which
+adds 81 bytes per pixel, and the two tests of this record now peak at 1.78 and 2.01 GB, above the
+1.8 GB limit of the test analyses for the second, which runs alone.
+
 ## Context and Problem Statement
 
 The pattern tests `uhd-period-6` and `uhd-period-8` analyse 16 still frames of 3840 by 2160 pixels,
