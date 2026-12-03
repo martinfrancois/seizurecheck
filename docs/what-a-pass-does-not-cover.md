@@ -29,8 +29,11 @@ WCAG Success Criterion 2.3.1, ISO for the provisional ISO 9241-391 rule set, Tra
 Center 2024 proposal, and NHK/JBA for the NHK/JBA guideline. Only ITU-R, Ofcom, ISO and NHK/JBA
 have a pattern rule.
 
-The other side, where psecheck can fail a video that a text would pass, is not on this page. A
-failure that may come from motion, for example, carries a note in the report. See
+The other side, where psecheck can fail a video that a text would pass, is not on this page. Motion
+is one such case: psecheck counts motion as flashing, so harmless camera motion, pans and
+scrolling credits can fail ([issue 37](https://github.com/martinfrancois/psecheck/issues/37)).
+A luminance flash failure with at least as many transitions as a box of the frame has pixels, of
+which at least an eighth balance, names the interpretation `motion-counts-as-flashing`, and the still frames of the HTML report let the reader judge it. See
 [when a failure may come from motion](reading-the-output.md#when-a-failure-may-come-from-motion).
 
 ## What psecheck does not look for

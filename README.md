@@ -9,6 +9,18 @@ means the video meets that standard's limits as psecheck measures them, and noth
 [What a pass does not cover](docs/what-a-pass-does-not-cover.md) lists every known case where
 psecheck can pass what a stricter reading of a standard would fail, or judges other pictures than a
 player shows.
+
+psecheck counts motion as flashing. When an edge moves, the pixels it crosses turn brighter and
+darker as they would in a flash, so harmless camera motion, pans and scrolling credits can fail a
+rule set. Seven attempts to tell motion from flashing were measured, and none was adopted, because
+each could let flashing content pass ([issue 37](https://github.com/martinfrancois/psecheck/issues/37)).
+A luminance flash failure with at least as many transitions as a box of the frame has pixels, of
+which at least an eighth balance as motion makes them, names the interpretation
+`motion-counts-as-flashing`. The still frames of the HTML report let you judge it: if the
+picture only moves and no area turns bright and dark in place, the failure may come from motion
+alone. [When a failure may come from motion](docs/reading-the-output.md#when-a-failure-may-come-from-motion)
+explains the note.
+
 [What makes psecheck different](docs/what-makes-psecheck-different.md) compares its methods with
 those of the tools before it, with the sources.
 
